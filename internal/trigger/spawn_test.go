@@ -40,7 +40,7 @@ func TestSpawnRoutesBoundSpec(t *testing.T) {
 		got = spec
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, p, mirror.Meta{Runner: "local"}) // the Spawner now owns mirror + run
+		mirror.Reflect(store, id, p, mirror.Meta{Runner: "local", Occurrence: spec.Occurrence}) // the Spawner now owns mirror + run
 		go p.Run(context.Background())
 		return p
 	})
@@ -83,7 +83,7 @@ func TestSpawnIDIsRouteSafe(t *testing.T) {
 		ids <- id
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local"})
+		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local", Occurrence: spec.Occurrence})
 		go p.Run(context.Background())
 		return p
 	})

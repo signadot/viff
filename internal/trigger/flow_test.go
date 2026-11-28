@@ -28,7 +28,7 @@ func TestHoldTaskHoldsThenReleases(t *testing.T) {
 	eng.SetSpawner(func(id string, spec launch.Spec) task.Handle {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		tk = task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, tk, mirror.Meta{Subject: spec.Subject, Runner: "local"})
+		mirror.Reflect(store, id, tk, mirror.Meta{Subject: spec.Subject, Runner: "local", Occurrence: spec.Occurrence})
 		return tk // the test starts Run after arranging the pause
 	})
 
@@ -76,7 +76,7 @@ func TestFlowReapedOnCompletion(t *testing.T) {
 	eng.SetSpawner(func(id string, spec launch.Spec) task.Handle {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local"})
+		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local", Occurrence: spec.Occurrence})
 		go p.Run(context.Background())
 		return p
 	})

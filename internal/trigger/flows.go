@@ -217,15 +217,25 @@ func (e *Engine) hooksOf(fp flowTask) *Action {
 // retire atomically removes a live task by id, returning its flowTask. Whoever retires it
 // (reap, or reapEnded for a record terminal before the task was tracked) is the one that
 // applies its completion hook — the once-guard for it.
-func (e *Engine) retire(id string) (flowTask, bool) {
+//
+// ONLY FOR THE RUN THE RECORD IS ABOUT. occurrence is the firing the terminal record names
+// (mirror.OccurrenceOf), and a task tracked with one is taken only by a record naming the same:
+// an id names the work, so the run before left its terminal record at this address, and its
+// event can reach reap after the next run took the id — a refused launch's mirror writing
+// `failed` after track has already paid its hook and released the claim, or a terminal replayed
+// from the watch's opening state after the engine opened and fired again. Checked here, under
+// liveMu, and not before: a check made before the lock would let the entry change under it.
+// A task tracked with none (adopted, or a firing no commit caused) has only its id to go by.
+func (e *Engine) retire(id string, occurrence int64) (flowTask, bool) {
 	e.liveMu.Lock()
 	defer e.liveMu.Unlock()
 	fp, ok := e.live[id]
-	if ok {
-		delete(e.live, id)
-		e.ends++ // owed from here, until applyHook has taken it (Busy)
+	if !ok || (fp.occurrence != 0 && fp.occurrence != occurrence) {
+		return flowTask{}, false
 	}
-	return fp, ok
+	delete(e.live, id)
+	e.ends++ // owed from here, until applyHook has taken it (Busy)
+	return fp, true
 }
 
 // retireHandle is retire scoped to a specific handle: it removes the entry only if the tracked
@@ -706,7 +716,7 @@ func (e *Engine) reap(ev entity.Event) {
 	}
 	// Retired here, in the order the records ended; the hook runs beside the loop, since a hook
 	// can launch a task and one task's launch should not hold up another task's end.
-	if fp, ok := e.retire(ev.Ref.Name()); ok {
+	if fp, ok := e.retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
 		go e.applyHook(fp, task.Status(status), ev)
 	}
 }
@@ -715,7 +725,7 @@ func (e *Engine) reap(ev entity.Event) {
 // retires the task and fires its completion hook. A task ends when its record says so and only
 // then, so a task whose event stream drops stays live until its mirror has written how it
 // ended. Replayed old terminals are harmless: retire finds no live entry for a task this engine
-// never tracked.
+// never tracked, and leaves the entry of a later run that took the id (retire's occurrence).
 func (e *Engine) reapLoop(ctx context.Context, ch <-chan entity.Commit, unsub func()) {
 	defer unsub()
 	for {

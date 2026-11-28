@@ -370,6 +370,7 @@ func (h *heldHandle) finish() {
 type spawned struct {
 	mu    sync.Mutex
 	by    map[string]*heldHandle
+	occ   map[string]int64 // the run each id was last spawned for (launch.Spec's Occurrence)
 	store entity.Store
 }
 
@@ -377,11 +378,24 @@ func (s *spawned) spawn(id string, spec launch.Spec) task.Handle {
 	h := &heldHandle{ch: make(chan task.Event, 1)}
 	s.mu.Lock()
 	s.by[id] = h
+	if s.occ == nil {
+		s.occ = map[string]int64{}
+	}
+	s.occ[id] = spec.Occurrence
 	s.mu.Unlock()
 	if s.store != nil {
 		mirror.Reflect(s.store, id, h, mirror.Meta{Subject: spec.Subject, Chain: spec.Chain, Occurrence: spec.Occurrence})
 	}
 	return h
+}
+
+// ended is the terminal record of id's last spawn, for a test that ends a task by hand: status,
+// and the run it is about, which every write the mirror makes names (the engine retires a task
+// only for a record of its own run).
+func (s *spawned) ended(id string, status task.Status) entity.Payload {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return entity.Obj{"status": string(status), "occurrence": s.occ[id]}.Payload()
 }
 
 func (s *spawned) get(id string) *heldHandle {
@@ -549,7 +563,7 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 	tbl.Put(s)
 	// Ended on its record, which is what ends a task for the engine. By hand: these tasks have
 	// no mirror, whose own writes during the lift would move the head the lift arms at.
-	entitytest.Set(t, store, mirror.Ref("review@demo.pr.1"), entity.Obj{"status": string(task.Done)}.Payload())
+	entitytest.Set(t, store, mirror.Ref("review@demo.pr.1"), sp.ended("review@demo.pr.1", task.Done))
 	waitStage(t, store, prRef("1"), "reviewed")
 	stays(t, store, prRef("1"), "stage", "reviewed") // merge is refused about it while suspended
 
