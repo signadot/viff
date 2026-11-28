@@ -159,7 +159,7 @@ func supervisorSpawner(store entity.Store, answer string) Spawner {
 			p = task.NewTask(id, sup, answering{r: answer}, noExec{})
 		}
 		mirror.Reflect(store, id, p, mirror.Meta{
-			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt,
+			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt, Occurrence: spec.Occurrence,
 		})
 		if pr, ok := p.(*task.Task); ok {
 			go pr.Run(context.Background())

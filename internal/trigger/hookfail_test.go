@@ -40,7 +40,7 @@ func structuredEngine(t *testing.T, d task.Driver) (*Engine, entity.Store) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, d, noExec{})
 		mirror.Reflect(store, id, p, mirror.Meta{
-			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt,
+			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt, Occurrence: spec.Occurrence,
 		})
 		go p.Run(context.Background())
 		return p

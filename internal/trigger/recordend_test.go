@@ -62,7 +62,7 @@ func TestATaskEndsOnItsRecordAndNotOnItsStream(t *testing.T) {
 	}
 	stays(t, store, prRef("1"), "stage", "reviewing")
 
-	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done)}.Payload())
+	entitytest.Set(t, store, mirror.Ref(id), sp.ended(id, task.Done))
 	waitStage(t, store, prRef("1"), "reviewed")
 	eventuallyN(t, "the task to be retired and its claim released", func() bool { return len(eng.Flows()) == 0 && !claimed() })
 }
