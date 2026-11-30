@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -34,7 +35,7 @@ func waitEcho(t *testing.T, s entity.Store, ref entity.Ref, want string) {
 func echoTrigger(name string) Trigger {
 	return Trigger{
 		Name: name,
-		Condition: Condition{Subject: match.Match{
+		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "task", "*"),
 			"value": map[string]any{"stage": "ready"},
 		}},

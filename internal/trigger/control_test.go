@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -25,7 +26,7 @@ func TestControlOutranksObservation(t *testing.T) {
 	// on the rule's own writes.
 	eng.AddTrigger(Trigger{
 		Name:      "count",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "*", "*"), "value": map[string]any{"stage": "new"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "*", "*"), "value": map[string]any{"stage": "new"}}},
 		Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	})
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
@@ -91,7 +92,7 @@ func TestOnDoneFiresUnderScoped(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
@@ -124,7 +125,7 @@ func TestOnDoneChains(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
@@ -182,7 +183,7 @@ func TestOnFailed(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch:    entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review and fail $[subject.ref]"},
@@ -228,7 +229,7 @@ func TestOnHookValidation(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	// A subject the action can advance past: these cases are about onX validation, and a
 	// charter that would re-spawn forever is a poor example to make them from.
-	cond := Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
+	cond := condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 		"value": map[string]any{"stage": "open"}}}
 
 	if err := eng.AddTrigger(Trigger{
@@ -319,7 +320,7 @@ func TestAdoptChainRehydratesHooks(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("never")}, // installed for its shape, not to fire
+		Condition: condition.Condition{Subject: prSubject("never")}, // installed for its shape, not to fire
 		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
 			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},

@@ -11,6 +11,8 @@ import (
 	"github.com/signadot/tony-format/go-tony/mergeop"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/codec"
@@ -67,7 +69,7 @@ func TestCharterSurvivesARestart(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -90,7 +92,7 @@ func TestARulesTaskSurvivesARestart(t *testing.T) {
 	}}}}
 	rule := Trigger{
 		Name:            "review",
-		Condition:       Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition:       condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:          setStage("reviewed"),
 		Task:            "installer",
 		TaskEnvironment: &env,
@@ -121,7 +123,7 @@ func TestRestoredTriggerActsOnWhatArrivedWhileDown(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -142,7 +144,7 @@ func TestRemovedTriggerStaysRemoved(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	trig := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}
 	if err := eng.AddTrigger(trig); err != nil {
@@ -264,8 +266,8 @@ func TestReinstallReplacesTheRule(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	trig := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: mm("demo.pr.*")},
-		Gates:     []Gate{{Name: "approval", Mode: "ask"}},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
+		Gates:     []gate.Gate{{Name: "approval", Mode: "ask"}},
 		Action:    setStage("reviewed"),
 	}
 	if err := eng.AddTrigger(trig); err != nil {
@@ -297,7 +299,7 @@ func TestUnreadableRuleIsReportedAndSkipped(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -325,7 +327,7 @@ func TestRuleNameMustMatchItsAddress(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	trig := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: mm("demo.pr.*")},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 		Action:    setStage("reviewed"),
 	}
 	doc, err := trig.ToTonyIR()

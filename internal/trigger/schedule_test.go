@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -28,7 +29,7 @@ const (
 func tickRule(name string) Trigger {
 	return Trigger{
 		Name:      name,
-		Condition: Condition{Subject: mm("mirror.schedule.hourly.tick.*")},
+		Condition: condition.Condition{Subject: mm("mirror.schedule.hourly.tick.*")},
 		Action:    action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: name + " for $[subject.ref]"}},
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/pkg/schedule"
 )
 
@@ -26,7 +27,7 @@ import (
 // UNSATISFIABLE — can the subject still match once the action has run. That relation is
 // deselect.go, which answers in three parts: it latches, it definitely does not, or the check
 // cannot see. Only the middle one is refused. Here is what to say when it is.
-func checkLatch(c Condition, a action.Action) error {
+func checkLatch(c condition.Condition, a action.Action) error {
 	if !spawns(a) {
 		return nil
 	}

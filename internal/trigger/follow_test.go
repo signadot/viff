@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -63,7 +64,7 @@ func TestTheRecordIsTheRule(t *testing.T) {
 
 	writeRule(t, store, Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	})
 	waitArmed(t, eng, "review")
@@ -74,7 +75,7 @@ func TestTheRecordIsTheRule(t *testing.T) {
 	// Written over: the rule under the name is the record's.
 	writeRule(t, store, Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("triaged"),
 	})
 	deadline := time.Now().Add(2 * time.Second)
@@ -114,7 +115,7 @@ func TestAnInstallReturnsWithTheRuleStanding(t *testing.T) {
 	restored(t, eng)
 	tr := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}
 	for i := 0; i < 20; i++ {
@@ -206,7 +207,7 @@ func TestARuleArmsWhenItsLevelsRecordIsIn(t *testing.T) {
 	writeRule(t, store, Trigger{
 		Name:      "r",
 		Stratum:   "observe",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    seenAction(),
 	})
 	waitHeld(t, eng, "r", "waiting for stratum observe")
@@ -238,13 +239,13 @@ func TestARefusedRecordIsPendingWithTheRefusal(t *testing.T) {
 	restored(t, eng)
 	writeRule(t, store, Trigger{
 		Name:      "idle",
-		Condition: Condition{Subject: mm("demo.pr.*")},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 	})
 	waitHeld(t, eng, "idle", "refused: ")
 	waitHeld(t, eng, "idle", "does nothing")
 	writeRule(t, store, Trigger{
 		Name:      "idle",
-		Condition: Condition{Subject: mm("demo.pr.*")},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 		Action:    setStage("reviewed"),
 	})
 	waitArmed(t, eng, "idle")
@@ -259,7 +260,7 @@ func TestARestoreSaysWhatTheStoreIsDoing(t *testing.T) {
 	first := New(entitytest.StoreAt(t, addr), task.AutoResolver{})
 	if err := first.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatal(err)
@@ -307,7 +308,7 @@ func TestAScopeFollowsOnlyItsOwnRecords(t *testing.T) {
 	base := New(store, task.AutoResolver{})
 	if err := base.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatal(err)
@@ -322,7 +323,7 @@ func TestAScopeFollowsOnlyItsOwnRecords(t *testing.T) {
 	}
 	if err := eng.AddTrigger(Trigger{
 		Name:      "mine",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "bug", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "bug", "*")}},
 		Action:    setStage("triaged"),
 	}); err != nil {
 		t.Fatal(err)
@@ -331,7 +332,7 @@ func TestAScopeFollowsOnlyItsOwnRecords(t *testing.T) {
 	// Baseline removing its rule does not touch the scope's own under that name.
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("mine"),
 	}); err != nil {
 		t.Fatal(err)
@@ -377,7 +378,7 @@ func TestARemovalTheStoreRefusesIsHeard(t *testing.T) {
 	restored(t, eng)
 	if err := eng.InstallTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatal(err)
@@ -403,7 +404,7 @@ func TestAnInstallBeforeStartIsNotPlacedAgain(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatal(err)
@@ -437,7 +438,7 @@ func TestAWaitThatRunsOutSaysTheRecordIsWritten(t *testing.T) {
 	eng.ObserveScoped(t.Context())
 	tr := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
 	}
 	err := eng.InstallTriggerAs(t.Context(), "", tr)
@@ -483,7 +484,7 @@ func TestARefusedFollowIsAskedAgain(t *testing.T) {
 	first := New(store.Store, task.AutoResolver{})
 	if err := first.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatal(err)
@@ -497,7 +498,7 @@ func TestARefusedFollowIsAskedAgain(t *testing.T) {
 	}
 	if err := eng.InstallTriggerAs(t.Context(), "", Trigger{
 		Name:      "triage",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "bug", "*")}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "bug", "*")}},
 		Action:    setStage("triaged"),
 	}); !errors.Is(err, ErrNotReflected) {
 		t.Fatalf("an install while the follow is refused answered %v; want ErrNotReflected", err)

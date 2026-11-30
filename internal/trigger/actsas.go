@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -40,7 +41,7 @@ func (t Trigger) spawnsAsSubject() bool {
 	// were not vetted, and a spawn `as: subject` is one whichever reading it has.
 	gates := t.Gates
 	if t.Gating != nil {
-		gates = append(append([]Gate(nil), gates...), t.Gating.Gates...)
+		gates = append(append([]gate.Gate(nil), gates...), t.Gating.Gates...)
 	}
 	for _, g := range gates {
 		if asSubject(g.OnDenied) {

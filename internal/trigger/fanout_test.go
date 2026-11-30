@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
@@ -45,7 +47,7 @@ func TestSetValuedSubjectFansOut(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship-all-reviewed",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
@@ -96,7 +98,7 @@ func TestFanOutSpawnsPerMember(t *testing.T) {
 	})
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
@@ -172,7 +174,7 @@ func TestFanOutRefireIsIdempotentPerMember(t *testing.T) {
 	})
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
@@ -220,7 +222,7 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
@@ -262,7 +264,7 @@ func TestFanOutOverEmptySetIsANoOp(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
@@ -313,11 +315,11 @@ func TestEachSubjectRaisesItsOwnGate(t *testing.T) {
 	eng := New(store, countingResolver{asked})
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Gates:  []Gate{{Name: "ship", Mode: "ask"}},
+		Gates:  []gate.Gate{{Name: "ship", Mode: "ask"}},
 		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -472,7 +474,7 @@ func TestSubjectSelectsOnlyWhatItNames(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "reviewed",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			Subject: mm("demo.pr.*"), // acts on demo:pr, whatever the cause carries
 		},

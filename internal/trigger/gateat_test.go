@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -36,8 +38,8 @@ func TestAFiringGateNamesItsCharter(t *testing.T) {
 	eng.Confine(match.SubtreeAt("viff-dev", "merge"))
 	if err := eng.AddTrigger(Trigger{
 		Name:      "train-run",
-		Condition: Condition{Subject: mm("viff-dev.merge.*")},
-		Gates:     []Gate{{Name: "merge-to-main", Mode: "ask"}},
+		Condition: condition.Condition{Subject: mm("viff-dev.merge.*")},
+		Gates:     []gate.Gate{{Name: "merge-to-main", Mode: "ask"}},
 		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatal(err)

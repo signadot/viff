@@ -8,6 +8,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
@@ -330,7 +331,7 @@ func TestReferencesReadTheSubjectNotTheCause(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
@@ -374,7 +375,7 @@ func TestReferencesOnASubjectOnlyTriggerReadTheEvent(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "1")
 	if err := eng.AddTrigger(Trigger{
 		Name:      "note",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    action.Action{Patch: entity.Obj{"noted": ".[branch]", "stage": "seen"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)

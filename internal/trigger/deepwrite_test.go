@@ -7,6 +7,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -25,7 +26,7 @@ func TestDeepWriteFiresAWholeEntityTrigger(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
-		Condition: Condition{Subject: match.Match{
+		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "reviewed", "env": "prod"},
 		}},
@@ -81,7 +82,7 @@ func TestDeepWriteUnderSubtreeWatchCarriesTheWholeEntity(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "announce",
-		Condition: Condition{Subject: match.Match{
+		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "task", "*"),
 			"value": map[string]any{"stage": "ready"},
 		}},

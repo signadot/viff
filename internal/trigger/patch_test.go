@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -36,11 +37,11 @@ func TestPatchMergesSiblingSubtrees(t *testing.T) {
 
 	for _, tr := range []Trigger{{
 		Name:      "first",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action:    action.Action{Patch: entity.Obj{"viff": entity.Obj{"a": entity.Obj{"step": 1}}}.Payload()},
 	}, {
 		Name:      "second",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action:    action.Action{Patch: entity.Obj{"viff": entity.Obj{"b": entity.Obj{"step": 2}}}.Payload()},
 	}} {
 		if err := eng.AddTrigger(tr); err != nil {
@@ -72,7 +73,7 @@ func TestPatchDeletes(t *testing.T) {
 	}
 	if err := eng.AddTrigger(Trigger{
 		Name:      "retract",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action:    action.Action{Patch: del},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -94,7 +95,7 @@ func TestPatchFlatRecordIsUnchanged(t *testing.T) {
 	eng := patchEngine(t, store)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "advance",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -114,7 +115,7 @@ func TestPatchCreatesNamedSubject(t *testing.T) {
 	eng := patchEngine(t, store)
 	if err := eng.AddTrigger(Trigger{
 		Name: "record",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: mm("audit.record.latest"),
 		},
@@ -149,7 +150,7 @@ func TestFailedPatchDoesNotSpawn(t *testing.T) {
 	}
 	if err := eng.AddTrigger(Trigger{
 		Name:      "broken",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch: bad,
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "must not run"},

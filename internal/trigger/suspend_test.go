@@ -8,6 +8,8 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
@@ -41,7 +43,7 @@ func suspending(t *testing.T, store entity.Store, holder string, shapes ...[3]st
 func reviewRule(name string, patch entity.Obj) Trigger {
 	return Trigger{
 		Name:      name,
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    action.Action{Patch: patch.Payload()},
 	}
 }
@@ -437,7 +439,7 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 	for _, trig := range []Trigger{
 		{
 			Name:      "review",
-			Condition: Condition{Subject: prSubject("open")},
+			Condition: condition.Condition{Subject: prSubject("open")},
 			Action: action.Action{
 				Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
@@ -449,7 +451,7 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		},
 		{
 			Name:      "pick",
-			Condition: Condition{Subject: prSubject("picking")},
+			Condition: condition.Condition{Subject: prSubject("picking")},
 			Action: action.Action{
 				Patch: entity.Obj{"stage": "picked"}.Payload(),
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "pick"},
@@ -461,7 +463,7 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		},
 		{
 			Name:      "triage",
-			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
 			Action: action.Action{
 				Patch:  entity.Obj{"stage": "triaging"}.Payload(),
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "triage"},
@@ -541,7 +543,7 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 	for _, trig := range []Trigger{
 		{
 			Name:      "review",
-			Condition: Condition{Subject: prSubject("open")},
+			Condition: condition.Condition{Subject: prSubject("open")},
 			Action: action.Action{
 				Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
@@ -550,7 +552,7 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 		},
 		{
 			Name:      "merge",
-			Condition: Condition{Subject: prSubject("reviewed")},
+			Condition: condition.Condition{Subject: prSubject("reviewed")},
 			Action:    action.Action{Patch: entity.Obj{"stage": "merging"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge"}},
 		},
 	} {
@@ -601,8 +603,8 @@ func TestAPoseIsWithdrawnByEitherAndAskedAgainAfterOne(t *testing.T) {
 	eng.ObserveScoped(ctx)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "ship",
-		Condition: Condition{Subject: prSubject("open")},
-		Gates:     []Gate{{Name: "ok", Mode: "ask"}},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Gates:     []gate.Gate{{Name: "ok", Mode: "ask"}},
 		Action:    action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
@@ -670,7 +672,7 @@ func TestALiftActsOnTheWorldAsItStands(t *testing.T) {
 		reviewRule("review", entity.Obj{"stage": "reviewed"}),
 		{
 			Name: "start",
-			Condition: Condition{
+			Condition: condition.Condition{
 				On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
 				Subject: match.Match{"path": pathOf("demo", "job", "*"), "value": map[string]any{"stage": "waiting"}},
 			},

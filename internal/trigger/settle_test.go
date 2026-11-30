@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -78,7 +79,7 @@ func claimStands(t *testing.T, store entity.Store, id string) bool {
 func TestSettlingASpawnClaimRunsWhatItsTasksEndOwed(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
 			OnDone:   &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -129,7 +130,7 @@ func TestSettlingASpawnClaimRunsWhatItsTasksEndOwed(t *testing.T) {
 func deploy() Trigger {
 	return Trigger{
 		Name:      "deploy",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "build"},
@@ -329,7 +330,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 func TestSettleDoesNotReadTheRunBeforesRecord(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
 			OnDone:   &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -394,7 +395,7 @@ func TestSettlingARunThatEndedReleasesItsClaim(t *testing.T) {
 func TestAnEngineIsShutUntilItsTasksAreIn(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
 			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -439,7 +440,7 @@ func TestAnEngineIsShutUntilItsTasksAreIn(t *testing.T) {
 func TestASequenceIsDoneOnceItsOnDoneHasRun(t *testing.T) {
 	rule := Trigger{
 		Name:      "tidy",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Seq:    []action.Action{{Patch: entity.Obj{"stage": "tidying"}.Payload()}},
 			OnDone: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "announce"}},
@@ -494,7 +495,7 @@ func TestSettleLeavesARunWaitingAtAParkedElement(t *testing.T) {
 func TestSettleLeavesAClaimWaitingOnAParkedLaunch(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
 			OnFailed: &action.Action{Patch: entity.Obj{"stage": "failed"}.Payload()},

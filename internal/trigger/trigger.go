@@ -22,8 +22,9 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
-	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -95,10 +96,10 @@ type Trigger struct {
 	// the pattern its subject must fall inside, and the level a derive must climb above.
 	// Empty is the IMPLICIT stratum: unordered, checked against nothing, which is exactly
 	// what every rule written before strata existed means. See stratum.go.
-	Stratum   string    `tony:"field=stratum,omitzero,comment=StratumDoc,lineComment=StratumNote"`
-	Condition Condition `tony:"field=condition,comment=ConditionDoc,lineComment=ConditionNote"`
+	Stratum   string              `tony:"field=stratum,omitzero,comment=StratumDoc,lineComment=StratumNote"`
+	Condition condition.Condition `tony:"field=condition,comment=ConditionDoc,lineComment=ConditionNote"`
 	// conjunctive (all must proceed)
-	Gates []Gate `tony:"field=gates,omitzero,comment=GatesDoc,lineComment=GatesNote"`
+	Gates []gate.Gate `tony:"field=gates,omitzero,comment=GatesDoc,lineComment=GatesNote"`
 	// Gating groups the two facts about a rule's OWN gates: which they are, and who answers
 	// them. `gates:` at the top level still works and means `gating: {gates: …}` — the two
 	// are one field read two ways, not two fields that can disagree, and writing both is
@@ -107,7 +108,7 @@ type Trigger struct {
 	// It exists because a resolver had nowhere to be named for a FIRING's gates. A spawn
 	// says `resolver:` for the run it starts; a rule had no counterpart, so the named door
 	// was open on one side of the design and shut on the other.
-	Gating *Gating       `tony:"field=gating,omitzero"`
+	Gating *gate.Gating  `tony:"field=gating,omitzero"`
 	Action action.Action `tony:"field=action"`
 	// OnDenied is what a NO means for the subject: the action applied when the rule's gates
 	// refuse, about the same subject the firing was about. It is the other branch of the
@@ -142,24 +143,8 @@ type Trigger struct {
 	TaskEnvironment *systems.Environment `tony:"-"`
 }
 
-// Gating is a rule's own gates.
-//
-//tony:schemagen=viff-gating,notag,comment=Doc,lineComment=Note
-type Gating struct {
-	// Doc and Note are the comments this was WRITTEN with — the lines above it, and the one
-	// beside it. See Trigger.Doc: they ride the node rather than being fields of the document,
-	// and they exist so a charter read back is the one its author wrote.
-	Doc  []string `tony:"-"`
-	Note []string `tony:"-"`
-	// The per-field carriers, as on Trigger: a scalar field has no type of its own to hold
-	// what was written about it.
-	GatesDoc  []string `tony:"-"`
-	GatesNote []string `tony:"-"`
-	Gates     []Gate   `tony:"field=gates,omitzero,comment=GatesDoc,lineComment=GatesNote"`
-}
-
 // AllGates is the rule's gates however they were written.
-func (t Trigger) AllGates() []Gate {
+func (t Trigger) AllGates() []gate.Gate {
 	if t.Gating != nil && len(t.Gating.Gates) > 0 {
 		return t.Gating.Gates
 	}
@@ -193,7 +178,7 @@ func (t Trigger) Denied() (*action.Action, error) {
 			continue
 		}
 		carrier = i
-		carriers = append(carriers, g.nameIn(t.Name))
+		carriers = append(carriers, g.NameIn(t.Name))
 	}
 	if t.OnDenied != nil {
 		if len(carriers) > 0 {
@@ -216,11 +201,11 @@ func (t Trigger) Denied() (*action.Action, error) {
 		if i == carrier {
 			continue
 		}
-		if m, err := g.mode(); err == nil && m.Blocks() {
+		if m, err := g.ModeOf(); err == nil && m.Blocks() {
 			return nil, fmt.Errorf("gate %q carries an onDenied and gate %q, which also asks, carries "+
 				"none: a rule's onDenied runs when its gates refuse, whichever did. Write it on the "+
 				"rule, beside `action`; which gate refused is `denied.gate` in its expressions",
-				carriers[0], g.nameIn(t.Name))
+				carriers[0], g.NameIn(t.Name))
 		}
 	}
 	return gates[carrier].OnDenied, nil
@@ -232,398 +217,12 @@ func (t Trigger) denied() *action.Action {
 	return a
 }
 
-// nameIn is the gate's name in rule: its own, or the rule's where it has none.
-func (g Gate) nameIn(rule string) string {
-	if g.Name == "" {
-		return rule
-	}
-	return g.Name
-}
-
-// Condition is the ECA "cause": what the firing is about, and what fires it. Subject and
-// When are grouped rather than nested because the Subject is resolved at the instant When
-// fires — there is no subject before the match — yet neither field owns the other. Two
-// halves of "about Y, when X", in two DIFFERENT grammars: Subject is point-in-time, When
-// is temporal.
-//
-// The REQUIRED half is the Subject. An implicit subject — "whatever entity the when
-// matched" — reads fine on a when that names one place, and has no coherent general
-// meaning at all: `demo.*.*` already spans many, and a disjunctive when (`!or [a.b.c,
-// {path: "d.e.*"}]`) makes it plain, since "the matched entity" answers *which entity
-// fired* when the question is *what is this rule about*. A trigger that acts on whichever
-// disjunct happened to fire is not a rule anyone wrote down.
-//
-//tony:schemagen=viff-condition,notag,codec=custom
-type Condition struct {
-	// SubjectDoc/OnDoc/WhenDoc are the comments written above those three fields, and the
-	// Notes the ones written beside their values.
-	//
-	// They are captured and re-emitted by Condition's OWN codec (tonycodec.go), which is what
-	// this case needs and the annotations cannot supply: `comment=` is emitted by codegen, and
-	// codegen writes no codec for a `codec=custom` type. Every other comment in a charter is
-	// carried either by the value's type or by the field holding it in a GENERATED parent; a
-	// field of a hand-written codec has neither, so the codec does it by hand.
-	SubjectDoc  []string `tony:"-"`
-	SubjectNote []string `tony:"-"`
-	OnDoc       []string `tony:"-"`
-	OnNote      []string `tony:"-"`
-	WhenDoc     []string `tony:"-"`
-	WhenNote    []string `tony:"-"`
-
-	// Subject is what the firing is ABOUT, selected at the fire instant — never
-	// accumulated, so it carries no temporal operators. An address names one entity; a
-	// system+kind selector is a pattern — the changed entity when there is no When,
-	// otherwise the firing's own subject (a reflected task's `flow`) when it carries
-	// one, else the SET of matching entities in the store, one action per member.
-	Subject match.Match `tony:"field=subject"`
-	// On is the CAUSE, as a rising edge of a store predicate: the trigger fires at the commit
-	// where `on` first holds, having not held at the commit before. Optional.
-	//
-	// It is the same grammar as When and evaluated the same way — a predicate over the store,
-	// satisfied when something matching it exists — differing only in WHEN it is asked. `on`
-	// is asked twice, at C-1 and at C, and fires on ¬P → P. `when` is asked once, at C, and
-	// gates. Cause and condition, in one language, told apart by edge and level.
-	//
-	// A trigger carrying one dispatches by that rule and by nothing else: the subject is a
-	// selection over the store at C, one firing per member, and a change to a subject entity
-	// is not a cause. A trigger without one keeps the older dispatch (below), which is what
-	// every charter written so far relies on.
-	//
-	// Two consequences worth knowing before writing one. An EDGE DOES NOT RE-FIRE while it
-	// stays true: `on: {path: "demo.pr.*", value: {stage: reviewed}}` rises when the
-	// first PR reaches `reviewed` and says nothing about the second, because the predicate was
-	// already true. And an `on` trigger does NOT act on the backlog — installed over a viff instance
-	// where its predicate already holds, there is no rising edge to observe, where a
-	// subject-dispatched trigger acts on everything already standing (see the level-triggered
-	// seed in docs/change-events.md).
-	On *match.Formula `tony:"field=on,omitzero"`
-	// When fires the trigger. Its atom form is a single match, dispatched on the edge of
-	// one change event; temporal operators relate the viff instance's evolution instead.
-	//
-	// Optional, and an omitted When IS the Subject: the ordinary rule reacts to the thing it
-	// is about ("when a pr goes open, review that pr"), so saying the same match twice would
-	// be the common case paying for the general one. A When is what a trigger adds when the
-	// cause and the subject come apart — a completion trigger firing on `task:instance`
-	// but acting on the PR, or one change advancing a whole selected set.
-	When *match.Formula `tony:"field=when,omitzero"`
-}
-
-// validate reports whether the condition is installable. It is deliberately strict: the
-// subject is what every other part of a firing is stated relative to, and the "when" is where
-// complexity hides, so a charter that cannot mean what it says fails at install rather than
-// silently matching nothing.
-func (c Condition) validate() error {
-	if err := c.validateOn(); err != nil {
-		return err
-	}
-	if len(c.Subject) == 0 {
-		return fmt.Errorf(`condition.subject required: a trigger has to say what it acts on, ` +
-			`because nothing else in it does — the action has no target of its own, and a when ` +
-			`that spans places has no one entity to inherit. Name it ("demo.pr.1"), or select ` +
-			`with a glob ("demo.pr.*"). A subject alone is a complete condition: it fires ` +
-			`on changes to what it names`)
-	}
-	if err := c.Subject.Validate(); err != nil {
-		return fmt.Errorf("condition.subject: %w", err)
-	}
-	// A read inside the subject's predicate: its shape, and the one thing it may not address.
-	// Checked here so a rule that cannot mean what it says fails at install, where its author
-	// is, rather than at a firing they are not watching.
-	if err := checkConditionReads(c.Subject); err != nil {
-		return fmt.Errorf("condition.subject: %w", err)
-	}
-	if c.On != nil {
-		// The cause is `on`, and validateOn has already checked what the edge rule reads. A
-		// `when` beside it is the level guard, checked below like any other.
-		if c.When == nil {
-			return nil
-		}
-	} else if c.When == nil {
-		// The subject is the cause too: this fires on changes to what it is about, one firing
-		// per change, so the subject is never asked to select a set out of the store and needs
-		// no definite place. `demo.*.*` is a complete condition — every node there that
-		// changes, about the one that changed.
-		return nil
-	}
-	if c.On == nil {
-		_, names := c.Subject.Names()
-		if !names && !c.Subject.Selects() {
-			return fmt.Errorf(`condition.subject must be a path beginning with a literal ("demo.pr.1", ` +
-				`"demo.pr.*") when the condition has its own when: the change that fires is not the ` +
-				`subject then, so the subject selects out of the store, and a selection starts at a place`)
-		}
-	}
-	if !c.When.IsMatchAtom() {
-		return fmt.Errorf("condition.when carries temporal operators, which are not evaluated " +
-			"yet: a temporal when has no change to dispatch on, so it needs a long-lived monitor " +
-			"over the subtrees it reads (see docs/reference/condition.md). Use a point-in-time " +
-			"match here; a gate's threshold and its clock are `need:` and `deadline:` on the gate")
-	}
-	if err := c.When.Req.Facts.Validate(); err != nil {
-		return fmt.Errorf("condition.when: %w", err)
-	}
-	return nil
-}
-
-// validateOn checks the cause half of the condition. An `on` trigger dispatches by the edge
-// rule, so what it needs is exactly what that rule reads: a predicate the store can answer at
-// two revisions, a subject that selects, and a system to watch.
-func (c Condition) validateOn() error {
-	if c.On == nil {
-		return nil
-	}
-	if !c.On.IsMatchAtom() {
-		return fmt.Errorf("condition.on carries temporal operators, which are not evaluated " +
-			"yet: `on` is a store predicate asked at two revisions, so it has to be answerable " +
-			"at one. Use a point-in-time match; a gate's threshold and its clock are `need:` " +
-			"and `deadline:` on the gate")
-	}
-	if err := c.On.Req.Facts.Validate(); err != nil {
-		return fmt.Errorf("condition.on: %w", err)
-	}
-	if !c.On.Req.Facts.Selects() {
-		return fmt.Errorf("condition.on needs a path beginning with a literal: it names the subtree " +
-			"whose changes are the cause, and a watch cannot be opened on a wildcard at the top")
-	}
-	_, names := c.Subject.Names()
-	if !names && !c.Subject.Selects() {
-		return fmt.Errorf(`condition.subject must be a path beginning with a literal ("demo.pr.1", ` +
-			`"demo.pr.*") when the condition has an ` + "`on`" + `: the cause is not the subject then, ` +
-			`so the subject selects out of the store, and a selection starts at a place`)
-	}
-	return nil
-}
-
-// Gate is one decision point on a trigger firing. A trigger's gates are conjunctive — every
-// one must resolve positively for the action to fire (e.g. a deploy needing both a security
-// and a release-manager approval). Each poses a QUESTION with two options unless it says
-// otherwise: `need` is how many ballots `proceed` takes, `options` names outcomes of the
-// gate's own, and `deadline` says how long the question stands and what it settles on when
-// the clock passes. A gate that says none of these is answered by one person, yes or no.
-//
-//tony:schemagen=viff-trigger-gate,notag,comment=Doc,lineComment=Note
-type Gate struct {
-	// Doc and Note are the comments this was WRITTEN with — the lines above it, and the one
-	// beside it. See Trigger.Doc: they ride the node rather than being fields of the document,
-	// and they exist so a charter read back is the one its author wrote.
-	Doc  []string `tony:"-"`
-	Note []string `tony:"-"`
-	// The per-field carriers, as on Trigger.
-	NameDoc  []string `tony:"-"`
-	NameNote []string `tony:"-"`
-	ModeDoc  []string `tony:"-"`
-	ModeNote []string `tony:"-"`
-	Name     string   `tony:"field=name,omitzero,comment=NameDoc,lineComment=NameNote"`
-	// auto | ask. Empty is auto, unless the gate carries a threshold, options or a
-	// deadline, which only make sense for a question somebody is asked; then it is ask.
-	Mode string `tony:"field=mode,omitzero,comment=ModeDoc,lineComment=ModeNote"`
-	// Need is how many ballots settle `proceed`; one `deny` still refuses. It is the short
-	// spelling of `options: [{id: proceed, need: N}, {id: deny, need: 1}]`, and the two
-	// are not written together.
-	Need int `tony:"field=need,omitzero"`
-	// Options are the gate's own outcomes, each with its threshold, for a question that is
-	// not yes or no — or one where a refusal takes more than one voice. Ordered: the first
-	// to reach its threshold settles the question.
-	Options []task.Option `tony:"field=options,omitzero"`
-	// Deadline is how long the question stands, and the option it settles on when the clock
-	// passes with none at its threshold. An empty default settles on nothing, which the
-	// firing reads as a refusal nobody made.
-	Deadline *task.Deadline `tony:"field=deadline,omitzero"`
-	// Pose is the question in WORDS, and the only thing on a gate that is written for a person
-	// rather than for the engine. Everything else a question carries says who asked and how it
-	// settles; a name and an address are not what somebody deciding needs to read.
-	//
-	// It is expanded against the subject the firing settled on, with go-tony's expressions:
-	//
-	//	pose: "Deploy *$[subject.value.title]* ($[subject.value.changes] changes) to staging?"
-	//
-	// Expanded HERE, at the firing, and carried as words: the presenter that shows it — a
-	// docket, Slack, a resolver — may hold no grant on the subject, and the sentence has to say
-	// what the rule saw rather than what the subject looks like by the time somebody reads it.
-	// Text with no expression in it is text.
-	Pose string `tony:"field=pose,omitzero"`
-	// Answerers is who the question is held out to, when the gate says: grantees, the way a
-	// grant names them — a person, a kind (`user`, `agent`), `*`, a group's or a resolver's
-	// address. Written as the question's `read-write` grant when it is posed, in place of the
-	// docket's default, so a gate naming oscar is oscar's to answer and the charter's owner's,
-	// who co-owns what their rule asked. `need` is how many of them it takes.
-	Answerers []string `tony:"field=answerers,omitzero"`
-	// AnswerersFrom names the field of the SUBJECT'S value that says who else is asked: a dotted
-	// path (`answerers`, `review.by`) holding one grantee or a list of them. Read at the firing,
-	// added to Answerers, and held to exactly the checks Answerers is held to at install — a
-	// name the grammar reads, a group or a resolver that stands, a threshold somebody can meet.
-	// It is how a record that ASKS names whom: one standing rule poses every ask, and each ask
-	// says who it is for. A record without the field says nothing, and the question is the
-	// gate's own names' — or open, where the gate names nobody either.
-	//
-	// A field and not an expression, deliberately: who gets asked is adjacent to authority, and
-	// the expression language that words a `pose` is not what should decide it — the same line
-	// a spawn's `tools` and `virtualKey` hold, which are never expanded.
-	AnswerersFrom string `tony:"field=answerersFrom,omitzero"`
-	// Labels ride on the gate's question — `team: payments` — for whoever watches asks to match
-	// on. Words the charter's author and the resolvers agree on; viff routes nothing by one.
-	Labels map[string]string `tony:"field=labels,omitzero"`
-	// OnDenied is the OLDER SPELLING of the rule's onDenied (Trigger.OnDenied), kept so a
-	// charter written before that field reads as it did. Nothing applies it from here: a no
-	// is the gates' verdict and what follows it is the rule's, so the rule reads it
-	// (Trigger.Denied), and only where it says what the rule's own field would. New charters
-	// write `onDenied` on the rule, beside `action`.
-	OnDenied *action.Action `tony:"field=onDenied,omitzero"`
-}
-
-// validate refuses a gate whose question cannot be posed as written. Every refusal names
-// the spelling that would work, because each of these is a plausible thing to write.
-func (g Gate) validate() error {
-	if g.Need < 0 {
-		return fmt.Errorf("need %d: a threshold is at least one", g.Need)
-	}
-	if err := task.CheckLabels(g.Labels); err != nil {
-		return err
-	}
-	if g.Pose != "" && g.Mode == "auto" {
-		return fmt.Errorf("`pose` is the words a question is asked in, and an auto gate asks " +
-			"nobody: leave the mode off, or say `mode: ask`")
-	}
-	if g.Need > 0 && len(g.Options) > 0 {
-		return fmt.Errorf("`need` and `options` are written together; a threshold per " +
-			"option is spelled on the option")
-	}
-	seen := map[string]bool{}
-	for _, o := range g.Options {
-		if o.ID == "" {
-			return fmt.Errorf("an option has no id")
-		}
-		if seen[o.ID] {
-			return fmt.Errorf("option %q is written twice", o.ID)
-		}
-		seen[o.ID] = true
-		if o.Need < 0 {
-			return fmt.Errorf("option %q: need %d: a threshold is at least one", o.ID, o.Need)
-		}
-	}
-	if g.Deadline != nil && g.Deadline.At != "" {
-		return fmt.Errorf("deadline `at:` is the engine's, resolved from `atFrom` at the firing; " +
-			"a rule says where the date is (`atFrom: by`) or how long it stands (`within: \"24h\"`)")
-	}
-	if g.Deadline != nil && g.Deadline.AtFrom != "" {
-		if g.Deadline.Within != "" {
-			return fmt.Errorf("deadline has both `within` and `atFrom`: a clock runs from when it is " +
-				"posed or to a date the record says, not both")
-		}
-		if !fieldPath(g.Deadline.AtFrom) {
-			return fmt.Errorf("deadline atFrom %q: a field of the subject's value, dotted "+
-				"(`by`, `review.due`)", g.Deadline.AtFrom)
-		}
-	}
-	if g.Deadline != nil && g.Deadline.AtFrom == "" {
-		d, err := g.Deadline.After()
-		if err != nil {
-			return fmt.Errorf("deadline: %w (within is a duration, such as 24h or 90m)", err)
-		}
-		if d <= 0 {
-			return fmt.Errorf("deadline: within %q: a deadline is in the future", g.Deadline.Within)
-		}
-	}
-	if g.Deadline != nil {
-		if dflt := g.Deadline.Default; dflt != "" {
-			opts := g.options()
-			if opts == nil {
-				opts = task.DefaultOptions()
-			}
-			if _, ok := task.Need(opts, dflt); !ok {
-				return fmt.Errorf("deadline default %q is not one of this gate's options (%s)",
-					dflt, strings.Join(task.OptionIDs(opts), ", "))
-			}
-		}
-	}
-	// A RULE'S GATE IS ASKED BY ITS RULE, which acts for nobody: $principal would name no one.
-	if task.NamesPrincipal(g.Answerers) {
-		return fmt.Errorf("answerers: %s is whom a task acts for, and a rule's own gate is asked by "+
-			"the rule; name who answers, or read them from the subject (`answerersFrom`)", task.PrincipalAnswerer)
-	}
-	if g.AnswerersFrom != "" {
-		if _, ok := g.answerersPath(); !ok {
-			return fmt.Errorf("answerersFrom %q: a field of the subject's value, dotted "+
-				"(`answerers`, `review.by`)", g.AnswerersFrom)
-		}
-	}
-	if g.asks() && strings.EqualFold(g.Mode, "auto") {
-		return fmt.Errorf("mode auto asks nobody, so a threshold, options, a deadline or " +
-			"answerersFrom have nothing to settle; drop them or drop the mode")
-	}
-	return nil
-}
-
-// mode resolves the gate's mode. Empty is auto, unless the gate carries a
-// threshold, options or a deadline — a question shaped for somebody to answer — and then it
-// is ask.
-// Mode is how a rule's gate decides: `auto` passes the firing without asking, and `ask` poses a
-// question and waits. A rule's gate is viff's own (the firing's), so these are viff's words and
-// not the runner's.
-type Mode string
-
-const (
-	ModeAuto Mode = "auto"
-	ModeAsk  Mode = "ask"
-)
-
-// Blocks reports whether the mode holds the firing for somebody: ask does, auto does not.
-func (m Mode) Blocks() bool { return m != ModeAuto }
-
-func (g Gate) mode() (Mode, error) {
-	m := g.Mode
-	if m == "" && g.asks() {
-		m = "ask"
-	}
-	return ParseMode(m)
-}
-
-// asks reports whether the gate says anything that only a posed question can honour: how it
-// settles, or the words it is asked in.
-func (g Gate) asks() bool {
-	return g.Need > 0 || len(g.Options) > 0 || g.Deadline != nil || g.Pose != "" || g.AnswerersFrom != ""
-}
-
-// answerersPath is AnswerersFrom as the segments it reads, and false where it names no field.
-func (g Gate) answerersPath() ([]string, bool) {
-	if !fieldPath(g.AnswerersFrom) {
-		return nil, false
-	}
-	return strings.Split(g.AnswerersFrom, "."), true
-}
-
-// fieldPath reports whether p names a field of a subject's value: dotted, no empty segment.
-func fieldPath(p string) bool {
-	if p == "" {
-		return false
-	}
-	for _, s := range strings.Split(p, ".") {
-		if s == "" {
-			return false
-		}
-	}
-	return true
-}
-
 // readField is the value at a dotted field path in v, nil where anything along it is missing.
 func readField(v entity.Payload, path string) entity.Payload {
 	for _, seg := range strings.Split(path, ".") {
 		v = entity.Get(v, seg)
 	}
 	return v
-}
-
-// options is what the gate's question offers: its own options when it names them, the two
-// default ones with `proceed` at the threshold `need` asks for, or nothing — the default
-// two, one ballot each — when it says neither.
-func (g Gate) options() []task.Option {
-	if len(g.Options) > 0 {
-		return g.Options
-	}
-	if g.Need > 1 {
-		return []task.Option{{ID: task.Proceed, Need: g.Need}, {ID: task.Deny, Need: 1}}
-	}
-	return nil
 }
 
 // occasion is what an action needs to know about the firing it is running for. It exists

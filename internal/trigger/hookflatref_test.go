@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -20,7 +21,7 @@ import (
 func TestAHookNamingASubjectFieldIsAdvised(t *testing.T) {
 	notes := advise(Trigger{
 		Name:      "claim",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch:  entity.Obj{"stage": "claimed"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
@@ -49,7 +50,7 @@ func TestAHookNamingTheTaskIsNotAdvised(t *testing.T) {
 	for name := range mirror.RecordFields {
 		notes := advise(Trigger{
 			Name:      "claim",
-			Condition: Condition{Subject: prSubject("open")},
+			Condition: condition.Condition{Subject: prSubject("open")},
 			Action: action.Action{
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
 				OnDone: &action.Action{Patch: entity.Obj{"saw": ".[" + name + "]"}.Payload()},
@@ -68,7 +69,7 @@ func TestAHookNamingTheTaskIsNotAdvised(t *testing.T) {
 func TestADottedHookReferenceIsNotAdvised(t *testing.T) {
 	notes := advise(Trigger{
 		Name:      "claim",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
 			OnDone: &action.Action{Patch: entity.Obj{
@@ -89,7 +90,7 @@ func TestAHookThatCannotResolveWritesTheFailureDown(t *testing.T) {
 	eng, store := structuredEngine(t, structured{r: "{ok: true}"})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},

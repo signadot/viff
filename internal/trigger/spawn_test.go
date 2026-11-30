@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
@@ -92,7 +93,7 @@ func TestSpawnIDIsRouteSafe(t *testing.T) {
 	})
 	if err := eng.AddTrigger(Trigger{
 		Name: "validate",
-		Condition: Condition{Subject: match.Match{"path": pathOf("local", "file", "*"),
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("local", "file", "*"),
 			"value": map[string]any{"stage": "open"}}},
 		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "validate $[path]"},

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -20,7 +22,7 @@ import (
 func reviewing() Trigger {
 	return Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch:       entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:       &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
@@ -256,7 +258,7 @@ func TestClosingDropsAParkedLaunchAndEndsItsRun(t *testing.T) {
 // the rule's action runs.
 func TestClosingEndsAFiringWaitingOnItsGate(t *testing.T) {
 	rule := reviewing()
-	rule.Gates = []Gate{{Name: "ok", Mode: "ask"}}
+	rule.Gates = []gate.Gate{{Name: "ok", Mode: "ask"}}
 	store := entitytest.Store(t)
 	eng, _, sp, _ := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	reg := eng.resolver.(*task.Registry)

@@ -7,6 +7,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -141,7 +142,7 @@ func TestAHookWritesNullDataForATaskWithNoDocument(t *testing.T) {
 	eng, store := hookResultEngine(t, "SHIPIT")
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
@@ -176,7 +177,7 @@ func TestAnExpressionThatDoesNotParseIsRefusedAtInstall(t *testing.T) {
 		eng, _ := newEng(t)
 		err := eng.AddTrigger(Trigger{
 			Name:      "unparsed",
-			Condition: Condition{Subject: prSubject("open")},
+			Condition: condition.Condition{Subject: prSubject("open")},
 			Action:    action.Action{Patch: patch},
 		})
 		if err == nil || !strings.Contains(err.Error(), "does not parse") {
@@ -247,7 +248,7 @@ func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	tr := Trigger{
 		Name:      "absent",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{Patch: entity.Obj{
 			"stage": "done",
 			"f":     entity.Obj{"findings": ".[subject.value.missing]"}.Payload(),

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -30,7 +31,7 @@ func TestDropRecoveryViaReplay(t *testing.T) {
 	// the walk is not paying a read per commit. What is under test is that the walk HAPPENS.
 	eng.AddTrigger(Trigger{
 		Name:      "elsewhere",
-		Condition: Condition{Subject: mm("audit.record.1")},
+		Condition: condition.Condition{Subject: mm("audit.record.1")},
 		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	})
 
@@ -78,7 +79,7 @@ func TestReplayedCommitsFireTriggers(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.AddTrigger(Trigger{
 		Name: "advance",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "x", "*"),
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "x", "*"),
 			"value": map[string]any{"stage": "new"}}},
 		Action: action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	})

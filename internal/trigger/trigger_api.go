@@ -260,7 +260,7 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 		}
 		holdFor(cause{causeRead, err.Error()})
 	}
-	if err := t.Condition.validate(); err != nil {
+	if err := t.Condition.Validate(); err != nil {
 		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
 	}
 	if err := t.Action.Validate(); err != nil {
@@ -345,10 +345,10 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 			"`gating`. They are one field read two ways; keep one of them", t.Name)
 	}
 	for _, g := range t.AllGates() {
-		if err := g.validate(); err != nil {
+		if err := g.Validate(); err != nil {
 			return nil, fmt.Errorf("trigger %q: gate %q: %w", t.Name, g.Name, err)
 		}
-		if _, err := g.mode(); err != nil {
+		if _, err := g.ModeOf(); err != nil {
 			return nil, err
 		}
 	}
@@ -769,18 +769,6 @@ func validTriggerName(name string) error {
 			name, name[i], ids.ChainSep, ids.AtSep, entity.HashSep)
 	}
 	return nil
-}
-
-// ParseMode maps a gate mode name to a Mode.
-func ParseMode(s string) (Mode, error) {
-	switch s {
-	case "auto", "":
-		return ModeAuto, nil
-	case "ask":
-		return ModeAsk, nil
-	default:
-		return ModeAuto, fmt.Errorf("unknown gate mode %q (want auto|ask)", s)
-	}
 }
 
 // checkAnswerers refuses a gate whose question nobody could settle, at install rather than at

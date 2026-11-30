@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
@@ -40,7 +42,7 @@ func TestCompletionWhenSweepsItsSubject(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name: "reviewed",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			Subject: mm("demo.pr.*"),
 		},
@@ -86,7 +88,7 @@ func TestSubjectBindingIsTheResolvedSubject(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name: "on-complete",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When: match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			// A predicate the action advances past, so the rule has an end state.
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewing"}},
@@ -138,11 +140,11 @@ func TestUnresolvableSubjectDoesNotFire(t *testing.T) {
 	eng := New(store, denyIfAsked{t})
 	if err := eng.AddTrigger(Trigger{
 		Name: "needs-flow",
-		Condition: Condition{
+		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("mirror.task.instance.*")),
 			Subject: mm("demo.pr.*"),
 		},
-		Gates:  []Gate{{Mode: "ask"}},
+		Gates:  []gate.Gate{{Mode: "ask"}},
 		Action: action.Action{Patch: entity.Obj{"stage": "x"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -172,35 +174,35 @@ func (d denyIfAsked) Resolve(context.Context, task.GateQuestion, task.ToolUse) (
 // A charter that cannot mean what it says must fail at INSTALL, not silently match nothing.
 func TestAddTriggerRejectsBadCondition(t *testing.T) {
 	cases := map[string]struct {
-		cond Condition
+		cond condition.Condition
 		want string
 	}{
 		// The required half. A trigger with no subject says what happened and never what it is
 		// about, and nothing else in it can answer that: the action has no target of its own.
 		"missing subject": {
-			Condition{}, "condition.subject required",
+			condition.Condition{}, "condition.subject required",
 		},
 		"empty subject": {
-			Condition{Subject: match.Match{}}, "condition.subject required",
+			condition.Condition{Subject: match.Match{}}, "condition.subject required",
 		},
 		"bad when match": {
-			Condition{Subject: mm("demo.pr.*"), When: match.MatchWhen(match.Match{"sytem": "demo"})}, "condition.when",
+			condition.Condition{Subject: mm("demo.pr.*"), When: match.MatchWhen(match.Match{"sytem": "demo"})}, "condition.when",
 		},
 		// A subject that has to SELECT — one whose firing is some other entity's change — must
 		// start at a place, because a selection is read out of the store under it. The same
 		// subject with no `when` beside it is fine (TestSubjectOnlyNeedsNoKind): nothing selects
 		// then.
 		"selecting subject opening on a wildcard": {
-			Condition{When: match.MatchWhen(mm("ci.*.*")), Subject: mm("*.pr.*")},
+			condition.Condition{When: match.MatchWhen(mm("ci.*.*")), Subject: mm("*.pr.*")},
 			"must be a path beginning with a literal",
 		},
 		"bad subject key": {
-			Condition{When: match.MatchWhen(mm("ci.*.*")), Subject: match.Match{"sytem": "demo"}},
+			condition.Condition{When: match.MatchWhen(mm("ci.*.*")), Subject: match.Match{"sytem": "demo"}},
 			"condition.subject",
 		},
 		// The positional keys are refused by name, not read as a path.
 		"a positional key": {
-			Condition{Subject: match.Match{"system": "demo", "kind": "pr"}},
+			condition.Condition{Subject: match.Match{"system": "demo", "kind": "pr"}},
 			"is not a key",
 		},
 	}
@@ -225,7 +227,7 @@ func TestSubjectOnlyNeedsNoKind(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "any-demo-change",
-		Condition: Condition{Subject: mm("demo.*.*")},
+		Condition: condition.Condition{Subject: mm("demo.*.*")},
 		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("a subject-only condition over a whole place must install: %v", err)
@@ -252,7 +254,7 @@ func TestSubjectIsASelectionNotTheChangedEntity(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
+		Condition: condition.Condition{Subject: prSubject("open")},
 		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -339,7 +341,7 @@ func TestConditionJSONRoundTrip(t *testing.T) {
 	if err := codec.Unmarshal([]byte(in), &tr, codec.JSON); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if err := tr.Condition.validate(); err != nil {
+	if err := tr.Condition.Validate(); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
 	// The subject parsed to a selector — a path, not a leftover ref.

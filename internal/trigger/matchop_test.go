@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/task"
 
@@ -233,7 +234,7 @@ func TestPatchOnAScalarPayloadReplacesItForNow(t *testing.T) {
 	eng.ObserveScoped(ctx)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "milestone",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "count", "*"), "value": int64(100)}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "count", "*"), "value": int64(100)}},
 		Action:    action.Action{Patch: entity.Obj{"note": "milestone"}.Payload()},
 	}); err != nil {
 		t.Fatalf("install: %v", err)

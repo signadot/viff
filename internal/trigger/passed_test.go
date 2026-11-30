@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/systems"
 
@@ -63,8 +65,8 @@ func TestASpawnCarriesTheGatesItsFiringPassed(t *testing.T) {
 			eng.ObserveScoped(t.Context())
 			if err := eng.AddTrigger(Trigger{
 				Name:      "deploy",
-				Condition: Condition{Subject: prSubject("open")},
-				Gates:     []Gate{{Name: "free", Mode: "auto"}, {Name: "ok", Mode: "ask"}},
+				Condition: condition.Condition{Subject: prSubject("open")},
+				Gates:     []gate.Gate{{Name: "free", Mode: "auto"}, {Name: "ok", Mode: "ask"}},
 				Action: action.Action{
 					Patch:  entity.Obj{"stage": "deploying"}.Payload(),
 					Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "deploy $[subject.ref]"},
@@ -116,8 +118,8 @@ func TestASequencesStepsCarryNoGate(t *testing.T) {
 	eng.ObserveScoped(t.Context())
 	if err := eng.AddTrigger(Trigger{
 		Name:      "deploy",
-		Condition: Condition{Subject: prSubject("open")},
-		Gates:     []Gate{{Name: "ok", Mode: "ask"}},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Gates:     []gate.Gate{{Name: "ok", Mode: "ask"}},
 		Action: action.Action{
 			Patch: entity.Obj{"stage": "deploying"}.Payload(),
 			Seq:   []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one $[subject.ref]"}}, {Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two $[subject.ref]"}}},
@@ -144,7 +146,7 @@ func TestASequencesStepsCarryNoGate(t *testing.T) {
 // is a gate written: unattended work that reaches another system says so in its charter.
 func TestACredentialNobodyCouldMintIsRefusedAtInstall(t *testing.T) {
 	cred := func(aud string) *launch.Credential { return &launch.Credential{Audience: aud} }
-	ask := []Gate{{Name: "ok", Mode: "ask"}}
+	ask := []gate.Gate{{Name: "ok", Mode: "ask"}}
 	for _, c := range []struct {
 		name string
 		t    Trigger
@@ -161,7 +163,7 @@ func TestACredentialNobodyCouldMintIsRefusedAtInstall(t *testing.T) {
 			Passed: []launch.Passed{{Question: "q", How: launch.PassedBallots}}}}}, "the engine's to set"},
 	} {
 		eng := New(entitytest.Store(t), task.AutoResolver{})
-		c.t.Name, c.t.Condition = "deploy", Condition{Subject: prSubject("open")}
+		c.t.Name, c.t.Condition = "deploy", condition.Condition{Subject: prSubject("open")}
 		if c.t.Action.Patch == nil {
 			c.t.Action.Patch = entity.Obj{"stage": "deploying"}.Payload()
 		}
@@ -171,10 +173,10 @@ func TestACredentialNobodyCouldMintIsRefusedAtInstall(t *testing.T) {
 		}
 	}
 	// And the ones that could be minted install: a gate that asks, and a gate written `auto`.
-	for name, gates := range map[string][]Gate{"a gate that asks": ask, "a gate written auto": {{Name: "ok", Mode: "auto"}}} {
+	for name, gates := range map[string][]gate.Gate{"a gate that asks": ask, "a gate written auto": {{Name: "ok", Mode: "auto"}}} {
 		eng := New(entitytest.Store(t), task.AutoResolver{})
 		if err := eng.AddTrigger(Trigger{
-			Name: "deploy", Condition: Condition{Subject: prSubject("open")}, Gates: gates,
+			Name: "deploy", Condition: condition.Condition{Subject: prSubject("open")}, Gates: gates,
 			Action: action.Action{Patch: entity.Obj{"stage": "deploying"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred("sts.example.com")}},
 		}); err != nil {
 			t.Errorf("%s, and its rule's own spawn asking for a credential: %v", name, err)

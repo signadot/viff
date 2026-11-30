@@ -10,6 +10,8 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -126,8 +128,8 @@ func TestARestartReposesAFiringsQuestion(t *testing.T) {
 	addr := entitytest.Addr(t)
 	rule := trigger.Trigger{
 		Name:      "guard",
-		Condition: trigger.Condition{Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"})},
-		Gates:     []trigger.Gate{{Name: "approval", Mode: "ask"}},
+		Condition: condition.Condition{Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"})},
+		Gates:     []gate.Gate{{Name: "approval", Mode: "ask"}},
 		Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}
 

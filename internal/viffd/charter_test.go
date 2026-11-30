@@ -8,6 +8,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -36,7 +37,7 @@ func TestStartRestoresTheCharter(t *testing.T) {
 	first := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr))
 	if err := first.Eng.AddTrigger(trigger.Trigger{
 		Name: "review",
-		Condition: trigger.Condition{
+		Condition: condition.Condition{
 			Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"}),
 		},
 		Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},

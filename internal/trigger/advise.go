@@ -160,7 +160,7 @@ func adviseDenyLatch(t Trigger) []string {
 	}
 	var out []string
 	for _, g := range t.AllGates() {
-		m, err := g.mode()
+		m, err := g.ModeOf()
 		if err != nil || !m.Blocks() {
 			continue // auto passes without asking anybody; nothing to refuse
 		}
@@ -169,7 +169,7 @@ func adviseDenyLatch(t Trigger) []string {
 			"the subject stays in the state that asked and the next commit to touch it re-poses "+
 			"this question over the answer it already has. Say what a no means — "+
 			"`onDenied: {patch: {…}}` on the rule, beside `action`, writing one of those paths a "+
-			"value the predicate refuses", g.nameIn(t.Name), pathList(readPaths(pred))))
+			"value the predicate refuses", g.NameIn(t.Name), pathList(readPaths(pred))))
 	}
 	return out
 }

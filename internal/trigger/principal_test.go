@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -74,7 +75,7 @@ func TestAnInstallWritesTheRuleAsItsInstaller(t *testing.T) {
 	eng := New(st, task.AutoResolver{})
 	tr := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}
 	if err := eng.InstallTriggerAs(t.Context(), "walter@example.com", tr); err != nil {

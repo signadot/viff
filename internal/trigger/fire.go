@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
@@ -128,7 +129,7 @@ func (e *Engine) fireSubjects(ctx context.Context, t Trigger, c entity.Commit, s
 // A sentence that will not expand does not stop the question. The words are dropped and the
 // failure is kept on the rule (trouble.go), so its author sees that the charter is broken
 // while the people it waits on are still asked, in the terms `reason` has always given.
-func (e *Engine) pose(rule string, g Gate, oc occasion, subj entity.Ref) string {
+func (e *Engine) pose(rule string, g gate.Gate, oc occasion, subj entity.Ref) string {
 	if g.Pose == "" {
 		return ""
 	}
@@ -147,8 +148,8 @@ func (e *Engine) pose(rule string, g Gate, oc occasion, subj entity.Ref) string 
 // list. What the subject contributes is held to the checks a gate's own names meet at install,
 // asked now because it could not be asked then: a name somebody wrote into a record is exactly
 // as likely to be a typo, a group that was removed, or one person short of the threshold.
-func (e *Engine) answerersOf(g Gate, oc occasion, subj entity.Ref) ([]string, error) {
-	if _, reads := g.answerersPath(); !reads {
+func (e *Engine) answerersOf(g gate.Gate, oc occasion, subj entity.Ref) ([]string, error) {
+	if _, reads := g.AnswerersPath(); !reads {
 		return g.Answerers, nil
 	}
 	v := readField(e.refPayload(oc.ev, subj, refs.FromSubject), g.AnswerersFrom)
@@ -188,7 +189,7 @@ func (e *Engine) answerersOf(g Gate, oc occasion, subj entity.Ref) ([]string, er
 // the question carries. A date the record does not hold, or holds in no form a clock can read, is
 // a question that would never settle as its asker meant, so it is refused like a name nobody can
 // ask (answerersOf).
-func (e *Engine) deadlineOf(g Gate, v entity.Payload) (*task.Deadline, error) {
+func (e *Engine) deadlineOf(g gate.Gate, v entity.Payload) (*task.Deadline, error) {
 	if g.Deadline == nil || g.Deadline.AtFrom == "" {
 		return g.Deadline, nil
 	}
@@ -291,11 +292,11 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 	// And the id each is asked under, which is the docket's to say: the one standing open, or a
 	// new one where the last was answered (askingID).
 	qids := map[int]string{}
-	for i, gate := range t.AllGates() {
-		if m, _ := gate.mode(); !m.Blocks() {
+	for i, g := range t.AllGates() {
+		if m, _ := g.ModeOf(); !m.Blocks() {
 			continue
 		}
-		gname := gate.Name
+		gname := g.Name
 		if gname == "" {
 			gname = t.Name
 		}
@@ -306,25 +307,25 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 			return
 		}
 		qids[i] = id
-		who, err := e.answerersOf(gate, oc, subj)
+		who, err := e.answerersOf(g, oc, subj)
 		if err != nil {
 			e.tracef("%s: gate %s on %s: who it asks could not be settled, so nothing is asked: %v",
-				t.Name, gate.Name, subj, err)
+				t.Name, g.Name, subj, err)
 			return
 		}
 		answerers[i] = who
-		clock, err := e.deadlineOf(gate, e.refPayload(oc.ev, subj, refs.FromSubject))
+		clock, err := e.deadlineOf(g, e.refPayload(oc.ev, subj, refs.FromSubject))
 		if err != nil {
 			e.tracef("%s: gate %s on %s: its deadline could not be settled, so nothing is asked: %v",
-				t.Name, gate.Name, subj, err)
+				t.Name, g.Name, subj, err)
 			return
 		}
 		deadlines[i] = clock
 	}
 
-	for gi, gate := range t.AllGates() {
-		m, _ := gate.mode() // validated at AddTrigger
-		gname := gate.Name
+	for gi, g := range t.AllGates() {
+		m, _ := g.ModeOf() // validated at AddTrigger
+		gname := g.Name
 		if gname == "" {
 			gname = t.Name
 		}
@@ -339,7 +340,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 			Reason: fmt.Sprintf("trigger %s gate %s on %s", t.Name, gname, subj),
 			// And the same thing in words, when the gate wrote any. `reason` says which rule
 			// asked; `pose` says what is being decided, which is the half a person needs.
-			Pose: e.pose(t.Name, gate, oc, subj),
+			Pose: e.pose(t.Name, g, oc, subj),
 			// What the approver is deciding about, and what saying yes starts. One subject,
 			// named exactly: the question is about this entity and no other.
 			Subject: subj.String(),
@@ -358,15 +359,15 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 			// How the question settles: the gate's own options and threshold, and the clock
 			// it stands under. Empty is the question every gate has always asked, yes or no
 			// from one person; the tally and the clock are whoever answers' to keep.
-			Options:  gate.options(),
+			Options:  g.AllOptions(),
 			Deadline: deadlines[gi],
 			// And who it is held out to, when the gate says: its own names, and the
 			// subject's where it reads them from there (answerersOf, above).
 			Answerers: answerers[gi],
-			Labels:    gate.Labels,
+			Labels:    g.Labels,
 		}
 		wg.Add(1)
-		go func(gi int, g Gate, d task.GateQuestion, gname string) {
+		go func(gi int, g gate.Gate, d task.GateQuestion, gname string) {
 			defer wg.Done()
 			// A gate asks its question of a WORLD, and the answer applies to that world.
 			// While the question stands, the subject's own subtree is watched beside it: the
@@ -435,7 +436,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 				denied[gi] = deniedRecord(gname, res)
 			}
 			mu.Unlock()
-		}(gi, gate, d, gname)
+		}(gi, g, d, gname)
 	}
 	wg.Wait()
 

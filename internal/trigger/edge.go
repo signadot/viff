@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
@@ -244,7 +245,7 @@ func (t Trigger) reads() []match.Subtree {
 	// the same verdict — and a condition comparing against another entity's field reaches a
 	// different one the moment that field moves. Leaving it out would make the skip a lie in
 	// exactly the case the feature exists for: main moving is what makes a proposal stale.
-	add(conditionReads(t.Condition.Subject))
+	add(condition.Reads(t.Condition.Subject))
 	return out
 }
 

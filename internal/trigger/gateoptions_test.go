@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -41,13 +43,13 @@ func firstQuestion(t *testing.T, res *captureResolver) task.GateQuestion {
 	}
 }
 
-func gated(t *testing.T, store entity.Store, res task.Resolver, g Gate) *Engine {
+func gated(t *testing.T, store entity.Store, res task.Resolver, g gate.Gate) *Engine {
 	t.Helper()
 	eng := New(store, res)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "merge",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Gates:     []Gate{g},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Gates:     []gate.Gate{g},
 		Action:    action.Action{Patch: entity.Obj{"stage": "merged"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -59,7 +61,7 @@ func gated(t *testing.T, store entity.Store, res task.Resolver, g Gate) *Engine 
 func TestAThresholdGatePosesItsOptions(t *testing.T) {
 	store := entitytest.Store(t)
 	res := &captureResolver{}
-	eng := gated(t, store, res, Gate{Name: "approvals", Need: 2})
+	eng := gated(t, store, res, gate.Gate{Name: "approvals", Need: 2})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.Start(ctx)
@@ -82,7 +84,7 @@ func TestAThresholdGatePosesItsOptions(t *testing.T) {
 func TestAGateWithOptionsPosesThemVerbatim(t *testing.T) {
 	store := entitytest.Store(t)
 	res := &captureResolver{}
-	eng := gated(t, store, res, Gate{Name: "route", Mode: "ask",
+	eng := gated(t, store, res, gate.Gate{Name: "route", Mode: "ask",
 		Options:  []task.Option{{ID: "ship", Need: 1}, {ID: "hold", Need: 2}, {ID: "drop", Need: 1}},
 		Deadline: &task.Deadline{Within: "1h", Default: "hold"},
 	})
@@ -106,7 +108,7 @@ func TestAGateWithOptionsPosesThemVerbatim(t *testing.T) {
 func TestAThresholdGateFiresWhenAnswered(t *testing.T) {
 	store := entitytest.Store(t)
 	reg := task.NewRegistry()
-	eng := gated(t, store, reg, Gate{Name: "approvals", Need: 2})
+	eng := gated(t, store, reg, gate.Gate{Name: "approvals", Need: 2})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.Start(ctx)
@@ -154,22 +156,22 @@ action: {patch: {ok: yes}}
 func TestGateValidation(t *testing.T) {
 	cases := []struct {
 		name string
-		gate Gate
+		gate gate.Gate
 		want string
 	}{
-		{"need beside options", Gate{Need: 2, Options: []task.Option{{ID: "a"}}}, "written together"},
-		{"a default that is not an option", Gate{Need: 2, Deadline: &task.Deadline{Within: "1h", Default: "maybe"}}, "not one of this gate's options"},
-		{"an unparseable duration", Gate{Mode: "ask", Deadline: &task.Deadline{Within: "soon"}}, "deadline"},
-		{"auto with a threshold", Gate{Mode: "auto", Need: 2}, "asks nobody"},
-		{"an option twice", Gate{Options: []task.Option{{ID: "a"}, {ID: "a"}}}, "written twice"},
-		{"an option with no id", Gate{Options: []task.Option{{Need: 1}}}, "no id"},
+		{"need beside options", gate.Gate{Need: 2, Options: []task.Option{{ID: "a"}}}, "written together"},
+		{"a default that is not an option", gate.Gate{Need: 2, Deadline: &task.Deadline{Within: "1h", Default: "maybe"}}, "not one of this gate's options"},
+		{"an unparseable duration", gate.Gate{Mode: "ask", Deadline: &task.Deadline{Within: "soon"}}, "deadline"},
+		{"auto with a threshold", gate.Gate{Mode: "auto", Need: 2}, "asks nobody"},
+		{"an option twice", gate.Gate{Options: []task.Option{{ID: "a"}, {ID: "a"}}}, "written twice"},
+		{"an option with no id", gate.Gate{Options: []task.Option{{Need: 1}}}, "no id"},
 	}
 	for _, c := range cases {
 		eng := New(entitytest.Store(t), denyResolver{})
 		err := eng.AddTrigger(Trigger{
 			Name:      "merge",
-			Condition: Condition{Subject: mm("demo.pr.*")},
-			Gates:     []Gate{c.gate},
+			Condition: condition.Condition{Subject: mm("demo.pr.*")},
+			Gates:     []gate.Gate{c.gate},
 			Action:    action.Action{Patch: entity.Obj{"ok": "yes"}.Payload()},
 		})
 		if err == nil || !strings.Contains(err.Error(), c.want) {

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -21,7 +23,7 @@ func TestCharterRoundTrip(t *testing.T) {
 	charters := []Trigger{
 		{
 			Name: "advance-on-review",
-			Condition: Condition{
+			Condition: condition.Condition{
 				When:    match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}),
 				Subject: mm("demo.pr.*"),
 			},
@@ -29,20 +31,20 @@ func TestCharterRoundTrip(t *testing.T) {
 		},
 		{
 			Name: "spawn-a-review",
-			Condition: Condition{
+			Condition: condition.Condition{
 				Subject: mm("demo.pr.*"),
 			},
-			Gates: []Gate{{Name: "human", Mode: "ask"}},
+			Gates: []gate.Gate{{Name: "human", Mode: "ask"}},
 			Action: action.Action{Spawn: &launch.Spec{
 				Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]", Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}},
 			}},
 		},
 		{
 			Name: "quorum-gated",
-			Condition: Condition{
+			Condition: condition.Condition{
 				Subject: mm("demo.pr.*"),
 			},
-			Gates: []Gate{{
+			Gates: []gate.Gate{{
 				Name: "two-approvals",
 				Need: 2,
 			}},
@@ -97,7 +99,7 @@ func TestCharterRoundTrip(t *testing.T) {
 func TestCharterOmitsUnsetFields(t *testing.T) {
 	b, err := codec.Marshal(Trigger{
 		Name:      "minimal",
-		Condition: Condition{Subject: mm("demo.pr.*")},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 	}, codec.Tony)
 	if err != nil {
 		t.Fatal(err)

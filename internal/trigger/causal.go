@@ -222,7 +222,7 @@ func changedIn(c entity.Commit, ref entity.Ref) bool { return c.Changed(ref) }
 // whoever answers.
 func (t Trigger) blocks() bool {
 	for _, g := range t.AllGates() {
-		if m, err := g.mode(); err == nil && m.Blocks() {
+		if m, err := g.ModeOf(); err == nil && m.Blocks() {
 			return true
 		}
 	}

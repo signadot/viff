@@ -8,6 +8,7 @@ import (
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -43,7 +44,7 @@ func TestSelectionSkipsAVanishingEntity(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -74,7 +75,7 @@ func TestReaperIsAnOrdinaryTrigger(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name: "reap",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 			"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}},
 		Action: action.Action{Patch: entity.Removed()}, // `!delete null` at the root removes the entity
 	}); err != nil {
@@ -114,7 +115,7 @@ func TestVanishingIsARisingEdge(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name: "note-departures",
-		Condition: Condition{
+		Condition: condition.Condition{
 			On: match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"),
 				"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}),
 			Subject: mm(audit.String()),
@@ -178,7 +179,7 @@ func TestARuleCannotResurrectWhatIsLeaving(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name: "farewell",
-		Condition: Condition{
+		Condition: condition.Condition{
 			On: match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"),
 				"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}),
 			Subject: mm(ref.String()), // named — and leaving

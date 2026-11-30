@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
@@ -34,15 +36,15 @@ func TestLatchCheck(t *testing.T) {
 		// The canonical shape: spawn the work, let its completion advance the subject past
 		// the state that asked for it.
 		"spawn with an onDone that advances the subject": {
-			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
+			Condition: condition.Condition{Subject: pr(map[string]any{"stage": "open"})},
 			Action:    action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()}},
 		},
 		"spawn with a patch beside it": {
-			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
+			Condition: condition.Condition{Subject: pr(map[string]any{"stage": "open"})},
 			Action:    action.Action{Spawn: spawn, Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 		},
 		"a sequence whose last element latches": {
-			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
+			Condition: condition.Condition{Subject: pr(map[string]any{"stage": "open"})},
 			Action: action.Action{Seq: []action.Action{
 				{Spawn: spawn},
 				{Patch: entity.Obj{"stage": "done"}.Payload()},
@@ -50,7 +52,7 @@ func TestLatchCheck(t *testing.T) {
 		},
 		// Nothing to diverge: a write is inert on repetition.
 		"no spawn at all": {
-			Condition: Condition{Subject: pr(nil)},
+			Condition: condition.Condition{Subject: pr(nil)},
 			Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 		},
 	}
@@ -64,15 +66,15 @@ func TestLatchCheck(t *testing.T) {
 
 	bad := map[string]Trigger{
 		"spawn with nothing written at all": {
-			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
+			Condition: condition.Condition{Subject: pr(map[string]any{"stage": "open"})},
 			Action:    action.Action{Spawn: spawn},
 		},
 		"spawn writing a field the subject does not read": {
-			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
+			Condition: condition.Condition{Subject: pr(map[string]any{"stage": "open"})},
 			Action:    action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"note": "x"}.Payload()}},
 		},
 		"spawn on a subject with no predicate to latch": {
-			Condition: Condition{Subject: pr(nil)},
+			Condition: condition.Condition{Subject: pr(nil)},
 			Action:    action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"stage": "done"}.Payload()}},
 		},
 	}
@@ -96,7 +98,7 @@ func TestLatchCheck(t *testing.T) {
 // predicate MEANS: `!not {validated: null}` is "no such field" (a null in a match value is a
 // wildcard, so `{validated: null}` is presence), and writing ANY value falsifies it.
 func TestAbsenceLatchShapeLatches(t *testing.T) {
-	unvalidated := Condition{Subject: match.Match{
+	unvalidated := condition.Condition{Subject: match.Match{
 		"path": pathOf("demo", "file", "*"),
 		"value": ir.FromKeyVals([]ir.KeyVal{
 			{Key: ir.FromString("validated"), Val: ir.Null()},
@@ -131,8 +133,8 @@ func TestAbsenceLatchShapeLatches(t *testing.T) {
 // were collapsed to the top-level keys of an object.
 func TestLatchDecidesShapesKeysCouldNot(t *testing.T) {
 	spawn := &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}
-	subject := func(pred *ir.Node) Condition {
-		return Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": pred}}
+	subject := func(pred *ir.Node) condition.Condition {
+		return condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": pred}}
 	}
 	nested := subject(entity.Obj{"labels": entity.Obj{"urgent": true}}.Payload())
 
@@ -263,7 +265,7 @@ func TestLatchRefusesOnlyWhatItCanSee(t *testing.T) {
 			if got := latchOf(pred, c.act); got != c.want {
 				t.Fatalf("latchOf = %d, want %d", got, c.want)
 			}
-			if err := checkLatch(Condition{Subject: match.Match{
+			if err := checkLatch(condition.Condition{Subject: match.Match{
 				"path": pathOf("demo", "pr", "*"), "value": pred}}, c.act); (err != nil) != (c.want == latchUntouched || c.want == latchMatches) {
 				t.Fatalf("refusal disagrees with the verdict: %v", err)
 			}
@@ -292,9 +294,9 @@ func TestAFiringDoesNotAskAgainWhileItsWorkRuns(t *testing.T) {
 		Name: "review",
 		// Latches through its onDone — but the task blocks forever, so the latch never
 		// lands and the subject stays selected the whole time.
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "open"}}},
-		Gates: []Gate{{Name: "go", Mode: "ask"}},
+		Gates: []gate.Gate{{Name: "go", Mode: "ask"}},
 		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
 			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -367,7 +369,7 @@ func waitFlow(t *testing.T, eng *Engine, ref entity.Ref, n int) {
 // survives the reap. Demanding a subject latch as well would be demanding the same guarantee
 // twice, and it is the shape half the sequence tests are written in.
 func TestLatchCheckLeavesSequencesAlone(t *testing.T) {
-	cond := Condition{Subject: mm("demo.pr.*")} // no predicate at all
+	cond := condition.Condition{Subject: mm("demo.pr.*")} // no predicate at all
 	seq := action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}}, {Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}}}}
 	if err := checkLatch(cond, seq); err != nil {
 		t.Fatalf("a sequence was asked to latch: %v", err)
@@ -384,7 +386,7 @@ func TestAddTriggerRefusesAnUnlatchedSpawn(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	err := eng.AddTrigger(Trigger{
 		Name:      "spin",
-		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}},
 	})
 	if err == nil {
@@ -396,7 +398,7 @@ func TestAddTriggerRefusesAnUnlatchedSpawn(t *testing.T) {
 	// a nested sequence trips both checks, and only one of them is the answer.
 	err = eng.AddTrigger(Trigger{
 		Name:      "nested",
-		Condition: Condition{Subject: mm("demo.pr.*")},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 		Action:    action.Action{Seq: []action.Action{{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}}}},
 	})
 	if err == nil {
@@ -412,7 +414,7 @@ func TestSamplingAdvice(t *testing.T) {
 	ship := match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}
 	// `on` covers only ci.status, and the subject reads demo.pr — so a PR arriving after the
 	// edge waits for CI to go red and green again.
-	narrow := Trigger{Name: "ship", Condition: Condition{
+	narrow := Trigger{Name: "ship", Condition: condition.Condition{
 		On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
 		Subject: ship,
 	}}
@@ -424,11 +426,11 @@ func TestSamplingAdvice(t *testing.T) {
 
 	// No `on` at all: every commit re-evaluates, so nothing is sampled and there is nothing
 	// to say.
-	if notes := advise(Trigger{Name: "ship", Condition: Condition{Subject: ship}}); len(notes) != 0 {
+	if notes := advise(Trigger{Name: "ship", Condition: condition.Condition{Subject: ship}}); len(notes) != 0 {
 		t.Fatalf("advised a rule that samples nothing: %v", notes)
 	}
 	// An `on` that covers what the rule reads is not sampling either.
-	full := Trigger{Name: "ship", Condition: Condition{
+	full := Trigger{Name: "ship", Condition: condition.Condition{
 		On:      match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}),
 		Subject: ship,
 	}}
