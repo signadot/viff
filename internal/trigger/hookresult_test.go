@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
@@ -64,10 +65,10 @@ func TestHookBindsTerminalStatusAndResult(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "s=$[status] r=$[result] f=$[flow]"},
 			},
 		},
@@ -95,10 +96,10 @@ func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				// the task's finding becomes a field on the subject
 				Patch: entity.Obj{"stage": "reviewed", "severity": ".[result]"}.Payload(),
 			},
@@ -113,7 +114,7 @@ func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "reviewed", "severity": "high"},
 		}},
-		Action: Action{Patch: entity.Obj{"escalated": true}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"escalated": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger escalate: %v", err)
 	}
@@ -132,10 +133,10 @@ func TestHookUnresolvedReferenceFailsTheFiring(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Patch: entity.Obj{"stage": "reviewed", "sev": ".[nosuchfield]"}.Payload(),
 			},
 		},

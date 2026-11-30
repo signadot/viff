@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -50,7 +51,7 @@ func (t Trigger) spawnsAsSubject() bool {
 }
 
 // asSubject says whether an action, or anything it runs after, spawns `as: subject`.
-func asSubject(a *Action) bool {
+func asSubject(a *action.Action) bool {
 	if a == nil {
 		return false
 	}
@@ -62,7 +63,7 @@ func asSubject(a *Action) bool {
 			return true
 		}
 	}
-	for _, h := range []*Action{a.OnDone, a.OnFailed, a.OnCancelled} {
+	for _, h := range []*action.Action{a.OnDone, a.OnFailed, a.OnCancelled} {
 		if asSubject(h) {
 			return true
 		}

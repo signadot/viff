@@ -3,6 +3,7 @@ package trigger
 import (
 	"fmt"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
@@ -73,19 +74,19 @@ func adviseHookFlatRef(t Trigger) []string {
 // hookHere is one completion hook and the chain that names it, for a message that says WHICH.
 type hookHere struct {
 	chain string
-	act   *Action
+	act   *action.Action
 }
 
 // hooksOf collects the completion hooks under an action, including those of a sequence's
 // elements — a `seq` element carries its own off-ramps, and they deref the same way.
-func hooksOf(a *Action) []hookHere {
+func hooksOf(a *action.Action) []hookHere {
 	if a == nil {
 		return nil
 	}
 	var out []hookHere
 	for _, h := range []struct {
 		name string
-		act  *Action
+		act  *action.Action
 	}{
 		{"onDone", a.OnDone}, {"onFailed", a.OnFailed},
 		{"onCancelled", a.OnCancelled},
@@ -147,7 +148,7 @@ func adviseDenyLatch(t Trigger) []string {
 		return nil
 	}
 	// The rule's refusal, however it was written; one that cannot be read is vet's to refuse.
-	var denied Action
+	var denied action.Action
 	if d := t.denied(); d != nil {
 		denied = *d
 	}
@@ -268,12 +269,12 @@ func (e *Engine) adviseDeriveClobber(t Trigger) []string {
 func clobberNotes(deriver Trigger, writers []Trigger) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, d := range deriver.Action.allDerives() {
+	for _, d := range deriver.Action.AllDerives() {
 		derived := refs.PayloadPaths(derivePayload(d))
 		if len(derived) == 0 {
 			continue
 		}
-		cover := match.Matches{d.match()}
+		cover := match.Matches{d.Match()}
 		for _, w := range writers {
 			if w.Name == deriver.Name {
 				continue
@@ -297,7 +298,7 @@ func clobberNotes(deriver Trigger, writers []Trigger) []string {
 						"whatever the edit was. If %s is the flow's own state, derive the facts "+
 						"this rule owns and let %q start from its ABSENCE (`!not.has-path %s`) "+
 						"rather than from a value something else writes",
-					deriver.Name, path, d.addr(), w.Name, path, w.Name, path, w.Name, path))
+					deriver.Name, path, d.Addr(), w.Name, path, w.Name, path, w.Name, path))
 			}
 		}
 	}
@@ -306,7 +307,7 @@ func clobberNotes(deriver Trigger, writers []Trigger) []string {
 
 // derivePayload is a derive's content whichever form it was written in — a plain value, or a
 // fan-out's per-element one.
-func derivePayload(d deriveTarget) entity.Payload {
+func derivePayload(d action.DeriveTarget) entity.Payload {
 	if d.Each != nil {
 		return d.Each.Value
 	}

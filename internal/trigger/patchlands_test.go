@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -27,7 +28,7 @@ func TestAPatchDoesNotReplaceTheContainerItLandsOn(t *testing.T) {
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "counting"},
 		}},
-		Action: Action{Patch: entity.Obj{
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "counted",
 			"votes": entity.Obj{"bo": "yes"},
 		}.Payload()},
@@ -82,7 +83,7 @@ func TestAPatchStillCreatesANestedKey(t *testing.T) {
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "shipping"},
 		}},
-		Action: Action{Patch: entity.Obj{
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "shipped",
 			"notes": entity.Obj{"release": entity.Obj{"shipped": "v1"}},
 		}.Payload()},

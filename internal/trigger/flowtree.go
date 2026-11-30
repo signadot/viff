@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
@@ -369,7 +370,7 @@ func (e *Engine) markSuspended(nodes []FlowNode, subj entity.Ref) {
 // charter action at this position (nil once the charter runs out — a removed trigger, or a
 // task whose action is gone); parentStatus is the terminal status of the task above,
 // which decides whether an unrun branch is still coming or is dead.
-func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *Action, parentStatus string) FlowNode {
+func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *action.Action, parentStatus string) FlowNode {
 	n := FlowNode{Chain: chain, Kind: kind, Status: StatusPending}
 	ent, didRun := run[chain]
 	failed := hookFailedAt(run, chain)
@@ -384,14 +385,14 @@ func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *Act
 		// otherwise be called.
 		n.Status, n.Err = StatusFailed, failed
 	case act != nil && act.Spawn == nil && task.TerminalStatus(parentStatus) &&
-		kind == hookField(task.Status(parentStatus)):
+		kind == action.HookField(task.Status(parentStatus)):
 		// A set-only hook whose parent ended on exactly this status: it fired, and left no
 		// task to say so.
 		n.Status = StatusApplied
 	case parentStatus == StatusSkipped:
 		// Unreachable by inheritance: a branch under a dead branch is dead too.
 		n.Status = StatusSkipped
-	case task.TerminalStatus(parentStatus) && kind != hookField(task.Status(parentStatus)):
+	case task.TerminalStatus(parentStatus) && kind != action.HookField(task.Status(parentStatus)):
 		// The parent ENDED, and on a different status than this hook answers to, so this
 		// branch will never fire. Only a terminal parent can decide that — a running one
 		// has not chosen yet, and calling its branches dead would be a lie with a deadline.
@@ -425,7 +426,7 @@ func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *Act
 	}
 	for _, h := range []struct {
 		field string
-		act   *Action
+		act   *action.Action
 	}{
 		{"onDone", act.OnDone},
 		{"onFailed", act.OnFailed},
@@ -444,7 +445,7 @@ func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *Act
 // carrier, whose own status comes from the sequence's progress facts rather than from a
 // task of its own. Rebuilding rather than patching keeps one inference: whatever `node`
 // decides an unrun hook means under a terminal parent is what a carrier's hook means too.
-func (e *Engine) reviseHooks(n *FlowNode, chain string, run map[string]entity.Entity, act *Action) {
+func (e *Engine) reviseHooks(n *FlowNode, chain string, run map[string]entity.Entity, act *action.Action) {
 	if act == nil {
 		return
 	}
@@ -480,7 +481,7 @@ func hookFailedAt(run map[string]entity.Entity, chain string) string {
 }
 
 // hookAction returns the action a hook field names, or nil for a field that is not one.
-func hookAction(act *Action, field string) *Action {
+func hookAction(act *action.Action, field string) *action.Action {
 	switch field {
 	case "onDone":
 		return act.OnDone

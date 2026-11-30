@@ -21,6 +21,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -29,9 +30,6 @@ import (
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
 )
-
-// SuspensionKind is where the records live: mirror.trigger.suspension.<id>.
-const SuspensionKind = "suspension"
 
 // Every is the wildcard a suspension spells for "every charter", "every rule" and "every
 // subject", and a subject's wildcard for one segment.
@@ -42,12 +40,12 @@ const Recursive = ".**"
 
 // SuspensionRef names the record of one suspension.
 func SuspensionRef(id string) entity.Ref {
-	return entity.ViffRef(charter.System, SuspensionKind, id)
+	return entity.ViffRef(charter.System, charter.SuspensionKind, id)
 }
 
 // IsSuspension reports whether an address is a suspension's record.
 func IsSuspension(r entity.Ref) bool {
-	return r.ChildOf(entity.ViffRoot, charter.System, SuspensionKind)
+	return r.ChildOf(entity.ViffRoot, charter.System, charter.SuspensionKind)
 }
 
 // Suspension is one record: what it covers, the scope it was made in, and who holds it.
@@ -851,7 +849,7 @@ func (e *Engine) liveTasks() []flowTask {
 
 // parkedLaunch is launchSpawn's arguments, held until the work they are about is released.
 type parkedLaunch struct {
-	a          Action
+	a          action.Action
 	chain      string
 	subj       entity.Ref
 	binding    launch.Binding
@@ -928,7 +926,7 @@ func (e *Engine) releaseLaunches() {
 		}
 		// The claim a hooked spawn took rode with the parked launch (applyOne); a launch that
 		// started nothing leaves no task to release it.
-		if l.a.hooked() && h == nil {
+		if l.a.Hooked() && h == nil {
 			e.releaseRun(l.chain, l.subj)
 		}
 		// And a sequence's element that started nothing leaves no task to carry its run on: the

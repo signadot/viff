@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -23,7 +24,7 @@ func TestAChangeElsewhereDuringAFiringIsNotLost(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "copy",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": readOf(`!let {let: [{repo: !get-path {at: "git.repo.abc"}}], in: {stage: open}}`)}},
-		Action: Action{Patch: entity.Obj{
+		Action: action.Action{Patch: entity.Obj{
 			"branch": readOf(`!get-path {at: [git, repo, .[subject.value.head]], path: branch}`),
 		}.Payload()},
 	}); err != nil {
@@ -116,7 +117,7 @@ func TestAKeptFiringOfAGatedRuleAsksItsQuestion(t *testing.T) {
 		Name:      "ship",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": readOf(`!let {let: [{repo: !get-path {at: "git.repo.abc"}}], in: {stage: open}}`)}},
 		Gates:     []Gate{{Name: "ok", Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}

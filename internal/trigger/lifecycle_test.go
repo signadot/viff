@@ -7,6 +7,7 @@ import (
 
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -43,7 +44,7 @@ func TestSelectionSkipsAVanishingEntity(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -75,7 +76,7 @@ func TestReaperIsAnOrdinaryTrigger(t *testing.T) {
 		Name: "reap",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 			"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}},
-		Action: Action{Patch: entity.Removed()}, // `!delete null` at the root removes the entity
+		Action: action.Action{Patch: entity.Removed()}, // `!delete null` at the root removes the entity
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -118,7 +119,7 @@ func TestVanishingIsARisingEdge(t *testing.T) {
 				"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}),
 			Subject: mm(audit.String()),
 		},
-		Action: Action{Patch: entity.Obj{"saw": "a departure"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"saw": "a departure"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -182,7 +183,7 @@ func TestARuleCannotResurrectWhatIsLeaving(t *testing.T) {
 				"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}),
 			Subject: mm(ref.String()), // named — and leaving
 		},
-		Action: Action{Patch: entity.Obj{"farewell": "noted"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"farewell": "noted"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

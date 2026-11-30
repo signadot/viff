@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
@@ -56,8 +57,8 @@ func TestSeqRunsInOrder(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "lint $[subject.ref]"}},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}},
 				{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -90,7 +91,7 @@ func TestSeqSetOnlyElementDoesNotStall(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "marks",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Action: action.Action{Seq: []action.Action{
 			{Patch: entity.Obj{"a": 1}.Payload()},
 			{Patch: entity.Obj{"b": 2}.Payload()},
 			{Patch: entity.Obj{"stage": "through"}.Payload()},
@@ -111,7 +112,7 @@ func TestSeqPublishesProgress(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Action: action.Action{Seq: []action.Action{
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}},
 		}},
@@ -150,12 +151,12 @@ func TestSeqCarrierOnDoneFiresAfterAll(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}},
 			},
-			OnDone: &Action{Patch: entity.Obj{"stage": "sequence-done"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "sequence-done"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -177,15 +178,15 @@ func TestSeqFailStops(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Action: action.Action{
+			Seq: []action.Action{
 				{
 					Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "this will fail"},
-					OnFailed: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
+					OnFailed: &action.Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 				},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "must not run"}},
 			},
-			OnDone: &Action{Patch: entity.Obj{"stage": "must-not-reach"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "must-not-reach"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -242,7 +243,7 @@ func TestSeqClaimIsNotReactiveFuel(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "watchall",
 		Condition: Condition{Subject: mm(`demo.pr."1"`), When: match.MatchWhen(match.Match{})},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -268,10 +269,10 @@ func TestSeqDoneIsARepeatPolicy(t *testing.T) {
 	tr := Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Action: action.Action{Seq: []action.Action{
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}},
-		}, OnDone: &Action{Patch: entity.Obj{"stage": "done"}.Payload()}},
+		}, OnDone: &action.Action{Patch: entity.Obj{"stage": "done"}.Payload()}},
 	}
 	if err := eng.AddTrigger(tr); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -305,12 +306,12 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Action: action.Action{Seq: []action.Action{
 			{
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "this will fail"},
 				// An off-ramp that does NOT advance the subject, so nothing but the run's own
 				// record can be what stops it running again.
-				OnFailed: &Action{Patch: entity.Obj{"note": "failed"}.Payload()},
+				OnFailed: &action.Action{Patch: entity.Obj{"note": "failed"}.Payload()},
 			},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "must not run"}},
 		}},
@@ -365,7 +366,7 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 		if err := eng.AddTrigger(Trigger{
 			Name:      name,
 			Condition: Condition{Subject: prSubject("open")},
-			Action:    Action{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
+			Action:    action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
 		}); err != nil {
 			t.Fatalf("AddTrigger %s: %v", name, err)
 		}
@@ -389,15 +390,15 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 func TestNavigate(t *testing.T) {
 	tr := Trigger{
 		Name: "review",
-		Action: Action{
-			Seq: []Action{
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "zero"}},
 				{
 					Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"},
-					OnFailed: &Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one-failed"}},
+					OnFailed: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one-failed"}},
 				},
 			},
-			OnDone: &Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "after"}},
+			OnDone: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "after"}},
 		},
 	}
 	for chain, want := range map[string]string{
@@ -488,23 +489,23 @@ func TestSeqValidation(t *testing.T) {
 		"value": map[string]any{"stage": "open"}}}
 	cases := []struct {
 		name string
-		act  Action
+		act  action.Action
 	}{
-		{"spawn and seq together", Action{
+		{"spawn and seq together", action.Action{
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"},
-			Seq:   []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "y"}}},
+			Seq:   []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "y"}}},
 		}},
-		{"onDone on a non-last element", Action{Seq: []Action{
-			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}, OnDone: &Action{Patch: entity.Obj{"a": 1}.Payload()}},
+		{"onDone on a non-last element", action.Action{Seq: []action.Action{
+			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}, OnDone: &action.Action{Patch: entity.Obj{"a": 1}.Payload()}},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "y"}},
 		}}},
-		{"nested seq via an element", Action{Seq: []Action{
-			{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
+		{"nested seq via an element", action.Action{Seq: []action.Action{
+			{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
 		}}},
-		{"nested seq via an element's hook", Action{Seq: []Action{
+		{"nested seq via an element's hook", action.Action{Seq: []action.Action{
 			{
 				Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"},
-				OnFailed: &Action{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
+				OnFailed: &action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
 			},
 		}}},
 	}
@@ -518,9 +519,9 @@ func TestSeqValidation(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "ok",
 		Condition: cond,
-		Action: Action{
-			Seq:    []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}}},
-			OnDone: &Action{Patch: entity.Obj{"stage": "done"}.Payload()},
+		Action: action.Action{
+			Seq:    []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}}},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "done"}.Payload()},
 		},
 	}); err != nil {
 		t.Errorf("onDone with a seq and no spawn was rejected: %v", err)
@@ -535,7 +536,7 @@ func TestSeqMirrorsCanonicalChain(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
+		Action:    action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

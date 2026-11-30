@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
@@ -34,15 +35,15 @@ func TestLatchCheck(t *testing.T) {
 		// the state that asked for it.
 		"spawn with an onDone that advances the subject": {
 			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
-			Action:    Action{Spawn: spawn, OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()}},
+			Action:    action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()}},
 		},
 		"spawn with a patch beside it": {
 			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
-			Action:    Action{Spawn: spawn, Patch: entity.Obj{"stage": "reviewing"}.Payload()},
+			Action:    action.Action{Spawn: spawn, Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 		},
 		"a sequence whose last element latches": {
 			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
-			Action: Action{Seq: []Action{
+			Action: action.Action{Seq: []action.Action{
 				{Spawn: spawn},
 				{Patch: entity.Obj{"stage": "done"}.Payload()},
 			}},
@@ -50,7 +51,7 @@ func TestLatchCheck(t *testing.T) {
 		// Nothing to diverge: a write is inert on repetition.
 		"no spawn at all": {
 			Condition: Condition{Subject: pr(nil)},
-			Action:    Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
+			Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 		},
 	}
 	for name, tr := range ok {
@@ -64,15 +65,15 @@ func TestLatchCheck(t *testing.T) {
 	bad := map[string]Trigger{
 		"spawn with nothing written at all": {
 			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
-			Action:    Action{Spawn: spawn},
+			Action:    action.Action{Spawn: spawn},
 		},
 		"spawn writing a field the subject does not read": {
 			Condition: Condition{Subject: pr(map[string]any{"stage": "open"})},
-			Action:    Action{Spawn: spawn, OnDone: &Action{Patch: entity.Obj{"note": "x"}.Payload()}},
+			Action:    action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"note": "x"}.Payload()}},
 		},
 		"spawn on a subject with no predicate to latch": {
 			Condition: Condition{Subject: pr(nil)},
-			Action:    Action{Spawn: spawn, OnDone: &Action{Patch: entity.Obj{"stage": "done"}.Payload()}},
+			Action:    action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"stage": "done"}.Payload()}},
 		},
 	}
 	for name, tr := range bad {
@@ -104,7 +105,7 @@ func TestAbsenceLatchShapeLatches(t *testing.T) {
 	spawn := &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: `Read the file at path "$[path]" and report any problems.`}
 
 	// A literal latch.
-	act := Action{Spawn: spawn, OnDone: &Action{Patch: entity.Obj{"validated": true}.Payload()}}
+	act := action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"validated": true}.Payload()}}
 	if err := checkLatch(unvalidated, act); err != nil {
 		t.Fatalf("the validator still re-spawns: %v", err)
 	}
@@ -112,7 +113,7 @@ func TestAbsenceLatchShapeLatches(t *testing.T) {
 	// what lands is unknown, but that SOMETHING lands is not, and an absence constraint is
 	// decided by presence alone. (An unresolved reference fails the firing rather than being
 	// dropped, so if the patch applied at all, a value is there.)
-	byHash := Action{Spawn: spawn, OnDone: &Action{Patch: entity.Obj{"validated": ".[hash]"}.Payload()}}
+	byHash := action.Action{Spawn: spawn, OnDone: &action.Action{Patch: entity.Obj{"validated": ".[hash]"}.Payload()}}
 	if err := checkLatch(unvalidated, byHash); err != nil {
 		t.Fatalf("a latch on a referenced value was not seen: %v", err)
 	}
@@ -138,8 +139,8 @@ func TestLatchDecidesShapesKeysCouldNot(t *testing.T) {
 	// FALSE PASS: the write is a SIBLING of what the predicate reads. Both are under the key
 	// `labels`, so the intersection succeeded — and `labels.urgent` is untouched, so the
 	// subject still matches and it spawns at every commit forever.
-	sibling := Action{Spawn: spawn,
-		OnDone: &Action{Patch: entity.Obj{"labels": entity.Obj{"seen": true}}.Payload()}}
+	sibling := action.Action{Spawn: spawn,
+		OnDone: &action.Action{Patch: entity.Obj{"labels": entity.Obj{"seen": true}}.Payload()}}
 	err := checkLatch(nested, sibling)
 	if err == nil {
 		t.Fatal("a spawn that writes a sibling of what its subject reads was accepted")
@@ -151,8 +152,8 @@ func TestLatchDecidesShapesKeysCouldNot(t *testing.T) {
 
 	// FALSE REFUSAL: a whole-value replace has no top-level keys to intersect, and it is the
 	// most total latch there is — nothing of the old payload survives it.
-	if err := checkLatch(nested, Action{Spawn: spawn,
-		OnDone: &Action{Patch: entity.Val("done")}}); err != nil {
+	if err := checkLatch(nested, action.Action{Spawn: spawn,
+		OnDone: &action.Action{Patch: entity.Val("done")}}); err != nil {
 		t.Fatalf("a whole-value replace was refused: %v", err)
 	}
 
@@ -160,8 +161,8 @@ func TestLatchDecidesShapesKeysCouldNot(t *testing.T) {
 	// subject changes — which converges for a WRITE, since rewriting a value raises no commit,
 	// and not for a SPAWN, which repeats however little changed.
 	open := subject(entity.Obj{"stage": "open"}.Payload())
-	if err := checkLatch(open, Action{Spawn: spawn,
-		OnDone: &Action{Patch: entity.Obj{"stage": "open"}.Payload()}}); err == nil {
+	if err := checkLatch(open, action.Action{Spawn: spawn,
+		OnDone: &action.Action{Patch: entity.Obj{"stage": "open"}.Payload()}}); err == nil {
 		t.Fatal("a spawn that writes its subject's own state back was accepted")
 	} else {
 		t.Log(err)
@@ -174,13 +175,13 @@ func TestLatchDecidesShapesKeysCouldNot(t *testing.T) {
 		entity.Obj{"stage": "open"}.Payload(),
 		entity.Obj{"urgent": true}.Payload(),
 	}).WithTag("!and")
-	if err := checkLatch(subject(andPred), Action{Spawn: spawn,
-		OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()}}); err != nil {
+	if err := checkLatch(subject(andPred), action.Action{Spawn: spawn,
+		OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()}}); err != nil {
 		t.Fatalf("a subject under a root operator could not latch: %v", err)
 	}
 	// …and the same predicate with a write to neither operand is still refused.
-	if err := checkLatch(subject(andPred), Action{Spawn: spawn,
-		OnDone: &Action{Patch: entity.Obj{"note": "x"}.Payload()}}); err == nil {
+	if err := checkLatch(subject(andPred), action.Action{Spawn: spawn,
+		OnDone: &action.Action{Patch: entity.Obj{"note": "x"}.Payload()}}); err == nil {
 		t.Fatal("a root operator accepted a spawn that writes neither of its operands")
 	}
 }
@@ -225,7 +226,7 @@ func TestLatchFoldsThroughPredicateStructure(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			act := Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}, OnDone: &Action{Patch: c.patch}}
+			act := action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}, OnDone: &action.Action{Patch: c.patch}}
 			if got := latchOf(c.pred, act); got != c.want {
 				t.Fatalf("latchOf = %d, want %d", got, c.want)
 			}
@@ -239,16 +240,18 @@ func TestLatchFoldsThroughPredicateStructure(t *testing.T) {
 func TestLatchRefusesOnlyWhatItCanSee(t *testing.T) {
 	pred := entity.Obj{"stage": "open"}.Payload()
 	spawn := &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}
-	hook := func(p entity.Payload) Action { return Action{Spawn: spawn, OnDone: &Action{Patch: p}} }
+	hook := func(p entity.Payload) action.Action {
+		return action.Action{Spawn: spawn, OnDone: &action.Action{Patch: p}}
+	}
 
 	cases := []struct {
 		name string
-		act  Action
+		act  action.Action
 		want latch
 	}{
 		{"advances the field", hook(entity.Obj{"stage": "reviewed"}.Payload()), latchHolds},
 		{"writes elsewhere", hook(entity.Obj{"note": "x"}.Payload()), latchUntouched},
-		{"writes nothing", Action{Spawn: spawn}, latchUntouched},
+		{"writes nothing", action.Action{Spawn: spawn}, latchUntouched},
 		{"writes the same value", hook(entity.Obj{"stage": "open"}.Payload()), latchMatches},
 		{"writes a reference", hook(entity.Obj{"stage": ".[result.status]"}.Payload()), latchUnsure},
 		{"deletes the field", hook(ir.FromKeyVals([]ir.KeyVal{
@@ -292,9 +295,9 @@ func TestAFiringDoesNotAskAgainWhileItsWorkRuns(t *testing.T) {
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "open"}}},
 		Gates: []Gate{{Name: "go", Mode: "ask"}},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -365,12 +368,12 @@ func waitFlow(t *testing.T, eng *Engine, ref entity.Ref, n int) {
 // twice, and it is the shape half the sequence tests are written in.
 func TestLatchCheckLeavesSequencesAlone(t *testing.T) {
 	cond := Condition{Subject: mm("demo.pr.*")} // no predicate at all
-	seq := Action{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}}, {Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}}}}
+	seq := action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}}, {Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}}}}
 	if err := checkLatch(cond, seq); err != nil {
 		t.Fatalf("a sequence was asked to latch: %v", err)
 	}
 	// A bare spawn under the same subject is not excused.
-	if err := checkLatch(cond, Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}}); err == nil {
+	if err := checkLatch(cond, action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}}); err == nil {
 		t.Fatal("a bare spawn with nothing to latch on was accepted")
 	}
 }
@@ -382,7 +385,7 @@ func TestAddTriggerRefusesAnUnlatchedSpawn(t *testing.T) {
 	err := eng.AddTrigger(Trigger{
 		Name:      "spin",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}},
+		Action:    action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}},
 	})
 	if err == nil {
 		t.Fatal("installed a charter that cannot stop spawning")
@@ -394,7 +397,7 @@ func TestAddTriggerRefusesAnUnlatchedSpawn(t *testing.T) {
 	err = eng.AddTrigger(Trigger{
 		Name:      "nested",
 		Condition: Condition{Subject: mm("demo.pr.*")},
-		Action:    Action{Seq: []Action{{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}}}},
+		Action:    action.Action{Seq: []action.Action{{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}}}},
 	})
 	if err == nil {
 		t.Fatal("installed a nested sequence")

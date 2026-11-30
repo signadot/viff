@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -44,9 +45,9 @@ func TestASpawnCarriesTheCommitThatCausedIt(t *testing.T) {
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewing"}},
 		},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -93,10 +94,10 @@ func TestSpawnIDIsPasteSafe(t *testing.T) {
 // you would name to look the action up in the charter. done→onDone is the pairing that
 // makes an id an address rather than a log line.
 func TestHookFieldPairsWithHookFor(t *testing.T) {
-	a := &Action{
-		OnDone:      &Action{},
-		OnFailed:    &Action{},
-		OnCancelled: &Action{},
+	a := &action.Action{
+		OnDone:      &action.Action{},
+		OnFailed:    &action.Action{},
+		OnCancelled: &action.Action{},
 	}
 	want := map[task.Status]string{
 		task.Done:      "onDone",
@@ -104,18 +105,18 @@ func TestHookFieldPairsWithHookFor(t *testing.T) {
 		task.Cancelled: "onCancelled",
 	}
 	for st, field := range want {
-		if got := hookField(st); got != field {
+		if got := action.HookField(st); got != field {
 			t.Errorf("hookField(%s) = %q; want %q", st, got, field)
 		}
-		if a.hookFor(st) == nil {
+		if a.HookFor(st) == nil {
 			t.Errorf("hookFor(%s) is nil though the action sets every hook", st)
 		}
 		// the descended chain must stay a parseable kpath
-		if _, err := kpath.Parse("review." + hookField(st)); err != nil {
-			t.Errorf("descended chain review.%s is not a kpath: %v", hookField(st), err)
+		if _, err := kpath.Parse("review." + action.HookField(st)); err != nil {
+			t.Errorf("descended chain review.%s is not a kpath: %v", action.HookField(st), err)
 		}
 	}
-	if got := hookField(task.Running); got != "" {
+	if got := action.HookField(task.Running); got != "" {
 		t.Errorf("hookField(running) = %q; want empty — a non-terminal status has no hook", got)
 	}
 }

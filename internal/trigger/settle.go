@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
@@ -252,7 +253,7 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 		return false
 	}
 	rule := mirror.TriggerOf(chain)
-	var carrier *Action
+	var carrier *action.Action
 	if t, ok := e.Rule(rule); ok {
 		carrier, _ = navigate(t, chain)
 	}

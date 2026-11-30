@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
@@ -48,7 +49,7 @@ func TestSetValuedSubjectFansOut(t *testing.T) {
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -99,9 +100,9 @@ func TestFanOutSpawnsPerMember(t *testing.T) {
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "ship $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -175,9 +176,9 @@ func TestFanOutRefireIsIdempotentPerMember(t *testing.T) {
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "ship $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -223,7 +224,7 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -265,7 +266,7 @@ func TestFanOutOverEmptySetIsANoOp(t *testing.T) {
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -317,7 +318,7 @@ func TestEachSubjectRaisesItsOwnGate(t *testing.T) {
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Gates:  []Gate{{Name: "ship", Mode: "ask"}},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -475,7 +476,7 @@ func TestSubjectSelectsOnlyWhatItNames(t *testing.T) {
 			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			Subject: mm("demo.pr.*"), // acts on demo:pr, whatever the cause carries
 		},
-		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -503,7 +504,7 @@ func TestSpawnLabelIsTheIDApplyWillUse(t *testing.T) {
 		entity.RefAt("demo", "pr", "1"),
 		entity.RefAt("demo", "pr", "path/with/slashes"), // safeSeg rewrites → hashed
 	}
-	trig := Trigger{Name: "review", Action: Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}}}}
+	trig := Trigger{Name: "review", Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}}}}
 
 	for _, ref := range refs {
 		announced := New(nil, nil).spawnLabel(trig, []entity.Ref{ref})

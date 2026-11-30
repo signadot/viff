@@ -6,6 +6,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/mergeop"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
@@ -325,7 +326,7 @@ func eval(s *post, pat *ir.Node) tri {
 // A completion hook is an ALTERNATIVE — exactly one terminal status happens, and none may — so
 // each contributes its own state rather than composing with its siblings. A SEQUENCE composes:
 // its elements run in order, each starting where the last left off.
-func walk(a Action, in *post) (through *post, ended []*post) {
+func walk(a action.Action, in *post) (through *post, ended []*post) {
 	through = apply(in, a.Patch)
 	for _, el := range a.Seq {
 		var offRamps []*post
@@ -334,7 +335,7 @@ func walk(a Action, in *post) (through *post, ended []*post) {
 		// states are terminal here rather than the ground the next element stands on.
 		ended = append(ended, offRamps...)
 	}
-	for _, h := range []*Action{a.OnDone, a.OnFailed, a.OnCancelled} {
+	for _, h := range []*action.Action{a.OnDone, a.OnFailed, a.OnCancelled} {
 		if h == nil {
 			continue
 		}
@@ -381,7 +382,7 @@ const (
 // that writes nothing the predicate reads is one that still matches, which is why a `patch`
 // beside the spawn and a `patch` in an onDone are both latches on their own: the state where
 // the hook has not fired is the one the task is running in.
-func latchOf(pred *ir.Node, a Action) latch {
+func latchOf(pred *ir.Node, a action.Action) latch {
 	if pred == nil {
 		return latchUntouched // no predicate is a predicate nothing can falsify
 	}
@@ -410,7 +411,7 @@ func latchOf(pred *ir.Node, a Action) latch {
 
 // latches reports whether an action is one a rule may keep — it deselects its subject, or the
 // check cannot tell that it does not.
-func latches(pred *ir.Node, a Action) bool {
+func latches(pred *ir.Node, a action.Action) bool {
 	switch latchOf(pred, a) {
 	case latchHolds, latchUnsure:
 		return true

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -20,12 +21,12 @@ func reviewing() Trigger {
 	return Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch:       entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:       &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-			OnDone:      &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-			OnFailed:    &Action{Patch: entity.Obj{"stage": "broke"}.Payload()},
-			OnCancelled: &Action{Patch: entity.Obj{"stage": "dropped"}.Payload()},
+			OnDone:      &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnFailed:    &action.Action{Patch: entity.Obj{"stage": "broke"}.Payload()},
+			OnCancelled: &action.Action{Patch: entity.Obj{"stage": "dropped"}.Payload()},
 		},
 	}
 }
@@ -179,7 +180,7 @@ func TestAClosedEngineLaunchesNothingAndTakesItsTasksEnds(t *testing.T) {
 // task's claim comes off all the same.
 func TestAClosedEnginesHookThatWouldLaunchIsRefusedWhole(t *testing.T) {
 	rule := reviewing()
-	rule.Action.OnCancelled = &Action{
+	rule.Action.OnCancelled = &action.Action{
 		Patch: entity.Obj{"stage": "again"}.Payload(),
 		Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review again"},
 	}
@@ -282,7 +283,7 @@ func TestClosingEndsAFiringWaitingOnItsGate(t *testing.T) {
 // until the hook has returned.
 func TestAnEngineIsBusyWhileAnEndIsBeingTaken(t *testing.T) {
 	rule := reviewing()
-	rule.Action.OnDone = &Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "follow up"}}
+	rule.Action.OnDone = &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "follow up"}}
 	store := entitytest.Store(t)
 	starting, start := make(chan struct{}), make(chan struct{})
 	var eng *Engine

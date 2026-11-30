@@ -1,10 +1,8 @@
 package trigger
 
 import (
-	"fmt"
-
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
-	"go.viff.dev/viff/pkg/launch"
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
 )
@@ -35,7 +33,7 @@ import (
 // Only the shapes a chain can actually have are walked: the root is the trigger name, then
 // `onDenied` for the rule's refusal action, a field segment is one of the completion hooks, and an index segment selects a `seq` element.
 // Anything else is not a chain this engine built.
-func navigate(t Trigger, chain string) (*Action, bool) {
+func navigate(t Trigger, chain string) (*action.Action, bool) {
 	kp, err := kpath.Parse(chain)
 	if err != nil || kp == nil || kp.Field == nil || *kp.Field != t.Name {
 		return nil, false
@@ -65,7 +63,7 @@ func navigate(t Trigger, chain string) (*Action, bool) {
 			cur = &cur.Seq[*next.Index]
 			seg = next
 		case seg.Field != nil:
-			hook := cur.hookNamed(*seg.Field)
+			hook := cur.HookNamed(*seg.Field)
 			if hook == nil {
 				return nil, false
 			}
@@ -75,44 +73,4 @@ func navigate(t Trigger, chain string) (*Action, bool) {
 		}
 	}
 	return cur, true
-}
-
-// EachSpawn visits every spawn under an action with the chain that names it — the action's
-// own, each completion hook's, each `seq` element's — in the same spellings navigate reads
-// back. It is the walk a check over what a charter would launch needs, and it lives beside
-// navigate so the two cannot disagree about what a chain is.
-func (a *Action) EachSpawn(fn func(chain string, spec *launch.Spec)) {
-	a.eachSpawn("", fn)
-}
-
-func (a *Action) eachSpawn(chain string, fn func(string, *launch.Spec)) {
-	if a == nil {
-		return
-	}
-	if a.Spawn != nil {
-		fn(chain, a.Spawn)
-	}
-	for _, h := range []struct {
-		name string
-		act  *Action
-	}{{"onDone", a.OnDone}, {"onFailed", a.OnFailed}, {"onCancelled", a.OnCancelled}} {
-		h.act.eachSpawn(chain+"."+h.name, fn)
-	}
-	for i := range a.Seq {
-		a.Seq[i].eachSpawn(fmt.Sprintf("%s.%s[%d]", chain, ids.SeqField, i), fn)
-	}
-}
-
-// hookNamed resolves a completion hook by its FIELD name — the inverse of hookField, and the
-// half navigate needs, since a chain carries the name rather than the status.
-func (a *Action) hookNamed(field string) *Action {
-	switch field {
-	case "onDone":
-		return a.OnDone
-	case "onFailed":
-		return a.OnFailed
-	case "onCancelled":
-		return a.OnCancelled
-	}
-	return nil
 }

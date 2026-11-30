@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -32,7 +33,7 @@ func TestDenialsDoNotCountAsFirings(t *testing.T) {
 		Name:      "gated",
 		Condition: Condition{Subject: mm("demo.*.*")},
 		Gates:     []Gate{{Mode: "ask"}},
-		Action:    Action{},
+		Action:    action.Action{},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -65,8 +66,8 @@ func waitStage(t *testing.T, s entity.Store, ref entity.Ref, want string) {
 
 // setStage is an action that advances the subject's stage — standing in for "a
 // task did its work and reported back" without needing a real driver.
-func setStage(stage string) Action {
-	return Action{Patch: entity.Obj{"stage": stage}.Payload()}
+func setStage(stage string) action.Action {
+	return action.Action{Patch: entity.Obj{"stage": stage}.Payload()}
 }
 
 // The emergent chain turns and *terminates*: an injected pr change flows open →
@@ -118,7 +119,7 @@ func TestATriggerIsReachedOnlyByWhatItReads(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "greedy",
 		Condition: Condition{Subject: mm("demo.x.*")},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -166,12 +167,12 @@ func TestRunawayOscillationIsStoppedByTheThrottle(t *testing.T) {
 	eng.AddTrigger(Trigger{
 		Name:      "ping",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "loop", "*"), "value": map[string]any{"phase": "a"}}},
-		Action:    Action{Patch: entity.Obj{"phase": "b"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"phase": "b"}.Payload()},
 	})
 	eng.AddTrigger(Trigger{
 		Name:      "pong",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "loop", "*"), "value": map[string]any{"phase": "b"}}},
-		Action:    Action{Patch: entity.Obj{"phase": "a"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"phase": "a"}.Payload()},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -201,8 +202,8 @@ func TestIdempotentWriteDoesNotLoop(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.AddTrigger(Trigger{
 		Name:      "spin",
-		Condition: Condition{Subject: mm("demo.loop.*")},             // any change re-matches
-		Action:    Action{Patch: entity.Obj{"tick": true}.Payload()}, // writes the SAME value back
+		Condition: Condition{Subject: mm("demo.loop.*")},                    // any change re-matches
+		Action:    action.Action{Patch: entity.Obj{"tick": true}.Payload()}, // writes the SAME value back
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())

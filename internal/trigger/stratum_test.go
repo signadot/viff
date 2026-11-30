@@ -9,6 +9,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -153,17 +154,17 @@ func TestTheImplicitStratumIsUnconstrained(t *testing.T) {
 // holding, the removal — and not about what it writes. A rule with no action at all is refused
 // (git-issue b2g9hsnfh12ks5vqg9n0), and a `patch` is the one line that satisfies it without
 // bringing a spawn, a derive or a level of its own into a test about something else.
-func seenAction() Action { return Action{Patch: entity.Obj{"seen": true}.Payload()} }
+func seenAction() action.Action { return action.Action{Patch: entity.Obj{"seen": true}.Payload()} }
 
 // ── check #2: a derive lands strictly above ───────────────────────────────────────
 
 // deriveAction is a one-entry derive: payload, written under the place a kinded path names.
-func deriveAction(place string, payload entity.Obj) Action {
+func deriveAction(place string, payload entity.Obj) action.Action {
 	segs, err := entity.PathSegs(place)
 	if err != nil {
 		panic(err)
 	}
-	return Action{Derive: ir.FromSlice([]*ir.Node{ir.FromKeyVals([]ir.KeyVal{
+	return action.Action{Derive: ir.FromSlice([]*ir.Node{ir.FromKeyVals([]ir.KeyVal{
 		{Key: ir.FromString("path"), Val: ir.FromSlice(pathOf(segs...))},
 		{Key: ir.FromString("value"), Val: payload.Payload()},
 	})})}
@@ -203,9 +204,9 @@ func TestDeriveMustLandStrictlyAbove(t *testing.T) {
 		"inside an onDone": {
 			Name: "x4", Stratum: "sdlc",
 			Condition: Condition{Subject: mm("signadot.feature.*")},
-			Action: Action{
+			Action: action.Action{
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-				OnDone: &Action{Derive: deriveAction("gh.issue", entity.Obj{"a": 1}).Derive},
+				OnDone: &action.Action{Derive: deriveAction("gh.issue", entity.Obj{"a": 1}).Derive},
 			},
 		},
 	}
@@ -375,7 +376,7 @@ func TestDeriveShapeIsAListOfPaths(t *testing.T) {
 			Name:      "shape-" + strings.ReplaceAll(why, " ", "-"),
 			Stratum:   "observe",
 			Condition: Condition{Subject: mm("gh.issue.*")},
-			Action:    Action{Derive: d},
+			Action:    action.Action{Derive: d},
 		})
 		if err == nil {
 			t.Errorf("installed a derive that is %s", why)
@@ -453,7 +454,7 @@ func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 		Name:      "urgent-label",
 		Stratum:   "observe",
 		Condition: Condition{Subject: mm("gh.issue.*")},
-		Action: Action{
+		Action: action.Action{
 			Patch:  entity.Obj{"triaged": true}.Payload(),
 			Derive: deriveAction("signadot.feature", entity.Obj{"priority": "urgent"}).Derive,
 		},
@@ -467,7 +468,7 @@ func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 		// of the subject it derived about. A derived entity is as deep as what it is about,
 		// so a rule reading one says so.
 		Condition: Condition{Subject: mustSteps(t, "signadot", "feature", "*", "*", "*", "*")},
-		Action:    Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +535,7 @@ func TestARuleIsHeldUntilItsStratumArrives(t *testing.T) {
 		Name:      "early",
 		Stratum:   "not-yet",
 		Condition: Condition{Subject: mm("gh.issue.*")},
-		Action:    Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	}
 	if err := eng.AddTrigger(tr); err != nil {
 		t.Fatalf("a rule naming an absent stratum was refused rather than held: %v", err)
@@ -784,7 +785,7 @@ func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 		Name:      "advance",
 		Stratum:   "low",
 		Condition: Condition{Subject: match.Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "a"}}},
-		Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 	}, {
 		Name:      "derives",
 		Stratum:   "low",
@@ -797,7 +798,7 @@ func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 		// a derivation says how deep one is.
 		Condition: Condition{Subject: withValue(mustSteps(t, "signadot", "feature", "*", "*", "*", "*"),
 			map[string]any{"priority": "urgent"})},
-		Action: Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
 	}} {
 		if err := eng.AddTrigger(tr); err != nil {
 			t.Fatalf("%s: %v", tr.Name, err)
@@ -890,7 +891,7 @@ func TestAFiringWithdrawsWhenItsSubjectMovesOnUnderTheGate(t *testing.T) {
 		Name:      "record",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []Gate{{Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"sawStage": ".[subject.value.stage]", "sawAt": ".[subject.commit]"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"sawStage": ".[subject.value.stage]", "sawAt": ".[subject.commit]"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}

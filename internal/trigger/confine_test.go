@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -24,7 +25,7 @@ func TestAConfinedCharterRefusesWhatItCannotWrite(t *testing.T) {
 	err := eng.AddTrigger(Trigger{
 		Name:      "reach",
 		Condition: Condition{Subject: mm("other.thing.*")},
-		Action:    Action{Patch: entity.Obj{"touched": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
 	})
 	if err == nil {
 		t.Fatal("a rule acting on another charter's subtree installed")
@@ -252,7 +253,7 @@ func TestAConfinementDoesNotReachIntoViffsHalf(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "reach-viff",
 		Condition: Condition{Subject: subject},
-		Action:    Action{Patch: entity.Obj{"touched": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
 	}); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatalf("a package at demo installed a rule patching viff.demo.pr, or was refused for "+
 			"something other than its confinement: %v", err)
@@ -264,7 +265,7 @@ func TestAConfinementDoesNotReachIntoViffsHalf(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "own",
 		Condition: Condition{Subject: mm("demo.pr.*")},
-		Action:    Action{Patch: entity.Obj{"touched": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("a package at demo could not patch its own demo.pr: %v", err)
 	}

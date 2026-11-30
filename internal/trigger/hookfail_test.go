@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -57,10 +58,10 @@ func TestDerefIntoTaskData(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{
+			OnDone: &action.Action{Patch: entity.Obj{
 				"stage":    "reviewed",
 				"severity": ".[data.severity]",
 				"first":    ".[data.findings[0].id]",
@@ -84,10 +85,10 @@ func TestProseAnswerCannotSatisfyADeref(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed", "severity": ".[data.severity]"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed", "severity": ".[data.severity]"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -127,7 +128,7 @@ func TestDriverErrorIsProjectedAsErr(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
 		},
@@ -174,10 +175,10 @@ func TestDerefReadsAFencedAnswer(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{
+			OnDone: &action.Action{Patch: entity.Obj{
 				"stage":    "reviewed",
 				"severity": ".[data.severity]",
 				"first":    ".[data.findings[0].id]",

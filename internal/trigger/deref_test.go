@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
@@ -307,7 +308,7 @@ func TestTheOldSpellingIsRefusedAtInstall(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		err = Action{Patch: patch}.validate()
+		err = action.Action{Patch: patch}.Validate()
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: refused: %v", tc.name, err)
@@ -335,7 +336,7 @@ func TestReferencesReadTheSubjectNotTheCause(t *testing.T) {
 		},
 		// branch is a field of the PR. The CI status has no such field — and carries a
 		// `branch` of its own precisely to catch a binding that read the cause instead.
-		Action: Action{Patch: entity.Obj{"shipped": ".[branch]"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"shipped": ".[branch]"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -374,7 +375,7 @@ func TestReferencesOnASubjectOnlyTriggerReadTheEvent(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "note",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: entity.Obj{"noted": ".[branch]", "stage": "seen"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"noted": ".[branch]", "stage": "seen"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

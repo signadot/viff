@@ -27,7 +27,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -35,12 +34,12 @@ import (
 	"github.com/signadot/tony-format/go-tony/gomap"
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
 )
 
@@ -443,8 +442,8 @@ func (e *Engine) removeStratumAt(ctx context.Context, name string) error {
 		// matches no stratum: every derived entity has to belong to a level"), reached through
 		// the back door — and this refusal's own sentence, "installed and unchecked", is what
 		// it becomes.
-		for _, d := range t.Action.allDerives() {
-			if at := e.stratumForLocked(d.match()); at != nil && at.Name == name {
+		for _, d := range t.Action.AllDerives() {
+			if at := e.stratumForLocked(d.Match()); at != nil && at.Name == name {
 				users = append(users, t.Name)
 				break
 			}
@@ -579,10 +578,10 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 		// rule has no level, so the question has no answer rather than a lenient one. Reading it
 		// leniently would hand back the unchecked cross-entity write in the first release that
 		// has the feature — and a derive is the whole reason the ordering exists.
-		if d := t.Action.allDerives(); len(d) > 0 {
+		if d := t.Action.AllDerives(); len(d) > 0 {
 			return false, fmt.Errorf("action derives into %s but the rule declares no `stratum:`: "+
 				"a derive must land STRICTLY ABOVE the rule that writes it, and a rule outside "+
-				"the ordering has no level to be above. Put the rule in a stratum", d[0].addr())
+				"the ordering has no level to be above. Put the rule in a stratum", d[0].Addr())
 		}
 		return true, nil
 	}
@@ -604,7 +603,7 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 	// there is written only by rules at that level or derived into from below it.
 	//
 	// A patch is unconstrained: nothing downstream depends on a patch being reproducible.
-	for _, d := range t.Action.allDerives() {
+	for _, d := range t.Action.AllDerives() {
 		targets, err := refs.ReadTargets(d.Payload)
 		if err != nil {
 			return false, err // shape; Action.validate says it better, but this path sees hooks too
@@ -615,7 +614,7 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 				return false, fmt.Errorf("derive into %s reads %s, which is in no stratum: a read "+
 					"inside a derive has to be at or below the rule's own level, and an entity "+
 					"outside the ordering has no level to compare. Put it in a stratum, or move the "+
-					"read into the `patch`, where nothing constrains it", d.addr(), rt)
+					"read into the `patch`, where nothing constrains it", d.Addr(), rt)
 			}
 			if at.Level > st.Level {
 				return false, fmt.Errorf("derive into %s reads %s, which is in stratum %q (level %d), "+
@@ -623,13 +622,13 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 					"Reading upward is how a level above would change what this derive writes, and a "+
 					"derive that writes something new every lap wakes that level again — a cycle "+
 					"across a level, which is what the ordering rules out. A `patch` may read it",
-					d.addr(), rt, at.Name, at.Level, st.Name, st.Level)
+					d.Addr(), rt, at.Name, at.Level, st.Name, st.Level)
 			}
 		}
 	}
 	above := e.strataAbove(st.Level)
-	for _, d := range t.Action.allDerives() {
-		target := d.match()
+	for _, d := range t.Action.AllDerives() {
+		target := d.Match()
 		var landed *Stratum
 		for i := range above {
 			if match.Matches(above[i].Match).Contains(target) {
@@ -645,11 +644,11 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 					"not above %q (level %d): a derive must strictly increase level — that is what "+
 					"makes a cascade finite, and a derive sideways or downward is a cycle the "+
 					"ordering was supposed to rule out",
-					d.addr(), at.Name, at.Level, st.Name, st.Level)
+					d.Addr(), at.Name, at.Level, st.Name, st.Level)
 			}
 			return false, fmt.Errorf("derive into %s matches no stratum: every derived entity has "+
 				"to belong to a level, and there is none that owns %s (declared strata: %s)",
-				d.addr(), d.addr(), strataText(e.Strata()))
+				d.Addr(), d.Addr(), strataText(e.Strata()))
 		}
 	}
 	return true, nil
@@ -689,487 +688,6 @@ func stratumIn(all []Stratum, target match.Match) *Stratum {
 	return nil
 }
 
-// deriveTarget is one derive's address and content: the place it writes, then the payload.
-type deriveTarget struct {
-	// Path is the place the derive writes under.
-	Path []string
-	// Key makes the derived id a function of (rule, subject, KEY) rather than of (rule,
-	// subject) — one entity per value of something, where a plain derive gives exactly one.
-	//
-	// It is `!each`'s key without the fan-out, and it exists because "one per tip" could not be
-	// said: a merge train needs a batch per main, and a derive re-firing at a new tip wrote the
-	// same address, so the SAME gate id was asked and the second batch inherited the first
-	// batch's answer. A gate is identified by (trigger, gate, subject); if the subject cannot
-	// vary, two batches are one subject, asked about as one.
-	//
-	// It keys on STATE deliberately, which `!each` already does (`key: .[item.symbol]`), and the
-	// invariant is the one a fan-out rests on rather than an exception to it: a derive may carry
-	// state exactly when its address is a function of that same state. A re-fire reading the
-	// same subject computes the same key, writes the same bytes to the same address, and dies as
-	// the no-op that lets a rule read a higher level safely.
-	Key entity.Payload
-	// ID is `key` with the composition dropped: the derived entity is the place plus this
-	// value, verbatim, so `viff-dev.drift.head.aaaa1111` is an address a charter can SPELL.
-	//
-	// That is the whole difference, and it is the reader's. A keyed id is
-	// `head-moved@git.viff.head@aaaa1111` — a function of (rule, subject, key), which no
-	// charter can compose, so anything wanting that record has to describe it instead of naming
-	// it. Describing it costs a glob and a predicate at every reader; naming it costs nothing.
-	//
-	// WHAT THE PREFIX BOUGHT, and who pays for it now: two subjects of one rule that compute the
-	// same key share one entity here, where `key` gives them one each. So `id` says the key
-	// identifies the record ACROSS subjects — `head-moved`'s does, its subject being the single
-	// entity `git.viff.head` — and `key` says it identifies it only within one. Getting that
-	// backwards is the clobber this charter already paid for once, one plane over.
-	//
-	// The PLACE is still the engine's: a derive may only write inside its own stratum, checked
-	// at install, and `id` does not touch that. What the author takes on is the id within it.
-	ID      entity.Payload
-	Payload entity.Payload
-	// Each is set when this target fans out: one derived entity per element of `over`,
-	// addressed by `key`. Payload is nil then, and vice versa.
-	Each *eachSpec
-}
-
-// segs is the target's address.
-func (d deriveTarget) segs() []string { return d.Path }
-
-// refFor is the entity this derive writes: the target's own place, then the segments the engine
-// derived for it.
-//
-// SEGMENTS RATHER THAN AN ID, so a derived entity is as deep as what it is about — the target,
-// the rule, and the subject's own address. What that costs is stated where it is paid: a reader
-// of derived entities says how deep they are, and how deep they are follows from the depth of
-// the subjects the producing rule selects.
-func (d deriveTarget) refFor(segs ...string) entity.Ref {
-	return entity.RefAt(append(append([]string{}, d.segs()...), segs...)...)
-}
-
-// match is the target as the pattern the level and confinement checks compare against. A
-// literal `id` is part of the address the checks can see, so a level may own exactly the
-// entity a projection writes rather than the whole place beneath it.
-func (d deriveTarget) match() match.Match {
-	segs := make([]*ir.Node, 0, len(d.Path)+1)
-	for _, sg := range d.Path {
-		segs = append(segs, ir.FromString(sg))
-	}
-	if lit := literalKey(d.ID); lit != "" {
-		segs = append(segs, ir.FromString(lit))
-	}
-	return match.Match{match.KeyPath: segs}
-}
-
-func (d deriveTarget) addr() string { return entity.JoinSegs(d.segs()) }
-
-// eachSpec is `!each {over, key, value}` — the fan-out form of a derive.
-//
-// It exists because one firing derives exactly one entity, and a task that answers with twelve
-// findings has eleven of them left as prose (git-issue e95q3frq, and now). The invariant it must not break is the one the level
-// ordering rests on: a derive's content is fixed by its address, so a re-fire writes the same
-// bytes to the same place and dies as a no-op. A fan-out keeps that in the generalised form —
-// **content may carry state exactly when the address is a function of that same state** — which
-// is what `key` declares and why it is not optional.
-type eachSpec struct {
-	Over entity.Payload // one whole `.[…]`: the collection to walk
-	Key  entity.Payload // one whole `.[…]` read from the element: the address suffix
-	// ID is Key with the composition dropped, exactly as a single derive's is: the element
-	// lands at the place plus this value, so a fan-out can write onto entities a DIFFERENT
-	// rule owns the naming of. That is the whole use — a fan-out addressed by `key` can only
-	// ever create its own copies, and "mark every commit that is already reflected" needs to
-	// land on the record the commit's own rule derives. See deriveTarget.ID.
-	ID    entity.Payload
-	Value entity.Payload // the payload template, per element
-}
-
-// eachTag names the fan-out. Matched through semTags rather than against Node.Tag, because a
-// tag is a dot-separated CHAIN carrying layout the parser wrote: the same charter reads
-// `!each` in block style and `!bracket.each` in flow style, and comparing the string would
-// have quietly fanned out one of them and derived a payload with three odd fields from the
-// other.
-const eachTag = "!each"
-
-// eachFields is the closed keyspace under the tag. Closed on purpose: the residual worried
-// that reserved keys make a payload with a field called `over` unspellable, and a TAG answers
-// that — under it, the keys are the construct's and an unknown one is a typo rather than data.
-var eachFields = map[string]bool{"over": true, "key": true, "id": true, "value": true}
-
-// isEach reports whether this derive target's value carries the fan-out tag.
-func isEach(n entity.Payload) bool {
-	if n == nil {
-		return false
-	}
-	for _, t := range match.SemTags(n.Tag) {
-		if head, _, _ := ir.TagArgs(t); head == eachTag {
-			return true
-		}
-	}
-	return false
-}
-
-// readEach pulls the triple out of a tagged node. It reports what is missing rather than
-// filling in a default: every one of the three is load-bearing, and a fan-out with no `key`
-// is the shape whose address would stop being a function of its content.
-func readEach(n entity.Payload) (*eachSpec, error) {
-	if n.Type != ir.ObjectType {
-		return nil, fmt.Errorf("!each takes an object of over/key/value, got %v", n.Type)
-	}
-	spec := &eachSpec{}
-	seen := map[string]bool{}
-	for i, f := range n.Fields {
-		name := f.String
-		if !eachFields[name] {
-			return nil, fmt.Errorf("!each has no field %q — it takes over, key and value", name)
-		}
-		seen[name] = true
-		switch name {
-		case "over":
-			spec.Over = n.Values[i]
-		case "key":
-			spec.Key = n.Values[i]
-		case "id":
-			spec.ID = n.Values[i]
-		case "value":
-			spec.Value = n.Values[i]
-		}
-	}
-	if seen["key"] && seen["id"] {
-		return nil, fmt.Errorf("!each has both `key` and `id`, which are the same question " +
-			"answered twice: `key` addresses each element beneath this rule and subject, `id` " +
-			"addresses it by the value alone. Pick the one that says whether two subjects " +
-			"fanning out over the same value write one entity or two")
-	}
-	for _, want := range []string{"over", "value"} {
-		if !seen[want] {
-			return nil, fmt.Errorf("!each is missing %q: it walks `over`, addresses each element "+
-				"by `key` or `id`, and writes `value`", want)
-		}
-	}
-	if !seen["key"] && !seen["id"] {
-		return nil, fmt.Errorf("!each is missing an address: it walks `over` and writes `value`, " +
-			"and each element needs a `key` (composed under this rule and subject) or an `id` " +
-			"(the value alone)")
-	}
-	return spec, nil
-}
-
-// wholeExpr reports the expression a node consists ENTIRELY of: a string that is one `.[…]` and
-// nothing else, answered as written. An expression embedded in text interpolates and yields a
-// string, which is right for a prompt and wrong for both of these fields: `over` names a
-// collection to walk and `key` names an identity, and neither has a meaning as "some text with a
-// value in it".
-func wholeExpr(n entity.Payload) (string, bool) {
-	n = ir.Uncomment(n)
-	if n == nil || n.Type != ir.StringType || !exprs.Whole(n.String) {
-		return "", false
-	}
-	return n.String, true
-}
-
-// derives reads THIS action's derive block into its targets: a list of entries, each naming the
-// place it writes under as a path.
-func (a Action) derives() []deriveTarget {
-	// UNWRAPPED AT EVERY LEVEL, because a charter is where people write comments and a head
-	// comment WRAPS the value it precedes; a comment is not a container.
-	d := ir.Uncomment(a.Derive)
-	if d == nil || d.Type != ir.ArrayType {
-		return nil // refused by validate; nothing to walk
-	}
-	var out []deriveTarget
-	for _, el := range d.Values {
-		t, ok := derivePathTarget(ir.Uncomment(el))
-		if !ok {
-			continue // refused by validate; nothing to walk
-		}
-		out = append(out, t)
-	}
-	return out
-}
-
-// derivePathTarget reads one entry of the list form: an address as a path, and the content —
-// a literal `value`, or an `!each` fan-out, exactly as the map form takes.
-func derivePathTarget(el *ir.Node) (deriveTarget, bool) {
-	if el == nil || el.Type != ir.ObjectType {
-		return deriveTarget{}, false
-	}
-	var t deriveTarget
-	var content *ir.Node
-	for i, key := range el.Fields {
-		if key == nil || key.Type != ir.StringType {
-			continue
-		}
-		val := ir.Uncomment(el.Values[i])
-		switch key.String {
-		case "path":
-			segs, ok := addressSegs(val)
-			if !ok {
-				return deriveTarget{}, false
-			}
-			t.Path = segs
-		case "value":
-			content = val
-		case "key":
-			t.Key = val
-		case "id":
-			t.ID = val
-		}
-	}
-	if len(t.Path) == 0 {
-		return deriveTarget{}, false
-	}
-	if isEach(content) {
-		t.Each, _ = readEach(content)
-	} else {
-		t.Payload = content
-	}
-	return t, true
-}
-
-// deriveContentNode is the `value` of one list-form derive entry — what goes at the address.
-func deriveContentNode(el *ir.Node) *ir.Node {
-	if el == nil || el.Type != ir.ObjectType {
-		return nil
-	}
-	for i, key := range el.Fields {
-		if key != nil && key.Type == ir.StringType && key.String == "value" {
-			return ir.Uncomment(el.Values[i])
-		}
-	}
-	return nil
-}
-
-// addressSegs reads an address written as a list of names — `[viff-dev, drift, head]`, or the
-// same under `!viff-path`. A derive TARGET is a place to write, so its segments are names: an
-// operator selects, and there is nothing to select when the question is where to put something.
-func addressSegs(n *ir.Node) ([]string, bool) {
-	if n == nil {
-		return nil, false
-	}
-	if n.Type == ir.StringType {
-		segs, err := entity.PathSegs(n.String)
-		return segs, err == nil && len(segs) > 0
-	}
-	if n.Type != ir.ArrayType {
-		return nil, false
-	}
-	out := make([]string, 0, len(n.Values))
-	for _, v := range n.Values {
-		text, ok := match.StepText(ir.Uncomment(v))
-		if !ok || text == "" {
-			return nil, false
-		}
-		out = append(out, text)
-	}
-	return out, len(out) > 0
-}
-
-// allDerives reads the derives of this action AND everything below it — a sequence's elements,
-// a completion hook's action. An install check has to see the whole tree, because a derive
-// inside an onDone crosses a level exactly as one at the top does.
-func (a Action) allDerives() []deriveTarget {
-	out := a.derives()
-	for _, el := range a.Seq {
-		out = append(out, el.allDerives()...)
-	}
-	for _, h := range []*Action{a.OnDone, a.OnFailed, a.OnCancelled} {
-		if h != nil {
-			out = append(out, h.allDerives()...)
-		}
-	}
-	return out
-}
-
-// validateDerive checks one action's derive block: the address is two levels, the content is an
-// object, and — the load-bearing one — the content is LITERAL.
-func (a Action) validateDerive() error {
-	if a.Derive == nil {
-		return nil
-	}
-	// A SUSPENSION IS NOT A DERIVATION. The table a suspension holds by is written by the route
-	// that writes its record, and by nothing that observes the store, so a record a rule derived
-	// would suspend nothing while every listing said it did.
-	for _, t := range a.derives() {
-		if segs := t.segs(); len(segs) >= 2 && segs[0] == entity.ViffRoot && segs[1] == charter.System &&
-			(len(segs) == 2 || segs[2] == SuspensionKind) {
-			return fmt.Errorf("action.derive into %s: a suspension is made by `viff flow suspend`, "+
-				"and a record a rule wrote there would hold nothing", strings.Join(segs, "."))
-		}
-	}
-	// Past the comment wrapper before asking what the shape is — see derives(), which walks the
-	// same block and refused a correctly written rule for the same reason.
-	d := ir.Uncomment(a.Derive)
-	// Each entry names its place as a path, and its content is a literal payload or an `!each`.
-	if d.Type == ir.ArrayType {
-		if len(d.Values) == 0 {
-			return fmt.Errorf("action.derive is empty: it names where to write and what goes there")
-		}
-		for i, el := range d.Values {
-			t, ok := derivePathTarget(ir.Uncomment(el))
-			if !ok {
-				return fmt.Errorf("action.derive[%d] must be {path: \"<a.kinded.path>\", value: …}: the "+
-					"path is where it writes and the value is what goes there", i)
-			}
-			if isEach(deriveContentNode(ir.Uncomment(el))) {
-				// The `!each` NODE, not the entry holding it: the entry carries `path` and
-				// `value`, and the fan-out's closed keyspace is over/key/value.
-				if err := validateEach(deriveContentNode(ir.Uncomment(el))); err != nil {
-					return fmt.Errorf("action.derive[%d]: %w", i, err)
-				}
-				continue
-			}
-			where := strings.Join(t.Path, ".")
-			if err := checkLiteralDerive(t.Payload, where); err != nil {
-				return err
-			}
-			if t.Key != nil && t.ID != nil {
-				return fmt.Errorf("action.derive.%s has both `key` and `id`, which are the same "+
-					"question answered twice: `key` addresses one entity per value BENEATH this "+
-					"rule and subject, `id` addresses it by the value alone. Pick the one that "+
-					"says whether two subjects with the same value are one record or two", where)
-			}
-			if err := checkDeriveKey(t.Key, where); err != nil {
-				return err
-			}
-			if err := checkDeriveID(t.ID, where); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return fmt.Errorf("action.derive is a list of {path: \"<a.kinded.path>\", value: …} entries: the path " +
-		"is the place it writes under and the value is what goes there")
-}
-
-// validateEach checks a fan-out at install: the triple is there, `over` and `key` are single
-// references, `key` is rooted at the element, and `value` is an object whose references reach
-// the element or the subject's identity and nothing else.
-//
-// This is where the plain form's rule is RELAXED, and it is worth being exact about what
-// replaces it. A plain derive may not carry state because its address is (rule, subject) and a
-// stateful payload at a fixed address would make a read of a higher level live. A fan-out's
-// address is (rule, subject, key) and `key` is read out of the element — so the same answer
-// yields the same addresses carrying the same payloads, which is the same no-op by a different
-// route. Content may carry state exactly when the address is a function of that same state.
-func validateEach(n entity.Payload) error {
-	spec, err := readEach(n)
-	if err != nil {
-		return err
-	}
-	if _, ok := wholeExpr(spec.Over); !ok {
-		return fmt.Errorf("!each `over` must be one expression and nothing else, the collection " +
-			"to walk (`over: .[data.findings]`), not text with one in it: an expression embedded " +
-			"in a string interpolates to text, and there is nothing to walk in that")
-	}
-	// `key` or `id` — the same check, since they differ in what the engine puts in FRONT of
-	// the value, not in what the value may be read from.
-	which, spelling := spec.Key, "key"
-	if spec.ID != nil {
-		which, spelling = spec.ID, "id"
-	}
-	key, ok := wholeExpr(which)
-	if !ok {
-		return fmt.Errorf("!each `%s` must be one expression and nothing else, read from the "+
-			"element (`%s: .[item.symbol]`, or composed, `'.[item.symbol + \"-\" + item.kind]'`)",
-			spelling, spelling)
-	}
-	if bad := readsOnly(ir.FromString(key), false, refItem); bad != "" {
-		return fmt.Errorf("!each `%s` is %s, which reads %s: an element's address must be read "+
-			"out of THE ELEMENT, `%s`, and nothing else. That is the whole of what makes a "+
-			"fan-out safe — the same answer yields the same addresses — and one read from "+
-			"anywhere else would give every element the same address", spelling, key, bad, refItem)
-	}
-	// AND IT READS THE ELEMENT. Refusing every name but `item` leaves a key that reads no name at
-	// all, `.["fixed"]` or `.[1 + 1]`, and that is the same address for every element: each
-	// writes over the last, and the fan-out derives one entity.
-	if reads, _ := exprs.ReadsIn(key); !slices.ContainsFunc(reads, func(r exprs.Path) bool { return r[0] == refItem }) {
-		return fmt.Errorf("!each `%s` is %s, which reads nothing of the element: every element "+
-			"would land at one address, each writing over the last. An element's address is read "+
-			"out of THE ELEMENT, `%s: .[item.symbol]`", spelling, key, spelling)
-	}
-	if spec.Value == nil || spec.Value.Type != ir.ObjectType {
-		// Same reason a plain derive's payload must be an object: the engine writes the subject
-		// linkage into it, and a scalar has nowhere to hold it.
-		return fmt.Errorf("!each `value` must be an object: the engine writes the subject this " +
-			"derivation is about into it, which a scalar has nowhere to hold")
-	}
-	if bad := readsOnly(spec.Value, true, refItem, refs.RefSubject); bad != "" {
-		return fmt.Errorf("!each `value` reads %s: an element's payload may read the ELEMENT "+
-			"(`%s`) and the firing's subject (`%s` and its parts), and nothing else. "+
-			"`%s.commit` is refused here for the reason it is refused in a plain derive: it is "+
-			"a function of WHEN the firing happened rather than of what it is about, so a derive "+
-			"carrying one writes something new on every lap", bad, refItem, refs.RefSubject, refs.RefSubject)
-	}
-	return nil
-}
-
-// refItem is the element binding inside a fan-out. `item` rather than `resultItem` because
-// the construct is meant to work over `subject.value.something` too, and a name that hard-codes
-// where the collection came from would have to be renamed or duplicated the first time it does.
-const refItem = "item"
-
-// A derive may read its SUBJECT and nothing else — every part of it, including the subject's
-// state, but not the occasion of the firing.
-//
-// The line is not "identity, never state", which is where this started and which was too
-// strict. What the ordering actually needs is content THE LEVELS ABOVE CANNOT INFLUENCE, and an
-// expression cannot reach another entity at all: it reads the firing's own subject, or a
-// task's result. Nothing above can write the subject — a patch touches only its own subject
-// and a derive only climbs — so an upward read that wakes the rule without changing the subject
-// resolves subject.value to the same bytes, writes them to the same address, and dies as a
-// no-op. That is the property "reads may go anywhere" rests on, and subject.value keeps it.
-//
-// subject.commit does not, and it is the one part refused here. It is a function of WHEN the
-// firing happened rather than of the subject, so a read from above changes it:
-//
-//	L (level 0, subject S, reads D)   derive: { at: .[subject.commit] }
-//	H (level 10, subject D)           patch:  { seen: true }
-//
-//	S changes → L derives D{at: 100} → H patches D → L's read wakes it at commit 102 →
-//	D{at: 102}, a real change → H fires → …
-//
-// Unbounded, across a level, paced only by the throttle — the cycle the ordering exists to rule
-// out, and it would cost the read side its freedom (`read at your level or below` would have to
-// come back). The engine's own linkage stays commit-free for exactly this reason: recording the
-// causing commit at @sys.meta.derivedFrom would reintroduce the loop from inside the engine.
-//
-// readsOnly is the check, over every expression in a document: the first that reads a name
-// outside allowed, or subject.commit, as text to quote; "" when none does. `$env` reads every
-// name the environment holds, which is allowed exactly where the environment holds allowed and
-// nothing else (env). An expression that does not parse is answered with its error, since what
-// it reads cannot be said.
-func readsOnly(n entity.Payload, env bool, allowed ...string) string {
-	bad := ""
-	refs.EachText(n, func(s string) {
-		for _, sp := range exprs.Expressions(s) {
-			if bad != "" {
-				return
-			}
-			reads, err := exprs.Reads(sp.Expr)
-			if err != nil {
-				bad = fmt.Sprintf("%q, which does not parse (%v)", sp.Expr, err)
-				return
-			}
-			for _, r := range reads {
-				if !deriveMayRead(r, env, allowed) {
-					bad = fmt.Sprintf("%q in %q", strings.Join(r, "."), sp.Expr)
-					return
-				}
-			}
-		}
-	})
-	return bad
-}
-
-// deriveMayRead is whether a derive may read r: a name in allowed, and never subject.commit.
-func deriveMayRead(r exprs.Path, env bool, allowed []string) bool {
-	if r[0] == exprs.Env {
-		return env
-	}
-	if !slices.Contains(allowed, r[0]) {
-		return false
-	}
-	return r[0] != refs.RefSubject || len(r) < 2 || r[1] != refs.SubjPartCommit
-}
-
 // eachElements resolves a fan-out's `over` and yields the elements to derive from.
 //
 // `over` must name a LIST. That is narrower than it could be — a kpath can select across
@@ -1178,8 +696,8 @@ func deriveMayRead(r exprs.Path, env bool, allowed []string) bool {
 // derives one entity is the failure this whole construct exists to stop being possible. A
 // charter that wants a nested answer flattened says so in its answer contract, where the shape is
 // already declared, or in the expression: `.[data.groups | flatten()]`.
-func (e *Engine) eachElements(spec *eachSpec, env launch.Binding) ([]entity.Payload, error) {
-	over, _ := wholeExpr(spec.Over) // install-checked
+func (e *Engine) eachElements(spec *action.EachSpec, env launch.Binding) ([]entity.Payload, error) {
+	over, _ := action.WholeExpr(spec.Over) // install-checked
 	node, err := launch.ExpandValue(over, env)
 	if err != nil {
 		return nil, fmt.Errorf("!each over %s: %w", over, err)
@@ -1199,7 +717,7 @@ func (e *Engine) eachElements(spec *eachSpec, env launch.Binding) ([]entity.Payl
 // subject and its element, and a reader of this function does not have to trust a check
 // somewhere else to know that.
 func eachEnvFor(subject map[string]any, item entity.Payload) launch.Binding {
-	return launch.Binding{refs.RefSubject: subject, refItem: refs.AnyOf(item)}
+	return launch.Binding{refs.RefSubject: subject, action.RefItem: refs.AnyOf(item)}
 }
 
 // eachSegs addresses one derived element: (rule, subject, key), one segment per part.
@@ -1252,7 +770,7 @@ func (e *Engine) deriveSubject(oc occasion, subj entity.Ref, content entity.Payl
 // eachContent resolves what ONE element derives: its `value` with `item` and the subject sn
 // evaluated, then the engine's linkage. deriveContent's twin. sn is deriveSubject's for
 // spec.Value, asked once per firing by the caller: it is the same for every element.
-func (e *Engine) eachContent(spec *eachSpec, chain string, oc occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
+func (e *Engine) eachContent(spec *action.EachSpec, chain string, oc occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
 	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), e.readerFor(oc))
 	if err != nil {
 		return nil, err
@@ -1267,7 +785,7 @@ func (e *Engine) eachContent(spec *eachSpec, chain string, oc occasion, subj ent
 // produces a ledger that is quietly short, and short is the one failure a reader cannot see —
 // where a refused firing is loud, is about the whole answer, and leaves the previous state
 // standing to be re-derived when the answer is fixed.
-func eachKey(spec *eachSpec, env launch.Binding, at int) (string, error) {
+func eachKey(spec *action.EachSpec, env launch.Binding, at int) (string, error) {
 	which, spelling := spec.Key, "key"
 	if spec.ID != nil {
 		which, spelling = spec.ID, "id"
@@ -1289,10 +807,10 @@ func eachKey(spec *eachSpec, env launch.Binding, at int) (string, error) {
 // an empty one, and not the segment `null`: two elements that both lack the field would
 // otherwise share an entity. A composite is not a name at all.
 func keyText(key entity.Payload, env launch.Binding) (string, error) {
-	if lit := literalKey(key); lit != "" {
+	if lit := action.LiteralKey(key); lit != "" {
 		return lit, nil // an author-named id: the same address for every subject
 	}
-	x, _ := wholeExpr(key) // install-checked
+	x, _ := action.WholeExpr(key) // install-checked
 	n, err := launch.ExpandValue(x, env)
 	if err != nil {
 		return "", fmt.Errorf("key %s: %w", x, err)
@@ -1368,75 +886,4 @@ func strataText(all []Stratum) string {
 		parts = append(parts, fmt.Sprintf("%s=%d %s", s.Name, s.Level, matchesText(s.Match)))
 	}
 	return fmt.Sprintf("%v", parts)
-}
-
-// checkDeriveKey checks a single derive's `key` — the same two questions `!each`'s key answers,
-// minus the one about the element.
-//
-// It must be ONE expression and nothing else, for the reason a fan-out's must: one embedded in
-// text interpolates to a string, and an address assembled out of prose is not one anybody can
-// predict or find. And it may read only what the CONTENT may — the subject, including its state
-// — since the two are the same claim: the address is a function of the state, which is exactly
-// what makes carrying that state in the payload sound.
-// It is `id`'s check too: the two differ in what the engine puts in front of the value, not in
-// what the value may be read from.
-func checkDeriveKey(key entity.Payload, where string) error {
-	if key == nil {
-		return nil
-	}
-	x, ok := wholeExpr(key)
-	if !ok {
-		return fmt.Errorf("action.derive.%s `key` must be one expression and nothing else "+
-			"(`key: .[%s.value.sha]`): an expression embedded in a string interpolates to text, "+
-			"and an address is not something to assemble out of prose", where, refs.RefSubject)
-	}
-	if bad := readsOnly(key, true, refs.RefSubject); bad != "" {
-		return fmt.Errorf("action.derive.%s `key` is %s, which reads %s: a keyed derive's address "+
-			"may be read from the firing's SUBJECT and nothing else — %s.commit included, since a "+
-			"key that is a function of WHEN the rule fired writes a new entity on every lap",
-			where, x, bad, refs.RefSubject)
-	}
-	return nil
-}
-
-// checkDeriveID is checkDeriveKey for `id`, which admits one more spelling: A LITERAL. `id:
-// date` names one entity for every subject the rule ever fires about — the projection shape,
-// where the latest firing's bytes stand at an address a reader can spell. It is sound for the
-// reason a keyed derive is: the address is fixed and the content is the subject's, so a
-// re-fire about the same subject is a no-op, and a later subject is the later value. The base
-// charter's calendar is the customer: `mirror.schedule.date` is derived from every hourly tick.
-func checkDeriveID(id entity.Payload, where string) error {
-	if literalKey(id) != "" {
-		return nil
-	}
-	return checkDeriveKey(id, where)
-}
-
-// literalKey is the text of a key that is a plain string holding no expression, "" otherwise.
-func literalKey(key entity.Payload) string {
-	key = ir.Uncomment(key)
-	if key == nil || key.Type != ir.StringType || key.String == "" || exprs.Templated(key.String) {
-		return ""
-	}
-	return key.String
-}
-
-// checkLiteralDerive is the content check both derive spellings share: an object (the engine
-// writes the subject linkage into it, and expressions that read the subject alone.
-func checkLiteralDerive(payload entity.Payload, where string) error {
-	if payload == nil || payload.Type != ir.ObjectType {
-		return fmt.Errorf("action.derive.%s must be an object: the engine writes the subject this "+
-			"derivation is about into it, which a scalar has nowhere to hold", where)
-	}
-	if bad := readsOnly(payload, true, refs.RefSubject); bad != "" {
-		return fmt.Errorf("action.derive.%s reads %s: a derive may read the firing's SUBJECT "+
-			"(`%s` and its parts) and nothing else. That is what the whole ordering rests on: "+
-			"nothing above a derive's level can write its subject, so a re-fire woken from above "+
-			"writes the same bytes to the same address — a no-op the store ends by itself, which "+
-			"is why a rule may read a HIGHER level without that read becoming a cycle. "+
-			"%s.commit is refused for the same reason: it is a function of WHEN the rule fired, "+
-			"so a derive carrying it writes something new on every lap", where, bad, refs.RefSubject,
-			refs.RefSubject)
-	}
-	return nil
 }

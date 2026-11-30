@@ -63,7 +63,7 @@ func TestAFiringThatCannotBeResolvedWritesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-		_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, refs.FromSubject)
+		_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 	derived := func() int {

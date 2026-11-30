@@ -222,3 +222,6 @@ func Changes(c entity.Commit) []Change {
 	}
 	return out
 }
+
+// SuspensionKind is where the suspension records live: mirror.trigger.suspension.<id>.
+const SuspensionKind = "suspension"

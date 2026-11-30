@@ -6,6 +6,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -96,7 +97,7 @@ func TestEachKeyComposesAndRefusesNull(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-		_, err = tr.Action.applyOne("fan", oc, subj, eng, refs.FromSubject)
+		_, err = eng.applyOne(tr.Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 
@@ -141,10 +142,10 @@ func TestAHookWritesNullDataForATaskWithNoDocument(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Patch: entity.Obj{"stage": "reviewed", "report": ".[data]", "said": ".[result]"}.Payload(),
 			},
 		},
@@ -176,7 +177,7 @@ func TestAnExpressionThatDoesNotParseIsRefusedAtInstall(t *testing.T) {
 		err := eng.AddTrigger(Trigger{
 			Name:      "unparsed",
 			Condition: Condition{Subject: prSubject("open")},
-			Action:    Action{Patch: patch},
+			Action:    action.Action{Patch: patch},
 		})
 		if err == nil || !strings.Contains(err.Error(), "does not parse") {
 			t.Errorf("%s: install = %v, want it refused as not parsing", why, err)
@@ -247,7 +248,7 @@ func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 	tr := Trigger{
 		Name:      "absent",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Patch: entity.Obj{
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "done",
 			"f":     entity.Obj{"findings": ".[subject.value.missing]"}.Payload(),
 		}.Payload()},
@@ -261,7 +262,7 @@ func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-	_, err := tr.Action.applyOne("absent", oc, subj, eng, refs.FromSubject)
+	_, err := eng.applyOne(tr.Action, "absent", oc, subj, refs.FromSubject)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("firing = %v, want it refused for the absent field", err)
 	}

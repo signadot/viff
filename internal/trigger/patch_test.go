@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -36,11 +37,11 @@ func TestPatchMergesSiblingSubtrees(t *testing.T) {
 	for _, tr := range []Trigger{{
 		Name:      "first",
 		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: entity.Obj{"viff": entity.Obj{"a": entity.Obj{"step": 1}}}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"viff": entity.Obj{"a": entity.Obj{"step": 1}}}.Payload()},
 	}, {
 		Name:      "second",
 		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: entity.Obj{"viff": entity.Obj{"b": entity.Obj{"step": 2}}}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"viff": entity.Obj{"b": entity.Obj{"step": 2}}}.Payload()},
 	}} {
 		if err := eng.AddTrigger(tr); err != nil {
 			t.Fatalf("AddTrigger %s: %v", tr.Name, err)
@@ -72,7 +73,7 @@ func TestPatchDeletes(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "retract",
 		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: del},
+		Action:    action.Action{Patch: del},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -94,7 +95,7 @@ func TestPatchFlatRecordIsUnchanged(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "advance",
 		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -117,7 +118,7 @@ func TestPatchCreatesNamedSubject(t *testing.T) {
 			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: mm("audit.record.latest"),
 		},
-		Action: Action{Patch: entity.Obj{"stage": "noted"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "noted"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -149,7 +150,7 @@ func TestFailedPatchDoesNotSpawn(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "broken",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: bad,
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "must not run"},
 		},

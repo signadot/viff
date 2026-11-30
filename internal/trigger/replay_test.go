@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -30,7 +31,7 @@ func TestDropRecoveryViaReplay(t *testing.T) {
 	eng.AddTrigger(Trigger{
 		Name:      "elsewhere",
 		Condition: Condition{Subject: mm("audit.record.1")},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -79,7 +80,7 @@ func TestReplayedCommitsFireTriggers(t *testing.T) {
 		Name: "advance",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "x", "*"),
 			"value": map[string]any{"stage": "new"}}},
-		Action: Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())

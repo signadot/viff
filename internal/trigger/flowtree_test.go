@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
@@ -64,14 +65,14 @@ func TestFlowTreeJoinsHistoryAndCharter(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Patch:    entity.Obj{"stage": "reviewed"}.Payload(),
 				Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge $[subject.ref]"},
-				OnDone:   &Action{Patch: entity.Obj{"stage": "merged"}.Payload()},
-				OnFailed: &Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "escalate $[subject.ref]"}},
+				OnDone:   &action.Action{Patch: entity.Obj{"stage": "merged"}.Payload()},
+				OnFailed: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "escalate $[subject.ref]"}},
 			},
 		},
 	}); err != nil {
@@ -142,14 +143,14 @@ func TestFlowTreeSeqCarrierHooks(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "build",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "lint $[subject.ref]"}},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "test $[subject.ref]"},
-					OnFailed: &Action{Patch: entity.Obj{"stage": "broken"}.Payload()}},
+					OnFailed: &action.Action{Patch: entity.Obj{"stage": "broken"}.Payload()}},
 			},
-			OnDone:   &Action{Patch: entity.Obj{"stage": "built"}.Payload()},
-			OnFailed: &Action{Patch: entity.Obj{"stage": "broken"}.Payload()},
+			OnDone:   &action.Action{Patch: entity.Obj{"stage": "built"}.Payload()},
+			OnFailed: &action.Action{Patch: entity.Obj{"stage": "broken"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -198,9 +199,9 @@ func TestFlowTreePendingWhileRunning(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("never")},
-		Action: Action{
+		Action: action.Action{
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge $[subject.ref]"},
 				Patch: entity.Obj{"stage": "merging"}.Payload(),
 			},
@@ -292,10 +293,10 @@ func TestFlowTreeHookFailure(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -330,10 +331,10 @@ func TestFlowTreeSeqCarrierHookFailure(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "rollout",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch:  entity.Obj{"stage": "deploying"}.Payload(),
-			Seq:    []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "canary $[subject.ref]"}}},
-			OnDone: &Action{Patch: entity.Obj{"stage": "deployed"}.Payload()},
+			Seq:    []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "canary $[subject.ref]"}}},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "deployed"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)

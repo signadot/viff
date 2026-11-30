@@ -8,6 +8,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
@@ -129,7 +130,7 @@ func TestACommentDoesNotHideAReference(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		if got := readsOnly(n, true, refs.RefSubject); !strings.Contains(got, "subject.commit") {
+		if got := action.ReadsOnly(n, true, refs.RefSubject); !strings.Contains(got, "subject.commit") {
 			t.Errorf("%s: the content check found %q, so a derive carrying the firing's occasion "+
 				"would install", tc.name, got)
 		}

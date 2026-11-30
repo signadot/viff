@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -24,7 +25,7 @@ func TestCharterRoundTrip(t *testing.T) {
 				When:    match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}),
 				Subject: mm("demo.pr.*"),
 			},
-			Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		},
 		{
 			Name: "spawn-a-review",
@@ -32,7 +33,7 @@ func TestCharterRoundTrip(t *testing.T) {
 				Subject: mm("demo.pr.*"),
 			},
 			Gates: []Gate{{Name: "human", Mode: "ask"}},
-			Action: Action{Spawn: &launch.Spec{
+			Action: action.Action{Spawn: &launch.Spec{
 				Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]", Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}},
 			}},
 		},
@@ -45,7 +46,7 @@ func TestCharterRoundTrip(t *testing.T) {
 				Name: "two-approvals",
 				Need: 2,
 			}},
-			Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+			Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 		},
 	}
 

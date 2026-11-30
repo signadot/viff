@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -66,10 +67,10 @@ func TestCancelLiveCancelsWithoutHooks(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch:       entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:       &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnCancelled: &Action{Patch: entity.Obj{"stage": "hooked"}.Payload()},
+			OnCancelled: &action.Action{Patch: entity.Obj{"stage": "hooked"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatal(err)

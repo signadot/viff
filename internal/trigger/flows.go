@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
@@ -25,7 +26,7 @@ type flowTask struct {
 	// when THIS task reaches a terminal status — scoped to this task, not every task
 	// about the subject. nil for a task not spawned here: one adopted with a chain has its
 	// action looked up by it when it ends (hooksOf), and one with none has no action.
-	hooks *Action
+	hooks *action.Action
 	// within is what the hooks read by (occasion.within): the narrowing of the firing that
 	// spawned the task, worked out from the rule that fired, so that a hook reads what its own
 	// rule reads whatever has replaced that rule since. Only with hooks; nil reads whole.
@@ -199,7 +200,7 @@ func (e *Engine) AdoptChain(subject, id, chain string, h task.Handle) bool {
 // end is settled with no task at all (Settle) — the action its chain addresses in the charter as
 // it stands. A rule removed while its task ran, or a charter edited so the chain no longer
 // resolves, leaves no action to run, which is the correct outcome and not an error.
-func (e *Engine) hooksOf(fp flowTask) *Action {
+func (e *Engine) hooksOf(fp flowTask) *action.Action {
 	if fp.hooks != nil || fp.chain == "" {
 		return fp.hooks
 	}
@@ -352,7 +353,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 	if act == nil {
 		return
 	}
-	hook := act.hookFor(status)
+	hook := act.HookFor(status)
 	if hook == nil {
 		return
 	}
@@ -364,7 +365,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 	// kpath of the action that is about to run, so the id it spawns under is its address in
 	// the charter. (An empty field cannot happen — hookFor already returned non-nil only for
 	// a terminal status — but a chain is a wire-visible id, so do not build a malformed one.)
-	seg := hookField(status)
+	seg := action.HookField(status)
 	if seg == "" {
 		return
 	}
@@ -378,7 +379,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 		// element above is the rule's as it stands, and reads by it.
 		oc.within = fp.within
 	}
-	err := hook.apply(chain, oc, []entity.Ref{subj}, e, refs.FromCause)
+	err := e.applyAction(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
 	if errors.Is(err, ErrClosing) {
 		// Refused whole, as its charter is being taken down: no fault of the hook's, and nothing
 		// is written about it on a subject that outlives the charter.

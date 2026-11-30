@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -60,7 +61,7 @@ func TestARuleWithADescendingSubjectFires(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "seen",
 		Condition: Condition{Subject: match.Match{"path": mm("viff-dev..finding").SegNodes(), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

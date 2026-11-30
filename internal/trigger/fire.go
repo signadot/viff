@@ -9,6 +9,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
@@ -467,7 +468,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 		// writes or spawns under is where a reader can go and find the words. What fails in
 		// it is kept on the rule by apply, per subject.
 		chain := t.Name + "." + deniedField
-		if err := act.apply(chain, oc, subjects, e, refs.FromSubject); err != nil {
+		if err := e.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
 			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.denied[deniedPartGate], err)
 		}
 		return // some gate denied — no budget consumed
@@ -489,7 +490,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 			oc.passed = append(oc.passed, p)
 		}
 	}
-	_ = t.Action.apply(t.Name, oc, subjects, e, refs.FromSubject)
+	_ = e.applyAction(t.Action, t.Name, oc, subjects, refs.FromSubject)
 }
 
 // passedBy is a gate that asked and was passed, as its resolution says it was: on a ballot somebody cast, or on its
@@ -597,7 +598,7 @@ func matchText(m map[string]any) string {
 // spawnHooked is Spawn with completion hooks: hooks is the spawning action (its onX fire when
 // this task ends), chain is this spawn's position in a hook chain (for deterministic nested
 // ids). Public Spawn passes nil/"" — an ordinary spawn with no chaining.
-func (e *Engine) spawnHooked(id string, spec launch.Spec, hooks *Action, chain string) task.Handle {
+func (e *Engine) spawnHooked(id string, spec launch.Spec, hooks *action.Action, chain string) task.Handle {
 	return e.startHooked(id, spec, hooks, chain, nil, e.spawn)
 }
 
@@ -606,7 +607,7 @@ func (e *Engine) spawnHooked(id string, spec launch.Spec, hooks *Action, chain s
 // that has already failed — one that passes every check a spawn does and whose end track takes
 // at once, so its completion hooks run as a started task's would. within is the narrowing of the
 // firing that spawns it, which its hooks read by (flowTask.within).
-func (e *Engine) startHooked(id string, spec launch.Spec, hooks *Action, chain string, within [][]string,
+func (e *Engine) startHooked(id string, spec launch.Spec, hooks *action.Action, chain string, within [][]string,
 	start func(id string, spec launch.Spec) task.Handle) task.Handle {
 	if e.spawn == nil {
 		e.tracef("no spawner configured; cannot spawn %q", id)

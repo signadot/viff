@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
@@ -74,7 +75,7 @@ const (
 const seqEndedError = "error"
 
 // startSeq begins carrier's sequence about subj, unless one is already running for it.
-func (e *Engine) startSeq(chain string, carrier Action, oc occasion, subj entity.Ref, src refs.RefSource) {
+func (e *Engine) startSeq(chain string, carrier action.Action, oc occasion, subj entity.Ref, src refs.RefSource) {
 	// CLAIM FIRST, then decide — not the other way round, and not because it reads better.
 	// Checking `done` before claiming leaves a window: a firing reads "not done", the run
 	// already in progress finishes and RELEASES, and the reader then wins a free claim and
@@ -134,11 +135,11 @@ func (e *Engine) clearConclusion(chain string, subj entity.Ref) {
 // resumed says the elements run off a task's completion (resumeSeq) rather than off a firing
 // (startSeq). There an element is a completion hook in all but name — it reads the task's facts,
 // and the viff instance as it is when the task ended — and a failure is one too: see failResumed.
-func (e *Engine) advanceSeq(chain string, carrier Action, i int, oc occasion, subj entity.Ref, src refs.RefSource, resumed bool) {
+func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc occasion, subj entity.Ref, src refs.RefSource, resumed bool) {
 	for ; i < len(carrier.Seq); i++ {
 		el := carrier.Seq[i]
 		elChain := ids.SeqChain(chain, i)
-		h, err := el.applyOne(elChain, oc, subj, e, src)
+		h, err := e.applyOne(el, elChain, oc, subj, src)
 		if errors.Is(err, errHeld) {
 			// The element's own hooked spawn is held — a task of it is still ending about this
 			// subject, its onFailed not yet run — which is no failure of the element and no element
@@ -235,12 +236,12 @@ func occurrenceOf(oc occasion) int64 {
 // and no `done` is a run whose onDone is owed, and `done` is a run that owes nothing but its
 // claim. That second is also what a firing leaves that claimed a run already concluded and went
 // no further (startSeq), and the two are settled alike.
-func (e *Engine) finishSeq(chain string, carrier Action, oc occasion, subj entity.Ref, src refs.RefSource) {
+func (e *Engine) finishSeq(chain string, carrier action.Action, oc occasion, subj entity.Ref, src refs.RefSource) {
 	defer e.releaseRun(chain, subj)
 	defer e.publishSeq(chain, oc.parent, subj, entity.Obj{seqStep: len(carrier.Seq), seqDone: true})
 	if carrier.OnDone != nil {
 		hook := chain + "." + "onDone"
-		if err := carrier.OnDone.apply(hook, oc, []entity.Ref{subj}, e, src); err != nil {
+		if err := e.applyAction(*carrier.OnDone, hook, oc, []entity.Ref{subj}, src); err != nil {
 			// Record it against the task whose completion got us here. A sequence can also
 			// finish without one — every element being a bare patch completes immediately — and
 			// then ev is the original triggering change, whose ref is the subject rather than a
@@ -484,7 +485,7 @@ func (e *Engine) shapeOf(chain string) string {
 // collectShapes walks an action tree, recording a hash at every chain that carries a sequence.
 // A trigger may hold more than one — nesting a seq inside a seq is rejected, but a completion
 // hook of the root action may carry its own.
-func collectShapes(chain string, a *Action, into map[string]string) {
+func collectShapes(chain string, a *action.Action, into map[string]string) {
 	if len(a.Seq) > 0 {
 		into[chain] = seqShapeHash(a.Seq)
 	}
@@ -493,7 +494,7 @@ func collectShapes(chain string, a *Action, into map[string]string) {
 	}
 	for _, h := range []struct {
 		field string
-		act   *Action
+		act   *action.Action
 	}{
 		{"onDone", a.OnDone},
 		{"onFailed", a.OnFailed},
@@ -510,7 +511,7 @@ func collectShapes(chain string, a *Action, into map[string]string) {
 // very long time, and a retained snapshot per live sequence would be a retention floor the
 // store could never compact past. Detecting that the shape moved is all refusing to continue
 // needs — reconstructing the old one is not.
-func seqShapeHash(seq []Action) string {
+func seqShapeHash(seq []action.Action) string {
 	h := fnv.New32a()
 	for i, el := range seq {
 		n, err := el.ToTonyIR()

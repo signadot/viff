@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -20,10 +21,10 @@ func TestAHookNamingASubjectFieldIsAdvised(t *testing.T) {
 	notes := advise(Trigger{
 		Name:      "claim",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch:  entity.Obj{"stage": "claimed"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"sha": ".[covering]"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"sha": ".[covering]"}.Payload()},
 		},
 	})
 	var found string
@@ -49,9 +50,9 @@ func TestAHookNamingTheTaskIsNotAdvised(t *testing.T) {
 		notes := advise(Trigger{
 			Name:      "claim",
 			Condition: Condition{Subject: prSubject("open")},
-			Action: Action{
+			Action: action.Action{
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-				OnDone: &Action{Patch: entity.Obj{"saw": ".[" + name + "]"}.Payload()},
+				OnDone: &action.Action{Patch: entity.Obj{"saw": ".[" + name + "]"}.Payload()},
 			},
 		})
 		for _, n := range notes {
@@ -68,9 +69,9 @@ func TestADottedHookReferenceIsNotAdvised(t *testing.T) {
 	notes := advise(Trigger{
 		Name:      "claim",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{
+			OnDone: &action.Action{Patch: entity.Obj{
 				"sha": ".[subject.value.covering]", "sev": ".[data.severity]",
 			}.Payload()},
 		},
@@ -89,10 +90,10 @@ func TestAHookThatCannotResolveWritesTheFailureDown(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"sha": ".[covering]"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"sha": ".[covering]"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v — this is advised, not refused", err)

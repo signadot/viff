@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -47,7 +48,7 @@ func gated(t *testing.T, store entity.Store, res task.Resolver, g Gate) *Engine 
 		Name:      "merge",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []Gate{g},
-		Action:    Action{Patch: entity.Obj{"stage": "merged"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "merged"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -169,7 +170,7 @@ func TestGateValidation(t *testing.T) {
 			Name:      "merge",
 			Condition: Condition{Subject: mm("demo.pr.*")},
 			Gates:     []Gate{c.gate},
-			Action:    Action{Patch: entity.Obj{"ok": "yes"}.Payload()},
+			Action:    action.Action{Patch: entity.Obj{"ok": "yes"}.Payload()},
 		})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want it to say %q", c.name, err, c.want)

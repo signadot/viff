@@ -7,6 +7,7 @@ import (
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -38,7 +39,7 @@ func TestStartRestoresTheCharter(t *testing.T) {
 		Condition: trigger.Condition{
 			Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"}),
 		},
-		Action: trigger.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

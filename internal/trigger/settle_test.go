@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -78,10 +79,10 @@ func TestSettlingASpawnClaimRunsWhatItsTasksEndOwed(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-			OnDone:   &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-			OnFailed: &Action{Patch: entity.Obj{"stage": "failed", "lost": ".[orphaned]"}.Payload()},
+			OnDone:   &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnFailed: &action.Action{Patch: entity.Obj{"stage": "failed", "lost": ".[orphaned]"}.Payload()},
 		},
 	}
 	for name, c := range map[string]struct {
@@ -129,14 +130,14 @@ func deploy() Trigger {
 	return Trigger{
 		Name:      "deploy",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "build"},
-					OnFailed: &Action{Patch: entity.Obj{"stage": "broke", "lost": ".[orphaned]"}.Payload()}},
+					OnFailed: &action.Action{Patch: entity.Obj{"stage": "broke", "lost": ".[orphaned]"}.Payload()}},
 				{Patch: entity.Obj{"built": "yes"}.Payload()},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "ship"}},
 			},
-			OnDone: &Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 		},
 	}
 }
@@ -329,10 +330,10 @@ func TestSettleDoesNotReadTheRunBeforesRecord(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-			OnDone:   &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-			OnFailed: &Action{Patch: entity.Obj{"stage": "failed"}.Payload()},
+			OnDone:   &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnFailed: &action.Action{Patch: entity.Obj{"stage": "failed"}.Payload()},
 		},
 	}
 	eng, store, _ := settleWorld(t, rule, "reviewing")
@@ -394,9 +395,9 @@ func TestAnEngineIsShutUntilItsTasksAreIn(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		},
 	}
 	store := entitytest.Store(t)
@@ -439,9 +440,9 @@ func TestASequenceIsDoneOnceItsOnDoneHasRun(t *testing.T) {
 	rule := Trigger{
 		Name:      "tidy",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq:    []Action{{Patch: entity.Obj{"stage": "tidying"}.Payload()}},
-			OnDone: &Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "announce"}},
+		Action: action.Action{
+			Seq:    []action.Action{{Patch: entity.Obj{"stage": "tidying"}.Payload()}},
+			OnDone: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "announce"}},
 		},
 	}
 	eng, store, _ := settleWorld(t, rule, "closed")
@@ -494,9 +495,9 @@ func TestSettleLeavesAClaimWaitingOnAParkedLaunch(t *testing.T) {
 	rule := Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Action: action.Action{
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-			OnFailed: &Action{Patch: entity.Obj{"stage": "failed"}.Payload()},
+			OnFailed: &action.Action{Patch: entity.Obj{"stage": "failed"}.Payload()},
 		},
 	}
 	eng, store, _ := settleWorld(t, rule, "reviewing")

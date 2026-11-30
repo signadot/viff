@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -37,7 +38,7 @@ func TestAFiringGateNamesItsCharter(t *testing.T) {
 		Name:      "train-run",
 		Condition: Condition{Subject: mm("viff-dev.merge.*")},
 		Gates:     []Gate{{Name: "merge-to-main", Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}

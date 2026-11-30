@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -267,7 +268,7 @@ func TestATasksCredentialIsHeldWhereASpawnSpendsOne(t *testing.T) {
 		if err := codec.FromNode(node, &spec); err != nil {
 			t.Fatal(err)
 		}
-		rule := trigger.Trigger{Name: "r", Action: trigger.Action{Spawn: &spec}}
+		rule := trigger.Trigger{Name: "r", Action: action.Action{Spawn: &spec}}
 		if err := hold.holds(rule); (err == nil) != c.ok {
 			t.Errorf("a charter's spawn, %s: %v, want held %v", what, err, c.ok)
 		}

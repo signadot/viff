@@ -56,7 +56,7 @@ func (e *Engine) Close() {
 		e.forgetParked(l.id(e))
 		// What the launch held is given back as a task of it ending cancelled would: the
 		// claim a hooked spawn took, and the run of a sequence it was an element of.
-		if l.a.hooked() {
+		if l.a.Hooked() {
 			e.releaseRun(l.chain, l.subj)
 		}
 		e.stopSeq(l.chain, l.subj, task.Cancelled)

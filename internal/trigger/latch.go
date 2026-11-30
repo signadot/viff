@@ -3,6 +3,7 @@ package trigger
 import (
 	"fmt"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/pkg/schedule"
 )
 
@@ -25,7 +26,7 @@ import (
 // UNSATISFIABLE — can the subject still match once the action has run. That relation is
 // deselect.go, which answers in three parts: it latches, it definitely does not, or the check
 // cannot see. Only the middle one is refused. Here is what to say when it is.
-func checkLatch(c Condition, a Action) error {
+func checkLatch(c Condition, a action.Action) error {
 	if !spawns(a) {
 		return nil
 	}
@@ -78,4 +79,4 @@ func checkLatch(c Condition, a Action) error {
 // fact in the store rather than a live-task check, so it survives the reap. A seq is the
 // answer to this problem one level down, which is why demanding a subject latch of it as well
 // would be demanding the same guarantee twice.
-func spawns(a Action) bool { return a.Spawn != nil }
+func spawns(a action.Action) bool { return a.Spawn != nil }

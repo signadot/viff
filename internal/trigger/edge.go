@@ -305,7 +305,7 @@ func (e *Engine) working(t Trigger, subj entity.Ref) bool {
 // task ending and its hook writing, where the registry has already let the id go. The claim
 // itself settles a race; this spares a question on the docket for a firing it would refuse.
 func (e *Engine) heldForHook(t Trigger, subj entity.Ref) bool {
-	if !t.Action.hooked() {
+	if !t.Action.Hooked() {
 		return false
 	}
 	_, held, err := e.store.Get(mirror.ClaimRef(ids.SpawnID(e.idOwner(), ids.ChainID(t.Name), subj)))
@@ -337,7 +337,7 @@ func (e *Engine) heldOff(t Trigger, subj entity.Ref) bool {
 		e.tracef("%s: a task of its spawn holds %s until its hook has run; not firing", t.Name, subj)
 		held = true
 	}
-	if held && t.Action.hooked() {
+	if held && t.Action.Hooked() {
 		if e.refused == nil {
 			e.refused = map[string]bool{}
 		}

@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"go.viff.dev/viff/internal/resolver"
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/pkg/entity"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -55,7 +54,7 @@ var seed = []struct {
 	{entity.ViffRef(charter.System, charter.PackageKind), entity.Read, []string{entity.Everyone}},
 	// A suspension is written by the route that holds its table, as the system; what it holds,
 	// and who holds it, is everybody's to read, so a suspended thing is never a mystery.
-	{entity.ViffRef(charter.System, trigger.SuspensionKind), entity.Read, []string{entity.Everyone}},
+	{entity.ViffRef(charter.System, charter.SuspensionKind), entity.Read, []string{entity.Everyone}},
 	// The charter's records as one tree: every kind beneath is everybody's to read by its own
 	// row, and this one holds out the node above them, so `mirror.trigger..` is one read and one
 	// watch. It reaches nothing beneath that carries a record, which each kind does.

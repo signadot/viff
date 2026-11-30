@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
@@ -43,7 +44,7 @@ func TestCompletionWhenSweepsItsSubject(t *testing.T) {
 			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			Subject: mm("demo.pr.*"),
 		},
-		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -90,9 +91,9 @@ func TestSubjectBindingIsTheResolvedSubject(t *testing.T) {
 			// A predicate the action advances past, so the rule has an end state.
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewing"}},
 		},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "follow up on $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "followed"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "followed"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -142,7 +143,7 @@ func TestUnresolvableSubjectDoesNotFire(t *testing.T) {
 			Subject: mm("demo.pr.*"),
 		},
 		Gates:  []Gate{{Mode: "ask"}},
-		Action: Action{Patch: entity.Obj{"stage": "x"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "x"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -225,7 +226,7 @@ func TestSubjectOnlyNeedsNoKind(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "any-demo-change",
 		Condition: Condition{Subject: mm("demo.*.*")},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("a subject-only condition over a whole place must install: %v", err)
 	}
@@ -252,7 +253,7 @@ func TestSubjectIsASelectionNotTheChangedEntity(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

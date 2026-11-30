@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -37,7 +38,7 @@ func echoTrigger(name string) Trigger {
 			"path":  pathOf("demo", "task", "*"),
 			"value": map[string]any{"stage": "ready"},
 		}},
-		Action: Action{Patch: entity.Obj{"echo": ".[note]"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"echo": ".[note]"}.Payload()},
 	}
 }
 

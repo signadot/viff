@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -25,7 +26,7 @@ func TestControlOutranksObservation(t *testing.T) {
 	eng.AddTrigger(Trigger{
 		Name:      "count",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "*", "*"), "value": map[string]any{"stage": "new"}}},
-		Action:    Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())

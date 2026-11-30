@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -27,7 +28,7 @@ func TestASpawnsReposAreCheckedAtInstall(t *testing.T) {
 		}
 		return Trigger{
 			Name: "fix", Condition: Condition{Subject: prSubject("open")},
-			Action: Action{Patch: entity.Obj{"stage": "fixing"}.Payload(),
+			Action: action.Action{Patch: entity.Obj{"stage": "fixing"}.Payload(),
 				Spawn: &launch.Spec{Prompt: "p", Agent: &runner.Agent{Name: "viff"},
 					Environment: systems.Environment{Systems: systems.Systems{"git": git}}}},
 		}

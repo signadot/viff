@@ -10,6 +10,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/parse"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
@@ -34,8 +35,8 @@ func TestOnDeniedLatchesTheSubject(t *testing.T) {
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approval", Mode: "ask",
 		}}},
-		Action:   Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-		OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
+		Action:   action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		OnDenied: &action.Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -68,8 +69,8 @@ func TestOnDeniedOnAThresholdGate(t *testing.T) {
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approvals", Need: 2,
 		}}},
-		Action:   Action{Patch: entity.Obj{"outcome": "merged"}.Payload()},
-		OnDenied: &Action{Patch: entity.Obj{"outcome": "rejected"}.Payload()},
+		Action:   action.Action{Patch: entity.Obj{"outcome": "merged"}.Payload()},
+		OnDenied: &action.Action{Patch: entity.Obj{"outcome": "rejected"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -110,8 +111,8 @@ func TestNoDecisionWritesNothing(t *testing.T) {
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approval", Mode: "ask",
 		}}},
-		Action:   Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-		OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
+		Action:   action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		OnDenied: &action.Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -135,10 +136,10 @@ func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
 			Name:      "guard",
 			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 			Gating:    &Gating{Gates: []Gate{g}},
-			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		}
 		for _, d := range denied {
-			r.OnDenied = &Action{Patch: d.Payload()}
+			r.OnDenied = &action.Action{Patch: d.Payload()}
 		}
 		return r
 	}
@@ -185,8 +186,8 @@ func TestAdviseReadsACompoundPredicate(t *testing.T) {
 			Name:      "guard",
 			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": compound}},
 			Gating:    &Gating{Gates: []Gate{{Name: "approval", Mode: "ask"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-			OnDenied:  &Action{Patch: denied},
+			Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDenied:  &action.Action{Patch: denied},
 		}
 	}
 	if notes := advise(gated(entity.Obj{"stage": "rejected"}.Payload())); len(notes) != 0 {
@@ -210,8 +211,8 @@ func TestOnDeniedRunsOnceAndReadsWhoRefused(t *testing.T) {
 		Name:      "guard",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []Gate{{Name: "security", Mode: "ask"}, {Name: "release", Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-		OnDenied: &Action{Patch: entity.Obj{
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		OnDenied: &action.Action{Patch: entity.Obj{
 			"stage": "rejected", "at": ".[denied.gate]", "option": ".[denied.option]", "by": ".[denied.by]",
 			"runs": ".[(subject.value.runs ?? 0) + 1]",
 		}.Payload()},
@@ -250,8 +251,8 @@ func TestAGatesOnDeniedReadsAsTheRules(t *testing.T) {
 		Name:      "guard",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates: []Gate{{Name: "noted", Mode: "auto"}, {Name: "approval", Mode: "ask",
-			OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()}}},
-		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDenied: &action.Action{Patch: entity.Obj{"stage": "rejected"}.Payload()}}},
+		Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}
 	if err := eng.AddTrigger(rule); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -272,11 +273,11 @@ func TestAGatesOnDeniedReadsAsTheRules(t *testing.T) {
 // And refused where it says something the rule's field cannot, with what to write: read as the
 // rule's, it would run on a refusal its author gave no consequence.
 func TestAnOnDeniedTheRuleCannotSayIsRefused(t *testing.T) {
-	act := func(stage string) *Action { return &Action{Patch: entity.Obj{"stage": stage}.Payload()} }
+	act := func(stage string) *action.Action { return &action.Action{Patch: entity.Obj{"stage": stage}.Payload()} }
 	for _, tc := range []struct {
 		name   string
 		gates  []Gate
-		denied *Action
+		denied *action.Action
 		want   string
 	}{
 		{"two gates with one each",
@@ -294,7 +295,7 @@ func TestAnOnDeniedTheRuleCannotSayIsRefused(t *testing.T) {
 			Name:      "guard",
 			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 			Gates:     tc.gates,
-			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 			OnDenied:  tc.denied,
 		})
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

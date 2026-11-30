@@ -82,7 +82,7 @@ func TestEachInstallsInEitherLayout(t *testing.T) {
 				t.Fatalf("rule %q does not install: %v", tr.Name, err)
 			}
 			// …and the target was READ as a fan-out rather than as a payload.
-			ds := tr.Action.allDerives()
+			ds := tr.Action.AllDerives()
 			if len(ds) != 1 || ds[0].Each == nil {
 				t.Fatalf("derive read as %+v, want one target carrying an Each", ds)
 			}
@@ -180,12 +180,12 @@ func TestPlainDeriveIsUnchanged(t *testing.T) {
 	if err := eng.addTrigger(trigs[0], "", RunnersChecked); err != nil {
 		t.Fatalf("does not install: %v", err)
 	}
-	ds := trigs[0].Action.allDerives()
+	ds := trigs[0].Action.AllDerives()
 	if len(ds) != 1 || ds[0].Each != nil || ds[0].Payload == nil {
 		t.Fatalf("plain derive read as %+v, want a payload and no Each", ds)
 	}
-	if ds[0].addr() != "signadot.feature" {
-		t.Errorf("address = %q", ds[0].addr())
+	if ds[0].Addr() != "signadot.feature" {
+		t.Errorf("address = %q", ds[0].Addr())
 	}
 }
 
@@ -272,7 +272,7 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-		_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, refs.FromSubject)
+		_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 	// AT THE DEPTH A FAN-OUT LANDS: the target `drift.finding`, the rule that derived, the
@@ -395,7 +395,7 @@ func TestEachRefusesAnElementWithNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-	_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, refs.FromSubject)
+	_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 	if err == nil {
 		t.Fatal("the firing succeeded; an element with no key must fail it")
 	}
@@ -495,7 +495,7 @@ func TestEachOverATaskAnswer(t *testing.T) {
 	}
 	subj := entity.RefAt("git", "commit", "viff/abc")
 	hook := trigs[0].Action.OnDone
-	if _, err := hook.applyOne("review.onDone", occasion{ev: entity.Event{Ref: subj, To: answer}}, subj, eng, refs.FromCause); err != nil {
+	if _, err := eng.applyOne(*hook, "review.onDone", occasion{ev: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
 		t.Fatalf("the hook failed: %v", err)
 	}
 
@@ -589,7 +589,7 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: head}}
-	if _, err := trigs[0].Action.applyOne("gather", oc, subj, eng, refs.FromSubject); err != nil {
+	if _, err := eng.applyOne(trigs[0].Action, "gather", oc, subj, refs.FromSubject); err != nil {
 		t.Fatalf("gather failed: %v", err)
 	}
 

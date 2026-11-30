@@ -13,6 +13,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -262,7 +263,7 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 	if err := t.Condition.validate(); err != nil {
 		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
 	}
-	if err := t.Action.validate(); err != nil {
+	if err := t.Action.Validate(); err != nil {
 		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
 	}
 	// AGAINST WHAT THE RUNNERS OFFER, where the author is present: a spawn a runner offers and
@@ -274,11 +275,11 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 	if e.offerCheck != nil {
 		// Every spawn is asked: a refusal of a later one outranks a hold for an earlier one.
 		var refused, unoffered error
-		t.Action.eachSpawn(t.Name, func(chain string, spec *launch.Spec) {
+		t.Action.EachSpawnAt(t.Name, func(chain string, spec *launch.Spec) {
 			if refused != nil {
 				return
 			}
-			l, known := installLaunch(*spec)
+			l, known := action.InstallLaunch(*spec)
 			if !known {
 				return // the doer is picked or bound at the firing, and routed then
 			}
@@ -312,12 +313,12 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 	// and is not — and a worse instance than the ones already caught, because there is no
 	// half-written field to notice: the whole action is missing. A gate does not rescue it
 	// either. A gate with no action poses a question whose answer nothing reads.
-	if !t.Action.does() {
+	if !t.Action.Does() {
 		return nil, fmt.Errorf("trigger %q: the action does nothing — it has no patch, derive, spawn "+
 			"or seq, so the rule watches its subtree and writes nothing whatever it sees. Give "+
 			"it an action (a `patch` is one line), or remove the rule", t.Name)
 	}
-	if err := t.Action.noNestedSeq(false); err != nil {
+	if err := t.Action.NoNestedSeq(false); err != nil {
 		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
 	}
 	// A CREDENTIAL SAYS WHICH GATE LET THE WORK THROUGH, so it is asked for where there is one to
@@ -325,7 +326,7 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 	// a rule with none does not: work that reaches another system unattended does so because its
 	// charter says so, where a reviewer reads it. Refused here, where the author is present, and
 	// not at the first firing, which would start a task only to fail it.
-	if where := t.Action.credentialBeneath(""); where != "" {
+	if where := t.Action.CredentialBeneath(""); where != "" {
 		return nil, fmt.Errorf("trigger %q: %s asks for a credential, and a credential goes to the "+
 			"spawn a gate let through, which is the rule's own: a hook or a sequence step starts "+
 			"after the answer was given. Make the promotion a rule of its own, with its own gate", t.Name, where)
@@ -361,7 +362,7 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
 	}
 	if denied != nil {
-		if err := denied.validate(); err != nil {
+		if err := denied.Validate(); err != nil {
 			return nil, fmt.Errorf("trigger %q: onDenied: %w", t.Name, err)
 		}
 	}

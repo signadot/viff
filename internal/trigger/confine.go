@@ -113,9 +113,9 @@ func (e *Engine) checkReserved(t Trigger, as string) error {
 	if t.writesSubject() && under(t.Condition.Subject.Segs()) {
 		return fmt.Errorf("subject %s is patched by this rule: %w", subjectText(t.Condition.Subject), errReservedWrite)
 	}
-	for _, d := range t.Action.allDerives() {
-		if under(d.segs()) {
-			return fmt.Errorf("derive into %s: %w", d.addr(), errReservedWrite)
+	for _, d := range t.Action.AllDerives() {
+		if under(d.Segs()) {
+			return fmt.Errorf("derive into %s: %w", d.Addr(), errReservedWrite)
 		}
 	}
 	return nil
@@ -144,10 +144,10 @@ func (e *Engine) checkConfined(t Trigger) error {
 			"READS its subject — deriving elsewhere from it — may select anywhere)",
 			subjectText(t.Condition.Subject), e.confine)
 	}
-	for _, d := range t.Action.allDerives() {
-		if !outer.Contains(d.match()) {
+	for _, d := range t.Action.AllDerives() {
+		if !outer.Contains(d.Match()) {
 			return fmt.Errorf("derive into %s is outside %s: a charter installed at an address "+
-				"may only write inside it", d.addr(), e.confine)
+				"may only write inside it", d.Addr(), e.confine)
 		}
 	}
 	return nil
@@ -220,28 +220,11 @@ func ParseAt(at string) (match.Subtree, error) {
 // through the same places `allDerives` looks — hooks, sequence elements — plus the rule's
 // `onDenied`, which is an action about the same subjects and is how a refusal is recorded.
 func (t Trigger) writesSubject() bool {
-	if t.Action.writesSubject() {
+	if t.Action.WritesSubject() {
 		return true
 	}
-	if d := t.denied(); d != nil && d.writesSubject() {
+	if d := t.denied(); d != nil && d.WritesSubject() {
 		return true
-	}
-	return false
-}
-
-func (a Action) writesSubject() bool {
-	if a.Patch != nil {
-		return true
-	}
-	for _, el := range a.Seq {
-		if el.writesSubject() {
-			return true
-		}
-	}
-	for _, h := range []*Action{a.OnDone, a.OnFailed, a.OnCancelled} {
-		if h != nil && h.writesSubject() {
-			return true
-		}
 	}
 	return false
 }

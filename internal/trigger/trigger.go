@@ -17,19 +17,17 @@ package trigger
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"sync"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
-	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/systems"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -109,8 +107,8 @@ type Trigger struct {
 	// It exists because a resolver had nowhere to be named for a FIRING's gates. A spawn
 	// says `resolver:` for the run it starts; a rule had no counterpart, so the named door
 	// was open on one side of the design and shut on the other.
-	Gating *Gating `tony:"field=gating,omitzero"`
-	Action Action  `tony:"field=action"`
+	Gating *Gating       `tony:"field=gating,omitzero"`
+	Action action.Action `tony:"field=action"`
 	// OnDenied is what a NO means for the subject: the action applied when the rule's gates
 	// refuse, about the same subject the firing was about. It is the other branch of the
 	// gates' verdict, beside Action: a yes runs Action, a no runs OnDenied, and a question
@@ -132,7 +130,7 @@ type Trigger struct {
 	//
 	// A gate's own `onDenied` (Gate.OnDenied) is the older spelling of this field, still read
 	// where it says the same thing: see Denied.
-	OnDenied *Action `tony:"field=onDenied,omitzero"`
+	OnDenied *action.Action `tony:"field=onDenied,omitzero"`
 
 	// Task is the task whose tools installed the rule, or "" for one a person or the system
 	// installed. TaskEnvironment is what that task could hand on when it installed the rule, its
@@ -186,7 +184,7 @@ const deniedField = "onDenied"
 // gate that asks beside one whose refusal alone had a consequence. Those are refused with what
 // to write, because reading them as the rule's would run an action on a refusal its author gave
 // none.
-func (t Trigger) Denied() (*Action, error) {
+func (t Trigger) Denied() (*action.Action, error) {
 	var carrier = -1
 	var carriers []string
 	gates := t.AllGates()
@@ -229,7 +227,7 @@ func (t Trigger) Denied() (*Action, error) {
 }
 
 // denied is Denied for a rule that was vetted: the action, or nil.
-func (t Trigger) denied() *Action {
+func (t Trigger) denied() *action.Action {
 	a, _ := t.Denied()
 	return a
 }
@@ -470,7 +468,7 @@ type Gate struct {
 	// is the gates' verdict and what follows it is the rule's, so the rule reads it
 	// (Trigger.Denied), and only where it says what the rule's own field would. New charters
 	// write `onDenied` on the rule, beside `action`.
-	OnDenied *Action `tony:"field=onDenied,omitzero"`
+	OnDenied *action.Action `tony:"field=onDenied,omitzero"`
 }
 
 // validate refuses a gate whose question cannot be posed as written. Every refusal names
@@ -802,329 +800,6 @@ func firingWithin(t Trigger) [][]string {
 
 // Action is what a trigger does when it fires
 
-// Action is what a trigger does when it fires and its gates proceed — declarative data,
-// not a Go closure: optionally set fields on an entity (a state transition) and/or spawn a
-// task (a launch.Spec). The engine interprets it via apply.
-//
-// It has no target of its own: what an action acts on is the Condition's Subject. (This
-// replaced a `setRef` field and a charter-set `spawn.subject`, which expressed the same
-// thing twice, by side channel, and only existed because the subject reference was wired to
-// the matched entity rather than to the subject.)
-//
-// The names an action's expressions read: each field of the changed payload by name (`stage`,
-// `path`, …), and `subject`, the RESOLVED subject, set last so a payload field cannot shadow
-// it. A Patch value that is one `.[…]` and nothing else becomes the expression's value, keeping
-// its type (`.[result]`, `.[viff.review.step]`, `.[result.findings[0].id]`) — see deref.go,
-// which is what lets a task's output become a fact the next `when` can match rather than only
-// text in the next prompt. A `$[…]` inside text is written into the text, in a patch as in a
-// Spawn's strings (launch.Spec.Bind).
-//
-//tony:schemagen=viff-action,notag,comment=Doc,lineComment=Note
-type Action struct {
-	// Doc and Note are the comments this was WRITTEN with — the lines above it, and the one
-	// beside it. See Trigger.Doc: they ride the node rather than being fields of the document,
-	// and they exist so a charter read back is the one its author wrote.
-	Doc  []string `tony:"-"`
-	Note []string `tony:"-"`
-	// Patch is applied to the subject's payload with tony.Patch — the WRITE half of the
-	// vocabulary whose read half is a Match. It merges rather than assigns, so a nested
-	// write touches one subtree instead of replacing its parent, and it can carry the
-	// mergeop operators (`!delete`, `!replace`, …) that a field overlay had no way to say.
-	//
-	// It replaced `set`, a shallow top-level overlay. The name went with the semantics:
-	// this deep-merges, deletes and replaces, and "set" describes one of those. (Like the
-	// read side's `value`, it is unrestricted in shape: `patch: 42` is a legitimate
-	// whole-value replace, because a payload is any tony value.) See docs/trigger-model.md.
-	// Spelled entity.Payload, which is what it IS. That was impossible until go-tony
-	// v0.0.95: the resolver could not follow an alias ("Payload is not a named type"), so
-	// every schemagen'd field had to say *ir.Node and the domain vocabulary was absent from
-	// exactly the declarations a reader of the schema reads. Fixed, so the name is back.
-	Patch entity.Payload `tony:"field=patch,omitzero"`
-
-	// Derive writes an entity that is NOT the subject — the one thing a patch cannot do, and
-	// the reason the level ordering exists. It is addressed <system>.<kind>, exactly two
-	// levels, and everything below is payload; the derived entity's id is the engine's (a
-	// function of rule and subject), as a spawn's is, so a re-fire is idempotent and no two
-	// rules can ever address the same derived entity.
-	//
-	// Its content may reference the firing's SUBJECT and nothing else — every part of it,
-	// including subject.value, and refused at install for anything further (validateDerive,
-	// via deriveMayReference). The line is not "no references": that was where this started
-	// and it was too strict, since including something of the subject in another entity is
-	// what a derive is FOR.
-	//
-	// What the ordering actually needs is content the levels above cannot influence. Nothing
-	// above can write the subject — a patch touches only its own subject and a derive only
-	// climbs — so a read from above that wakes the rule without changing the subject resolves
-	// subject.value to the same bytes, writes them to the same address, and dies as a no-op
-	// the store ends by itself. That is what lets a rule read a HIGHER level without the read
-	// becoming a cycle. subject.commit is the one part refused, because it is a function of
-	// WHEN the firing happened rather than of the subject, so a read from above does change
-	// it. The worked cycle is on deriveMayReference. See stratum.go and docs/strata.md.
-	Derive entity.Payload `tony:"field=derive,omitzero"`
-
-	Spawn *launch.Spec `tony:"field=spawn,omitzero"`
-
-	// Seq runs its elements IN ORDER, each starting when the previous one completes. It is
-	// the only construct the model needed for sequencing, because parallelism already has
-	// one: independent triggers matching the same condition. The two axes stay orthogonal in
-	// the id space — breadth is distinct roots sharing a subject, depth is extension of one
-	// chain — which is why there is no `par`. See docs/trigger-model.md.
-	//
-	// The sequence owns the DONE slot of each element: an element may carry onFailed /
-	// onCancelled as off-ramps (firing one ends the sequence), but not onDone,
-	// because the list already says what comes next. This action's own onDone fires after the
-	// WHOLE sequence, so a sequence is a unit with its own completion and nesting composes.
-	// SeqDoc/SeqNote: the list is not a struct, so the comments about `seq:` need the field.
-	// SeqDoc takes the line above `seq:` AND the one above its first element, which are one
-	// comment (see Trigger.GatesDoc); each later element keeps its own on the Action it is.
-	SeqDoc  []string `tony:"-"`
-	SeqNote []string `tony:"-"`
-	Seq     []Action `tony:"field=seq,omitzero,comment=SeqDoc,lineComment=SeqNote"`
-
-	// Completion hooks: when this action's Spawn reaches a terminal status, the matching
-	// hook fires as a full Action (set + spawn + its own onX) about the same subject — so a
-	// chain (review → merge → approve) reads top-to-bottom in one trigger. The engine applies
-	// it scoped to exactly this spawn's task (see Engine.applyHook / hookFor). A task that
-	// ended because viff and its runner lost each other is `failed`, and its record says
-	// `orphaned: true`, which onFailed reads.
-	OnDone      *Action `tony:"field=onDone,omitzero"`      // status done (success)
-	OnFailed    *Action `tony:"field=onFailed,omitzero"`    // status failed
-	OnCancelled *Action `tony:"field=onCancelled,omitzero"` // status cancelled
-}
-
-// hookFor returns the completion hook for a terminal status (nil if none). The three terminal
-// statuses map to the three onX fields; non-terminal statuses have no hook.
-func (a *Action) hookFor(s task.Status) *Action {
-	switch s {
-	case task.Done:
-		return a.OnDone
-	case task.Failed:
-		return a.OnFailed
-	case task.Cancelled:
-		return a.OnCancelled
-	}
-	return nil
-}
-
-// hookField is hookFor's other half: the NAME of the field a terminal status fires, which
-// is the segment a chain kpath descends by. `review` + status done → `review.onDone`, which
-// is the address of that hook inside the trigger — so a chain reads back as a lookup into
-// the charter rather than as a private naming scheme. Empty for a non-terminal status.
-func hookField(s task.Status) string {
-	switch s {
-	case task.Done:
-		return "onDone"
-	case task.Failed:
-		return "onFailed"
-	case task.Cancelled:
-		return "onCancelled"
-	}
-	return ""
-}
-
-// hasHooks reports whether any completion hook is set — used to require a spawn for them.
-func (a *Action) hasHooks() bool {
-	return a.OnDone != nil || a.OnFailed != nil || a.OnCancelled != nil
-}
-
-// does reports whether this action would do anything at all: write the subject, write another
-// entity, or start work. Hooks are not among them — a hook is what happens WHEN something
-// finishes, and there is nothing here to finish (validate refuses that separately).
-func (a *Action) does() bool {
-	return a.Patch != nil || a.Derive != nil || a.Spawn != nil || len(a.Seq) > 0
-}
-
-// validate reports whether the action is installable (called from AddTrigger). A completion
-// hook needs a task to complete, so any onX requires a spawn; each hook is itself an action
-// and is validated recursively.
-func (a Action) validate() error {
-	// THE OLD SPELLING, refused before anything is asked of the expressions: `$subject.value.sha`
-	// in a patch is text now, and would land on the subject as text (deref.go, legacyRef). The
-	// refusal says what to write, which no later check could.
-	for _, part := range []struct {
-		name string
-		doc  entity.Payload
-	}{{"action.patch", a.Patch}, {"action.derive", a.Derive}} {
-		if err := refs.LegacyAddress(part.name, part.doc); err != nil {
-			return err
-		}
-		if ref := refs.LegacyRef(part.doc); ref != "" {
-			return refs.LegacyRefusal(part.name, ref)
-		}
-		// Each expression parses, and a whole value is not a map or list literal, which would
-		// write null for what is absent (deref.go, expressionRefusal).
-		if err := refs.ExpressionRefusal(part.name, part.doc); err != nil {
-			return err
-		}
-	}
-	// The derive's own shape and its content rule. Checked here so it runs over every action in
-	// the tree — validate recurses into a sequence's elements and a hook's action — while WHERE
-	// a derive may land, and where a path read inside one may reach, are checked once per rule
-	// against the strata (stratum.go).
-	if err := a.validateDerive(); err != nil {
-		return err
-	}
-	// A path read anywhere in this action, patch or derive: its shape, and the two segments the
-	// level check reads. `!get-path` additionally refuses anything that could name several
-	// things, which is what tells it apart from `!list-paths`.
-	for _, p := range []entity.Payload{a.Patch, a.Derive} {
-		if _, err := refs.ReadTargets(p); err != nil {
-			return err
-		}
-	}
-	// A hook needs something that can COMPLETE. That used to mean a spawn; a sequence
-	// completes too, when its last element does.
-	if a.hasHooks() && a.Spawn == nil && len(a.Seq) == 0 {
-		return fmt.Errorf("action.onX requires a spawn or a seq — a completion hook needs " +
-			"something that finishes")
-	}
-	if len(a.Seq) > 0 && a.Spawn != nil {
-		return fmt.Errorf("action has both `spawn` and `seq`: which one the sequence waits " +
-			"for would be a coin flip. Put the spawn in the sequence as its first element")
-	}
-	// WHOSE AUTHORITY A TASK CARRIES is the charter's to ask for and the engine's to find out:
-	// `as: subject` says "with whoever owns the record this is about", and the engine reads who
-	// that is at the firing. A charter naming whom its task acts for would be naming whoever it
-	// liked to act as, so that is refused rather than overwritten — the author is here to be told.
-	if a.Spawn != nil {
-		if a.Spawn.As != "" && a.Spawn.As != launch.AsSubject {
-			return fmt.Errorf("spawn `as: %s`: the one thing a task can act with beside its rule is "+
-				"`as: subject`, the owner of the record the firing is about", a.Spawn.As)
-		}
-		if a.Spawn.ActsFor != "" {
-			return fmt.Errorf("spawn `actsFor:` is the engine's to set, from `as: subject` at the " +
-				"firing; a charter naming who its task acts as would act as anybody")
-		}
-		// What the firing's gates settled is the engine's account too, and for a sharper reason:
-		// it is what a credential vouches for.
-		if len(a.Spawn.Passed) > 0 {
-			return fmt.Errorf("spawn `passed:` is the engine's to set, from the gates the firing " +
-				"passed; a charter naming them would vouch for an answer nobody gave")
-		}
-		// A credential's audience is declared: a word the charter wrote, read with the rule.
-		if c := a.Spawn.Credential; c != nil {
-			switch aud := strings.TrimSpace(c.Audience); {
-			case aud == "":
-				return fmt.Errorf("spawn `credential:` names no audience: `credential: {audience: …}` " +
-					"says which system the token is for")
-			case exprs.Templated(aud):
-				return fmt.Errorf("spawn `credential: {audience: %s}`: the audience is declared and "+
-					"not derived, so text in the subject cannot choose which system a token is good for", aud)
-			}
-		}
-		// What the task can reach: the shape is checked here, with the author present, rather
-		// than at a firing.
-		if err := templatedEnvironment(a.Spawn.Environment).Check(); err != nil {
-			return fmt.Errorf("spawn.environment.%w", err)
-		}
-		// $principal is whom the task acts for, and a rule's task acts for somebody only `as:
-		// subject`.
-		if a.Spawn.As == "" && a.Spawn.Autonomy.NamesPrincipal() {
-			return fmt.Errorf("spawn.autonomy: %s is whom the task acts for, and this rule's task acts "+
-				"for nobody but its rule; spawn it `as: subject`, or name who answers", task.PrincipalAnswerer)
-		}
-		// A spawn's autonomy is checked as the runner will check it, here, with the author present.
-		if err := a.Spawn.Autonomy.Check(); err != nil {
-			return fmt.Errorf("spawn.autonomy%w", err)
-		}
-		// Each row reaches the environment as written, its `$[…]` attributes still unbound, before
-		// they are stood in for below.
-		if err := runner.CheckReach(a.Spawn.Autonomy, a.Spawn.Environment); err != nil {
-			return fmt.Errorf("spawn.%w", err)
-		}
-		// THE WHOLE SHAPE, as the runner checks it at the launch: a script with a prompt, a
-		// model on a script, a network mode, an environment name, a timeout. Here, with the
-		// author present, rather than at every firing.
-		if l, _ := installLaunch(*a.Spawn); l.Check() != nil {
-			return fmt.Errorf("spawn: %w", l.Check())
-		}
-		if err := launch.CheckAnnotations(a.Spawn.Agent); err != nil {
-			return fmt.Errorf("spawn.%w", err)
-		}
-	}
-	for i, el := range a.Seq {
-		// The sequence owns each element's done slot — the list already says what comes
-		// next, so a second answer in the same place is a contradiction, not a composition.
-		if el.OnDone != nil {
-			return fmt.Errorf("seq[%d] carries onDone: a sequence already says what follows "+
-				"an element. Use the next element, or this action's own onDone to run after "+
-				"the WHOLE sequence", i)
-		}
-		if err := el.validate(); err != nil {
-			return fmt.Errorf("seq[%d]: %w", i, err)
-		}
-	}
-	for _, h := range []*Action{a.OnDone, a.OnFailed, a.OnCancelled} {
-		if h == nil {
-			continue
-		}
-		if err := h.validate(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// credentialBeneath is the place of the first spawn below this action — a sequence's step, a
-// completion hook's, however deep — that asks for a credential, and "" where none does. The
-// action's own spawn is not looked at: it is the one a rule's gate admits.
-func (a Action) credentialBeneath(at string) string {
-	for i, el := range a.Seq {
-		where := fmt.Sprintf("%sseq[%d]", at, i)
-		if el.Spawn != nil && el.Spawn.Credential != nil {
-			return where
-		}
-		if found := el.credentialBeneath(where + "."); found != "" {
-			return found
-		}
-	}
-	for name, h := range map[string]*Action{"onDone": a.OnDone, "onFailed": a.OnFailed, "onCancelled": a.OnCancelled} {
-		if h == nil {
-			continue
-		}
-		if h.Spawn != nil && h.Spawn.Credential != nil {
-			return at + name
-		}
-		if found := h.credentialBeneath(at + name + "."); found != "" {
-			return found
-		}
-	}
-	return ""
-}
-
-// noNestedSeq rejects a second `seq` anywhere below one. Stated over CHAINS rather than over
-// elements — "no chain may contain two seq segments" — because an element's onFailed holding
-// a sequence nests just as much as an element holding one directly, only further away.
-//
-// It is what keeps re-fire idempotence a PREDICATE rather than a search: with at most one seq
-// per chain, "the sequence this live task belongs to" is a unique ancestor rather than a
-// stack of them (docs/trigger-model.md).
-func (a Action) noNestedSeq(inSeq bool) error {
-	if len(a.Seq) > 0 {
-		if inSeq {
-			return fmt.Errorf("a sequence inside a sequence: no chain may carry two `seq` " +
-				"segments, because then which sequence a running task belongs to has more " +
-				"than one answer")
-		}
-		inSeq = true
-	}
-	for _, el := range a.Seq {
-		if err := el.noNestedSeq(inSeq); err != nil {
-			return err
-		}
-	}
-	for _, h := range []*Action{a.OnDone, a.OnFailed, a.OnCancelled} {
-		if h == nil {
-			continue
-		}
-		if err := h.noNestedSeq(inSeq); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // apply runs the action once per resolved subject: apply the Set (a state transition on
 // that subject) then spawn (if any). chain is this action's kpath inside its trigger (the
 // trigger name at the top, `review.onDone` for a hook), used to derive the spawned task
@@ -1133,7 +808,7 @@ func (a Action) noNestedSeq(inSeq bool) error {
 // one member's bad reference must not stop the others — but the error is reported rather
 // than only traced, so a caller that has somewhere to record it (a completion hook, which
 // knows the task it belongs to) can persist it instead of dropping it into the log.
-func (a Action) apply(chain string, oc occasion, subjects []entity.Ref, e *Engine, src refs.RefSource) error {
+func (e *Engine) applyAction(a action.Action, chain string, oc occasion, subjects []entity.Ref, src refs.RefSource) error {
 	// AN ACTION THAT WOULD LAUNCH IS REFUSED WHOLE WHILE ITS CHARTER IS BEING TAKEN DOWN, its
 	// write with its launch: a hook's as a firing's. Asked under the lock the closing is set
 	// under and counted until this returns, so a close waits for a launch that began (Close),
@@ -1147,7 +822,7 @@ func (a Action) apply(chain string, oc occasion, subjects []entity.Ref, e *Engin
 	}
 	var first error
 	for _, subj := range subjects {
-		h, err := a.applyOne(chain, oc, subj, e, src)
+		h, err := e.applyOne(a, chain, oc, subj, src)
 		if errors.Is(err, errHeld) {
 			continue // held, not failed: the hold's end owes the subject its evaluation (reconsider)
 		}
@@ -1181,7 +856,7 @@ func (a Action) apply(chain string, oc occasion, subjects []entity.Ref, e *Engin
 // spawned task (nil when the action starts none) and the write's error, which is what lets
 // a sequence tell "this element is running" from "this element is already finished" — the
 // distinction advanceSeq turns on.
-func (a Action) applyOne(chain string, oc occasion, subj entity.Ref, e *Engine, src refs.RefSource) (task.Handle, error) {
+func (e *Engine) applyOne(a action.Action, chain string, oc occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
 	// A HOOKED SPAWN HOLDS ITS SUBJECT. An action whose spawn carries a completion hook takes a
 	// claim on (action, subject) before it writes anything, and the rule does not fire about
 	// the subject again until the hook has run: applyHook releases the claim on every path out,
@@ -1194,12 +869,12 @@ func (a Action) applyOne(chain string, oc occasion, subj entity.Ref, e *Engine, 
 	// store, so two firings that race settle there, and durable, so a restart finds it and
 	// pays what it is owed where no task is left to (Settle). fireOne asks the
 	// same question before the gates (heldForHook); this is the answer that cannot be raced.
-	hooked := a.hooked()
+	hooked := a.Hooked()
 	if hooked && !e.claimRun(chain, subj, entity.Obj{mirror.ClaimOfField: mirror.ClaimOfSpawn, "occurrence": oc.commit.Rev}) {
 		e.tracef("trigger %s: a task of this action holds %s until its hook has run; not firing", chain, subj)
 		return nil, errHeld
 	}
-	h, err := a.applyClaimed(chain, oc, subj, e, src)
+	h, err := e.applyClaimed(a, chain, oc, subj, src)
 	// A claim outlives this call only on a task that will end: one started, or parked for a
 	// suspension to lift (launchSpawn), which starts then. Anything else — a reference that did
 	// not resolve, a write refused, no spawner — leaves no task to release it.
@@ -1220,14 +895,8 @@ var errParked = errors.New("a suspension holds the launch until it lifts")
 // otherwise take a nil handle for.
 var errHeld = errors.New("a task of this action holds the subject until its hook has run")
 
-// hooked reports whether the action spawns with a completion hook: the actions whose subject a
-// firing holds (applyOne) and whose task's end releases it (applyHook).
-func (a Action) hooked() bool {
-	return a.Spawn != nil && (a.OnDone != nil || a.OnFailed != nil || a.OnCancelled != nil)
-}
-
 // applyClaimed is applyOne past the claim: the write, then the spawn.
-func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engine, src refs.RefSource) (task.Handle, error) {
+func (e *Engine) applyClaimed(a action.Action, chain string, oc occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
 	// What expressions read by name: the cause's payload for a hook, the subject's own otherwise.
 	// Resolved once, so a patch and a spawn in one action cannot disagree about what `x` means.
 	root := e.refPayload(oc.ev, subj, src)
@@ -1263,7 +932,7 @@ func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engi
 			return nil, err
 		}
 	}
-	derived, err := a.resolveDerives(chain, oc, subj, e, root, src)
+	derived, err := e.resolveDerives(a, chain, oc, subj, root, src)
 	if err != nil {
 		return nil, err
 	}
@@ -1350,9 +1019,9 @@ type derivedWrite struct {
 // resolved against a root holding nothing else. What the engine adds beyond that is the
 // linkage — which subject this derivation is about — on the precedent the spawn sets for its
 // own subject.
-func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *Engine, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
+func (e *Engine) resolveDerives(a action.Action, chain string, oc occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
 	var out []derivedWrite
-	for _, d := range a.derives() {
+	for _, d := range a.Derives() {
 		// A FAN-OUT: one derived entity per element of `over`, addressed by `key`.
 		//
 		// `over` resolves against the payload the action reads — the finished task's in a hook,
@@ -1370,7 +1039,7 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 			}
 			elems, err := e.eachElements(d.Each, refs.RefEnv(root, sn, src))
 			if err != nil {
-				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
+				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 				return nil, err
 			}
 			// What each element's `value` reads of the subject is one question, asked once here
@@ -1383,14 +1052,14 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 			for i, item := range elems {
 				key, err := eachKey(d.Each, eachEnvFor(sn, item), i)
 				if err != nil {
-					e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
+					e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 					return nil, err
 				}
 				segs := eachSegs(ids.ChainID(chain), subj, key)
 				if d.Each.ID != nil {
 					segs = namedSegs(key) // author-named: the place plus the value, see deriveTarget.ID
 				}
-				ref := d.refFor(segs...)
+				ref := d.RefFor(segs...)
 				payload, err := e.eachContent(d.Each, chain, oc, subj, valueSubj, item)
 				if err != nil {
 					e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
@@ -1412,7 +1081,7 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 			}
 			key, err := keyText(d.Key, launch.Binding{refs.RefSubject: sn})
 			if err != nil {
-				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
+				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 				return nil, err
 			}
 			segs = eachSegs(ids.ChainID(chain), subj, key)
@@ -1427,13 +1096,13 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 			}
 			key, err := keyText(d.ID, launch.Binding{refs.RefSubject: sn})
 			if err != nil {
-				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
+				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 				return nil, err
 			}
 			segs = namedSegs(key)
 		}
-		ref := d.refFor(segs...)
-		payload, err := e.deriveContent(d.Payload, chain, oc, subj, literalKey(d.ID) != "")
+		ref := d.RefFor(segs...)
+		payload, err := e.deriveContent(d.Payload, chain, oc, subj, action.LiteralKey(d.ID) != "")
 		if err != nil {
 			e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
 			return nil, err
@@ -1451,7 +1120,7 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 // subject's own otherwise, and the subject; occurrence is the store
 // revision this run is about, 0 when nothing caused it; passed is the gates the firing passed,
 // nil for a launch no firing's gates admitted.
-func (e *Engine) launchSpawn(a Action, chain string, subj entity.Ref, b launch.Binding,
+func (e *Engine) launchSpawn(a action.Action, chain string, subj entity.Ref, b launch.Binding,
 	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
 	// A SUSPENDED SUBJECT STARTS NOTHING. A hook's writes and derives have landed by now —
 	// recording is not progress — and what it would start is parked here. The lift starts it.
@@ -1469,7 +1138,7 @@ const ownerSettle = 250 * time.Millisecond
 
 // launch is launchSpawn past the suspension: what a parked launch re-enters when it is released.
 // within is the firing's narrowing (occasion.within), which the task's hooks read by.
-func (e *Engine) launch(a Action, chain string, subj entity.Ref, b launch.Binding,
+func (e *Engine) launch(a action.Action, chain string, subj entity.Ref, b launch.Binding,
 	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
 	spec, refused := a.Spawn.Bind(b)
 	// What the firing's gates settled, the engine's to say and nobody else's: it is what a
@@ -1546,103 +1215,4 @@ func (e *Engine) launch(a Action, chain string, subj entity.Ref, b launch.Bindin
 		}), nil
 	}
 	return e.startHooked(id, spec, &hooks, chain, within, e.spawn), nil
-}
-
-// installLaunch is a charter's spawn as the launch it will become, for the checks made at
-// install: each value the firing binds stood in by one that passes, so what is checked is
-// everything but what the firing cannot know yet. known is whether the doer is the one that
-// will run: an agent named by an expression is bound at the firing, so it cannot be checked against what
-// a runner offers here.
-func installLaunch(spec launch.Spec) (l runner.Launch, known bool) {
-	l = runner.Launch{
-		ID: "install", Prompt: spec.Prompt, Script: spec.Script, Person: spec.Person,
-		Environment: templatedEnvironment(spec.Environment), Autonomy: spec.Autonomy, Timeout: spec.Timeout,
-		Lease: spec.Lease,
-	}
-	known = true
-	if spec.Agent != nil {
-		a := *spec.Agent
-		a.Annotations = maps.Clone(spec.Agent.Annotations)
-		if exprs.Templated(a.Name) {
-			known, a.Name = false, "chosen-at-the-firing"
-		}
-		// A setting the firing binds is the launch's to check, bound: left out here.
-		a.Settings = maps.Clone(spec.Agent.Settings)
-		maps.DeleteFunc(a.Settings, func(_, v string) bool { return exprs.Templated(v) })
-		l.Agent = &a
-	}
-	if spec.VirtualKey != "" {
-		// The firing carries the key's name as an annotation, which the runner's offer must take.
-		if l.Agent == nil {
-			l.Agent = &runner.Agent{}
-		}
-		if l.Agent.Annotations == nil {
-			l.Agent.Annotations = map[string]string{}
-		}
-		l.Agent.Annotations[launch.AnnotationVirtualKey] = "install"
-	}
-	return l, known
-}
-
-// templatedEnvironment is a spawn's environment with each expression in an attribute the firing
-// expands (a repo's `repo` and `from`, a tracker's `repo`) stood in by a placeholder that
-// passes the shape check, so a charter writing `repo: $[subject.value.repo]` is checked for everything
-// but the name it cannot know yet. Each templated name stands in for its own text, so two that
-// the firing names apart read as two checkouts and a tracker written as its repo is reads as
-// that repo's; a host written before the expression is kept, since which forge a repository is on is
-// what a runner's offer is checked for.
-func templatedEnvironment(e systems.Environment) systems.Environment {
-	out := systems.Environment{Vars: e.Vars}
-	if e.Systems == nil {
-		return out
-	}
-	out.Systems = systems.Systems{}
-	for name, blocks := range e.Systems {
-		d, _ := systems.Get(name)
-		for _, b := range blocks {
-			nb := systems.Block{Attributes: map[string]string{}, Verbs: b.Verbs}
-			for k, v := range b.Attributes {
-				if exprs.Templated(v) {
-					a, _ := d.Attribute(k)
-					switch a.Form {
-					case systems.FormRepo:
-						v = templatedRepoName(v)
-					case systems.FormBranch:
-						v = "main"
-					default:
-						v = "templated"
-					}
-				}
-				nb.Attributes[k] = v
-			}
-			out.Systems[name] = append(out.Systems[name], nb)
-		}
-	}
-	return out
-}
-
-// templatedRepoName is a repo's name with an expression in it stood in by a placeholder for that text.
-// Where only the name is templated, the owner (and the host) written before it are kept, since a
-// runner's ceiling may be scoped to an owner.
-func templatedRepoName(name string) string {
-	if !exprs.Templated(name) {
-		return name
-	}
-	whole := exprs.Whole(name)
-	word := strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			return r
-		}
-		return '-'
-	}, name)
-	if i := strings.LastIndex(name, "/"); !whole && i > 0 && !exprs.Templated(name[:i]) &&
-		(strings.Contains(name[:i], "/") || !strings.Contains(name[:i], ".")) { // an owner, not a host alone
-		return name[:i] + "/templated-" + strings.Trim(word, "-")
-	}
-	out := "owner/templated-" + strings.Trim(word, "-")
-	if host, rest, ok := strings.Cut(name, "/"); !whole && ok && strings.Contains(host, ".") &&
-		!exprs.Templated(host) && rest != "" {
-		out = host + "/" + out
-	}
-	return out
 }

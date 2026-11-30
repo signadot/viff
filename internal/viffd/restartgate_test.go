@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -127,7 +128,7 @@ func TestARestartReposesAFiringsQuestion(t *testing.T) {
 		Name:      "guard",
 		Condition: trigger.Condition{Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"})},
 		Gates:     []trigger.Gate{{Name: "approval", Mode: "ask"}},
-		Action:    trigger.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}
 
 	first := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr))

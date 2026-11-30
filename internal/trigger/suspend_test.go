@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -41,7 +42,7 @@ func reviewRule(name string, patch entity.Obj) Trigger {
 	return Trigger{
 		Name:      name,
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: patch.Payload()},
+		Action:    action.Action{Patch: patch.Payload()},
 	}
 }
 
@@ -437,10 +438,10 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		{
 			Name:      "review",
 			Condition: Condition{Subject: prSubject("open")},
-			Action: Action{
+			Action: action.Action{
 				Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-				OnDone: &Action{
+				OnDone: &action.Action{
 					Patch: entity.Obj{"stage": "reviewed"}.Payload(),
 					Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge"},
 				},
@@ -449,10 +450,10 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		{
 			Name:      "pick",
 			Condition: Condition{Subject: prSubject("picking")},
-			Action: Action{
+			Action: action.Action{
 				Patch: entity.Obj{"stage": "picked"}.Payload(),
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "pick"},
-				OnDone: &Action{
+				OnDone: &action.Action{
 					Patch: entity.Obj{"stage": "chosen"}.Payload(),
 					Spawn: &launch.Spec{Prompt: "act", Agent: &runner.Agent{Name: "viff"}},
 				},
@@ -461,10 +462,10 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		{
 			Name:      "triage",
 			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
-			Action: Action{
+			Action: action.Action{
 				Patch:  entity.Obj{"stage": "triaging"}.Payload(),
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "triage"},
-				OnDone: &Action{Patch: entity.Obj{"stage": "triaged"}.Payload()},
+				OnDone: &action.Action{Patch: entity.Obj{"stage": "triaged"}.Payload()},
 			},
 		},
 	} {
@@ -541,16 +542,16 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 		{
 			Name:      "review",
 			Condition: Condition{Subject: prSubject("open")},
-			Action: Action{
+			Action: action.Action{
 				Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-				OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "notify"}},
+				OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "notify"}},
 			},
 		},
 		{
 			Name:      "merge",
 			Condition: Condition{Subject: prSubject("reviewed")},
-			Action:    Action{Patch: entity.Obj{"stage": "merging"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge"}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "merging"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge"}},
 		},
 	} {
 		if err := eng.AddTrigger(trig); err != nil {
@@ -602,7 +603,7 @@ func TestAPoseIsWithdrawnByEitherAndAskedAgainAfterOne(t *testing.T) {
 		Name:      "ship",
 		Condition: Condition{Subject: prSubject("open")},
 		Gates:     []Gate{{Name: "ok", Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +674,7 @@ func TestALiftActsOnTheWorldAsItStands(t *testing.T) {
 				On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
 				Subject: match.Match{"path": pathOf("demo", "job", "*"), "value": map[string]any{"stage": "waiting"}},
 			},
-			Action: Action{Patch: entity.Obj{"stage": "started"}.Payload()},
+			Action: action.Action{Patch: entity.Obj{"stage": "started"}.Payload()},
 		},
 	} {
 		if err := eng.AddTrigger(trig); err != nil {

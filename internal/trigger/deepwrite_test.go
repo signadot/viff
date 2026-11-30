@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -31,7 +32,7 @@ func TestDeepWriteFiresAWholeEntityTrigger(t *testing.T) {
 		// A rule must have an action (git-issue b2g9hsnfh12ks5vqg9n0), and this one latches:
 		// the patch takes the subject out of `stage: reviewed`, so the count below is the
 		// number of times the deep write was SEEN and not a rule firing on its own writes.
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestDeepWriteUnderSubtreeWatchCarriesTheWholeEntity(t *testing.T) {
 			"path":  pathOf("demo", "task", "*"),
 			"value": map[string]any{"stage": "ready"},
 		}},
-		Action: Action{Patch: entity.Obj{"echo": ".[note]"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"echo": ".[note]"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}

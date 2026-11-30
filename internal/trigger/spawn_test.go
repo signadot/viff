@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
@@ -93,9 +94,9 @@ func TestSpawnIDIsRouteSafe(t *testing.T) {
 		Name: "validate",
 		Condition: Condition{Subject: match.Match{"path": pathOf("local", "file", "*"),
 			"value": map[string]any{"stage": "open"}}},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "validate $[path]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "validated"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "validated"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)

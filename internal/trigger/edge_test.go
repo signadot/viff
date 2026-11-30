@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -28,7 +29,7 @@ func onWhen(when *match.Formula) Trigger {
 			When:    when,
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}
 }
 
@@ -183,7 +184,7 @@ func TestOnWithAPinnedIDReadsItsPredicate(t *testing.T) {
 			On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -213,7 +214,7 @@ func TestWhenWithAPinnedIDBlocksOnItsPredicate(t *testing.T) {
 			When:    match.MatchWhen(match.Match{"path": pathOf("ci", "status", "build"), "value": map[string]any{"state": "green"}}),
 			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -242,7 +243,7 @@ func TestSubjectDispatchIsUnchangedAlongsideOn(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
 		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger(subject): %v", err)
 	}

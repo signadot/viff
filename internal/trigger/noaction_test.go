@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/pkg/entity"
 
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -50,14 +51,14 @@ func TestAGatedRuleWithNoActionIsRefused(t *testing.T) {
 // A DERIVE COUNTS TOO, asked of the action directly: a rule that derives must also declare a
 // stratum (a derive lands strictly above), which is a separate refusal and not this one.
 func TestADeriveIsAnAction(t *testing.T) {
-	a := Action{Derive: entity.Obj{"other": entity.Obj{"note": entity.Obj{"saw": "yes"}}}.Payload()}
-	if !a.does() {
+	a := action.Action{Derive: entity.Obj{"other": entity.Obj{"note": entity.Obj{"saw": "yes"}}}.Payload()}
+	if !a.Does() {
 		t.Fatal("a derive is a write, and a rule carrying one does something")
 	}
-	if (&Action{}).does() {
+	if (&action.Action{}).Does() {
 		t.Fatal("an empty action does something")
 	}
-	if (&Action{OnDone: &Action{Patch: entity.Obj{"x": 1}.Payload()}}).does() {
+	if (&action.Action{OnDone: &action.Action{Patch: entity.Obj{"x": 1}.Payload()}}).Does() {
 		t.Fatal("hooks alone are not an action — there is nothing here to finish")
 	}
 }
