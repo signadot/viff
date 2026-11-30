@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -20,7 +21,7 @@ import (
 )
 
 // writeRule writes a rule's record as an install does, through the store alone.
-func writeRule(t *testing.T, store entity.Store, tr Trigger) {
+func writeRule(t *testing.T, store entity.Store, tr rules.Trigger) {
 	t.Helper()
 	doc, err := tr.ToTonyIR()
 	if err != nil {
@@ -63,7 +64,7 @@ func TestTheRecordIsTheRule(t *testing.T) {
 	eng.ObserveScoped(t.Context())
 	restored(t, eng)
 
-	writeRule(t, store, Trigger{
+	writeRule(t, store, rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
@@ -74,7 +75,7 @@ func TestTheRecordIsTheRule(t *testing.T) {
 	waitStage(t, store, ref, "reviewed")
 
 	// Written over: the rule under the name is the record's.
-	writeRule(t, store, Trigger{
+	writeRule(t, store, rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("triaged"),
@@ -114,7 +115,7 @@ func TestAnInstallReturnsWithTheRuleStanding(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
 	restored(t, eng)
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
@@ -146,12 +147,12 @@ func TestARecordRewordedIsNotPlacedAgain(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
 	restored(t, eng)
-	ruleFrom := func(src string) Trigger {
+	ruleFrom := func(src string) rules.Trigger {
 		node, err := codec.ParseNode([]byte(src), codec.Tony)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var tr Trigger
+		var tr rules.Trigger
 		if err := codec.FromNode(node, &tr); err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +206,7 @@ func TestARuleArmsWhenItsLevelsRecordIsIn(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
 	restored(t, eng)
-	writeRule(t, store, Trigger{
+	writeRule(t, store, rules.Trigger{
 		Name:      "r",
 		Stratum:   "observe",
 		Condition: condition.Condition{Subject: mm("gh.issue.*")},
@@ -238,13 +239,13 @@ func TestARefusedRecordIsPendingWithTheRefusal(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
 	restored(t, eng)
-	writeRule(t, store, Trigger{
+	writeRule(t, store, rules.Trigger{
 		Name:      "idle",
 		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 	})
 	waitHeld(t, eng, "idle", "refused: ")
 	waitHeld(t, eng, "idle", "does nothing")
-	writeRule(t, store, Trigger{
+	writeRule(t, store, rules.Trigger{
 		Name:      "idle",
 		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 		Action:    setStage("reviewed"),
@@ -259,7 +260,7 @@ func TestARefusedRecordIsPendingWithTheRefusal(t *testing.T) {
 func TestARestoreSaysWhatTheStoreIsDoing(t *testing.T) {
 	addr := entitytest.Addr(t)
 	first := New(entitytest.StoreAt(t, addr), task.AutoResolver{})
-	if err := first.AddTrigger(Trigger{
+	if err := first.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
@@ -307,7 +308,7 @@ func TestARestoreSaysWhatTheStoreIsDoing(t *testing.T) {
 func TestAScopeFollowsOnlyItsOwnRecords(t *testing.T) {
 	store := entitytest.Store(t)
 	base := New(store, task.AutoResolver{})
-	if err := base.AddTrigger(Trigger{
+	if err := base.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
@@ -322,7 +323,7 @@ func TestAScopeFollowsOnlyItsOwnRecords(t *testing.T) {
 	if got := charterOf(eng); len(got) != 0 {
 		t.Fatalf("the scope's charter = %v; baseline's rule was placed in the scope", got)
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "mine",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "bug", "*")}},
 		Action:    setStage("triaged"),
@@ -331,7 +332,7 @@ func TestAScopeFollowsOnlyItsOwnRecords(t *testing.T) {
 	}
 	waitArmed(t, eng, "mine")
 	// Baseline removing its rule does not touch the scope's own under that name.
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("mine"),
@@ -377,7 +378,7 @@ func TestARemovalTheStoreRefusesIsHeard(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
 	restored(t, eng)
-	if err := eng.InstallTrigger(Trigger{
+	if err := eng.InstallTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
@@ -403,7 +404,7 @@ func TestARemovalTheStoreRefusesIsHeard(t *testing.T) {
 // directly, and the follow's picture finds the record agreeing with what stands.
 func TestAnInstallBeforeStartIsNotPlacedAgain(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
@@ -437,7 +438,7 @@ func TestAWaitThatRunsOutSaysTheRecordIsWritten(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.followWait = 100 * time.Millisecond
 	eng.ObserveScoped(t.Context())
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
@@ -483,7 +484,7 @@ func TestARefusedFollowIsAskedAgain(t *testing.T) {
 	store := &unwatchable{Store: entitytest.Store(t)}
 	store.left.Store(3)
 	first := New(store.Store, task.AutoResolver{})
-	if err := first.AddTrigger(Trigger{
+	if err := first.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*")}},
 		Action:    setStage("reviewed"),
@@ -497,7 +498,7 @@ func TestARefusedFollowIsAskedAgain(t *testing.T) {
 	if st := eng.FollowState(); st.Phase != entity.WatchRefused || st.Err == nil || st.Err.Error() != "no watch for you" {
 		t.Fatalf("the follow says %q while refused; want the refusal", st)
 	}
-	if err := eng.InstallTriggerAs(t.Context(), "", Trigger{
+	if err := eng.InstallTriggerAs(t.Context(), "", rules.Trigger{
 		Name:      "triage",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "bug", "*")}},
 		Action:    setStage("triaged"),

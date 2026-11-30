@@ -4,6 +4,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
 
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -32,7 +33,7 @@ import (
 // scoped watch's commit carries its delta as the root watch's does (entity's pump), so the cost
 // is the same under either observation. Where that read is refused (history the store no longer holds), the commit is taken
 // for a change, as it was before this check.
-func (e *Engine) onlyOwnBookkeeping(t Trigger, c entity.Commit, store entity.Store, at [][]string, now entity.Snapshot) bool {
+func (e *Engine) onlyOwnBookkeeping(t rules.Trigger, c entity.Commit, store entity.Store, at [][]string, now entity.Snapshot) bool {
 	if c.Net() {
 		return false // a picture of the whole slice (an opening, a resync), a change to all of it
 	}
@@ -64,7 +65,7 @@ func (e *Engine) onlyOwnBookkeeping(t Trigger, c entity.Commit, store entity.Sto
 // (a subject at any depth beneath it), a `*` or any other operator a field of any name, and a
 // name itself. Read as names, a `..` would be a field called `..`, which no address has, and the
 // check would never answer for a rule whose subject descends.
-func ownBookkeepingPattern(t Trigger) *kpath.KPath {
+func ownBookkeepingPattern(t rules.Trigger) *kpath.KPath {
 	nodes := t.Condition.Subject.SegNodes()
 	if len(nodes) == 0 {
 		return nil

@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -63,7 +64,7 @@ func TestASpawnCarriesTheGatesItsFiringPassed(t *testing.T) {
 				return p
 			})
 			eng.ObserveScoped(t.Context())
-			if err := eng.AddTrigger(Trigger{
+			if err := eng.AddTrigger(rules.Trigger{
 				Name:      "deploy",
 				Condition: condition.Condition{Subject: prSubject("open")},
 				Gates:     []gate.Gate{{Name: "free", Mode: "auto"}, {Name: "ok", Mode: "ask"}},
@@ -116,7 +117,7 @@ func TestASequencesStepsCarryNoGate(t *testing.T) {
 		return p
 	})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "deploy",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Gates:     []gate.Gate{{Name: "ok", Mode: "ask"}},
@@ -149,17 +150,17 @@ func TestACredentialNobodyCouldMintIsRefusedAtInstall(t *testing.T) {
 	ask := []gate.Gate{{Name: "ok", Mode: "ask"}}
 	for _, c := range []struct {
 		name string
-		t    Trigger
+		t    rules.Trigger
 		want string
 	}{
-		{"no audience", Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred(" ")}}}, "names no audience"},
-		{"a derived audience", Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred("$[target]")}}}, "declared and not derived"},
-		{"no gate", Trigger{Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred("sts")}}}, "the rule has no gate"},
-		{"a hook's spawn", Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p"},
+		{"no audience", rules.Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred(" ")}}}, "names no audience"},
+		{"a derived audience", rules.Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred("$[target]")}}}, "declared and not derived"},
+		{"no gate", rules.Trigger{Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred("sts")}}}, "the rule has no gate"},
+		{"a hook's spawn", rules.Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p"},
 			OnDone: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "q", Credential: cred("sts")}}}}, "onDone asks for a credential"},
-		{"a sequence step's spawn", Trigger{Gates: ask, Action: action.Action{
+		{"a sequence step's spawn", rules.Trigger{Gates: ask, Action: action.Action{
 			Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "q", Credential: cred("sts")}}}}}, "seq[0] asks for a credential"},
-		{"passed written by the charter", Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p",
+		{"passed written by the charter", rules.Trigger{Gates: ask, Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p",
 			Passed: []launch.Passed{{Question: "q", How: launch.PassedBallots}}}}}, "the engine's to set"},
 	} {
 		eng := New(entitytest.Store(t), task.AutoResolver{})
@@ -175,7 +176,7 @@ func TestACredentialNobodyCouldMintIsRefusedAtInstall(t *testing.T) {
 	// And the ones that could be minted install: a gate that asks, and a gate written `auto`.
 	for name, gates := range map[string][]gate.Gate{"a gate that asks": ask, "a gate written auto": {{Name: "ok", Mode: "auto"}}} {
 		eng := New(entitytest.Store(t), task.AutoResolver{})
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name: "deploy", Condition: condition.Condition{Subject: prSubject("open")}, Gates: gates,
 			Action: action.Action{Patch: entity.Obj{"stage": "deploying"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "p", Credential: cred("sts.example.com")}},
 		}); err != nil {

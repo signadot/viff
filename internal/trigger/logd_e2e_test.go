@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -44,12 +45,12 @@ func TestEmergentChainOverLogd(t *testing.T) {
 	defer store.Close()
 
 	eng := New(store, task.AutoResolver{}) // Ask gates auto-proceed
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "deploy",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}},
 		Gates:     []gate.Gate{{Mode: "ask"}}, // a human/agent approves the deploy

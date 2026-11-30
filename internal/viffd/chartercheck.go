@@ -11,6 +11,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -141,12 +142,12 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 		}
 		levels = append(levels, st)
 	}
-	var rules []trigger.Trigger
+	var trigs []rules.Trigger
 	for _, def := range g.rules {
-		if err := trigger.CheckFields(def); err != nil {
+		if err := rules.CheckFields(def); err != nil {
 			return pkg, err
 		}
-		var t trigger.Trigger
+		var t rules.Trigger
 		if err := codec.FromNode(def, &t); err != nil {
 			return pkg, err
 		}
@@ -156,9 +157,9 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 		if err := hold.holds(t); err != nil {
 			return pkg, err
 		}
-		rules = append(rules, t)
+		trigs = append(trigs, t)
 	}
-	held, err := trigger.Check(store, confine, reads, installer, levels, rules, s.offerCheck(), runners)
+	held, err := trigger.Check(store, confine, reads, installer, levels, trigs, s.offerCheck(), runners)
 	if err != nil {
 		return pkg, err
 	}
@@ -175,7 +176,7 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 		}
 	}
 	now := map[string][]byte{}
-	for _, t := range rules {
+	for _, t := range trigs {
 		now["rules."+t.Name] = encoded(t)
 	}
 	for _, st := range levels {

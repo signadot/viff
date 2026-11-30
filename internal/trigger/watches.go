@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -47,12 +48,12 @@ func (rw *ruleWatches) stop() {
 
 // watchedSubtrees is what a trigger's watch has to cover, or why it cannot be watched at all —
 // the part of opening a watch that does not depend on the store answering.
-func (e *Engine) watchedSubtrees(t Trigger) ([]match.Subtree, error) {
+func (e *Engine) watchedSubtrees(t rules.Trigger) ([]match.Subtree, error) {
 	// Everything the trigger READS, not just what dispatches it: a verdict is a function of
 	// its cause, its condition and its subject together, so a change to any of them can change
 	// it. This is the same list the commit skip is asked about (Trigger.reads), which is what
 	// keeps "what it watches" and "what could change its answer" from drifting apart.
-	subtrees := t.reads()
+	subtrees := t.Reads()
 	if len(subtrees) == 0 {
 		return nil, fmt.Errorf("subtree trigger %q: it reads no subtree to watch", t.Name)
 	}
@@ -69,7 +70,7 @@ func (e *Engine) watchedSubtrees(t Trigger) ([]match.Subtree, error) {
 // openWatches asks the store for one watch per subtree and starts evaluating the trigger on
 // what each delivers, answering the handles without waiting on the store. The error is a
 // request the store cannot make at all; the handles already asked for are closed on it.
-func (e *Engine) openWatches(t Trigger, subtrees []match.Subtree) (*ruleWatches, error) {
+func (e *Engine) openWatches(t rules.Trigger, subtrees []match.Subtree) (*ruleWatches, error) {
 	ctx, cancel := context.WithCancel(e.bgctx)
 	rw := &ruleWatches{cancel: cancel, ready: make(chan struct{})}
 	for _, st := range subtrees {

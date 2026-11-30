@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -35,7 +36,7 @@ func TestARestoredRuleKeepsAskingForItsWatch(t *testing.T) {
 	first := entitytest.StoreAt(t, addr)
 	eng := New(first, task.AutoResolver{})
 	for _, name := range []string{"review", "other"} {
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name:      name,
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", name, "*"), "value": map[string]any{"stage": "open"}}},
 			Action:    setStage("reviewed"),
@@ -59,7 +60,7 @@ func TestARestoredRuleKeepsAskingForItsWatch(t *testing.T) {
 			t.Fatalf("arming %s says %q; want the refusal, asked again", p.Rule, p.Cause)
 		}
 	}
-	if n := back.NotesOn(Trigger{Name: "review"}); n.Waits == "" || !n.Arming {
+	if n := back.NotesOn(rules.Trigger{Name: "review"}); n.Waits == "" || !n.Arming {
 		t.Fatalf("notes = %+v; want the rule arming, with what the store is doing", n)
 	}
 
@@ -97,7 +98,7 @@ func TestArmingSaysWhatTheStoreIsDoing(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
@@ -138,7 +139,7 @@ func TestReadyClosesWhenARuleIsRemovedWhileArming(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
@@ -168,7 +169,7 @@ func TestAFailedWatchReleasesTheWait(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
@@ -197,7 +198,7 @@ func TestReadyFollowsARuleThroughALift(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng, tbl := suspending(t, store, "user:tester")
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),

@@ -9,6 +9,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -355,7 +356,7 @@ func (e *Engine) placeRecord(rec charter.Record) {
 // record written some other way than an install, which refuses where the author is present, or
 // one whose world has moved. A spawn no runner offers is held for a runner (RunnersToCome): the
 // record was accepted, and its runner may be still to come.
-func (e *Engine) place(t Trigger) {
+func (e *Engine) place(t rules.Trigger) {
 	as, hold := e.asOwner(t.Name)
 	if hold == nil {
 		var err error
@@ -419,7 +420,7 @@ func (e *Engine) placeStratumRecord(rec charter.Record) {
 // reword swaps a rule's words in where it stands, armed or pending, with no install: the record
 // says what it said and no longer the same way — the comments its author left above it moved —
 // and the engine's copy follows.
-func (e *Engine) reword(t Trigger) {
+func (e *Engine) reword(t rules.Trigger) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	for i := range e.triggers {

@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -55,7 +56,7 @@ func TestSeqRunsInOrder(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -89,7 +90,7 @@ func TestSeqRunsInOrder(t *testing.T) {
 func TestSeqSetOnlyElementDoesNotStall(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "marks",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{Seq: []action.Action{
@@ -110,7 +111,7 @@ func TestSeqSetOnlyElementDoesNotStall(t *testing.T) {
 func TestSeqPublishesProgress(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{Seq: []action.Action{
@@ -149,7 +150,7 @@ func TestSeqPublishesProgress(t *testing.T) {
 func TestSeqCarrierOnDoneFiresAfterAll(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -176,7 +177,7 @@ func TestSeqCarrierOnDoneFiresAfterAll(t *testing.T) {
 func TestSeqFailStops(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -241,7 +242,7 @@ func TestSeqClaimIsNotReactiveFuel(t *testing.T) {
 	// A `when` of {} matches every change it is ALLOWED to — it names no path, so the guard
 	// is what decides. The subject is one named entity, since the question here is only whether
 	// a claim write wakes anything at all.
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "watchall",
 		Condition: condition.Condition{Subject: mm(`demo.pr."1"`), When: match.MatchWhen(match.Match{})},
 		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
@@ -267,7 +268,7 @@ func TestSeqDoneIsARepeatPolicy(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
 	ref := prRef("1")
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{Seq: []action.Action{
@@ -304,7 +305,7 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
 	ref := prRef("1")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{Seq: []action.Action{
@@ -364,7 +365,7 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
 	for _, name := range []string{"alpha", "beta"} {
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name:      name,
 			Condition: condition.Condition{Subject: prSubject("open")},
 			Action:    action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
@@ -389,7 +390,7 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 // navigate is what makes a chain a lookup key into the charter rather than a label — the
 // property both sequence-advance and (later) finding a resumed task's hooks rest on.
 func TestNavigate(t *testing.T) {
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name: "review",
 		Action: action.Action{
 			Seq: []action.Action{
@@ -409,7 +410,7 @@ func TestNavigate(t *testing.T) {
 		"review.seq[1].onFailed": "one-failed",
 		"review.onDone":          "after",
 	} {
-		got, ok := navigate(tr, chain)
+		got, ok := rules.Navigate(tr, chain)
 		if !ok {
 			t.Errorf("navigate(%q) failed", chain)
 			continue
@@ -428,7 +429,7 @@ func TestNavigate(t *testing.T) {
 		"review.onCancelled", // a hook that is not declared
 		"review[0]",          // an index with no seq before it
 	} {
-		if _, ok := navigate(tr, bad); ok {
+		if _, ok := rules.Navigate(tr, bad); ok {
 			t.Errorf("navigate(%q) resolved; want a miss", bad)
 		}
 	}
@@ -511,13 +512,13 @@ func TestSeqValidation(t *testing.T) {
 		}}},
 	}
 	for i, c := range cases {
-		err := eng.AddTrigger(Trigger{Name: "t" + string(rune('a'+i)), Condition: cond, Action: c.act})
+		err := eng.AddTrigger(rules.Trigger{Name: "t" + string(rune('a'+i)), Condition: cond, Action: c.act})
 		if err == nil {
 			t.Errorf("%s: installed; want rejection", c.name)
 		}
 	}
 	// and a hook on a seq-carrying action is fine — a sequence is something that completes
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ok",
 		Condition: cond,
 		Action: action.Action{
@@ -534,7 +535,7 @@ func TestSeqValidation(t *testing.T) {
 func TestSeqMirrorsCanonicalChain(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action:    action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},

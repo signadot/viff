@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -40,8 +41,8 @@ func suspending(t *testing.T, store entity.Store, holder string, shapes ...[3]st
 }
 
 // reviewRule is a level rule: every open PR is patched with what it is given.
-func reviewRule(name string, patch entity.Obj) Trigger {
-	return Trigger{
+func reviewRule(name string, patch entity.Obj) rules.Trigger {
+	return rules.Trigger{
 		Name:      name,
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    action.Action{Patch: patch.Payload()},
@@ -436,7 +437,7 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.ObserveScoped(ctx)
-	for _, trig := range []Trigger{
+	for _, trig := range []rules.Trigger{
 		{
 			Name:      "review",
 			Condition: condition.Condition{Subject: prSubject("open")},
@@ -540,7 +541,7 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.ObserveScoped(ctx)
-	for _, trig := range []Trigger{
+	for _, trig := range []rules.Trigger{
 		{
 			Name:      "review",
 			Condition: condition.Condition{Subject: prSubject("open")},
@@ -601,7 +602,7 @@ func TestAPoseIsWithdrawnByEitherAndAskedAgainAfterOne(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.ObserveScoped(ctx)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ship",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Gates:     []gate.Gate{{Name: "ok", Mode: "ask"}},
@@ -668,7 +669,7 @@ func TestALiftActsOnTheWorldAsItStands(t *testing.T) {
 	rel := entity.RefAt("ci", "status", "release")
 	job := entity.RefAt("demo", "job", "1")
 	entitytest.Set(t, store, rel, entity.Obj{"state": "red"}.Payload())
-	for _, trig := range []Trigger{
+	for _, trig := range []rules.Trigger{
 		reviewRule("review", entity.Obj{"stage": "reviewed"}),
 		{
 			Name: "start",
@@ -766,7 +767,7 @@ func parking(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *Suspensions,
 
 // deploying is an engine with a suspension table holding shapes, a rule and a spawner, observing
 // a store: one viff instance over it. The func it answers ends it.
-func deploying(t *testing.T, store entity.Store, rule Trigger, spawn func(*spawned) Spawner, shapes ...[3]string) (*Engine, *Suspensions, *spawned, func()) {
+func deploying(t *testing.T, store entity.Store, rule rules.Trigger, spawn func(*spawned) Spawner, shapes ...[3]string) (*Engine, *Suspensions, *spawned, func()) {
 	t.Helper()
 	eng, tbl := suspending(t, store, "user:tester", shapes...)
 	sp := &spawned{by: map[string]*heldHandle{}, store: store}

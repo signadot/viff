@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -20,7 +21,7 @@ import (
 // TestCharterGrammarSpellings, and keeping the two apart is what let this test guard the
 // move to native tags instead of having to be rewritten by it.
 func TestCharterRoundTrip(t *testing.T) {
-	charters := []Trigger{
+	charters := []rules.Trigger{
 		{
 			Name: "advance-on-review",
 			Condition: condition.Condition{
@@ -59,7 +60,7 @@ func TestCharterRoundTrip(t *testing.T) {
 				if err != nil {
 					t.Fatalf("marshal: %v", err)
 				}
-				var got Trigger
+				var got rules.Trigger
 				if err := codec.Unmarshal(b, &got, f); err != nil {
 					t.Fatalf("unmarshal %q: %v", b, err)
 				}
@@ -97,7 +98,7 @@ func TestCharterRoundTrip(t *testing.T) {
 // one of those now, and `subject` is not: the minimal charter is the one that carries only the
 // subject, and a charter missing it is not a terse document but an uninstallable one.
 func TestCharterOmitsUnsetFields(t *testing.T) {
-	b, err := codec.Marshal(Trigger{
+	b, err := codec.Marshal(rules.Trigger{
 		Name:      "minimal",
 		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 	}, codec.Tony)

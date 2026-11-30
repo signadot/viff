@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -18,7 +19,7 @@ import (
 
 // settleWorld is an engine observing a store with one rule installed and a subject at a stage the
 // rule does not fire about, which is what a start finds: claims and records, and no task.
-func settleWorld(t *testing.T, rule Trigger, stage string) (*Engine, entity.Store, *spawned) {
+func settleWorld(t *testing.T, rule rules.Trigger, stage string) (*Engine, entity.Store, *spawned) {
 	t.Helper()
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
@@ -77,7 +78,7 @@ func claimStands(t *testing.T, store entity.Store, id string) bool {
 // nothing is running its task: a record that says `done` runs onDone; a record that says no end,
 // or no record at all, is an orphaned failure and runs onFailed. The claim comes off either way.
 func TestSettlingASpawnClaimRunsWhatItsTasksEndOwed(t *testing.T) {
-	rule := Trigger{
+	rule := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -127,8 +128,8 @@ func TestSettlingASpawnClaimRunsWhatItsTasksEndOwed(t *testing.T) {
 
 // deploy is a sequence of a task, a write, and a task, with an off-ramp on the first and a hook
 // for after the whole of it.
-func deploy() Trigger {
-	return Trigger{
+func deploy() rules.Trigger {
+	return rules.Trigger{
 		Name:      "deploy",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -328,7 +329,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 // It is not this claim's task's end, so the claim is settled as a task with no account, and the
 // record is left as it stands.
 func TestSettleDoesNotReadTheRunBeforesRecord(t *testing.T) {
-	rule := Trigger{
+	rule := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -393,7 +394,7 @@ func TestSettlingARunThatEndedReleasesItsClaim(t *testing.T) {
 // task stands live, its hook has not run, and the rule has fired about nothing. Once the tasks
 // are in, the engine opens: the end is taken, and the rule arms.
 func TestAnEngineIsShutUntilItsTasksAreIn(t *testing.T) {
-	rule := Trigger{
+	rule := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -438,7 +439,7 @@ func TestAnEngineIsShutUntilItsTasksAreIn(t *testing.T) {
 // `done` IS WRITTEN AFTER THE SEQUENCE'S onDone HAS RUN. While the hook runs, the run's facts say
 // every element completed and do not say `done`: that is the run whose onDone is owed.
 func TestASequenceIsDoneOnceItsOnDoneHasRun(t *testing.T) {
-	rule := Trigger{
+	rule := rules.Trigger{
 		Name:      "tidy",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -493,7 +494,7 @@ func TestSettleLeavesARunWaitingAtAParkedElement(t *testing.T) {
 // A SPAWN CLAIM WAITING ON A PARKED LAUNCH IS NOT A DEBT. No task is live at its id and none has
 // a record, and a suspension holds its launch: the claim stands, and no hook runs.
 func TestSettleLeavesAClaimWaitingOnAParkedLaunch(t *testing.T) {
-	rule := Trigger{
+	rule := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{

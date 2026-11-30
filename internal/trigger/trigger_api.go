@@ -5,17 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
-	"strings"
 	"time"
-
-	"github.com/signadot/tony-format/go-tony/gomap"
-	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/task"
@@ -23,7 +19,7 @@ import (
 
 // AddTrigger installs a rule into the charter, refusing a name in use: one rule at a time,
 // where a name already taken is a collision somebody has not noticed. InstallTrigger replaces.
-func (e *Engine) AddTrigger(t Trigger) error {
+func (e *Engine) AddTrigger(t rules.Trigger) error {
 	e.trigMu.Lock()
 	err := e.nameTaken(t.Name)
 	e.trigMu.Unlock()
@@ -37,7 +33,7 @@ func (e *Engine) AddTrigger(t Trigger) error {
 // than refused, because the file is what the operator means and re-applying one is the ordinary
 // way to change a rule. Installed or held, both: a rule waiting for its stratum is still a rule
 // of this name.
-func (e *Engine) InstallTrigger(t Trigger) error {
+func (e *Engine) InstallTrigger(t rules.Trigger) error {
 	return e.InstallTriggerAs(context.Background(), "", t)
 }
 
@@ -49,7 +45,7 @@ func (e *Engine) InstallTrigger(t Trigger) error {
 // THE RECORD IS THE RULE (follow.go): the install is the write, and what the engine runs
 // follows from it. Every check a rule faces is made first, with the old one still standing: a
 // file re-applied with a mistake in it is refused and leaves what stood standing.
-func (e *Engine) InstallTriggerAs(ctx context.Context, as string, t Trigger) error {
+func (e *Engine) InstallTriggerAs(ctx context.Context, as string, t rules.Trigger) error {
 	if e.isClosing() {
 		return ErrClosing
 	}
@@ -124,7 +120,7 @@ func (e *Engine) passed(ctx context.Context, name string) {
 // in value, and a rule written over with the same value and other words — the comments its
 // author left above it moved — is a commit it says nothing of. The record holds the words, a
 // restart reads them, and the engine's copy follows here.
-func (e *Engine) reworded(t Trigger) {
+func (e *Engine) reworded(t rules.Trigger) {
 	if cur, ok := e.Rule(t.Name); ok && match.SameValue(cur, t) && !match.SameText(cur, t) {
 		e.reword(t)
 	}
@@ -133,7 +129,7 @@ func (e *Engine) reworded(t Trigger) {
 // addTrigger puts a rule into the engine with nothing written, vetted with runners as the
 // caller says and refused as that vet refuses: for a test. The record is the rule everywhere
 // else.
-func (e *Engine) addTrigger(t Trigger, as string, runners Runners) error {
+func (e *Engine) addTrigger(t rules.Trigger, as string, runners Runners) error {
 	hold, err := e.vet(t, as, runners)
 	if err != nil {
 		return err
@@ -146,7 +142,7 @@ func (e *Engine) addTrigger(t Trigger, as string, runners Runners) error {
 // that is backing out. It is the engine's own act and is asked of nobody: it writes the old
 // content over what stands and CLAIMS NOTHING, so whose the rule is does not move — restored as
 // an install would be, a rule put back by the engine would be taken for the system.
-func (e *Engine) RestoreTrigger(ctx context.Context, old Trigger) error {
+func (e *Engine) RestoreTrigger(ctx context.Context, old rules.Trigger) error {
 	rev, err := e.persist(old, "", false)
 	if err != nil {
 		return err
@@ -224,7 +220,7 @@ func (e *Engine) removeTrigger(ctx context.Context, principal, name string) (boo
 // stratum not installed, a read that did not happen, and, where runners says the runners are
 // still to come, no runner offering its spawn. A refusal outranks a hold: a rule wrong in some
 // way that waiting will not cure is told about THAT.
-func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
+func (e *Engine) vet(t rules.Trigger, as string, runners Runners) (*cause, error) {
 	var hold *cause
 	holdFor := func(c cause) {
 		if hold == nil {
@@ -239,7 +235,7 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 	// the system's own — and the one that should read it is exactly that one: a system charter
 	// watching policy change. Anybody else's is told so here rather than left to wonder.
 	if entity.PolicyOf(e.store) != nil {
-		for _, st := range t.reads() {
+		for _, st := range t.Reads() {
 			if p := st.Path(); len(p) >= 2 && p[0] == entity.ViffRoot && p[1] == entity.PermsSystem {
 				ok, err := entity.Holds(e.store, as, entity.Read, entity.ViffRef(entity.PermsSystem))
 				if err != nil {
@@ -408,7 +404,7 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 	// Last so that a charter which is wrong in some other way is told about THAT. A nested
 	// sequence also fails this check, and "your action re-spawns" would be a true answer to
 	// the wrong question.
-	if err := checkLatch(t.Condition, t.Action); err != nil {
+	if err := rules.CheckLatch(t.Condition, t.Action); err != nil {
 		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
 	}
 	return hold, nil
@@ -421,7 +417,7 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 // ONE STEP: what stood goes out and the rule comes in under one hold of the lock, so nothing
 // that reads the charter between finds the name empty — a wait on the rule (Ready) follows a
 // replacement through.
-func (e *Engine) admit(t Trigger, hold *cause) {
+func (e *Engine) admit(t rules.Trigger, hold *cause) {
 	if hold == nil {
 		// Advisory checks: a charter can mean what it says and still not mean what its author
 		// intended. These name it and install it anyway. And the ones that need the REST of the
@@ -473,7 +469,7 @@ func (e *Engine) unplace(name string) bool {
 // nothing lists it any more. A PENDING rule goes by the same name: it would arm the moment its
 // cause cleared.
 func (e *Engine) unplaceLocked(name string) bool {
-	named := func(t Trigger) bool { return t.Name == name }
+	named := func(t rules.Trigger) bool { return t.Name == name }
 	armed := slices.ContainsFunc(e.triggers, named)
 	e.triggers = slices.DeleteFunc(slices.Clone(e.triggers), named)
 	if armed {
@@ -495,7 +491,7 @@ func (e *Engine) unplaceLocked(name string) bool {
 }
 
 // Trigger returns one installed trigger by name.
-func (e *Engine) Trigger(name string) (Trigger, bool) {
+func (e *Engine) Trigger(name string) (rules.Trigger, bool) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	for _, t := range e.triggers {
@@ -503,7 +499,7 @@ func (e *Engine) Trigger(name string) (Trigger, bool) {
 			return t, true
 		}
 	}
-	return Trigger{}, false
+	return rules.Trigger{}, false
 }
 
 // Rule returns one rule of the charter by name, ARMED OR PENDING.
@@ -512,17 +508,17 @@ func (e *Engine) Trigger(name string) (Trigger, bool) {
 // INSTALLER asks — what stands under this name, so that an install which has to be undone can put
 // it back — and there "it is not running" and "it is not there" are different answers: a pending
 // rule is written down, occupies its name, and arms the moment its cause clears.
-func (e *Engine) Rule(name string) (Trigger, bool) {
+func (e *Engine) Rule(name string) (rules.Trigger, bool) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
-	for _, set := range [][]Trigger{e.triggers, e.pendingTriggers()} {
+	for _, set := range [][]rules.Trigger{e.triggers, e.pendingTriggers()} {
 		for _, t := range set {
 			if t.Name == name {
 				return t, true
 			}
 		}
 	}
-	return Trigger{}, false
+	return rules.Trigger{}, false
 }
 
 // Notes is what an install has to say to whoever made it, beside whether it happened.
@@ -543,7 +539,7 @@ type Notes struct {
 }
 
 // NotesOn is what the install of t, just made, has to say.
-func (e *Engine) NotesOn(t Trigger) Notes {
+func (e *Engine) NotesOn(t rules.Trigger) Notes {
 	var n Notes
 	e.trigMu.Lock()
 	if i := e.pendingIndex(t.Name); i >= 0 {
@@ -561,10 +557,10 @@ func (e *Engine) NotesOn(t Trigger) Notes {
 }
 
 // Triggers returns the installed triggers (the charter).
-func (e *Engine) Triggers() []Trigger {
+func (e *Engine) Triggers() []rules.Trigger {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
-	out := make([]Trigger, len(e.triggers))
+	out := make([]rules.Trigger, len(e.triggers))
 	copy(out, e.triggers)
 	return out
 }
@@ -588,156 +584,6 @@ func (e *Engine) idOwner() string {
 // address being a path buys, said once.
 func namedSegs(key string) []string { return []string{key} }
 
-// CheckFields reports a field name a rule does not have, before the rule is decoded.
-//
-// It exists because an unknown field DECODES SILENTLY: gomap ignores what it does not
-// recognise and has no strict-unmap option, so `startum: sdlc` installs cleanly into the
-// implicit stratum and reports success — the one field that says which guarantees apply is
-// exactly what a misspelling discards. Every field below has that character to some degree
-// (`derve:` is a derive that never happens, `gatse:` an approval nobody is asked for), and the
-// failure is always the same shape: the charter does less than it says, quietly.
-//
-// It is a check at the DECODE BOUNDARY rather than in the codec, because the codec is
-// generated. Depth stops where the shape stops being this package's: a spawn is a launch.Spec,
-// read strictly as one, and a patch or a derive is an arbitrary payload whose keys are the
-// author's.
-func CheckFields(node *ir.Node) error {
-	return checkFields(node, "trigger", map[string]bool{
-		"name": true, "stratum": true, "condition": true, "gates": true, "gating": true,
-		"action": true, deniedField: true,
-	}, func(field string, val *ir.Node) error {
-		switch field {
-		case deniedField:
-			if err := checkAction(val); err != nil {
-				return fmt.Errorf("%s: %w", deniedField, err)
-			}
-			return nil
-		case "condition":
-			return checkFields(val, "condition", map[string]bool{
-				"subject": true, "on": true, "when": true,
-			}, nil)
-		case "gates":
-			return checkGates(val)
-		case "gating":
-			if ir.Get(val, "resolver") != nil {
-				return fmt.Errorf("gating.resolver: %s", retiredResolver)
-			}
-			return checkFields(val, "gating", map[string]bool{
-				"gates": true,
-			}, func(field string, val *ir.Node) error {
-				if field == "gates" {
-					return checkGates(val)
-				}
-				return nil
-			})
-		case "action":
-			return checkAction(val)
-		}
-		return nil
-	})
-}
-
-// checkGates is CheckFields for a rule's gates. `formula` is called out by name: it was a kind
-// of gate, and a charter that still writes one is told what replaced it rather than that
-// the field is unknown.
-func checkGates(node *ir.Node) error {
-	node = ir.Uncomment(node)
-	if node == nil || node.Type != ir.ArrayType {
-		return nil
-	}
-	for i, el := range node.Values {
-		el = ir.Uncomment(el)
-		if el != nil && el.Type == ir.ObjectType && ir.Get(el, "formula") != nil {
-			return fmt.Errorf("gates[%d] carries a `formula`, which is no longer a kind of gate. A "+
-				"gate is a question with options: write `need: N` for a threshold on proceed, "+
-				"`options: [{id, need}]` for outcomes of its own, and `deadline: {within: \"24h\", "+
-				"default: deny}` for a clock. Waiting for a fact is `when:`, not a gate", i)
-		}
-		if err := checkFields(el, "gate", map[string]bool{
-			"name": true, "mode": true, "need": true, "options": true, "deadline": true, "onDenied": true,
-			"answerers": true, "answerersFrom": true, "pose": true, "labels": true,
-		}, func(field string, val *ir.Node) error {
-			if field == "onDenied" {
-				return checkAction(val)
-			}
-			return nil
-		}); err != nil {
-			return fmt.Errorf("gates[%d]: %w", i, err)
-		}
-	}
-	return nil
-}
-
-// retiredResolver is what a rule naming its gates' resolver is told (9ce3bva0, stage 4): nothing
-// names who answers. A gate names its answerers, and whoever is asked grants the resolver that
-// answers for them.
-const retiredResolver = "retired: nothing names a resolver to answer a rule's or a run's gates. A gate " +
-	"names its `answerers`, and whoever is asked grants the resolver that answers for them " +
-	"(`viff resolver grant`)"
-
-// checkAction is CheckFields for an action, recursing where an action nests one: a sequence's
-// elements and the four completion hooks, each of which is a full action.
-func checkAction(node *ir.Node) error {
-	return checkFields(node, "action", map[string]bool{
-		"patch": true, "derive": true, "spawn": true, "seq": true,
-		"onDone": true, "onFailed": true, "onCancelled": true,
-	}, func(field string, val *ir.Node) error {
-		switch field {
-		case "spawn":
-			if val != nil && val.Type == ir.ObjectType && ir.Get(val, "resolver") != nil {
-				return fmt.Errorf("spawn.resolver: %s", retiredResolver)
-			}
-			// A spawn's own keys are launch.Spec's, read strictly: one it does not have (`doer`,
-			// `autonomy`) would install a task that runs without what it says.
-			var spec launch.Spec
-			if err := gomap.FromTonyIR(ir.Uncomment(val), &spec, gomap.Strict()); err != nil {
-				return fmt.Errorf("spawn: %w", err)
-			}
-		case "seq":
-			if val.Type != ir.ArrayType {
-				return nil // shape is validate's to report, in its own words
-			}
-			for i, el := range val.Values {
-				if err := checkAction(ir.Uncomment(el)); err != nil {
-					return fmt.Errorf("seq[%d]: %w", i, err)
-				}
-			}
-		case "onDone", "onFailed", "onCancelled":
-			if err := checkAction(val); err != nil {
-				return fmt.Errorf("%s: %w", field, err)
-			}
-		}
-		return nil
-	})
-}
-
-// checkFields names any key outside the known set, and descends where descend says to.
-func checkFields(node *ir.Node, what string, known map[string]bool, descend func(string, *ir.Node) error) error {
-	node = ir.Uncomment(node)
-	if node == nil || node.Type != ir.ObjectType {
-		return nil // not an object: the decoder's complaint to make, in its own terms
-	}
-	for i, field := range node.Fields {
-		name := field.String
-		if !known[name] {
-			want := make([]string, 0, len(known))
-			for k := range known {
-				want = append(want, k)
-			}
-			sort.Strings(want)
-			return fmt.Errorf("%s has no field %q (want any of %s) — an unknown field decodes "+
-				"silently, so this would install as a rule that does less than it says",
-				what, name, strings.Join(want, ", "))
-		}
-		if descend != nil {
-			if err := descend(name, ir.Uncomment(node.Values[i])); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 // checkAnswerers refuses a gate whose question nobody could settle, at install rather than at
 // the first firing: a threshold above the number of answerers named, when every one of them
 // is a single principal and so casts at most one ballot; and an answerer the grammar does not
@@ -747,7 +593,7 @@ func checkFields(node *ir.Node, what string, known map[string]bool, descend func
 //
 // The spawn's own gates are checked the same way, since a task's questions are posed under
 // them; a hook's spawn beneath the action is not walked here.
-func (e *Engine) checkAnswerers(t Trigger) error {
+func (e *Engine) checkAnswerers(t rules.Trigger) error {
 	var policy task.Autonomy
 	if t.Action.Spawn != nil {
 		policy = t.Action.Spawn.Autonomy

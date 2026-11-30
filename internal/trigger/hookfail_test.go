@@ -8,6 +8,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -56,7 +57,7 @@ func structuredEngine(t *testing.T, d task.Driver) (*Engine, entity.Store) {
 func TestDerefIntoTaskData(t *testing.T) {
 	eng, store := structuredEngine(t, structured{r: `{severity: high, findings: [{id: "f1"}]}`})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -83,7 +84,7 @@ func TestDerefIntoTaskData(t *testing.T) {
 func TestProseAnswerCannotSatisfyADeref(t *testing.T) {
 	eng, store := structuredEngine(t, structured{r: "Error could not open file"})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -126,7 +127,7 @@ func TestProseAnswerCannotSatisfyADeref(t *testing.T) {
 func TestDriverErrorIsProjectedAsErr(t *testing.T) {
 	eng, store := structuredEngine(t, erroring{msg: "driver error: no credentials"})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -173,7 +174,7 @@ func TestDerefReadsAFencedAnswer(t *testing.T) {
 	eng, store := structuredEngine(t, structured{r: "I read the handler and both callers.\n\n" +
 		"```tony\n{severity: high, findings: [{id: \"f1\"}]}\n```\n\nHappy to write the patch."})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{

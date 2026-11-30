@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -42,7 +43,7 @@ func TestSelectionSkipsAVanishingEntity(t *testing.T) {
 	entitytest.Set(t, store, going, entity.Obj{"stage": "open"}.Payload())
 	vanish(t, store, going)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
@@ -73,7 +74,7 @@ func TestReaperIsAnOrdinaryTrigger(t *testing.T) {
 	entitytest.Set(t, store, going, entity.Obj{"stage": "open"}.Payload())
 	entitytest.Set(t, store, staying, entity.Obj{"stage": "open"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "reap",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 			"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}},
@@ -113,7 +114,7 @@ func TestVanishingIsARisingEdge(t *testing.T) {
 	audit := entity.RefAt("audit", "record", "latest")
 	entitytest.Set(t, store, going, entity.Obj{"stage": "open"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "note-departures",
 		Condition: condition.Condition{
 			On: match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"),
@@ -177,7 +178,7 @@ func TestARuleCannotResurrectWhatIsLeaving(t *testing.T) {
 	ref := entity.RefAt("demo", "pr", "1")
 	entitytest.Set(t, store, ref, entity.Obj{"stage": "open"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "farewell",
 		Condition: condition.Condition{
 			On: match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"),

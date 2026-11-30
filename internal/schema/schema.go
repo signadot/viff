@@ -51,6 +51,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -109,7 +110,7 @@ func load() {
 	aliases := map[string]*ir.Node{}
 
 	// Generated first, so a curated definition overrides rather than races it.
-	for _, src := range [][]byte{api.Schema, entity.Schema, trigger.Schema, strata.Schema, condition.Schema, gate.Schema, action.Schema, match.Schema, task.Schema, runner.Schema, config.Schema, launch.Schema, systems.Schema, viffio.Schema, resolver.Schema} {
+	for _, src := range [][]byte{api.Schema, entity.Schema, trigger.Schema, rules.Schema, strata.Schema, condition.Schema, gate.Schema, action.Schema, match.Schema, task.Schema, runner.Schema, config.Schema, launch.Schema, systems.Schema, viffio.Schema, resolver.Schema} {
 		if err := fold(src, aliases, false); err != nil {
 			loadErr = err
 			return

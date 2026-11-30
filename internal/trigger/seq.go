@@ -11,6 +11,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -314,7 +315,7 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 		e.releaseRun(carrierChain, subj)
 		return true // it WAS a sequence element; there is just nothing left to advance into
 	}
-	carrier, ok := navigate(t, carrierChain)
+	carrier, ok := rules.Navigate(t, carrierChain)
 	if !ok {
 		e.tracef("seq %s: carrier %s no longer resolves; sequence stops", chain, carrierChain)
 		e.releaseRun(carrierChain, subj)
@@ -451,7 +452,7 @@ func (e *Engine) publishSeq(chain string, parent int64, subj entity.Ref, fields 
 // them. Hashing an installed trigger from the completion path therefore mutates nodes another
 // goroutine may be reading, which the race detector duly caught. At install the trigger is not
 // yet live and nothing else holds it.
-func (e *Engine) recordShapes(t Trigger) {
+func (e *Engine) recordShapes(t rules.Trigger) {
 	shapes := map[string]string{}
 	collectShapes(t.Name, &t.Action, shapes)
 	if len(shapes) == 0 {

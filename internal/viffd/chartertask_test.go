@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -189,8 +189,8 @@ func TestARulesFiringIsHeldWithinTheTaskThatInstalledIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	hands := (&launched{environment: env}).handsOn()
-	rule := trigger.Trigger{Name: "build", Task: "installer", TaskEnvironment: &hands}
-	held := func(rule trigger.Trigger, spec launch.Spec) error { return srv.heldByItsTask(rule, spec) }
+	rule := rules.Trigger{Name: "build", Task: "installer", TaskEnvironment: &hands}
+	held := func(rule rules.Trigger, spec launch.Spec) error { return srv.heldByItsTask(rule, spec) }
 	spawn := func(systems string) launch.Spec {
 		t.Helper()
 		node, err := codec.ParseNode([]byte(`{script: "true", environment: {systems: `+systems+`}}`), codec.Tony)
@@ -215,12 +215,12 @@ func TestARulesFiringIsHeldWithinTheTaskThatInstalledIt(t *testing.T) {
 			t.Errorf("a firing on %s: %v, want it refused naming %s and the task", what, err, c.want)
 		}
 	}
-	if err := held(trigger.Trigger{Name: "build"}, spawn(`{git: {repo: github.com/other/app, fetch: {}}}`)); err != nil {
+	if err := held(rules.Trigger{Name: "build"}, spawn(`{git: {repo: github.com/other/app, fetch: {}}}`)); err != nil {
 		t.Errorf("a rule no task installed: %v", err)
 	}
 
 	// A rule that names a task and keeps nothing of it holds nothing, and is refused.
-	if err := held(trigger.Trigger{Name: "build", Task: "installer"}, spawn(`{git: {repo: github.com/acme/app, fetch: {}}}`)); err == nil ||
+	if err := held(rules.Trigger{Name: "build", Task: "installer"}, spawn(`{git: {repo: github.com/acme/app, fetch: {}}}`)); err == nil ||
 		!strings.Contains(err.Error(), "keeps nothing") {
 		t.Errorf("a rule naming a task and keeping no hold: %v, want it refused", err)
 	}
@@ -268,7 +268,7 @@ func TestATasksCredentialIsHeldWhereASpawnSpendsOne(t *testing.T) {
 		if err := codec.FromNode(node, &spec); err != nil {
 			t.Fatal(err)
 		}
-		rule := trigger.Trigger{Name: "r", Action: action.Action{Spawn: &spec}}
+		rule := rules.Trigger{Name: "r", Action: action.Action{Spawn: &spec}}
 		if err := hold.holds(rule); (err == nil) != c.ok {
 			t.Errorf("a charter's spawn, %s: %v, want held %v", what, err, c.ok)
 		}

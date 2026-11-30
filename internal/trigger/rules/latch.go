@@ -1,4 +1,4 @@
-package trigger
+package rules
 
 import (
 	"fmt"
@@ -27,7 +27,7 @@ import (
 // UNSATISFIABLE — can the subject still match once the action has run. That relation is
 // deselect.go, which answers in three parts: it latches, it definitely does not, or the check
 // cannot see. Only the middle one is refused. Here is what to say when it is.
-func checkLatch(c condition.Condition, a action.Action) error {
+func CheckLatch(c condition.Condition, a action.Action) error {
 	if !spawns(a) {
 		return nil
 	}
@@ -48,17 +48,17 @@ func checkLatch(c condition.Condition, a action.Action) error {
 			"predicate the action advances past — `value: {stage: open}` with a patch (or an " +
 			"`onDone`) writing `stage` — so the next evaluation does not select it again")
 	}
-	verdict := latchOf(pred, a)
-	if verdict == latchHolds || verdict == latchUnsure {
+	verdict := LatchOf(pred, a)
+	if verdict == LatchHolds || verdict == LatchUnsure {
 		return nil
 	}
-	reads := readPaths(pred)
-	if verdict == latchUntouched {
+	reads := ReadPaths(pred)
+	if verdict == LatchUntouched {
 		return fmt.Errorf("this action spawns but writes nothing its subject reads (%s), so "+
 			"every commit that touches it spawns again: a spawn is not a store write and the "+
 			"engine's dedupe lasts only while the task is live. Patch one of those paths — "+
 			"here, or in an `onDone`, which is the ordinary shape: spawn the work, and let its "+
-			"completion advance the subject past the state that asked for it", pathList(reads))
+			"completion advance the subject past the state that asked for it", PathList(reads))
 	}
 	return fmt.Errorf("this action spawns and writes what its subject reads (%s), but what it "+
 		"writes still SATISFIES the predicate, so the subject stays selected and the next commit "+
@@ -67,7 +67,7 @@ func checkLatch(c condition.Condition, a action.Action) error {
 		"which repeats however little changed. Advance the path to a value the predicate refuses "+
 		"(`value: {stage: open}` with `patch: {stage: reviewed}`), or ask for the ABSENCE of what "+
 		"the action writes (`value: !not {validated: null}` with `patch: {validated: …}`), which "+
-		"latches whatever value lands", pathList(reads))
+		"latches whatever value lands", PathList(reads))
 }
 
 // spawns reports whether an action starts a task that only the SUBJECT PREDICATE can bound.

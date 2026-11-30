@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -25,7 +25,7 @@ func harnessServer(t *testing.T, modelURL string) *Server {
 	h := stock.New(stock.Open(stock.AgentName), s, t.TempDir(), io.Discard)
 	srv := serverWith(t, h.Build, entitytest.Store(t))
 	srv.Start(t.Context())
-	var trig trigger.Trigger
+	var trig rules.Trigger
 	if err := codec.Unmarshal([]byte(`{
 		name: read,
 		condition: {subject: {path: "demo.note.*", value: !and [{text: null}, !not {read: null}]}},

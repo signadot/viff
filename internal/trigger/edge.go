@@ -7,9 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 )
@@ -53,7 +53,7 @@ func subjectAddr(m match.Match) string {
 	return subjectText(m)
 }
 
-func (e *Engine) evaluate(ctx context.Context, t Trigger, c entity.Commit) {
+func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit) {
 	if c.Rev <= 0 {
 		return // a synthesized commit with no revision cannot be asked "and as of when?"
 	}
@@ -76,7 +76,7 @@ func (e *Engine) evaluate(ctx context.Context, t Trigger, c entity.Commit) {
 	// Scoped to what this rule reads. This bounds what crosses the wire and does NOT make the
 	// read cheaper: a read costs the log replay to that commit whatever path it names (see
 	// LogdStore.AsOf). The cost of evaluating per commit is the read itself.
-	reads := t.reads()
+	reads := t.Reads()
 	// AS THE RULE'S OWNER: the snapshot holds what the owner may read and nothing else, so a
 	// condition over what they may not read does not hold, and a subject they may not read is
 	// not selected.
@@ -222,55 +222,6 @@ func (s *sight) forgetFrom(rev int64) {
 	}
 }
 
-// reads returns the (system, kind) subtrees a trigger's condition reads: its cause, its
-// condition, and the set it acts on. It is both what a scoped engine watches and what the
-// commit skip is asked about — the same list, because a trigger's verdict can only change when
-// something it reads does.
-func (t Trigger) reads() []match.Subtree {
-	seen := map[match.Subtree]bool{}
-	var out []match.Subtree
-	add := func(sts []match.Subtree) {
-		for _, st := range sts {
-			if !seen[st] {
-				seen[st] = true
-				out = append(out, st)
-			}
-		}
-	}
-	add(t.Condition.On.Subtrees())
-	add(t.Condition.When.Subtrees())
-	add(match.MatchWhen(t.Condition.Subject).Subtrees())
-	// What the SUBJECT's own predicate reads, which is a read like any other for this purpose.
-	// `touches` skips a commit on the argument that a trigger whose reads did not change reaches
-	// the same verdict — and a condition comparing against another entity's field reaches a
-	// different one the moment that field moves. Leaving it out would make the skip a lie in
-	// exactly the case the feature exists for: main moving is what makes a proposal stale.
-	add(condition.Reads(t.Condition.Subject))
-	return out
-}
-
-// touches reports whether a commit changed anything in the subtrees a trigger reads.
-//
-// This is the skip, and it is exact rather than a heuristic. If nothing the trigger reads
-// changed, then on(C) = on(C-1) — no edge — and for a vacuous `on` the evaluation would read
-// the same predicates over the same state and produce the same writes as the last one, which
-// being the same values produce no commit (docs/change-events.md, edge-on-real-change). Either
-// way the outcome is indistinguishable from not running, which is what makes per-commit
-// evaluation affordable: a trigger costs nothing at a commit that cannot change its answer.
-func (t Trigger) touches(c entity.Commit) bool {
-	for _, st := range t.reads() {
-		// ASKED AS A PATH, which is what the commit can answer exactly: a write at the subtree,
-		// beneath it, or one that replaced or removed a place ABOVE it — a scalar written at
-		// `demo`, or `demo` removed, replaces everything a rule about `demo.pr.*` reads though
-		// no address under it is named. A rule about `demo.pr.*` is still not woken by the task
-		// record of the run reviewing it: the segments are compared as segments.
-		if c.Touches(st.KPattern()) {
-			return true
-		}
-	}
-	return false
-}
-
 // working reports whether this trigger already has a live task about this subject.
 //
 // It completes the firing guard, which is otherwise too short-lived: claimFlight is held for
@@ -288,7 +239,7 @@ func (t Trigger) touches(c entity.Commit) bool {
 // It asks about the id the top-level action's spawn WOULD use, which is the same id
 // spawnLabel publishes on the gate. A sequence is not asked about here: it keeps its own
 // durable run claim (startSeq), which is the same idea one level down.
-func (e *Engine) working(t Trigger, subj entity.Ref) bool {
+func (e *Engine) working(t rules.Trigger, subj entity.Ref) bool {
 	if t.Action.Spawn == nil {
 		return false // nothing it starts could still be running
 	}
@@ -305,7 +256,7 @@ func (e *Engine) working(t Trigger, subj entity.Ref) bool {
 // rather than the live registry, so it holds across a restart and through the moment between a
 // task ending and its hook writing, where the registry has already let the id go. The claim
 // itself settles a race; this spares a question on the docket for a firing it would refuse.
-func (e *Engine) heldForHook(t Trigger, subj entity.Ref) bool {
+func (e *Engine) heldForHook(t rules.Trigger, subj entity.Ref) bool {
 	if !t.Action.Hooked() {
 		return false
 	}
@@ -327,7 +278,7 @@ func (e *Engine) heldForHook(t Trigger, subj entity.Ref) bool {
 // otherwise a release could land between this check seeing the hold and the record, and the
 // record would stand with nobody to take it. Recorded for a hooked spawn only: an unhooked
 // spawn's end takes nothing, so a record there would stand for ever and mean nothing.
-func (e *Engine) heldOff(t Trigger, subj entity.Ref) bool {
+func (e *Engine) heldOff(t rules.Trigger, subj entity.Ref) bool {
 	e.refusedMu.Lock()
 	defer e.refusedMu.Unlock()
 	held := false
@@ -393,7 +344,7 @@ func (e *Engine) reconsider(name string, subj entity.Ref) {
 		ctx = context.Background()
 	}
 	oc := occasion{commit: entity.Commit{Rev: e.store.Head()}, snap: &snapCache{},
-		within: firingWithin(t), reader: e.reader(t.Name)}
+		within: rules.FiringWithin(t), reader: e.reader(t.Name)}
 	e.tracef("%s: %s was held and has changed; firing at rev %d", t.Name, subj, oc.commit.Rev)
 	go e.fireOne(ctx, t, oc, subj)
 }

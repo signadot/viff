@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -255,7 +256,7 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	rule := mirror.TriggerOf(chain)
 	var carrier *action.Action
 	if t, ok := e.Rule(rule); ok {
-		carrier, _ = navigate(t, chain)
+		carrier, _ = rules.Navigate(t, chain)
 	}
 	if carrier == nil || len(carrier.Seq) == 0 {
 		e.tracef("settle %s: no sequence stands at the chain; its claim on %s is released", chain, subj)

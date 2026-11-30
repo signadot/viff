@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -63,7 +64,7 @@ func TestFlowTreeJoinsHistoryAndCharter(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := treeEngine(t, store)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -141,7 +142,7 @@ func TestFlowTreeSeqCarrierHooks(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := treeEngine(t, store)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "build",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -197,7 +198,7 @@ func TestFlowTreePendingWhileRunning(t *testing.T) {
 
 	// A gate the test never resolves would be one way to hold it; simpler and race-free:
 	// mirror a running task by hand, exactly as a Spawner would, and read the tree.
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("never")},
 		Action: action.Action{
@@ -291,7 +292,7 @@ func TestFlowTreeHookFailure(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := treeEngine(t, store)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -329,7 +330,7 @@ func TestFlowTreeSeqCarrierHookFailure(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := treeEngine(t, store)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "rollout",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{

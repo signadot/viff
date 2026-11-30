@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -518,7 +519,7 @@ func (e *Engine) nodeFrom(chain, kind string, ent entity.Entity) FlowNode {
 
 // triggerNamed looks a trigger up by name — the root segment of a chain, which is what makes
 // a chain a lookup key into the charter rather than an opaque label.
-func (e *Engine) triggerNamed(name string) (Trigger, bool) {
+func (e *Engine) triggerNamed(name string) (rules.Trigger, bool) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	for _, t := range e.triggers {
@@ -526,7 +527,7 @@ func (e *Engine) triggerNamed(name string) (Trigger, bool) {
 			return t, true
 		}
 	}
-	return Trigger{}, false
+	return rules.Trigger{}, false
 }
 
 // seqProgress is what the subject's own payload says about a sequence: how far it got, and

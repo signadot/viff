@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -46,7 +47,7 @@ func firstQuestion(t *testing.T, res *captureResolver) task.GateQuestion {
 func gated(t *testing.T, store entity.Store, res task.Resolver, g gate.Gate) *Engine {
 	t.Helper()
 	eng := New(store, res)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "merge",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []gate.Gate{g},
@@ -140,7 +141,7 @@ action: {patch: {ok: yes}}
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = CheckFields(node)
+		err = rules.CheckFields(node)
 		if err == nil {
 			t.Fatal("a formula gate passed the field check")
 		}
@@ -168,7 +169,7 @@ func TestGateValidation(t *testing.T) {
 	}
 	for _, c := range cases {
 		eng := New(entitytest.Store(t), denyResolver{})
-		err := eng.AddTrigger(Trigger{
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "merge",
 			Condition: condition.Condition{Subject: mm("demo.pr.*")},
 			Gates:     []gate.Gate{c.gate},

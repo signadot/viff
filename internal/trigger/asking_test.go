@@ -11,6 +11,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
@@ -80,7 +81,7 @@ func TestAFiringAsksTheOpenQuestionAndANewOneAfterAnAnswer(t *testing.T) {
 
 	asked := make(chan task.GateQuestion, 8)
 	eng := New(store, countingResolver{asked})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ship",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []gate.Gate{{Name: "ok", Mode: "ask"}},

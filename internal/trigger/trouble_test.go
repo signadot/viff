@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -32,9 +33,9 @@ func troubleOf(t *testing.T, eng *Engine, rule, kind string) Trouble {
 	}
 }
 
-func ruleFrom(t *testing.T, doc string) Trigger {
+func ruleFrom(t *testing.T, doc string) rules.Trigger {
 	t.Helper()
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(doc), &tr, codec.Tony); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -24,7 +25,7 @@ import (
 func TestDeepWriteFiresAWholeEntityTrigger(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
@@ -80,7 +81,7 @@ func TestDeepWriteFiresAWholeEntityTrigger(t *testing.T) {
 func TestDeepWriteUnderSubtreeWatchCarriesTheWholeEntity(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "announce",
 		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "task", "*"),

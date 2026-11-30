@@ -20,6 +20,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -131,7 +132,7 @@ func (e *Engine) parkedOf(id string, rec entity.Payload) (parkedLaunch, bool) {
 		e.tracef("parked %s: its rule is not in the charter; removed", id)
 		return parkedLaunch{}, false
 	}
-	a, ok := navigate(t, chain)
+	a, ok := rules.Navigate(t, chain)
 	if !ok || a.Spawn == nil {
 		e.tracef("parked %s: no spawn stands at its chain; removed", id)
 		return parkedLaunch{}, false

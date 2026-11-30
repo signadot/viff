@@ -9,7 +9,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
-	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -94,12 +94,12 @@ func (e *Engine) readable() match.Matches {
 //
 // Unconfined engines are unchecked: baseline has no address to be outside of, and a charter that
 // may write anywhere has nothing a reads graph would tell anybody.
-func (e *Engine) checkReads(t Trigger) error {
+func (e *Engine) checkReads(t rules.Trigger) error {
 	if !e.confine.Confined() {
 		return nil
 	}
 	allowed := e.readable()
-	for _, st := range t.outsideReads() {
+	for _, st := range t.OutsideReads() {
 		if allowed.Contains(st.Match()) {
 			continue
 		}
@@ -122,40 +122,6 @@ func readsHint(in []match.Subtree) string {
 	}
 	sort.Strings(names)
 	return " (it reads " + strings.Join(names, ", ") + ")"
-}
-
-// importReads is every subtree this rule READS: its condition's, and the path reads anywhere in
-// it — an action's `!get-path`, a gate's, a hook's.
-//
-// `reads()` is the condition side and is what a watch is built from; the action side is not
-// watched (a read inside an action is answered when the action fires, not before) and is a
-// dependency all the same. So this walks the rule's own document for path reads rather than
-// enumerating the places an action can hold one — a walk cannot fall behind a new field.
-func (t Trigger) outsideReads() []match.Subtree {
-	seen := map[match.Subtree]bool{}
-	var out []match.Subtree
-	add := func(st match.Subtree) {
-		if !seen[st] {
-			seen[st] = true
-			out = append(out, st)
-		}
-	}
-	for _, st := range t.reads() {
-		add(st)
-	}
-	if doc, err := t.ToTonyIR(); err == nil {
-		specs, err := refs.ReadTargets(doc)
-		if err == nil {
-			for _, sp := range specs {
-				// The read's PLACE, which is its address minus the entity it names — and which
-				// a path read carries as a path rather than as two dimensions. Reading
-				// System/Kind here answered "" for an `at:` read, so a declared read of
-				// `viff-dev.drift.finding` looked like a read of everything.
-				add(match.SubtreeAt(sp.Place().Segs()...))
-			}
-		}
-	}
-	return out
 }
 
 // ParseReads reads the `reads:` declaration — a list of addresses in either spelling, the

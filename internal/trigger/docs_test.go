@@ -12,6 +12,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -109,7 +110,7 @@ func TestDocCharartersInstall(t *testing.T) {
 			// refused over the wire — which is the one way this test could pass while the
 			// thing it documents does not work.
 			for i, node := range nodes {
-				if err := CheckFields(node); err != nil {
+				if err := rules.CheckFields(node); err != nil {
 					t.Errorf("%s:%d: charter %q would be refused by `viff c -a`:\n  %v\n\n%s",
 						filepath.Base(path), blk.line, trigs[i].Name, err, indent(blk.text))
 				}
@@ -230,9 +231,9 @@ func heredocs(src string, at func(int) int) []block {
 // parseWithin is parseBlock, bounded. The goroutine it abandons on a timeout is the price
 // of reporting a hang instead of becoming one; a hung parse holds one goroutine until the test
 // binary exits.
-func parseWithin(text string, d time.Duration) (trigs []Trigger, nodes []*ir.Node, levels []strata.Stratum, pkg pkgDecl, ok, timedOut bool) {
+func parseWithin(text string, d time.Duration) (trigs []rules.Trigger, nodes []*ir.Node, levels []strata.Stratum, pkg pkgDecl, ok, timedOut bool) {
 	type result struct {
-		trigs  []Trigger
+		trigs  []rules.Trigger
 		nodes  []*ir.Node
 		strata []strata.Stratum
 		pkg    pkgDecl
@@ -269,7 +270,7 @@ type pkgDecl struct {
 // It reports false for anything that is not a charter — which is most blocks, and is the point:
 // a fragment, an entity payload and a goal record all fail to be a trigger with a subject. A
 // block of ONLY strata is not a charter either; there would be no rule to check against it.
-func parseBlock(text string) ([]Trigger, []*ir.Node, []strata.Stratum, pkgDecl, bool) {
+func parseBlock(text string) ([]rules.Trigger, []*ir.Node, []strata.Stratum, pkgDecl, bool) {
 	for _, f := range []codec.Format{codec.Tony, codec.JSON} {
 		defs, err := codec.ParseNodes([]byte(text), f)
 		if err != nil {
@@ -319,8 +320,8 @@ func parseBlock(text string) ([]Trigger, []*ir.Node, []strata.Stratum, pkgDecl, 
 // is neither. Told apart by decoding: a stratum refuses a field it does not know (so a rule
 // fails to be one), and a rule without a subject is not installable (so a stratum fails to be
 // one).
-func classify(defs []*ir.Node) ([]Trigger, []*ir.Node, []strata.Stratum, pkgDecl, bool) {
-	var trigs []Trigger
+func classify(defs []*ir.Node) ([]rules.Trigger, []*ir.Node, []strata.Stratum, pkgDecl, bool) {
+	var trigs []rules.Trigger
 	var nodes []*ir.Node
 	var levels []strata.Stratum
 	var pkg pkgDecl
@@ -338,8 +339,8 @@ func classify(defs []*ir.Node) ([]Trigger, []*ir.Node, []strata.Stratum, pkgDecl
 			levels = append(levels, s)
 			continue
 		}
-		var t Trigger
-		if err := t.FromTonyIR(def); err == nil && isCharter([]Trigger{t}) {
+		var t rules.Trigger
+		if err := t.FromTonyIR(def); err == nil && isCharter([]rules.Trigger{t}) {
 			trigs = append(trigs, t)
 			nodes = append(nodes, def) // kept for the field check, which reads the DOCUMENT
 			continue
@@ -424,7 +425,7 @@ func isOrdering(ss []strata.Stratum) bool {
 	return true
 }
 
-func isCharter(ts []Trigger) bool {
+func isCharter(ts []rules.Trigger) bool {
 	if len(ts) == 0 {
 		return false
 	}

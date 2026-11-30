@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -29,7 +30,7 @@ func TestDropRecoveryViaReplay(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	// Reads `audit`, and the burst writes `demo` — so no commit in the burst is evaluated and
 	// the walk is not paying a read per commit. What is under test is that the walk HAPPENS.
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "elsewhere",
 		Condition: condition.Condition{Subject: mm("audit.record.1")},
 		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
@@ -77,7 +78,7 @@ func TestDropRecoveryViaReplay(t *testing.T) {
 func TestReplayedCommitsFireTriggers(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name: "advance",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "x", "*"),
 			"value": map[string]any{"stage": "new"}}},

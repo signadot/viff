@@ -16,6 +16,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -64,7 +65,7 @@ type Engine struct {
 	// question reads from its subject fixed at the instant it was posed with.
 	moveDeadline func(scope, id string, at time.Time) error
 	offerCheck   func(l runner.Launch) error // optional: whether some runner offers what the spawn asks
-	triggers     []Trigger
+	triggers     []rules.Trigger
 	// logger carries both the running dispatch commentary (Debug) and anything an
 	// operator has to act on (Warn). One channel with levels, rather than a verbose
 	// io.Writer that defaulted to io.Discard and that nothing ever wired up — which meant
@@ -529,7 +530,7 @@ func (e *Engine) Do(fn func()) { e.do(fn) }
 // own watch now (watchTaskRecords), so this asks every trigger and nothing else.
 func (e *Engine) dispatch(ctx context.Context, c entity.Commit) {
 	e.trigMu.Lock()
-	trigs := make([]Trigger, len(e.triggers))
+	trigs := make([]rules.Trigger, len(e.triggers))
 	copy(trigs, e.triggers)
 	e.trigMu.Unlock()
 	e.subjectsMoved(c) // a paced firing about an entity this commit wrote is stale; let it go
@@ -538,7 +539,7 @@ func (e *Engine) dispatch(ctx context.Context, c entity.Commit) {
 		// change this rule is woken by, and the skip is asked of the narrowed commit so a
 		// rule whose only visible change was withheld does not evaluate on it either.
 		seen := e.visibleTo(trigs[i], c)
-		if !trigs[i].touches(seen) {
+		if !trigs[i].Touches(seen) {
 			continue // nothing it reads changed; the verdict cannot have (see touches)
 		}
 		e.evaluate(ctx, trigs[i], seen)
@@ -556,7 +557,7 @@ func (e *Engine) reader(name string) entity.Store {
 }
 
 // visibleTo is a commit as the rule's owner may see it.
-func (e *Engine) visibleTo(t Trigger, c entity.Commit) entity.Commit {
+func (e *Engine) visibleTo(t rules.Trigger, c entity.Commit) entity.Commit {
 	r := e.reader(t.Name)
 	if r == e.store {
 		return c

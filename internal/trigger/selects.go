@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -22,7 +23,7 @@ import (
 // It asks about the SUBJECT alone, not the cause: a rule fired by an `on` edge may still select
 // its subject and never see that edge again. So a question this keeps is not a promise that
 // the rule will re-fire — only that nothing about the subject says it cannot.
-func (e *Engine) stillSelects(t Trigger, subj entity.Ref) bool {
+func (e *Engine) stillSelects(t rules.Trigger, subj entity.Ref) bool {
 	// HEAD, not Rev, and this is the one call that makes a resume expensive. Rev SYNCS — it
 	// opens a watch on the root and is seeded with a read — and this runs once per question, so
 	// a viff instance coming back with a docket would pay that per question: the session budget, so a
@@ -32,7 +33,7 @@ func (e *Engine) stillSelects(t Trigger, subj entity.Ref) bool {
 	// one), so it costs nothing and is the store's head rather than the last CHANGED commit —
 	// which is what "as of now" means here. It can lag an idle store by a heartbeat; a resume
 	// is not that, and this function already errs toward keeping a question when it cannot tell.
-	now, err := e.reader(t.Name).AsOf(e.store.Head(), match.Paths(t.reads())...)
+	now, err := e.reader(t.Name).AsOf(e.store.Head(), match.Paths(t.Reads())...)
 	if err != nil {
 		return true
 	}
@@ -52,8 +53,8 @@ func (e *Engine) stillSelects(t Trigger, subj entity.Ref) bool {
 // subject picks this entity out of the viff instance as it stands. It answers FALSE when it cannot tell,
 // where stillSelects answers true: here the cost of a wrong yes is an action applied, and the
 // next commit that touches what the rule reads asks again.
-func (e *Engine) selectsNow(t Trigger, subj entity.Ref) bool {
-	now, err := e.reader(t.Name).AsOf(e.store.Head(), match.Paths(t.reads())...)
+func (e *Engine) selectsNow(t rules.Trigger, subj entity.Ref) bool {
+	now, err := e.reader(t.Name).AsOf(e.store.Head(), match.Paths(t.Reads())...)
 	if err != nil {
 		return false
 	}

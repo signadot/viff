@@ -14,6 +14,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -62,7 +63,7 @@ func (e *Engine) countFire() {
 // Empty when the action has no spawn: a set-only trigger starts no task, and inventing an
 // id for one would be worse than saying nothing. Note the id is what the task WILL be
 // called — the gate may be denied, and then nothing by that name is ever created.
-func (e *Engine) spawnLabel(t Trigger, subjects []entity.Ref) string {
+func (e *Engine) spawnLabel(t rules.Trigger, subjects []entity.Ref) string {
 	if t.Action.Spawn == nil || len(subjects) == 0 {
 		return ""
 	}
@@ -72,10 +73,10 @@ func (e *Engine) spawnLabel(t Trigger, subjects []entity.Ref) string {
 // fireSubjects starts one firing per selected member, settling first what each one's causal
 // chain is and whether it may run at all (see causeFor and throttled — the throttle is asked
 // per SUBJECT, because a chain is per subject).
-func (e *Engine) fireSubjects(ctx context.Context, t Trigger, c entity.Commit, subjects []entity.Ref) {
+func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Commit, subjects []entity.Ref) {
 	// Worked out once for the rule rather than per subject: it walks the rule's document, and
 	// the answer is the same for every member of a fan-out.
-	within := firingWithin(t)
+	within := rules.FiringWithin(t)
 	// ONE SNAPSHOT FOR THE FAN-OUT. Every member reads the same places (within), at the same
 	// commit (c), as the same rule (reader), so its snapshot is the same world, and one each
 	// was that one read N times over, all at once. On staging, a rule over every open pull
@@ -229,7 +230,7 @@ func DateAt(v entity.Payload, path string) (time.Time, error) {
 // The subject is settled before any gate — selected from the snapshot the rule was evaluated
 // against — which is what lets a gate say what it is deciding about, and stops a long approval
 // sliding the answer underneath itself.
-func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entity.Ref) {
+func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj entity.Ref) {
 	// One firing at a time per subject, for as long as the WORK lasts — which is two things,
 	// because a firing can outlive its own function call:
 	//
@@ -455,7 +456,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 		// ONCE, however many gates refused: the consequence is the rule's, and two refusals of
 		// one firing are one no. It is told of the first by the gates' order in the rule
 		// (`denied`), which is the same on every run.
-		act := t.denied()
+		act := t.DeniedAction()
 		if act == nil || len(denied) == 0 {
 			return // nobody refused, or the rule says nothing about a no — no budget consumed
 		}
@@ -468,7 +469,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 		// Addressed as its place in the charter, like a completion hook's chain: the id it
 		// writes or spawns under is where a reader can go and find the words. What fails in
 		// it is kept on the rule by apply, per subject.
-		chain := t.Name + "." + deniedField
+		chain := t.Name + "." + rules.DeniedField
 		if err := e.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
 			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.denied[deniedPartGate], err)
 		}
@@ -519,7 +520,7 @@ func passedBy(gate, question string, res task.Resolution) launch.Passed {
 //
 // changed, when not nil, runs on each commit to the subject that leaves it selected: what a
 // standing question reads from its subject (a date it settles at) is followed while it stands.
-func (e *Engine) untilMoot(ctx context.Context, t Trigger, subj entity.Ref, changed func()) (context.Context, func()) {
+func (e *Engine) untilMoot(ctx context.Context, t rules.Trigger, subj entity.Ref, changed func()) (context.Context, func()) {
 	wctx, cancel := context.WithCancelCause(ctx)
 	stop := func() { cancel(nil) }
 	if subj == (entity.Ref{}) {

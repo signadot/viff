@@ -6,10 +6,10 @@ import (
 
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
@@ -35,7 +35,7 @@ func matchAt(path string, value map[string]any) match.Match {
 func TestStartRestoresTheCharter(t *testing.T) {
 	addr := entitytest.Addr(t)
 	first := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr))
-	if err := first.Eng.AddTrigger(trigger.Trigger{
+	if err := first.Eng.AddTrigger(rules.Trigger{
 		Name: "review",
 		Condition: condition.Condition{
 			Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"}),

@@ -25,19 +25,3 @@ define:
   suspended: .[array(string)]
 signature:
   name: viff-flow-tree
----
-context:
-- tony-format/context
-- action: go.viff.dev/viff/internal/trigger/action
-- condition: go.viff.dev/viff/internal/trigger/condition
-- gate: go.viff.dev/viff/internal/trigger/gate
-define:
-  action: !action:viff-action null
-  condition: !condition:viff-condition null
-  gates: .[array(gate:viff-trigger-gate)]
-  gating: .[nullable(gate:viff-gating)]
-  name: .[string]
-  onDenied: .[nullable(action:viff-action)]
-  stratum: .[string]
-signature:
-  name: viff-trigger

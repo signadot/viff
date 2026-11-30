@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -19,8 +20,8 @@ import (
 
 // reviewing is a rule that latches a pull request and starts a task about it, with a hook for
 // each way the task can end.
-func reviewing() Trigger {
-	return Trigger{
+func reviewing() rules.Trigger {
+	return rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{

@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -28,7 +29,7 @@ import (
 func TestCausalDepthClimbsWithEachHop(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
@@ -90,7 +91,7 @@ func TestMachineryWritesCarryNoChain(t *testing.T) {
 
 	ch, unsub := store.Observe(entity.PrefixPattern(nil, 3), entity.PrefixPattern(nil, 4))
 	defer unsub()
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ship",
 		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 		Action:    action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
@@ -253,7 +254,7 @@ func TestRunawayCycleStopsAtTheTriggerCount(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
 	eng.SetTripPace(0) // refuse rather than pace: this test is about the chain ENDING
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
@@ -313,7 +314,7 @@ func TestPacedCycleNeverTrips(t *testing.T) {
 	store := entitytest.Store(t)
 	const laps = 8 // comfortably past the cap of 2, where an unpaced cycle would have tripped
 	eng := New(store, &budgetedResolver{allow: laps})
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
@@ -362,7 +363,7 @@ func TestPacedCycleNeverTrips(t *testing.T) {
 func TestBurstOfExternalWritesDoesNotTrip(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "greet",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "new"}}},
 		Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
@@ -453,7 +454,7 @@ func TestTripReportsTheCycleByName(t *testing.T) {
 		logged = append(logged, r)
 		logMu.Unlock()
 	}}))
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
@@ -575,7 +576,7 @@ func TestTrippedChainIsPacedNotStopped(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
 	eng.SetTripPace(D)
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},

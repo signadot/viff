@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
@@ -108,7 +109,7 @@ func TestARuleThatCannotNameWhatItReadsReadsTheWholeViff(t *testing.T) {
     patch:
       seen: !get-path {at: [.[subject.value.where]], path: sha}
 `)
-	if within := firingWithin(trig); within != nil {
+	if within := rules.FiringWithin(trig); within != nil {
 		t.Fatalf("firingWithin = %v, want nil — the read names no place, so nothing may be "+
 			"narrowed away", within)
 	}
@@ -122,7 +123,7 @@ func TestARuleThatCannotNameWhatItReadsReadsTheWholeViff(t *testing.T) {
     patch:
       covering: !get-path {at: "git.viff.head", path: sha}
 `)
-	within := firingWithin(placed)
+	within := rules.FiringWithin(placed)
 	if len(within) == 0 {
 		t.Fatal("firingWithin named nothing for a rule whose reads are all literal")
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -28,7 +29,7 @@ const proposalCharter = `
     patch: {state: stale}
 `
 
-func mustParseCharter(t *testing.T, src string) Trigger {
+func mustParseCharter(t *testing.T, src string) rules.Trigger {
 	t.Helper()
 	trigs, _, _, _, ok := parseBlock(src)
 	if !ok || len(trigs) == 0 {
@@ -169,13 +170,13 @@ func TestAConditionReadRefusesTheOldSpelling(t *testing.T) {
 func TestAConditionReadJoinsTheReadSet(t *testing.T) {
 	trig := mustParseCharter(t, proposalCharter)
 	var found bool
-	for _, st := range trig.reads() {
+	for _, st := range trig.Reads() {
 		if p := st.Path(); len(p) == 2 && p[0] == "git" && p[1] == "head" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("reads() = %v, want git:head among them — main moving must re-evaluate the rule", trig.reads())
+		t.Fatalf("reads() = %v, want git:head among them — main moving must re-evaluate the rule", trig.Reads())
 	}
 }
 

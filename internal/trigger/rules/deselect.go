@@ -1,4 +1,4 @@
-package trigger
+package rules
 
 import (
 	"sort"
@@ -350,7 +350,7 @@ func walk(a action.Action, in *post) (through *post, ended []*post) {
 // selection. Four answers, in two groups: it latches or it may, and it definitely does not, for
 // one of two reasons an author is told apart. A refusal rests on the second group only —
 // undecided is not a no, and a refusal is a contract.
-type latch int
+type Latch int
 
 const (
 	// latchUnsure — it writes where the predicate reads, and what lands there is not knowable
@@ -358,37 +358,37 @@ const (
 	// say. Treated as a pass, which is where this is deliberately looser than the fold: a
 	// check that refused every charter it could not decide would refuse `patch: {stage:
 	// .[result.status]}`, which is an ordinary latch.
-	latchUnsure latch = iota
+	LatchUnsure Latch = iota
 	// latchHolds — there is a way for the action to end after which the subject's predicate is
 	// definitely false. ANY way, rather than every way: a rule whose onDone latches and whose
 	// onFailed does not still spins on the failing path, and this does not say so — a
 	// judgement inherited from the check this replaced, and one to revisit on its own rather
 	// than under a change of relation.
-	latchHolds
+	LatchHolds
 	// latchUntouched — no way of ending writes anywhere the predicate reads, so the predicate is
 	// exactly what it was at fire time, and at fire time it was TRUE. This is the sound form of
 	// "an untouched path holds": said of the WHOLE predicate at once, where a `!not` cannot turn
 	// it into a refutation, rather than of a leaf, where it can (see the note on this file).
-	latchUntouched
+	LatchUntouched
 	// latchMatches — every way of ending that writes what the predicate reads leaves it
 	// SATISFIED. The subject stays exactly where it was, whatever the write cost. This is what
 	// the old key-intersection check waved through as "writes the same value back, which
 	// converges anyway": true of the WRITE, which raises no commit, and false of the SPAWN,
 	// which is what is being bounded here.
-	latchMatches
+	LatchMatches
 )
 
 // latchOf decides which of the four an action is, for one subject predicate. A way of ending
 // that writes nothing the predicate reads is one that still matches, which is why a `patch`
 // beside the spawn and a `patch` in an onDone are both latches on their own: the state where
 // the hook has not fired is the one the task is running in.
-func latchOf(pred *ir.Node, a action.Action) latch {
+func LatchOf(pred *ir.Node, a action.Action) Latch {
 	if pred == nil {
-		return latchUntouched // no predicate is a predicate nothing can falsify
+		return LatchUntouched // no predicate is a predicate nothing can falsify
 	}
-	paths := readPaths(pred)
+	paths := ReadPaths(pred)
 	through, ended := walk(a, unwritten)
-	out, wrote := latchMatches, false
+	out, wrote := LatchMatches, false
 	for _, s := range append(ended, through) {
 		if !writesAny(s, paths) {
 			// This way of ending leaves every path the predicate reads exactly as it was, and
@@ -398,22 +398,22 @@ func latchOf(pred *ir.Node, a action.Action) latch {
 		wrote = true
 		switch eval(s, pred) {
 		case triFalse:
-			return latchHolds
+			return LatchHolds
 		case triMaybe:
-			out = latchUnsure
+			out = LatchUnsure
 		}
 	}
 	if !wrote {
-		return latchUntouched
+		return LatchUntouched
 	}
 	return out
 }
 
 // latches reports whether an action is one a rule may keep — it deselects its subject, or the
 // check cannot tell that it does not.
-func latches(pred *ir.Node, a action.Action) bool {
-	switch latchOf(pred, a) {
-	case latchHolds, latchUnsure:
+func Latches(pred *ir.Node, a action.Action) bool {
+	switch LatchOf(pred, a) {
+	case LatchHolds, LatchUnsure:
 		return true
 	}
 	return false
@@ -425,7 +425,7 @@ type readPath []string
 // readPaths names the paths a predicate constrains, for a diagnostic. It descends the boolean
 // operators the fold descends, so the paths it reports are the ones an author would have to
 // write to, and stops at any other operator — `{stage: !or [open, merged]}` reads `stage`.
-func readPaths(pat *ir.Node) []readPath {
+func ReadPaths(pat *ir.Node) []readPath {
 	var out []readPath
 	var descend func(pat *ir.Node, at readPath)
 	descend = func(pat *ir.Node, at readPath) {
@@ -477,7 +477,7 @@ func writesAny(s *post, paths []readPath) bool {
 }
 
 // pathList renders the paths a predicate reads for a diagnostic, in a stable order.
-func pathList(paths []readPath) string {
+func PathList(paths []readPath) string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {

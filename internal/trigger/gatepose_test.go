@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -104,7 +105,7 @@ func TestACharterMayCarryAPose(t *testing.T) {
 		t.Fatalf("parsing the charter: %v", err)
 	}
 	for _, rule := range doc.Values {
-		if err := CheckFields(rule); err != nil {
+		if err := rules.CheckFields(rule); err != nil {
 			t.Fatalf("a gate with a pose is refused: %v", err)
 		}
 	}

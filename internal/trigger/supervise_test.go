@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -193,7 +194,7 @@ func (r *recorder) list() []string {
 // stays the single copy of the example, and a doc edited into something that no longer
 // parses fails here rather than being silently skipped (which is what a block that is "not
 // a charter" looks like to TestDocCharartersInstall).
-func docCharter(t *testing.T, path, named string) []Trigger {
+func docCharter(t *testing.T, path, named string) []rules.Trigger {
 	t.Helper()
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -224,7 +225,7 @@ func docCharter(t *testing.T, path, named string) []Trigger {
 // runs onFailed — which is what this pins.
 func TestSupervisorFailurePromotesRatherThanStrands(t *testing.T) {
 	charter := docCharter(t, "../../docs/auto-supervisor.md", "assess")
-	var assess Trigger
+	var assess rules.Trigger
 	for _, tr := range charter {
 		if tr.Name == "assess" {
 			assess = tr

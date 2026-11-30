@@ -6,6 +6,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/mirror"
@@ -18,7 +19,7 @@ import (
 // they have in common is that the charter reads as one sentence and means another, and the
 // difference only shows up in production — which is the definition of the thing worth saying
 // at install.
-func advise(t Trigger) []string {
+func advise(t rules.Trigger) []string {
 	var out []string
 	if w := adviseSampling(t); w != "" {
 		out = append(out, w)
@@ -53,7 +54,7 @@ func advise(t Trigger) []string {
 // the writes, so a field added to a task record and not added there would make a correct hook
 // refuse to install. A note that is occasionally unnecessary is the right failure for a list
 // that can be a name short.
-func adviseHookFlatRef(t Trigger) []string {
+func adviseHookFlatRef(t rules.Trigger) []string {
 	var out []string
 	for _, h := range hooksOf(&t.Action) {
 		for _, name := range flatRefs(h.act.Patch) {
@@ -140,7 +141,7 @@ func flatRefs(p entity.Payload) []string {
 // A warning rather than an error for the other reason too: re-asking is a legitimate thing to
 // want. "Ask again next time somebody touches it" is a real autonomy, and a rule that means it
 // is indistinguishable from one that forgot.
-func adviseDenyLatch(t Trigger) []string {
+func adviseDenyLatch(t rules.Trigger) []string {
 	pred := t.Condition.Subject.Predicate()
 	if pred == nil {
 		// No payload predicate: the subject is selected by system/kind alone, so nothing a
@@ -149,13 +150,13 @@ func adviseDenyLatch(t Trigger) []string {
 	}
 	// The rule's refusal, however it was written; one that cannot be read is vet's to refuse.
 	var denied action.Action
-	if d := t.denied(); d != nil {
+	if d := t.DeniedAction(); d != nil {
 		denied = *d
 	}
 	// The same relation the refusal uses, and the same tolerance: a note is earned by a
 	// refusal the check can SEE leaves the subject where it was, never by one it merely
 	// cannot decide. Advice that is wrong is worse than silence for whoever reads it.
-	if latches(pred, denied) {
+	if rules.Latches(pred, denied) {
 		return nil
 	}
 	var out []string
@@ -169,7 +170,7 @@ func adviseDenyLatch(t Trigger) []string {
 			"the subject stays in the state that asked and the next commit to touch it re-poses "+
 			"this question over the answer it already has. Say what a no means — "+
 			"`onDenied: {patch: {…}}` on the rule, beside `action`, writing one of those paths a "+
-			"value the predicate refuses", g.NameIn(t.Name), pathList(readPaths(pred))))
+			"value the predicate refuses", g.NameIn(t.Name), rules.PathList(rules.ReadPaths(pred))))
 	}
 	return out
 }
@@ -188,7 +189,7 @@ func adviseDenyLatch(t Trigger) []string {
 // says *ship everything reviewed AT THE MOMENT CI went green*, not *while CI is green*. The
 // second is what you get by dropping the `on` and keeping the condition as a `when`: then
 // every commit re-evaluates, and a PR arriving later is picked up.
-func adviseSampling(t Trigger) string {
+func adviseSampling(t rules.Trigger) string {
 	if t.Condition.On == nil {
 		return "" // no cause named: every commit re-evaluates, so nothing is sampled
 	}
@@ -249,7 +250,7 @@ func subtreeList(sts []match.Subtree) string {
 // facts it owns and for the flow to start on an ABSENCE — `!not.has-path reviewed` rather than a
 // written `pending`. An absence is nobody's to overwrite, and it survives a restart where
 // `!not {x: null}` would not.
-func (e *Engine) adviseDeriveClobber(t Trigger) []string {
+func (e *Engine) adviseDeriveClobber(t rules.Trigger) []string {
 	var out []string
 	installed := e.Triggers()
 	// Both directions, because either rule may be the one arriving: this rule's derive over an
@@ -259,14 +260,14 @@ func (e *Engine) adviseDeriveClobber(t Trigger) []string {
 		if other.Name == t.Name {
 			continue
 		}
-		out = append(out, clobberNotes(other, []Trigger{t})...)
+		out = append(out, clobberNotes(other, []rules.Trigger{t})...)
 	}
 	return out
 }
 
 // clobberNotes is one direction: the fields deriver's derives write that any of writers' patches
 // also write, at an address the derive covers.
-func clobberNotes(deriver Trigger, writers []Trigger) []string {
+func clobberNotes(deriver rules.Trigger, writers []rules.Trigger) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, d := range deriver.Action.AllDerives() {

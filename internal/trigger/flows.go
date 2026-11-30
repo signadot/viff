@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -209,7 +210,7 @@ func (e *Engine) hooksOf(fp flowTask) *action.Action {
 		e.tracef("task %s: rule %s is gone; no hook runs", fp.id, mirror.TriggerOf(fp.chain))
 		return nil
 	}
-	act, ok := navigate(t, fp.chain)
+	act, ok := rules.Navigate(t, fp.chain)
 	if !ok {
 		e.tracef("task %s: chain %s no longer resolves; no hook runs", fp.id, fp.chain)
 		return nil
@@ -261,7 +262,7 @@ func (e *Engine) retireHandle(id string, h task.Handle) (flowTask, bool) {
 func (e *Engine) hookOccasion(rule string, ev entity.Event) occasion {
 	var within [][]string
 	if t, ok := e.Rule(rule); ok {
-		within = firingWithin(t)
+		within = rules.FiringWithin(t)
 	}
 	return occasion{ev: ev, commit: entity.Commit{Rev: e.store.Head()},
 		snap: &snapCache{}, within: within, reader: e.reader(rule)}

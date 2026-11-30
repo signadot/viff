@@ -7,6 +7,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -63,7 +64,7 @@ func TestHookBindsTerminalStatusAndResult(t *testing.T) {
 		return p
 	})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -94,7 +95,7 @@ func TestHookBindsTerminalStatusAndResult(t *testing.T) {
 func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 	eng, store := hookResultEngine(t, "high")
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -109,7 +110,7 @@ func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 		t.Fatalf("AddTrigger review: %v", err)
 	}
 	// an ordinary trigger matching that finding — no knowledge of tasks at all
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "escalate",
 		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
@@ -131,7 +132,7 @@ func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 func TestHookUnresolvedReferenceFailsTheFiring(t *testing.T) {
 	eng, store := hookResultEngine(t, "SHIPIT")
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{

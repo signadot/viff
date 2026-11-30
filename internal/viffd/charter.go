@@ -16,6 +16,7 @@ import (
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -1157,7 +1158,7 @@ type charterTx struct {
 type placedRule struct {
 	at   string
 	eng  *trigger.Engine
-	rule trigger.Trigger
+	rule rules.Trigger
 }
 
 // ruleNotes is what one rule's install has to say (trigger.Notes).
@@ -1272,10 +1273,10 @@ func (tx *charterTx) stratum(def *ir.Node) (int, error) {
 // rule installs one rule, remembering the one it replaced — held or installed, since either
 // occupies the name.
 func (tx *charterTx) rule(def *ir.Node) (int, error) {
-	if err := trigger.CheckFields(def); err != nil {
+	if err := rules.CheckFields(def); err != nil {
 		return http.StatusBadRequest, err
 	}
-	var t trigger.Trigger
+	var t rules.Trigger
 	if err := codec.FromNode(def, &t); err != nil {
 		return http.StatusBadRequest, err
 	}

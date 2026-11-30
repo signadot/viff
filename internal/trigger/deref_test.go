@@ -11,6 +11,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -329,7 +330,7 @@ func TestReferencesReadTheSubjectNotTheCause(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "1")
 	entitytest.Set(t, store, pr, entity.Obj{"stage": "reviewed", "branch": "hotfix-9"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
@@ -373,7 +374,7 @@ func TestReferencesOnASubjectOnlyTriggerReadTheEvent(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 
 	pr := entity.RefAt("demo", "pr", "1")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "note",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    action.Action{Patch: entity.Obj{"noted": ".[branch]", "stage": "seen"}.Payload()},

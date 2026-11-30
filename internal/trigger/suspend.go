@@ -25,6 +25,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -669,7 +670,7 @@ func (err SuspendedError) Error() string {
 // the lift. Then, if the rule still selects the subject, it asks the same question again under
 // the same id, joining what was cast, with the time it had left on its clock. Mootness still ends
 // a suspended firing, since the pose sits under it.
-func (e *Engine) ask(wctx context.Context, fl *flight, t Trigger, subj entity.Ref, d task.GateQuestion) (task.Resolution, error) {
+func (e *Engine) ask(wctx context.Context, fl *flight, t rules.Trigger, subj entity.Ref, d task.GateQuestion) (task.Resolution, error) {
 	tool := task.ToolUse{Name: "viff:trigger:" + t.Name}
 	for withdrawn := false; ; {
 		if !e.awaitLift(wctx, t.Name, subj) {
@@ -958,7 +959,7 @@ func (e *Engine) releaseLaunches() {
 // head the replay would arrive at — refusing the one evaluation that sees the subject it skipped.
 func (e *Engine) reArm(covers func(rule string) bool) {
 	e.trigMu.Lock()
-	trigs := make([]Trigger, 0, len(e.triggers))
+	trigs := make([]rules.Trigger, 0, len(e.triggers))
 	for _, t := range e.triggers {
 		if covers(t.Name) {
 			trigs = append(trigs, t)
@@ -1060,7 +1061,7 @@ func (e *Engine) Names(s Suspension) bool {
 	at := e.atSegs()
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
-	for _, set := range [][]Trigger{e.triggers, e.pendingTriggers()} {
+	for _, set := range [][]rules.Trigger{e.triggers, e.pendingTriggers()} {
 		for _, t := range set {
 			if s.CoversCharter(at, t.Name) {
 				return true

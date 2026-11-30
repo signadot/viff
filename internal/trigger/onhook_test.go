@@ -11,6 +11,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -90,7 +91,7 @@ func TestOnDoneFiresUnderScoped(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -123,7 +124,7 @@ func TestOnDoneChains(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -181,7 +182,7 @@ func TestOnFailed(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -232,13 +233,13 @@ func TestOnHookValidation(t *testing.T) {
 	cond := condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 		"value": map[string]any{"stage": "open"}}}
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "a", Condition: cond,
 		Action: action.Action{OnDone: &action.Action{Patch: entity.Obj{"x": "1"}.Payload()}},
 	}); err == nil {
 		t.Fatal("expected error: onDone without a spawn")
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "b", Condition: cond,
 		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "t"},
@@ -247,7 +248,7 @@ func TestOnHookValidation(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected error: nested onFailed without a spawn")
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "c", Condition: cond,
 		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "t"},
@@ -318,7 +319,7 @@ func TestAdoptChainRehydratesHooks(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("never")}, // installed for its shape, not to fire
 		Action: action.Action{

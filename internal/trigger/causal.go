@@ -8,6 +8,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -198,8 +199,8 @@ func (e *Engine) chainCap() int {
 // running at the speed of human approval is a control loop rather than a runaway. (A temporal
 // gate whose formula already holds resolves without waiting, and still counts as pacing — which
 // under-throttles, the direction to err in.)
-func (e *Engine) causeFor(t Trigger, c entity.Commit, subj entity.Ref) int64 {
-	if t.blocks() {
+func (e *Engine) causeFor(t rules.Trigger, c entity.Commit, subj entity.Ref) int64 {
+	if t.Blocks() {
 		return 0 // it will wait on a decision: real time, so the chain ends here
 	}
 	if !changedIn(c, subj) {
@@ -217,17 +218,6 @@ func (e *Engine) causeFor(t Trigger, c entity.Commit, subj entity.Ref) int64 {
 // the causal report named the level crossing as an origin, and the throttle — which walks back
 // parents to see a loop — could not see one that ran through a derive.
 func changedIn(c entity.Commit, ref entity.Ref) bool { return c.Changed(ref) }
-
-// blocks reports whether a firing of this trigger will wait on a decision — an ask posed to
-// whoever answers.
-func (t Trigger) blocks() bool {
-	for _, g := range t.AllGates() {
-		if m, err := g.ModeOf(); err == nil && m.Blocks() {
-			return true
-		}
-	}
-	return false
-}
 
 // throttled reports whether a firing off this parent would extend its chain past the point where
 // it must have repeated a trigger — and records the trip.
@@ -252,7 +242,7 @@ func (t Trigger) blocks() bool {
 // which is one no-op write.
 //
 // A fresh chain has depth 0 and the cap is at least 1, so it never trips.
-func (e *Engine) throttled(t Trigger, subj entity.Ref, parent int64) bool {
+func (e *Engine) throttled(t rules.Trigger, subj entity.Ref, parent int64) bool {
 	depth := e.depthOf(parent)
 	if depth == 0 {
 		return false // this firing begins a chain

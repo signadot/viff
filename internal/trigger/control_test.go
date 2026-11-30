@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -24,7 +25,7 @@ func TestControlOutranksObservation(t *testing.T) {
 	// b2g9hsnfh12ks5vqg9n0). The pair below LATCHES — it selects what has no `seen` and writes
 	// one — so the count stays exactly the number of entities in the burst rather than growing
 	// on the rule's own writes.
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "count",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "*", "*"), "value": map[string]any{"stage": "new"}}},
 		Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},

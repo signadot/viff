@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -24,7 +25,7 @@ func TestAConfinedCharterRefusesWhatItCannotWrite(t *testing.T) {
 	eng := New(entitytest.Store(t), denyResolver{})
 	eng.Confine(match.SubtreeAt("demo"))
 
-	err := eng.AddTrigger(Trigger{
+	err := eng.AddTrigger(rules.Trigger{
 		Name:      "reach",
 		Condition: condition.Condition{Subject: mm("other.thing.*")},
 		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
@@ -252,7 +253,7 @@ func TestAConfinementDoesNotReachIntoViffsHalf(t *testing.T) {
 	eng.Confine(match.SubtreeAt("demo"))
 	eng.SetReads([]match.Subtree{match.SubtreeAt(entity.ViffRoot, "demo")})
 	subject := mm("viff.demo.pr.*")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "reach-viff",
 		Condition: condition.Condition{Subject: subject},
 		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
@@ -264,7 +265,7 @@ func TestAConfinementDoesNotReachIntoViffsHalf(t *testing.T) {
 		t.Fatal("the run-time check admitted viff.demo.pr.1 for a package at demo")
 	}
 	// The world's demo.pr stays its own.
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "own",
 		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},

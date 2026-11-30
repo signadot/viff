@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -125,7 +126,7 @@ func TestAnEditedLevelStillFacesTheOrdering(t *testing.T) {
 // InstallTrigger exists to allow.
 func TestReApplyingAFileReplacesAHeldRule(t *testing.T) {
 	eng, _ := newEng(t)
-	rule := func(patch string) Trigger {
+	rule := func(patch string) rules.Trigger {
 		return mustParseCharter(t, `
 - name: waiting
   stratum: later

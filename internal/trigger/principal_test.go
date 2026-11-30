@@ -7,6 +7,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -73,7 +74,7 @@ func TestAFiringWritesAsItsRule(t *testing.T) {
 func TestAnInstallWritesTheRuleAsItsInstaller(t *testing.T) {
 	st := &stamps{Store: entitytest.Store(t)}
 	eng := New(st, task.AutoResolver{})
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),

@@ -5,6 +5,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -105,12 +106,12 @@ var errReservedWrite = fmt.Errorf("%w: what stands under %s is written by the ve
 
 // checkReserved refuses, at install, a rule of anybody's but the system's that names an address
 // under `mirror` to write: a subject it patches, or a derive's target.
-func (e *Engine) checkReserved(t Trigger, as string) error {
+func (e *Engine) checkReserved(t rules.Trigger, as string) error {
 	if entity.PolicyOf(e.store) == nil || entity.IsSystem(e.installer(as)) {
 		return nil
 	}
 	under := func(segs []string) bool { return len(segs) > 0 && segs[0] == entity.ViffRoot }
-	if t.writesSubject() && under(t.Condition.Subject.Segs()) {
+	if t.WritesSubject() && under(t.Condition.Subject.Segs()) {
 		return fmt.Errorf("subject %s is patched by this rule: %w", subjectText(t.Condition.Subject), errReservedWrite)
 	}
 	for _, d := range t.Action.AllDerives() {
@@ -133,12 +134,12 @@ func (e *Engine) reservedWrite(chain string, ref entity.Ref) error {
 	return fmt.Errorf("%s: %w", ref, errReservedWrite)
 }
 
-func (e *Engine) checkConfined(t Trigger) error {
+func (e *Engine) checkConfined(t rules.Trigger) error {
 	if !e.confine.Confined() {
 		return nil
 	}
 	outer := match.Matches{e.confine.Match()}
-	if t.writesSubject() && !outer.Contains(t.Condition.Subject) {
+	if t.WritesSubject() && !outer.Contains(t.Condition.Subject) {
 		return fmt.Errorf("subject %s is outside %s: a charter installed at an address may only "+
 			"write inside it, and this rule patches the subject it selects (a rule that only "+
 			"READS its subject — deriving elsewhere from it — may select anywhere)",
@@ -210,21 +211,4 @@ func ParseAt(at string) (match.Subtree, error) {
 		}
 	}
 	return match.SubtreeAt(segs...), nil // no root: a charter's address never names one
-}
-
-// writesSubject reports whether a rule writes the entity it selects — which is what makes the
-// subject's address a write rather than a read.
-//
-// A `patch` is the only thing that writes the subject: a `derive` writes the address it names,
-// a `spawn` writes a task record in viff's own half, and neither is the subject. The walk goes
-// through the same places `allDerives` looks — hooks, sequence elements — plus the rule's
-// `onDenied`, which is an action about the same subjects and is how a refusal is recorded.
-func (t Trigger) writesSubject() bool {
-	if t.Action.WritesSubject() {
-		return true
-	}
-	if d := t.denied(); d != nil && d.WritesSubject() {
-		return true
-	}
-	return false
 }

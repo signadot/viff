@@ -8,7 +8,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/systems"
@@ -94,7 +94,7 @@ func spendsWithin(spec launch.Spec, key string) bool {
 // holds is why a rule would launch beyond the task installing it, or nil: each spawn's
 // environment, as written, within the task's less charter-install, its autonomy no looser than
 // the task's, and naming the task's credential. Nil for a request that is no task's.
-func (h *taskCharter) holds(t trigger.Trigger) error {
+func (h *taskCharter) holds(t rules.Trigger) error {
 	if h == nil {
 		return nil
 	}
@@ -129,7 +129,7 @@ func (h *taskCharter) holds(t trigger.Trigger) error {
 // (Trigger.TaskEnvironment, launched.handsOn then), which the rule's record keeps. A rule no task
 // installed is held by nothing here. The task's own record is not read: it may be gone, with the
 // scope the task ran in, while the rule stands.
-func (s *Server) heldByItsTask(rule trigger.Trigger, spec launch.Spec) error {
+func (s *Server) heldByItsTask(rule rules.Trigger, spec launch.Spec) error {
 	if rule.Task == "" {
 		return nil
 	}
@@ -147,7 +147,7 @@ func (s *Server) heldByItsTask(rule trigger.Trigger, spec launch.Spec) error {
 
 // markTaskRules marks each listed rule a task installed with `task: <id>`, which a charter file
 // says as a note (charterfile): the task is the record's, never the rule's text.
-func markTaskRules(listed []trigger.Trigger, rules *ir.Node) {
+func markTaskRules(listed []rules.Trigger, rules *ir.Node) {
 	if rules == nil || rules.Type != ir.ArrayType {
 		return
 	}

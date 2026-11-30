@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -151,7 +151,7 @@ func TestANameTheSystemInstallsAtIsNotKeptBySomebodyWhoTookItFirst(t *testing.T)
 	if err := entity.Claim(entity.As(srv.Store, mallory), rule, mallory); !errors.Is(err, entity.ErrForbidden) {
 		t.Fatalf("mallory reserved a rule's name with nothing standing at it: %v", err)
 	}
-	var squat trigger.Trigger
+	var squat rules.Trigger
 	if err := codec.Unmarshal([]byte(`{name: calendar, condition: {subject: {path: "demo.m.*", value: {stage: open}}}, action: {patch: {stage: hers}}}`), &squat, codec.Tony); err != nil {
 		t.Fatal(err)
 	}

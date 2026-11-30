@@ -1,12 +1,5 @@
 package trigger
 
-import (
-	"go.viff.dev/viff/internal/trigger/action"
-	"go.viff.dev/viff/internal/trigger/ids"
-
-	"github.com/signadot/tony-format/go-tony/ir/kpath"
-)
-
 // A CHAIN is the kpath of an action inside its trigger — `review`, `review.onDone`,
 // `review.seq[2].onFailed`. It is the join key the whole model hangs off: it names a spawned
 // task (the id is `<chain>@<subject>`), it is published on the task entity, and it is a
@@ -23,54 +16,3 @@ import (
 // principle a task id follows. The flattening is lossless because
 // Action's field set is closed: a segment following `seq` is an element, everything else is a
 // field name, so nothing has to be guessed.
-
-// navigate resolves a chain to the Action it addresses inside t. This is what makes a chain a
-// lookup key into the charter rather than a label: given `review.seq[2].onFailed` off a
-// completed task, the engine can fetch exactly the action that spawned it — which is what
-// advancing a sequence needs, and what finding a resumed task's hooks needs
-// (docs/trigger-model.md).
-//
-// Only the shapes a chain can actually have are walked: the root is the trigger name, then
-// `onDenied` for the rule's refusal action, a field segment is one of the completion hooks, and an index segment selects a `seq` element.
-// Anything else is not a chain this engine built.
-func navigate(t Trigger, chain string) (*action.Action, bool) {
-	kp, err := kpath.Parse(chain)
-	if err != nil || kp == nil || kp.Field == nil || *kp.Field != t.Name {
-		return nil, false
-	}
-	cur := &t.Action
-	first := kp.Next
-	// `<rule>.onDenied` is the rule's other action, what a refusal means (Trigger.Denied), and
-	// everything beneath it is addressed as beneath the rule's own.
-	if first != nil && first.Field != nil && *first.Field == deniedField {
-		if cur = t.denied(); cur == nil {
-			return nil, false
-		}
-		first = first.Next
-	}
-	for seg := first; seg != nil; seg = seg.Next {
-		switch {
-		case seg.Field != nil && *seg.Field == ids.SeqField:
-			// `seq` names the list, not an element — the element is the NEXT segment, so
-			// this one is consumed there. A chain ending at `.seq` addresses no action.
-			next := seg.Next
-			if next == nil || next.Index == nil {
-				return nil, false
-			}
-			if *next.Index < 0 || *next.Index >= len(cur.Seq) {
-				return nil, false // the charter changed under a live chain
-			}
-			cur = &cur.Seq[*next.Index]
-			seg = next
-		case seg.Field != nil:
-			hook := cur.HookNamed(*seg.Field)
-			if hook == nil {
-				return nil, false
-			}
-			cur = hook
-		default:
-			return nil, false // an index with no `seq` before it, a wildcard, a key
-		}
-	}
-	return cur, true
-}

@@ -15,6 +15,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -31,7 +32,7 @@ func TestOnDeniedLatchesTheSubject(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, denyResolver{})
 	pr := entity.RefAt("demo", "pr", "1")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "guard",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gating: &gate.Gating{Gates: []gate.Gate{{
@@ -65,7 +66,7 @@ func TestOnDeniedOnAThresholdGate(t *testing.T) {
 	reg := task.NewRegistry()
 	eng := New(store, reg)
 	merged := entity.RefAt("result", "merged", "f")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "merge",
 		Condition: condition.Condition{Subject: mm(merged.String()), When: match.MatchWhen(mm("change.*.*"))},
 		Gating: &gate.Gating{Gates: []gate.Gate{{
@@ -107,7 +108,7 @@ func TestNoDecisionWritesNothing(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, errResolver{})
 	pr := entity.RefAt("demo", "pr", "2")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "guard",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gating: &gate.Gating{Gates: []gate.Gate{{
@@ -133,8 +134,8 @@ func TestNoDecisionWritesNothing(t *testing.T) {
 // refusal because re-asking is a legitimate policy: "ask again next time somebody touches it"
 // is a real thing to want, and a rule that means it is indistinguishable from one that forgot.
 func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
-	gated := func(g gate.Gate, denied ...entity.Obj) Trigger {
-		r := Trigger{
+	gated := func(g gate.Gate, denied ...entity.Obj) rules.Trigger {
+		r := rules.Trigger{
 			Name:      "guard",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 			Gating:    &gate.Gating{Gates: []gate.Gate{g}},
@@ -183,8 +184,8 @@ func TestAdviseReadsACompoundPredicate(t *testing.T) {
 		entity.Obj{"stage": "open"}.Payload(),
 		entity.Obj{"urgent": true}.Payload(),
 	}).WithTag("!and")
-	gated := func(denied entity.Payload) Trigger {
-		return Trigger{
+	gated := func(denied entity.Payload) rules.Trigger {
+		return rules.Trigger{
 			Name:      "guard",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": compound}},
 			Gating:    &gate.Gating{Gates: []gate.Gate{{Name: "approval", Mode: "ask"}}},
@@ -209,7 +210,7 @@ func TestOnDeniedRunsOnceAndReadsWhoRefused(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, denyResolver{})
 	pr := entity.RefAt("demo", "pr", "1")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "guard",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []gate.Gate{{Name: "security", Mode: "ask"}, {Name: "release", Mode: "ask"}},
@@ -249,7 +250,7 @@ func TestAGatesOnDeniedReadsAsTheRules(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, denyResolver{})
 	pr := entity.RefAt("demo", "pr", "1")
-	rule := Trigger{
+	rule := rules.Trigger{
 		Name:      "guard",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates: []gate.Gate{{Name: "noted", Mode: "auto"}, {Name: "approval", Mode: "ask",
@@ -259,7 +260,7 @@ func TestAGatesOnDeniedReadsAsTheRules(t *testing.T) {
 	if err := eng.AddTrigger(rule); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
-	if act, ok := navigate(rule, "guard.onDenied"); !ok || act != rule.Gates[1].OnDenied {
+	if act, ok := rules.Navigate(rule, "guard.onDenied"); !ok || act != rule.Gates[1].OnDenied {
 		t.Fatalf("guard.onDenied does not address the gate's action: %v %v", act, ok)
 	}
 	if notes := advise(rule); len(notes) != 0 {
@@ -293,7 +294,7 @@ func TestAnOnDeniedTheRuleCannotSayIsRefused(t *testing.T) {
 			"written twice"},
 	} {
 		eng := New(entitytest.Store(t), denyResolver{})
-		err := eng.AddTrigger(Trigger{
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "guard",
 			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 			Gates:     tc.gates,
@@ -320,10 +321,10 @@ onDenied: {patch: {stage: rejected, at: ".[denied.gate]"}}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckFields(node); err != nil {
+	if err := rules.CheckFields(node); err != nil {
 		t.Fatalf("CheckFields: %v", err)
 	}
-	var rule Trigger
+	var rule rules.Trigger
 	if err := rule.FromTonyIR(node); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +336,7 @@ onDenied: {patch: {stage: rejected, at: ".[denied.gate]"}}
 		t.Fatalf("the rule's onDenied was not written back: %v %v", back, err)
 	}
 	bad, _ := parse.Parse([]byte(strings.Replace(doc, "onDenied: {patch:", "onDenied: {pach:", 1)))
-	if err := CheckFields(bad); err == nil || !strings.Contains(err.Error(), "pach") {
+	if err := rules.CheckFields(bad); err == nil || !strings.Contains(err.Error(), "pach") {
 		t.Fatalf("a misspelt field under onDenied passed: %v", err)
 	}
 }

@@ -4,14 +4,15 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
 )
 
-func rule(t *testing.T, doc string) Trigger {
+func rule(t *testing.T, doc string) rules.Trigger {
 	t.Helper()
-	var trig Trigger
+	var trig rules.Trigger
 	if err := codec.Unmarshal([]byte(doc), &trig, codec.Tony); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
@@ -32,7 +33,7 @@ func TestAResolverNamedForGatesIsRetired(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckFields(node); err == nil || !strings.Contains(err.Error(), what+": retired") {
+		if err := rules.CheckFields(node); err == nil || !strings.Contains(err.Error(), what+": retired") {
 			t.Errorf("%s: %v, want it refused as retired", what, err)
 		}
 	}
@@ -52,7 +53,7 @@ func TestASpawnsUnknownKeysAreRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = CheckFields(node)
+		err = rules.CheckFields(node)
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v, want %q", doc, err, want)
 		}

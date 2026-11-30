@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -40,7 +41,7 @@ func TestCompletionWhenSweepsItsSubject(t *testing.T) {
 	entitytest.Set(t, store, one, entity.Obj{"stage": "reviewing"}.Payload())
 	entitytest.Set(t, store, two, entity.Obj{"stage": "reviewing"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "reviewed",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
@@ -86,7 +87,7 @@ func TestSubjectBindingIsTheResolvedSubject(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "7")
 	entitytest.Set(t, store, pr, entity.Obj{"stage": "reviewing"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "on-complete",
 		Condition: condition.Condition{
 			When: match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
@@ -138,7 +139,7 @@ func TestSubjectBindingNotShadowedByPayloadField(t *testing.T) {
 func TestUnresolvableSubjectDoesNotFire(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, denyIfAsked{t})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "needs-flow",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("mirror.task.instance.*")),
@@ -209,7 +210,7 @@ func TestAddTriggerRejectsBadCondition(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			eng := New(entitytest.Store(t), task.AutoResolver{})
-			err := eng.AddTrigger(Trigger{Name: "t", Condition: c.cond})
+			err := eng.AddTrigger(rules.Trigger{Name: "t", Condition: c.cond})
 			if err == nil {
 				t.Fatalf("installed an invalid condition (%+v)", c.cond)
 			}
@@ -225,7 +226,7 @@ func TestAddTriggerRejectsBadCondition(t *testing.T) {
 // address" rule must NOT catch — the ordinary rule that reacts to everything under a place.
 func TestSubjectOnlyNeedsNoKind(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "any-demo-change",
 		Condition: condition.Condition{Subject: mm("demo.*.*")},
 		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
@@ -252,7 +253,7 @@ func TestSubjectIsASelectionNotTheChangedEntity(t *testing.T) {
 	two := entity.RefAt("demo", "pr", "2")
 	entitytest.Set(t, store, two, entity.Obj{"stage": "open"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
@@ -337,7 +338,7 @@ func TestUnknownFormulaTagRejected(t *testing.T) {
 func TestConditionJSONRoundTrip(t *testing.T) {
 	const in = `{"name":"reviewed","condition":{"when":{"path":"task.instance.*",` +
 		`"value":{"status":"done"}},"subject":"demo.pr.*"},"action":{"patch":{"stage":"reviewed"}}}`
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(in), &tr, codec.JSON); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
@@ -362,7 +363,7 @@ func TestConditionJSONRoundTrip(t *testing.T) {
 		t.Errorf("`when` leaked the internal parse node: %s", out)
 	}
 	// Re-reading the output yields the same condition.
-	var tr2 Trigger
+	var tr2 rules.Trigger
 	if err := codec.Unmarshal(out, &tr2, codec.JSON); err != nil {
 		t.Fatalf("re-unmarshal: %v", err)
 	}

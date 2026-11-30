@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/task"
 
 	tony "github.com/signadot/tony-format/go-tony"
@@ -232,7 +233,7 @@ func TestPatchOnAScalarPayloadReplacesItForNow(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.ObserveScoped(ctx)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "milestone",
 		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "count", "*"), "value": int64(100)}},
 		Action:    action.Action{Patch: entity.Obj{"note": "milestone"}.Payload()},

@@ -13,6 +13,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -45,7 +46,7 @@ func TestSetValuedSubjectFansOut(t *testing.T) {
 	prs(t, store, "open", "4") // not selected — wrong stage
 
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship-all-reviewed",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
@@ -96,7 +97,7 @@ func TestFanOutSpawnsPerMember(t *testing.T) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		return task.NewTask(id, sup, blockForever{}, noExec{})
 	})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
@@ -172,7 +173,7 @@ func TestFanOutRefireIsIdempotentPerMember(t *testing.T) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		return task.NewTask(id, sup, blockForever{}, noExec{})
 	})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
@@ -220,7 +221,7 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 	prs(t, store, "reviewed", ids...)
 
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
@@ -262,7 +263,7 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 func TestFanOutOverEmptySetIsANoOp(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
@@ -313,7 +314,7 @@ func TestEachSubjectRaisesItsOwnGate(t *testing.T) {
 
 	asked := make(chan task.GateQuestion, 32)
 	eng := New(store, countingResolver{asked})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),
@@ -378,7 +379,7 @@ func TestGlobSubjectFansOut(t *testing.T) {
 	open := prs(t, store, "open", "1", "2", "3")
 
 	eng := New(store, task.AutoResolver{})
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(`{"name":"ship-all",
 		"condition":{"when":"ci.status.*","subject":"demo.pr.*"},
 		"action":{"patch":{"stage":"shipped"}}}`), &tr, codec.JSON); err != nil {
@@ -413,7 +414,7 @@ func TestAPredicateSelectsAFamily(t *testing.T) {
 	}
 
 	eng := New(store, task.AutoResolver{})
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(`{name: ship-hotfixes,
 		condition: {when: ci.status.*, subject: {path: "demo.pr.*", value: {branch: !glob "hotfix-*"}}},
 		action: {patch: {stage: shipped}}}`), &tr, codec.Tony); err != nil {
@@ -441,7 +442,7 @@ func TestAPredicateSelectsAFamily(t *testing.T) {
 func TestConcreteSubjectNamesAndCreates(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(`{"name":"record",
 		"condition":{"when":"ci.status.*","subject":"audit.record.latest"},
 		"action":{"patch":{"stage":"noted"}}}`), &tr, codec.JSON); err != nil {
@@ -472,7 +473,7 @@ func TestSubjectSelectsOnlyWhatItNames(t *testing.T) {
 	entitytest.Set(t, store, other, entity.Obj{"stage": "x"}.Payload())
 
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "reviewed",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
@@ -506,7 +507,7 @@ func TestSpawnLabelIsTheIDApplyWillUse(t *testing.T) {
 		entity.RefAt("demo", "pr", "1"),
 		entity.RefAt("demo", "pr", "path/with/slashes"), // safeSeg rewrites → hashed
 	}
-	trig := Trigger{Name: "review", Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}}}}
+	trig := rules.Trigger{Name: "review", Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}}}}
 
 	for _, ref := range refs {
 		announced := New(nil, nil).spawnLabel(trig, []entity.Ref{ref})
@@ -517,7 +518,7 @@ func TestSpawnLabelIsTheIDApplyWillUse(t *testing.T) {
 
 	// A set-only action starts nothing, and must not invent an id for a task that will
 	// never exist.
-	if got := New(nil, nil).spawnLabel(Trigger{Name: "reviewed"}, refs); got != "" {
+	if got := New(nil, nil).spawnLabel(rules.Trigger{Name: "reviewed"}, refs); got != "" {
 		t.Errorf("a set-only trigger announced a spawn: %q", got)
 	}
 

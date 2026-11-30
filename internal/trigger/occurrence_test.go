@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -40,7 +41,7 @@ func TestASpawnCarriesTheCommitThatCausedIt(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "7")
 	entitytest.Set(t, store, pr, entity.Obj{"stage": "reviewing"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "review",
 		Condition: condition.Condition{
 			When:    match.MatchWhen(mm("ci.status.*")),

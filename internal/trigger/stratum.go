@@ -38,6 +38,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -463,7 +464,7 @@ func stratumOf(rec charter.Record) (strata.Stratum, error) {
 // a stratum that is not here yet — which is held rather than refused so that the order of two
 // independent installs does not matter. That is the property one-entity-per-rule exists to
 // protect, and refusing here would spend it.
-func (e *Engine) checkLevels(t Trigger) (bool, error) {
+func (e *Engine) checkLevels(t rules.Trigger) (bool, error) {
 	if t.Stratum == "" {
 		// The implicit stratum: no pattern, so check #1 is vacuous, which is exactly today's
 		// semantics for a charter that declares no strata.
