@@ -24,6 +24,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
@@ -787,12 +788,12 @@ func firingWithin(t Trigger) [][]string {
 	if err != nil {
 		return nil
 	}
-	specs, err := readTargets(doc)
+	specs, err := refs.ReadTargets(doc)
 	if err != nil {
 		return nil
 	}
 	for _, sp := range specs {
-		if !place(sp.place().Segs()) {
+		if !place(sp.Place().Segs()) {
 			return nil
 		}
 	}
@@ -945,15 +946,15 @@ func (a Action) validate() error {
 		name string
 		doc  entity.Payload
 	}{{"action.patch", a.Patch}, {"action.derive", a.Derive}} {
-		if err := legacyAddress(part.name, part.doc); err != nil {
+		if err := refs.LegacyAddress(part.name, part.doc); err != nil {
 			return err
 		}
-		if ref := legacyRef(part.doc); ref != "" {
-			return legacyRefusal(part.name, ref)
+		if ref := refs.LegacyRef(part.doc); ref != "" {
+			return refs.LegacyRefusal(part.name, ref)
 		}
 		// Each expression parses, and a whole value is not a map or list literal, which would
 		// write null for what is absent (deref.go, expressionRefusal).
-		if err := expressionRefusal(part.name, part.doc); err != nil {
+		if err := refs.ExpressionRefusal(part.name, part.doc); err != nil {
 			return err
 		}
 	}
@@ -968,7 +969,7 @@ func (a Action) validate() error {
 	// level check reads. `!get-path` additionally refuses anything that could name several
 	// things, which is what tells it apart from `!list-paths`.
 	for _, p := range []entity.Payload{a.Patch, a.Derive} {
-		if _, err := readTargets(p); err != nil {
+		if _, err := refs.ReadTargets(p); err != nil {
 			return err
 		}
 	}
@@ -1132,7 +1133,7 @@ func (a Action) noNestedSeq(inSeq bool) error {
 // one member's bad reference must not stop the others — but the error is reported rather
 // than only traced, so a caller that has somewhere to record it (a completion hook, which
 // knows the task it belongs to) can persist it instead of dropping it into the log.
-func (a Action) apply(chain string, oc occasion, subjects []entity.Ref, e *Engine, src refSource) error {
+func (a Action) apply(chain string, oc occasion, subjects []entity.Ref, e *Engine, src refs.RefSource) error {
 	// AN ACTION THAT WOULD LAUNCH IS REFUSED WHOLE WHILE ITS CHARTER IS BEING TAKEN DOWN, its
 	// write with its launch: a hook's as a firing's. Asked under the lock the closing is set
 	// under and counted until this returns, so a close waits for a launch that began (Close),
@@ -1180,7 +1181,7 @@ func (a Action) apply(chain string, oc occasion, subjects []entity.Ref, e *Engin
 // spawned task (nil when the action starts none) and the write's error, which is what lets
 // a sequence tell "this element is running" from "this element is already finished" — the
 // distinction advanceSeq turns on.
-func (a Action) applyOne(chain string, oc occasion, subj entity.Ref, e *Engine, src refSource) (task.Handle, error) {
+func (a Action) applyOne(chain string, oc occasion, subj entity.Ref, e *Engine, src refs.RefSource) (task.Handle, error) {
 	// A HOOKED SPAWN HOLDS ITS SUBJECT. An action whose spawn carries a completion hook takes a
 	// claim on (action, subject) before it writes anything, and the rule does not fire about
 	// the subject again until the hook has run: applyHook releases the claim on every path out,
@@ -1226,7 +1227,7 @@ func (a Action) hooked() bool {
 }
 
 // applyClaimed is applyOne past the claim: the write, then the spawn.
-func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engine, src refSource) (task.Handle, error) {
+func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engine, src refs.RefSource) (task.Handle, error) {
 	// What expressions read by name: the cause's payload for a hook, the subject's own otherwise.
 	// Resolved once, so a patch and a spawn in one action cannot disagree about what `x` means.
 	root := e.refPayload(oc.ev, subj, src)
@@ -1251,12 +1252,12 @@ func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engi
 		// dropped: the store distinguishes an absent key from a null one, so omitting it would
 		// launder "the task never said" into "the task said nothing", which a match reads as a
 		// different fact. `?.` and `??` are how a charter says what absence means.
-		sn, err := e.subjectFor(oc, subj, wantsOf(a.Patch))
+		sn, err := e.subjectFor(oc, subj, refs.WantsOf(a.Patch))
 		if err != nil {
 			e.tracef("trigger %s: %v; not spawning", chain, err)
 			return nil, err
 		}
-		patch, err = expandPatch(a.Patch, oc.bindDenied(refEnv(root, sn, src)), e.readerFor(oc))
+		patch, err = refs.ExpandPatch(a.Patch, oc.bindDenied(refs.RefEnv(root, sn, src)), e.readerFor(oc))
 		if err != nil {
 			e.tracef("trigger %s: patch on %s could not be resolved (%v); not spawning", chain, subj, err)
 			return nil, err
@@ -1303,9 +1304,9 @@ func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engi
 		e.tracef("trigger %s: %v; not spawning", chain, err)
 		return nil, err
 	}
-	b := oc.bindDenied(bindingFor(root, subj, value))
-	if src == fromCause {
-		taskFacts(b)
+	b := oc.bindDenied(refs.BindingFor(root, subj, value))
+	if src == refs.FromCause {
+		refs.TaskFacts(b)
 	}
 	return e.launchSpawn(a, chain, subj, b, oc.commit.Rev, oc.passed, oc.within)
 }
@@ -1324,13 +1325,13 @@ func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engi
 // expression reading one is refused as any absent path is. A read that fails fails the firing,
 // as the hook's patch does.
 func (e *Engine) spawnSubjectValue(chain string, oc occasion, subj entity.Ref, root entity.Payload,
-	src refSource) (entity.Payload, error) {
-	if src != fromCause {
+	src refs.RefSource) (entity.Payload, error) {
+	if src != refs.FromCause {
 		return root, nil
 	}
 	if oc.commit.Rev == 0 {
 		e.tracef("trigger %s: no causing commit to read %s at; the spawn's %s has no %s",
-			chain, subj, refSubject, subjPartValue)
+			chain, subj, refs.RefSubject, refs.SubjPartValue)
 		return nil, nil
 	}
 	return e.subjectValueAt(oc, subj)
@@ -1349,7 +1350,7 @@ type derivedWrite struct {
 // resolved against a root holding nothing else. What the engine adds beyond that is the
 // linkage — which subject this derivation is about — on the precedent the spawn sets for its
 // own subject.
-func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *Engine, root entity.Payload, src refSource) ([]derivedWrite, error) {
+func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *Engine, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
 	var out []derivedWrite
 	for _, d := range a.derives() {
 		// A FAN-OUT: one derived entity per element of `over`, addressed by `key`.
@@ -1362,12 +1363,12 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 			// The subject parts `over` and `key` reach for: `over: .[subject.value.findings]` is
 			// the trigger-side spelling and it costs a read at the causing commit, which is
 			// exactly what wantsOf exists to ask for rather than always paying.
-			sn, err := e.subjectFor(oc, subj, wantsOf(d.Each.Over).or(wantsOf(d.Each.Key)))
+			sn, err := e.subjectFor(oc, subj, refs.WantsOf(d.Each.Over).Or(refs.WantsOf(d.Each.Key)))
 			if err != nil {
 				e.tracef("trigger %s: %v; not spawning", chain, err)
 				return nil, err
 			}
-			elems, err := e.eachElements(d.Each, refEnv(root, sn, src))
+			elems, err := e.eachElements(d.Each, refs.RefEnv(root, sn, src))
 			if err != nil {
 				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
 				return nil, err
@@ -1404,12 +1405,12 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 			// A KEYED derive: one entity per value, addressed the way a fan-out's elements are.
 			// The key is read from the same environment the content is, so
 			// `key: .[subject.value.sha]` says "one of these per tip".
-			sn, err := e.subjectFor(oc, subj, wantsOf(d.Key))
+			sn, err := e.subjectFor(oc, subj, refs.WantsOf(d.Key))
 			if err != nil {
 				e.tracef("trigger %s: %v; not spawning", chain, err)
 				return nil, err
 			}
-			key, err := keyText(d.Key, launch.Binding{refSubject: sn})
+			key, err := keyText(d.Key, launch.Binding{refs.RefSubject: sn})
 			if err != nil {
 				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
 				return nil, err
@@ -1419,12 +1420,12 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 		if d.ID != nil {
 			// AN AUTHOR-NAMED derive: the same key, addressed by itself. See deriveTarget.ID
 			// for what the composition bought and who pays for it now.
-			sn, err := e.subjectFor(oc, subj, wantsOf(d.ID))
+			sn, err := e.subjectFor(oc, subj, refs.WantsOf(d.ID))
 			if err != nil {
 				e.tracef("trigger %s: %v; not spawning", chain, err)
 				return nil, err
 			}
-			key, err := keyText(d.ID, launch.Binding{refSubject: sn})
+			key, err := keyText(d.ID, launch.Binding{refs.RefSubject: sn})
 			if err != nil {
 				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
 				return nil, err

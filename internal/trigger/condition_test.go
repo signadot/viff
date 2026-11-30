@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -121,7 +122,7 @@ func TestSubjectBindingNotShadowedByPayloadField(t *testing.T) {
 		Op:  entity.Set,
 		To:  entity.Obj{"subject": `change.pr."42"`, "flow": `change.pr."42"`}.Payload(),
 	}
-	b := bindingFor(ev.To, ev.Ref, ev.To)
+	b := refs.BindingFor(ev.To, ev.Ref, ev.To)
 	got := bound(t, launch.Spec{Prompt: "$[subject.ref] $[flow]"}, b).Prompt
 	if want := ev.Ref.String() + ` change.pr."42"`; got != want {
 		t.Fatalf("prompt = %q, want %q: a payload field named \"subject\" must not shadow the "+

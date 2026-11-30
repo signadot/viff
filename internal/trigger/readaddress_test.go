@@ -6,6 +6,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -33,11 +34,11 @@ func TestADeepReadAddressAnswers(t *testing.T) {
 		{"at and path", readNode(`!get-path {at: 'viff-dev.drift.head."v1.2.3"', path: result.report}`), "dotted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spec, err := readSpec(tc.node(t))
+			spec, err := refs.ReadSpec(tc.node(t))
 			if err != nil {
 				t.Fatalf("readSpec: %v", err)
 			}
-			v, err := spec.get(snap)
+			v, err := spec.Get(snap)
 			if err != nil {
 				t.Fatalf("get: %v", err)
 			}

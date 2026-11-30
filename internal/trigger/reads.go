@@ -9,6 +9,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -143,14 +144,14 @@ func (t Trigger) outsideReads() []match.Subtree {
 		add(st)
 	}
 	if doc, err := t.ToTonyIR(); err == nil {
-		specs, err := readTargets(doc)
+		specs, err := refs.ReadTargets(doc)
 		if err == nil {
 			for _, sp := range specs {
 				// The read's PLACE, which is its address minus the entity it names — and which
 				// a path read carries as a path rather than as two dimensions. Reading
 				// System/Kind here answered "" for an `at:` read, so a declared read of
 				// `viff-dev.drift.finding` looked like a read of everything.
-				add(match.SubtreeAt(sp.place().Segs()...))
+				add(match.SubtreeAt(sp.Place().Segs()...))
 			}
 		}
 	}

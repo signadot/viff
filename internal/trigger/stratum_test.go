@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -841,7 +842,7 @@ func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 // the payload's own fields.
 func TestSubjectPartsBindInSpawnStrings(t *testing.T) {
 	payload := entity.Obj{"stage": "open"}.Payload()
-	b := bindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)
+	b := refs.BindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)
 	spec := launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.name] at $[subject.ref] at $[stage]"}
 	got := bound(t, spec, b).Prompt
 	if want := `review 1 at demo.pr."1" at open`; got != want {
@@ -852,8 +853,8 @@ func TestSubjectPartsBindInSpawnStrings(t *testing.T) {
 // The record's parts resolve in a patch: its address, the address's last segment, the commit
 // that caused the firing where it is named, and the payload at that commit.
 func TestSubjectPartsResolveInAPatch(t *testing.T) {
-	env := refEnv(entity.Obj{"stage": "open"}.Payload(),
-		subjectRecord(entity.RefAt("demo", "pr", "7"), entity.Obj{"stage": "open"}.Payload(), 42), fromSubject)
+	env := refs.RefEnv(entity.Obj{"stage": "open"}.Payload(),
+		refs.SubjectRecord(entity.RefAt("demo", "pr", "7"), entity.Obj{"stage": "open"}.Payload(), 42), refs.FromSubject)
 	for in, want := range map[string]string{
 		".[subject.ref]":         `demo.pr."7"`,
 		".[subject.name]":        "7",

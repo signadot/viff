@@ -6,6 +6,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/mergeop"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 )
@@ -164,7 +165,7 @@ func apply(in *post, p entity.Payload) *post {
 	// rather than being dropped — so if the action applied at all, something landed here.
 	// Checked first because the tag rides on an object, which the literal branch below would
 	// otherwise merge as if `system` and `kind` were fields of the subject.
-	if pathKind(p) != "" {
+	if refs.PathKind(p) != "" {
 		return opaque
 	}
 	if _, tag, _, child, err := mergeop.SplitChild(p); err != nil || tag != "" {
@@ -236,7 +237,7 @@ func (p *post) merged() *post {
 // substituted.
 func hasRef(n *ir.Node) bool {
 	found := false
-	eachText(n, func(s string) { found = found || exprs.Templated(s) })
+	refs.EachText(n, func(s string) { found = found || exprs.Templated(s) })
 	return found
 }
 

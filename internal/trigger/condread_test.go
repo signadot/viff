@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -198,9 +199,9 @@ func TestExpansionKeepsATagOnAString(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			env := refEnv(entity.Obj{"name": "viff/auto/1", "tip": "abc"}.Payload(),
-				subjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), fromSubject)
-			out, err := expandPatch(pred, env, nil)
+			env := refs.RefEnv(entity.Obj{"name": "viff/auto/1", "tip": "abc"}.Payload(),
+				refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromSubject)
+			out, err := refs.ExpandPatch(pred, env, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

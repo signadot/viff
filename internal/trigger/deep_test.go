@@ -9,6 +9,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -306,7 +307,7 @@ func readOne(t *testing.T, src string, snap entity.Snapshot) (*ir.Node, error) {
 	if err != nil {
 		t.Fatalf("parse %s: %v", src, err)
 	}
-	return resolveReadAt(node, nil, snap)
+	return refs.ResolveReadAt(node, nil, snap)
 }
 
 // A LIVE CHANGE four segments down has to wake a rule that selects there. The watch is opened at

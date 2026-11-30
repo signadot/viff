@@ -38,6 +38,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
@@ -604,12 +605,12 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 	//
 	// A patch is unconstrained: nothing downstream depends on a patch being reproducible.
 	for _, d := range t.Action.allDerives() {
-		targets, err := readTargets(d.Payload)
+		targets, err := refs.ReadTargets(d.Payload)
 		if err != nil {
 			return false, err // shape; Action.validate says it better, but this path sees hooks too
 		}
 		for _, rt := range targets {
-			at := e.stratumFor(rt.place())
+			at := e.stratumFor(rt.Place())
 			if at == nil {
 				return false, fmt.Errorf("derive into %s reads %s, which is in no stratum: a read "+
 					"inside a derive has to be at or below the rule's own level, and an entity "+
@@ -1090,12 +1091,12 @@ func validateEach(n entity.Payload) error {
 		return fmt.Errorf("!each `value` must be an object: the engine writes the subject this " +
 			"derivation is about into it, which a scalar has nowhere to hold")
 	}
-	if bad := readsOnly(spec.Value, true, refItem, refSubject); bad != "" {
+	if bad := readsOnly(spec.Value, true, refItem, refs.RefSubject); bad != "" {
 		return fmt.Errorf("!each `value` reads %s: an element's payload may read the ELEMENT "+
 			"(`%s`) and the firing's subject (`%s` and its parts), and nothing else. "+
 			"`%s.commit` is refused here for the reason it is refused in a plain derive: it is "+
 			"a function of WHEN the firing happened rather than of what it is about, so a derive "+
-			"carrying one writes something new on every lap", bad, refItem, refSubject, refSubject)
+			"carrying one writes something new on every lap", bad, refItem, refs.RefSubject, refs.RefSubject)
 	}
 	return nil
 }
@@ -1137,7 +1138,7 @@ const refItem = "item"
 // it reads cannot be said.
 func readsOnly(n entity.Payload, env bool, allowed ...string) string {
 	bad := ""
-	eachText(n, func(s string) {
+	refs.EachText(n, func(s string) {
 		for _, sp := range exprs.Expressions(s) {
 			if bad != "" {
 				return
@@ -1166,7 +1167,7 @@ func deriveMayRead(r exprs.Path, env bool, allowed []string) bool {
 	if !slices.Contains(allowed, r[0]) {
 		return false
 	}
-	return r[0] != refSubject || len(r) < 2 || r[1] != subjPartCommit
+	return r[0] != refs.RefSubject || len(r) < 2 || r[1] != refs.SubjPartCommit
 }
 
 // eachElements resolves a fan-out's `over` and yields the elements to derive from.
@@ -1198,7 +1199,7 @@ func (e *Engine) eachElements(spec *eachSpec, env launch.Binding) ([]entity.Payl
 // subject and its element, and a reader of this function does not have to trust a check
 // somewhere else to know that.
 func eachEnvFor(subject map[string]any, item entity.Payload) launch.Binding {
-	return launch.Binding{refSubject: subject, refItem: anyOf(item)}
+	return launch.Binding{refs.RefSubject: subject, refItem: refs.AnyOf(item)}
 }
 
 // eachSegs addresses one derived element: (rule, subject, key), one segment per part.
@@ -1230,7 +1231,7 @@ func (e *Engine) deriveContent(payload entity.Payload, chain string, oc occasion
 	// Against an environment holding ONLY the subject, not the payload that fired the action: a
 	// derive reaches its own subject and nothing else, and that is structural here rather than a
 	// rule enforced only at install.
-	expanded, err := expandPatch(payload, launch.Binding{refSubject: sn}, e.readerFor(oc))
+	expanded, err := refs.ExpandPatch(payload, launch.Binding{refs.RefSubject: sn}, e.readerFor(oc))
 	if err != nil {
 		return nil, err
 	}
@@ -1243,8 +1244,8 @@ func (e *Engine) deriveContent(payload entity.Payload, chain string, oc occasion
 // same thing, so relaxing one alone cannot open the other. A derive that wrote something new on
 // every lap would wake the level above, which wakes the rule again.
 func (e *Engine) deriveSubject(oc occasion, subj entity.Ref, content entity.Payload) (map[string]any, error) {
-	w := wantsOf(content)
-	w.commit = false
+	w := refs.WantsOf(content)
+	w.Commit = false
 	return e.subjectFor(oc, subj, w)
 }
 
@@ -1252,7 +1253,7 @@ func (e *Engine) deriveSubject(oc occasion, subj entity.Ref, content entity.Payl
 // evaluated, then the engine's linkage. deriveContent's twin. sn is deriveSubject's for
 // spec.Value, asked once per firing by the caller: it is the same for every element.
 func (e *Engine) eachContent(spec *eachSpec, chain string, oc occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
-	expanded, err := expandPatch(spec.Value, eachEnvFor(sn, item), e.readerFor(oc))
+	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), e.readerFor(oc))
 	if err != nil {
 		return nil, err
 	}
@@ -1387,13 +1388,13 @@ func checkDeriveKey(key entity.Payload, where string) error {
 	if !ok {
 		return fmt.Errorf("action.derive.%s `key` must be one expression and nothing else "+
 			"(`key: .[%s.value.sha]`): an expression embedded in a string interpolates to text, "+
-			"and an address is not something to assemble out of prose", where, refSubject)
+			"and an address is not something to assemble out of prose", where, refs.RefSubject)
 	}
-	if bad := readsOnly(key, true, refSubject); bad != "" {
+	if bad := readsOnly(key, true, refs.RefSubject); bad != "" {
 		return fmt.Errorf("action.derive.%s `key` is %s, which reads %s: a keyed derive's address "+
 			"may be read from the firing's SUBJECT and nothing else — %s.commit included, since a "+
 			"key that is a function of WHEN the rule fired writes a new entity on every lap",
-			where, x, bad, refSubject)
+			where, x, bad, refs.RefSubject)
 	}
 	return nil
 }
@@ -1427,15 +1428,15 @@ func checkLiteralDerive(payload entity.Payload, where string) error {
 		return fmt.Errorf("action.derive.%s must be an object: the engine writes the subject this "+
 			"derivation is about into it, which a scalar has nowhere to hold", where)
 	}
-	if bad := readsOnly(payload, true, refSubject); bad != "" {
+	if bad := readsOnly(payload, true, refs.RefSubject); bad != "" {
 		return fmt.Errorf("action.derive.%s reads %s: a derive may read the firing's SUBJECT "+
 			"(`%s` and its parts) and nothing else. That is what the whole ordering rests on: "+
 			"nothing above a derive's level can write its subject, so a re-fire woken from above "+
 			"writes the same bytes to the same address — a no-op the store ends by itself, which "+
 			"is why a rule may read a HIGHER level without that read becoming a cycle. "+
 			"%s.commit is refused for the same reason: it is a function of WHEN the rule fired, "+
-			"so a derive carrying it writes something new on every lap", where, bad, refSubject,
-			refSubject)
+			"so a derive carrying it writes something new on every lap", where, bad, refs.RefSubject,
+			refs.RefSubject)
 	}
 	return nil
 }

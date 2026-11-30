@@ -1,4 +1,4 @@
-package trigger
+package refs
 
 // `!get-path` and `!list-paths` are the references that reach beyond the firing's own subject.
 //
@@ -191,10 +191,10 @@ func addressText(n *ir.Node) (string, bool) {
 // until the firing. Neither is refused for the level check's sake: the level is decided by the
 // literal PREFIX (see place), calculated, so an open position simply ends it and the check
 // refuses a read it cannot place.
-func (p pathSpec) validateAt() error {
+func (p Read) validateAt() error {
 	if len(p.At) < 2 {
 		return fmt.Errorf("!%s: an address names a place and something in it; %q names %d segment(s)",
-			p.kind, p.target(), len(p.At))
+			p.Kind, p.Target(), len(p.At))
 	}
 	for i, seg := range p.At[:len(p.At)-1] {
 		lit, ok := entity.PathLiteral(seg)
@@ -210,10 +210,10 @@ func (p pathSpec) validateAt() error {
 				"glob above the entity cannot be resolved at install, and it is what says whether "+
 				"the read is at or below the rule's own level. A check that cannot be made at "+
 				"install is not a check",
-				p.kind, p.target(), i+1)
+				p.Kind, p.Target(), i+1)
 		}
 	}
-	if p.kind != match.GetPathTag {
+	if p.Kind != match.GetPathTag {
 		return nil
 	}
 	// What makes it a GET: neither the entity nor the field may name several things. An entity
@@ -221,11 +221,11 @@ func (p pathSpec) validateAt() error {
 	// and is asked again then: readAddress validates the address it expanded.
 	if lit, ok := entity.PathLiteral(p.At[len(p.At)-1]); !ok || strings.ContainsAny(lit, "*?[") && !exprs.Templated(lit) {
 		return fmt.Errorf("!%s %s: the last segment can name several entities. Use !%s, which "+
-			"answers with a list", p.kind, p.target(), match.ListPathsTag)
+			"answers with a list", p.Kind, p.Target(), match.ListPathsTag)
 	}
 	if strings.Contains(p.Path, "*") && !exprs.Templated(p.Path) {
 		return fmt.Errorf("!%s %s: the path %q has a wildcard, which can name several values. "+
-			"Use !%s, which answers with a list", p.kind, p.target(), p.Path, match.ListPathsTag)
+			"Use !%s, which answers with a list", p.Kind, p.Target(), p.Path, match.ListPathsTag)
 	}
 	return nil
 }
@@ -255,7 +255,7 @@ func (p pathSpec) validateAt() error {
 // Refusing is the whole fix available here. Resolving it would mean viff expanding let
 // bindings in order, ahead of tony, so a read could stand in a binding's scope — a real change
 // to when substitution happens, and the open half of that issue.
-func (p pathSpec) checkNoBinding() error {
+func (p Read) CheckNoBinding() error {
 	for _, seg := range p.At {
 		if lit, ok := entity.PathLiteral(seg); ok {
 			if name := tonyeval.GetRaw(lit); name != "" {
@@ -272,11 +272,11 @@ func (p pathSpec) checkNoBinding() error {
 	return nil
 }
 
-func (p pathSpec) bindingRefusal(name, where string) error {
+func (p Read) bindingRefusal(name, where string) error {
 	return fmt.Errorf("!%s %s: %s names the binding .[%s], and a read is answered BEFORE the "+
 		"`!let` around it is evaluated — so the name is not bound yet and the read would "+
 		"quietly answer nothing. Read the entity directly here, or bind what this read answers "+
-		"and compare in `in:`", p.kind, p.target(), where, name)
+		"and compare in `in:`", p.Kind, p.Target(), where, name)
 }
 
 // firstLetRef is the first `.[name]` reference in a document, or "" for none. Whole-node only,
@@ -302,7 +302,7 @@ func firstLetRef(n *ir.Node) string {
 }
 
 // pathKind reports which of the two a node is, or "" for anything else.
-func pathKind(n *ir.Node) string {
+func PathKind(n *ir.Node) string {
 	if n == nil {
 		return ""
 	}
@@ -316,8 +316,8 @@ func pathKind(n *ir.Node) string {
 }
 
 // pathSpec is one path read, as far as it is knowable at install.
-type pathSpec struct {
-	kind string // GetPathTag or ListPathsTag
+type Read struct {
+	Kind string // GetPathTag or ListPathsTag
 	// At is the address the read reaches, one segment at a time — `at: "viff-dev.drift.finding.*"`.
 	// `path` below is the FIELD path inside what it reaches and keeps that name, which is why
 	// the address is `at:` here and `path:` in a match: in a read the two would collide.
@@ -328,11 +328,11 @@ type pathSpec struct {
 	Value *ir.Node
 }
 
-func (p pathSpec) target() string { return strings.Join(p.match().Segs(), ".") }
+func (p Read) Target() string { return strings.Join(p.Match().Segs(), ".") }
 
 // match is the read's address as a pattern — what it selects, and what the level check compares
 // against a stratum.
-func (p pathSpec) match() match.Match {
+func (p Read) Match() match.Match {
 	m := match.Match{match.KeyPath: p.At}
 	if p.Value != nil {
 		m[match.KeyValue] = p.Value
@@ -344,14 +344,14 @@ func (p pathSpec) match() match.Match {
 // check compares against: the literal PREFIX, calculated. A stratum's pattern has to prefix the
 // place to contain it, so a place that stops above the level being decided is contained by
 // nothing and is refused by the check that is the reason for the rule.
-func (p pathSpec) place() match.Match { return match.Match{match.KeyPath: literalPrefix(p.At)} }
+func (p Read) Place() match.Match { return match.Match{match.KeyPath: LiteralPrefix(p.At)} }
 
 // literalPrefix is the leading segments of an address that name a place rather than leaving one
 // open — the deepest part of it that is settled at install.
 //
 // The LAST segment is never in it, whatever it holds: that one names the entity, and a place is
 // what the entity stands in.
-func literalPrefix(at []*ir.Node) []*ir.Node {
+func LiteralPrefix(at []*ir.Node) []*ir.Node {
 	out := at[:0:0]
 	for _, seg := range at[:len(at)-1] {
 		if _, ok := entity.PathLiteral(seg); !ok {
@@ -363,21 +363,21 @@ func literalPrefix(at []*ir.Node) []*ir.Node {
 }
 
 // ref is the node a one-node read names.
-func (p pathSpec) ref() entity.Ref { return entity.RefAt(p.match().Segs()...) }
+func (p Read) ref() entity.Ref { return entity.RefAt(p.Match().Segs()...) }
 
 // String is the address the read names — what the level check's refusals quote when they say
 // which entity a derive reached for. The predicate is deliberately not in it: those messages
 // are about WHERE a read lands, which is the two literal segments and nothing else.
-func (p pathSpec) String() string { return p.target() }
+func (p Read) String() string { return p.Target() }
 
 // readSpec pulls a path read out of a node — a kinded path string, or `{at, path, value}` — and
 // reports what is wrong with it.
-func readSpec(n *ir.Node) (pathSpec, error) {
-	kind := pathKind(n)
+func ReadSpec(n *ir.Node) (Read, error) {
+	kind := PathKind(n)
 	if kind == "" {
-		return pathSpec{}, fmt.Errorf("not a path read")
+		return Read{}, fmt.Errorf("not a path read")
 	}
-	spec := pathSpec{kind: kind}
+	spec := Read{Kind: kind}
 	body := ir.Uncomment(n)
 	if body == nil {
 		return spec, fmt.Errorf("!%s has no address", kind)
@@ -452,9 +452,9 @@ func splitRead(s string) ([]*ir.Node, string, error) {
 const readKeyAt = "at"
 
 // validate enforces what an address may say at install.
-func (p pathSpec) validate() error {
+func (p Read) validate() error {
 	if len(p.At) == 0 {
-		return fmt.Errorf("!%s has no address: `at: \"a.kinded.path\"`", p.kind)
+		return fmt.Errorf("!%s has no address: `at: \"a.kinded.path\"`", p.Kind)
 	}
 	return p.validateAt()
 }
@@ -470,7 +470,7 @@ func eachPathRead(n entity.Payload, fn func(*ir.Node) error) error {
 	if n == nil {
 		return nil
 	}
-	if pathKind(n) != "" {
+	if PathKind(n) != "" {
 		return fn(n)
 	}
 	switch n.Type {
@@ -485,18 +485,18 @@ func eachPathRead(n entity.Payload, fn func(*ir.Node) error) error {
 }
 
 // readTargets collects what every path read in a document addresses, or the first fault.
-func readTargets(n entity.Payload) ([]pathSpec, error) {
-	var out []pathSpec
+func ReadTargets(n entity.Payload) ([]Read, error) {
+	var out []Read
 	err := eachPathRead(n, func(node *ir.Node) error {
 		// The spelling of a dotted address is the author's, and checked here, at install, before
 		// it is parsed: at the firing the string is expanded, and what a bound value holds is
 		// not the author's to be told how to quote.
 		if s, ok := addressText(node); ok {
 			if err := dottedExpressions(s); err != nil {
-				return fmt.Errorf("!%s: %w", pathKind(node), err)
+				return fmt.Errorf("!%s: %w", PathKind(node), err)
 			}
 		}
-		spec, err := readSpec(node)
+		spec, err := ReadSpec(node)
 		if err != nil {
 			return err
 		}
@@ -506,29 +506,15 @@ func readTargets(n entity.Payload) ([]pathSpec, error) {
 	return out, err
 }
 
-// resolveRead answers one path read at fire time: expand the references in its address, then
-// read from the firing's snapshot.
-func (e *Engine) resolveRead(node *ir.Node, env launch.Binding, oc occasion) (entity.Payload, error) {
-	spec, err := readAddress(node, env)
-	if err != nil {
-		return nil, err
-	}
-	snap, err := oc.snapshot(e)
-	if err != nil {
-		return nil, fmt.Errorf("!%s %s: %w", spec.kind, spec.target(), err)
-	}
-	return spec.answer(snap)
-}
-
 // resolveReadAt is the same against a snapshot the caller already holds. A CONDITION has one —
 // the reader its own predicates are evaluated against — so its reads are answered from the world
 // the condition is deciding about, with no second replay and no chance of the two disagreeing.
-func resolveReadAt(node *ir.Node, env launch.Binding, snap entity.Snapshot) (entity.Payload, error) {
-	spec, err := readAddress(node, env)
+func ResolveReadAt(node *ir.Node, env launch.Binding, snap entity.Snapshot) (entity.Payload, error) {
+	spec, err := ReadAddress(node, env)
 	if err != nil {
 		return nil, err
 	}
-	return spec.answer(snap)
+	return spec.Answer(snap)
 }
 
 // readAddress expands a read's address and interprets it.
@@ -537,36 +523,36 @@ func resolveReadAt(node *ir.Node, env launch.Binding, snap entity.Snapshot) (ent
 // feature — against the firing's environment, and with no reader of its own: an address is not a
 // place for another read, and allowing one would make how many entities a firing touches a
 // question only the store can answer.
-func readAddress(node *ir.Node, env launch.Binding) (pathSpec, error) {
-	kind := pathKind(node)
-	addr, err := expandPatch(untag(node), env, nil)
+func ReadAddress(node *ir.Node, env launch.Binding) (Read, error) {
+	kind := PathKind(node)
+	addr, err := ExpandPatch(untag(node), env, nil)
 	if err != nil {
-		return pathSpec{}, err
+		return Read{}, err
 	}
-	return readSpec(retag(addr, kind))
+	return ReadSpec(retag(addr, kind))
 }
 
 // answer reads whichever cardinality this spec is.
-func (p pathSpec) answer(snap entity.Snapshot) (entity.Payload, error) {
-	if p.kind == match.GetPathTag {
-		return p.get(snap)
+func (p Read) Answer(snap entity.Snapshot) (entity.Payload, error) {
+	if p.Kind == match.GetPathTag {
+		return p.Get(snap)
 	}
 	return p.list(snap)
 }
 
 // get answers the one-node form.
-func (p pathSpec) get(snap entity.Snapshot) (entity.Payload, error) {
+func (p Read) Get(snap entity.Snapshot) (entity.Payload, error) {
 	ref := p.ref()
 	ent, ok, err := snap.Get(ref)
 	if err != nil {
-		return nil, fmt.Errorf("!%s %s: %w", p.kind, ref, err)
+		return nil, fmt.Errorf("!%s %s: %w", p.Kind, ref, err)
 	}
 	if !ok {
 		// Absence is a FAILURE, like any unresolved reference: the firing asked for that
 		// entity and there is none, and writing null instead would launder "nothing is there"
 		// into "something is there, and it is nothing" — a difference the store records and a
 		// match can ask about.
-		return nil, fmt.Errorf("!%s %s: nothing stands there", p.kind, ref)
+		return nil, fmt.Errorf("!%s %s: nothing stands there", p.Kind, ref)
 	}
 	payload := payloadOrNull(ent.Payload)
 	if p.Path == "" {
@@ -574,10 +560,10 @@ func (p pathSpec) get(snap entity.Snapshot) (entity.Payload, error) {
 	}
 	v, err := payload.GetKPath(p.Path)
 	if err != nil {
-		return nil, fmt.Errorf("!%s %s: %s %q: %w", p.kind, ref, match.PathKey, p.Path, err)
+		return nil, fmt.Errorf("!%s %s: %s %q: %w", p.Kind, ref, match.PathKey, p.Path, err)
 	}
 	if v == nil {
-		return nil, fmt.Errorf("!%s %s: %s %q is not there", p.kind, ref, match.PathKey, p.Path)
+		return nil, fmt.Errorf("!%s %s: %s %q is not there", p.Kind, ref, match.PathKey, p.Path)
 	}
 	return v, nil
 }
@@ -587,13 +573,13 @@ func (p pathSpec) get(snap entity.Snapshot) (entity.Payload, error) {
 // Order is the selection's — Match.Select sorts by ref — then document order within each
 // payload. Deterministic, which a list written into an entity has to be: a charter re-deriving
 // the same set in a different order would write a real change every lap.
-func (p pathSpec) list(snap entity.Snapshot) (entity.Payload, error) {
-	m := p.match() // the address, at whatever depth, plus the payload predicate if there is one
+func (p Read) list(snap entity.Snapshot) (entity.Payload, error) {
+	m := p.Match() // the address, at whatever depth, plus the payload predicate if there is one
 	out := []*ir.Node{}
 	for _, ref := range m.Select(snap) {
 		ent, ok, err := snap.Get(ref)
 		if err != nil {
-			return nil, fmt.Errorf("!%s %s: %w", p.kind, ref, err)
+			return nil, fmt.Errorf("!%s %s: %w", p.Kind, ref, err)
 		}
 		if !ok {
 			continue
@@ -605,7 +591,7 @@ func (p pathSpec) list(snap entity.Snapshot) (entity.Payload, error) {
 		}
 		vals, err := payload.ListKPath(nil, p.Path)
 		if err != nil {
-			return nil, fmt.Errorf("!%s %s: %s %q: %w", p.kind, ref, match.PathKey, p.Path, err)
+			return nil, fmt.Errorf("!%s %s: %s %q: %w", p.Kind, ref, match.PathKey, p.Path, err)
 		}
 		out = append(out, vals...)
 	}
@@ -632,10 +618,3 @@ func untag(n *ir.Node) *ir.Node {
 }
 
 func retag(n *ir.Node, kind string) *ir.Node { return n.Clone().WithTag("!" + kind) }
-
-// readerFor binds a firing's occasion into the reader the expander calls.
-func (e *Engine) readerFor(oc occasion) readFn {
-	return func(node *ir.Node, env launch.Binding) (entity.Payload, error) {
-		return e.resolveRead(node, env, oc)
-	}
-}

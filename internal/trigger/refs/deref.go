@@ -1,16 +1,19 @@
-package trigger
+package refs
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
+	tonyeval "github.com/signadot/tony-format/go-tony/eval"
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
+	"go.viff.dev/viff/pkg/mirror"
 )
 
 // Reading a value OUT of what fired an action, and writing it.
@@ -32,19 +35,19 @@ import (
 
 // refSource says whose fields an action's expressions read by name. There are exactly two
 // answers, and which one applies is a property of WHY the action is running.
-type refSource int
+type RefSource int
 
 const (
 	// fromSubject — a trigger firing. The change that dispatched it is a doorbell and may
 	// name an entirely different entity (a CI status, a note, a task), whose fields have
 	// no meaning on the subject being acted on. So the names read the SUBJECT's own payload.
-	fromSubject refSource = iota
+	FromSubject RefSource = iota
 	// fromCause — a completion hook, or a sequence element one drives. The action is
 	// downstream of a TASK, and `result`, `err` and `data` are exactly the facts it exists to
 	// read. That payload is the task's record as it ended, which is the event that woke the
 	// hook (Engine.reap); for work that never started it is the engine's own account
 	// (Engine.neverStarted).
-	fromCause
+	FromCause
 )
 
 // refEnv is what an action's expressions are evaluated against: the fields of the payload named
@@ -53,15 +56,15 @@ const (
 //
 // `subject` is set LAST, the same rule bindingFor states: it is the one reserved name, and a
 // payload field that happens to be called "subject" must not shadow it.
-func refEnv(payload entity.Payload, subject map[string]any, src refSource) launch.Binding {
+func RefEnv(payload entity.Payload, subject map[string]any, src RefSource) launch.Binding {
 	b := launch.Binding{}
 	for k, v := range entity.Fields(payload) { // nil for a scalar payload — no named parts
-		b[k] = anyOf(v)
+		b[k] = AnyOf(v)
 	}
-	if src == fromCause {
-		taskFacts(b)
+	if src == FromCause {
+		TaskFacts(b)
 	}
-	b[refSubject] = subject
+	b[RefSubject] = subject
 	return b
 }
 
@@ -71,7 +74,7 @@ func refEnv(payload entity.Payload, subject map[string]any, src refSource) launc
 //	ref name             IDENTITY — which node this firing is about, and the key it stands at
 //	value commit         the FIRING — what was true, and when
 const (
-	refSubject  = "subject"
+	RefSubject  = "subject"
 	subjPartRef = "ref"
 	// name is the last segment of the subject's path: the key it stands at in its parent.
 	subjPartName = "name"
@@ -79,26 +82,26 @@ const (
 	// the action runs. Those differ by however long a gate took to answer, and reading late
 	// would let an approval that took a day act on a state nobody evaluated — the model's rule
 	// is that a firing is settled at one snapshot, and this is that rule reaching expressions.
-	subjPartValue = "value"
+	SubjPartValue = "value"
 	// commit is the revision of that same causing commit. It is in the record only where an
 	// expression names it, `subject.commit`: the record whole is `{ref, name, value}`, so writing
 	// it does not stamp the subject anew on every firing.
-	subjPartCommit = "commit"
+	SubjPartCommit = "commit"
 )
 
 // subjectRecord assembles the record `subject` is bound to. value and commit are omitted when
 // the firing did not ask for them, which is what keeps a charter that never mentions them from
 // paying for a snapshot read.
-func subjectRecord(subj entity.Ref, value entity.Payload, commit int64) map[string]any {
+func SubjectRecord(subj entity.Ref, value entity.Payload, commit int64) map[string]any {
 	rec := map[string]any{
 		subjPartRef:  subj.String(),
 		subjPartName: subj.Name(),
 	}
 	if value != nil {
-		rec[subjPartValue] = anyOf(value)
+		rec[SubjPartValue] = AnyOf(value)
 	}
 	if commit > 0 {
-		rec[subjPartCommit] = int(commit)
+		rec[SubjPartCommit] = int(commit)
 	}
 	return rec
 }
@@ -107,23 +110,23 @@ func subjectRecord(subj entity.Ref, value entity.Payload, commit int64) map[stri
 // the path is already in hand — while `value` may cost a read at a revision, which the store
 // answers by replaying its log to that commit (pkg/entity/logdstore.go). So it is asked for rather
 // than always supplied.
-type subjectWants struct{ value, commit bool }
+type SubjectWants struct{ Value, Commit bool }
 
 // or merges two sets of wants: what either half of a construct reaches for. A fan-out has
 // three documents — what to walk, how to address an element, what to write — and they are
 // resolved against environments built at different moments, so their wants are asked
 // separately and combined rather than computed once over a node nobody wrote.
-func (w subjectWants) or(o subjectWants) subjectWants {
-	return subjectWants{value: w.value || o.value, commit: w.commit || o.commit}
+func (w SubjectWants) Or(o SubjectWants) SubjectWants {
+	return SubjectWants{Value: w.Value || o.Value, Commit: w.Commit || o.Commit}
 }
 
 // wantsOf reports which costly parts of `subject` a document's expressions read (exprs.Reads):
 // `value` where one reads subject other than as `subject.ref` or `subject.name` — `subject`
 // whole and `$env` among them — and `commit` where one names it. An expression that does not
 // parse reads nothing; it is refused where it is evaluated.
-func wantsOf(p entity.Payload) subjectWants {
-	var w subjectWants
-	eachText(p, func(s string) {
+func WantsOf(p entity.Payload) SubjectWants {
+	var w SubjectWants
+	EachText(p, func(s string) {
 		reads, err := exprs.ReadsIn(s)
 		if err != nil {
 			return
@@ -131,14 +134,14 @@ func wantsOf(p entity.Payload) subjectWants {
 		for _, r := range reads {
 			switch {
 			case r[0] == exprs.Env:
-				w.value = true
-			case r[0] != refSubject:
+				w.Value = true
+			case r[0] != RefSubject:
 			case len(r) == 1:
-				w.value = true
-			case r[1] == subjPartCommit:
-				w.commit = true
+				w.Value = true
+			case r[1] == SubjPartCommit:
+				w.Commit = true
 			case r[1] != subjPartRef && r[1] != subjPartName:
-				w.value = true
+				w.Value = true
 			}
 		}
 	})
@@ -148,7 +151,7 @@ func wantsOf(p entity.Payload) subjectWants {
 // eachText calls fn for every string VALUE in a document, past comment wrappers: what the
 // expansion evaluates (expandInto), and so what is asked about before it runs. Keys are not
 // values and are never expanded.
-func eachText(n entity.Payload, fn func(string)) {
+func EachText(n entity.Payload, fn func(string)) {
 	if n == nil {
 		return
 	}
@@ -161,7 +164,7 @@ func eachText(n entity.Payload, fn func(string)) {
 	// comment must not be what turns it off.
 	case ir.ObjectType, ir.ArrayType, ir.CommentType:
 		for _, v := range n.Values {
-			eachText(v, fn)
+			EachText(v, fn)
 		}
 	case ir.StringType:
 		fn(n.String)
@@ -175,7 +178,7 @@ func eachText(n entity.Payload, fn func(string)) {
 // A patch is not a plain map: it carries the mergeop tags (`!delete`, `!replace`) that give
 // it its write semantics, and field order besides. Rebuilding would mean re-deriving both,
 // and a dropped tag turns a deletion into a write of null.
-func expandPatch(p entity.Payload, env launch.Binding, read readFn) (entity.Payload, error) {
+func ExpandPatch(p entity.Payload, env launch.Binding, read ReadFn) (entity.Payload, error) {
 	if p == nil {
 		return nil, nil
 	}
@@ -192,16 +195,16 @@ func expandPatch(p entity.Payload, env launch.Binding, read readFn) (entity.Payl
 // caller that has no firing behind it. A nil reader reports the tag rather than ignoring it —
 // silently writing a tagged node into an entity is exactly the shape of failure this whole
 // package refuses elsewhere.
-type readFn func(node *ir.Node, env launch.Binding) (entity.Payload, error)
+type ReadFn func(node *ir.Node, env launch.Binding) (entity.Payload, error)
 
 // expandInto rewrites string leaves in place. Only VALUES are expanded: an expression in a key
 // would make the patch's shape depend on the payload, and the shape is what a reader of the
 // charter is entitled to know without running it.
-func expandInto(n entity.Payload, env launch.Binding, read readFn) error {
+func expandInto(n entity.Payload, env launch.Binding, read ReadFn) error {
 	if n == nil {
 		return nil
 	}
-	if pathKind(n) != "" {
+	if PathKind(n) != "" {
 		return answerRead(n, env, read)
 	}
 	switch n.Type {
@@ -254,10 +257,10 @@ func expandInto(n entity.Payload, env launch.Binding, read readFn) error {
 // the tag rides on the ADDRESS — an object or a string — and either would otherwise be walked as
 // ordinary content. What a read brings in is not expanded again: it is the store's data, and the
 // walk has already passed it.
-func answerRead(n *ir.Node, env launch.Binding, read readFn) error {
+func answerRead(n *ir.Node, env launch.Binding, read ReadFn) error {
 	if read == nil {
 		return fmt.Errorf("!%s is not available here: it reads at the commit that caused a "+
-			"firing, so it needs one", pathKind(n))
+			"firing, so it needs one", PathKind(n))
 	}
 	v, err := read(n, env)
 	if err != nil {
@@ -273,17 +276,17 @@ func answerRead(n *ir.Node, env launch.Binding, read readFn) error {
 // else: a CONDITION's predicate, whose strings are a pattern's (a `!let`'s `.[name]` is tony's
 // to bind, when the match runs) and are not a firing's expressions. A read's own address is
 // expanded, against env.
-func answerReads(n entity.Payload, env launch.Binding, read readFn) error {
+func AnswerReads(n entity.Payload, env launch.Binding, read ReadFn) error {
 	if n == nil {
 		return nil
 	}
-	if pathKind(n) != "" {
+	if PathKind(n) != "" {
 		return answerRead(n, env, read)
 	}
 	switch n.Type {
 	case ir.ObjectType, ir.ArrayType, ir.CommentType:
 		for _, v := range n.Values {
-			if err := answerReads(v, env, read); err != nil {
+			if err := AnswerReads(v, env, read); err != nil {
 				return err
 			}
 		}
@@ -299,9 +302,9 @@ func answerReads(n entity.Payload, env launch.Binding, read readFn) error {
 
 // legacyRef is the first old-spelling reference in a document's string values, outside the
 // expressions it holds — `$[$env["pr-number"]]` is not one — or "" for none.
-func legacyRef(n entity.Payload) string {
+func LegacyRef(n entity.Payload) string {
 	found := ""
-	eachText(n, func(s string) {
+	EachText(n, func(s string) {
 		if found != "" {
 			return
 		}
@@ -338,7 +341,7 @@ func legacyIn(s string) string {
 }
 
 // legacyRefusal says what to write instead of the old spelling of ref, found at where.
-func legacyRefusal(where, ref string) error {
+func LegacyRefusal(where, ref string) error {
 	return fmt.Errorf("%s carries $%s, the old spelling of a reference. A value is an expression "+
 		"now: write .[%s] for the value itself, typed, or $[%s] inside text. Text that means a "+
 		"literal dollar is written as an expression too: '$[\"$%s\"]'",
@@ -349,19 +352,19 @@ func legacyRefusal(where, ref string) error {
 // nil for none. The general refusal (legacyRefusal) says to write `.[ref]`, which a dotted address
 // refuses in its turn (dottedExpressions); this one says what a dotted address takes: the
 // expression in a quoted segment, or the address as a list.
-func legacyAddress(where string, doc entity.Payload) error {
+func LegacyAddress(where string, doc entity.Payload) error {
 	return eachPathRead(doc, func(n *ir.Node) error {
 		s, ok := addressText(n)
 		if !ok {
 			return nil
 		}
-		ref := legacyRef(ir.FromString(s))
+		ref := LegacyRef(ir.FromString(s))
 		if ref == "" {
 			return nil
 		}
 		return fmt.Errorf("%s: !%s %q carries $%s, the old spelling of a reference. In a dotted "+
 			"address the expression goes in a quoted segment, `%s`, or the address is written as a "+
-			"list with the expression as a segment of its own, `.[%s]`", where, pathKind(n), s, ref,
+			"list with the expression as a segment of its own, `.[%s]`", where, PathKind(n), s, ref,
 			quotedRespelling(s, ref), ref)
 	})
 }
@@ -401,9 +404,9 @@ func quotedRespelling(s, ref string) string {
 // a fact nobody stated. In tony the map is a map already, and each value its own expression,
 // `{findings: .[data.findings]}`, so each field is held to the rule. A literal deeper in the
 // expression, `map(data.items, {{id: #.id}})`, builds what tony cannot, and stands.
-func expressionRefusal(where string, doc entity.Payload) error {
+func ExpressionRefusal(where string, doc entity.Payload) error {
 	var err error
-	eachText(doc, func(s string) {
+	EachText(doc, func(s string) {
 		if err != nil {
 			return
 		}
@@ -516,99 +519,94 @@ func identStart(c byte) bool {
 
 func identPart(c byte) bool { return identStart(c) || (c >= '0' && c <= '9') }
 
-// subjectFor resolves the `subject` record for one firing, reading only what the action asked
-// for.
+// bindingFor is what an action's spawn expressions are evaluated against (launch.Binding): each
+// field of the payload its references read (see refSource), by its name, and `subject`, the
+// RESOLVED subject it is about, as {ref, name, value}: its address, the address's last segment,
+// and its payload.
 //
-// The costly part is `value`, and where it comes from is the whole point: the payload AS OF THE
-// CAUSING COMMIT. When the event IS about this subject that payload is already in hand (ev.To)
-// and costs nothing — which is the common case, one changed entity waking a rule about itself.
-// A fan-out is where it matters: the members that did NOT change would otherwise be read at
-// whatever the store says now, so a firing about a set would mix one member's state at C with
-// another's at some later commit. That is the inconsistency Store.AsOf exists to remove.
-func (e *Engine) subjectFor(oc occasion, subj entity.Ref, w subjectWants) (map[string]any, error) {
-	var value entity.Payload
-	var commit int64
-	if w.value {
-		v, err := e.subjectValueAt(oc, subj)
-		if err != nil {
-			return nil, err
+// value is its own argument because it is not always payload: for a completion hook payload is
+// the finished task's record, whose fields are `status`, `result`, `data` and `err`, and value is
+// the subject as it is when the task ends (Engine.spawnSubjectValue). nil leaves
+// `subject.value` out, so an expression that reads it is refused as naming something absent.
+//
+// `subject` is set LAST: it is the one reserved name, and a payload field happening to be called
+// `subject` must not shadow it.
+//
+// entity.Fields and not ir.ToMap, because a payload put from a file with a head comment is stored
+// with it: its root is a Comment node wrapping the object. IsObj sees through the wrapper, so the
+// rule's condition matches; Fields unwraps, as the match does. A payload that is not an object (42,
+// true) has no named parts, so only `subject` is bound.
+//
+// CONVERTED ONCE where value is the payload, a rule's own firing and a gate's pose: its fields
+// are the entries of the whole, which an expression only reads.
+func BindingFor(payload entity.Payload, subject entity.Ref, value entity.Payload) launch.Binding {
+	b := launch.Binding{}
+	whole := AnyOf(value)
+	if m, ok := whole.(map[string]any); ok && value == payload {
+		maps.Copy(b, m)
+	} else {
+		for k, v := range entity.Fields(payload) {
+			b[k] = AnyOf(v)
 		}
-		value = v
 	}
-	if w.commit {
-		if oc.commit.Rev == 0 {
-			return nil, fmt.Errorf("%s.%s: this firing has no causing commit, so there is no "+
-				"revision to name. A completion hook reads at the head, the viff instance as it is when "+
-				"its task ends, and names that", refSubject, subjPartCommit)
-		}
-		commit = oc.commit.Rev
+	subj := map[string]any{subjPartRef: subject.String(), subjPartName: subject.Name()}
+	if value != nil {
+		subj[SubjPartValue] = whole
 	}
-	return subjectRecord(subj, value, commit), nil
+	b[RefSubject] = subj
+	return b
 }
 
-// subjectValueAt reads the subject's payload at the occasion's commit: the one that caused the
-// firing, and for a completion hook the head, the viff instance as it is when the task ends (applyHook).
-func (e *Engine) subjectValueAt(oc occasion, subj entity.Ref) (entity.Payload, error) {
-	// Free when the causing commit changed this subject, which is the ordinary rule about the
-	// entity that changed: the payload at C is already in the commit.
-	for _, ch := range oc.commit.Changes {
-		if ch.Ref == subj && ch.To != nil {
-			return ch.To, nil
+// taskFacts gives a completion hook's spawn every fact of the task that ended, whether or not
+// the task had it: `result` and `err` are "" where it said nothing, and `data` is null where its
+// result is no document. So `$[err]` in a prompt an onDone and an onFailed share reads the same
+// in both, as `$[status]` does. And `orphaned` is false where the record does not say it: an
+// absent path refuses a firing, so a hook that reads it finds it on every end.
+func TaskFacts(b launch.Binding) {
+	for _, k := range []string{"result", "err"} {
+		if _, ok := b[k]; !ok {
+			b[k] = ""
 		}
 	}
-	if oc.commit.Rev == 0 {
-		return nil, fmt.Errorf("%s.%s: this firing has no causing commit to read at, so there "+
-			"is no revision at which to pin the subject's state. A completion hook reads at "+
-			"the head, the viff instance as it is when its task ends", refSubject, subjPartValue)
+	if _, ok := b["data"]; !ok {
+		b["data"] = nil
 	}
-	// A fan-out member the commit did not touch, read at C: one firing about a set would
-	// otherwise mix one member's state at C with another's at whatever the store had reached by
-	// the time the action ran.
-	//
-	// THE FIRING'S OWN SNAPSHOT, which is what makes a fan-out affordable. Taken here, it was a
-	// snapshot PER MEMBER — twenty members, twenty reads of one world, each one a log replay
-	// costing seconds on a store of any age. It is also the same world the rule's other reads
-	// see, and as the rule's owner rather than as the engine, which is what a reference is
-	// supposed to resolve through.
-	snap, err := oc.snapshot(e)
-	if err != nil {
-		return nil, fmt.Errorf("%s.%s: reading %s at commit %d: %w",
-			refSubject, subjPartValue, subj, oc.commit.Rev, err)
+	if _, ok := b[mirror.OrphanedField]; !ok {
+		b[mirror.OrphanedField] = false
 	}
-	ent, ok, err := snap.Get(subj)
-	if err != nil {
-		return nil, fmt.Errorf("%s.%s: reading %s at commit %d: %w",
-			refSubject, subjPartValue, subj, oc.commit.Rev, err)
-	}
-	if !ok {
-		// Absent at C is a real state, not a failure: a named subject may be written by the
-		// very action about to fire. Null, so `subject.value` resolves and a path into it
-		// does not.
-		return ir.Null(), nil
-	}
-	return ent.Payload, nil
 }
 
-// refPayload answers whose fields an action's expressions read by name, for one subject.
+// anyOf is n as an expression reads it (eval.ToAny), nil for no node.
+func AnyOf(n entity.Payload) any {
+	if n == nil {
+		return nil
+	}
+	return tonyeval.ToAny(n)
+}
+
+// payloadPaths is every field under a payload, keyed by its dotted path (`a.b`), at any depth of
+// objects: what the clobber advice compares between a derive and a patch (clobberNotes). A list
+// is one field, and its elements are not paths of their own: a patch writing `reviewers` writes
+// the list.
 //
-// fromCause hands back the cause's payload — a hook's task, as its record ended.
-//
-// fromSubject reads the SUBJECT. When the subject IS the entity that changed, the event
-// already carries its whole level state as of the dispatching commit, so that is used
-// directly: exact, and free. When they differ — a trigger whose cause is a CI status and
-// whose subject is a PR — the subject is read from the store. That read is CURRENT rather
-// than as-of-the-commit, which is the one place this is looser than the model wants; it
-// tightens for free once a firing carries the snapshot it was evaluated against, and doing it
-// here would mean a whole-viff read per subject.
-func (e *Engine) refPayload(ev entity.Event, subj entity.Ref, src refSource) entity.Payload {
-	if src == fromCause {
-		return ev.To
+// A SEGMENT HOLDING A DOT IS SKIPPED, itself and everything under it: `a.b` as a field name and
+// `a` containing `b` would produce the same key, and one would silently win.
+func PayloadPaths(payload entity.Payload) map[string]entity.Payload {
+	out := map[string]entity.Payload{}
+	var walk func(n entity.Payload, prefix string)
+	walk = func(n entity.Payload, prefix string) {
+		for k, v := range entity.Fields(ir.Uncomment(n)) {
+			if strings.Contains(k, ".") {
+				continue
+			}
+			path := k
+			if prefix != "" {
+				path = prefix + "." + k
+			}
+			out[path] = v
+			walk(v, path)
+		}
 	}
-	if ev.Ref == subj {
-		return ev.To
-	}
-	if ent, ok, err := e.store.Get(subj); err == nil && ok {
-		return ent.Payload
-	}
-	return nil
+	walk(payload, "")
+	return out
 }

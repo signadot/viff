@@ -6,6 +6,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -95,7 +96,7 @@ func TestEachKeyComposesAndRefusesNull(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-		_, err = tr.Action.applyOne("fan", oc, subj, eng, fromSubject)
+		_, err = tr.Action.applyOne("fan", oc, subj, eng, refs.FromSubject)
 		return err
 	}
 
@@ -260,7 +261,7 @@ func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-	_, err := tr.Action.applyOne("absent", oc, subj, eng, fromSubject)
+	_, err := tr.Action.applyOne("absent", oc, subj, eng, refs.FromSubject)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("firing = %v, want it refused for the absent field", err)
 	}

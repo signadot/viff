@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 )
@@ -23,7 +24,7 @@ func (t Trigger) ActsAsSubjectOver() (entity.Ref, bool) {
 		return entity.RefAt(), true
 	}
 	var place []string
-	for _, n := range literalPrefix(segs) {
+	for _, n := range refs.LiteralPrefix(segs) {
 		s, _ := entity.PathLiteral(n)
 		place = append(place, s)
 	}

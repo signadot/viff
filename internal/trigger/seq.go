@@ -9,6 +9,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -73,7 +74,7 @@ const (
 const seqEndedError = "error"
 
 // startSeq begins carrier's sequence about subj, unless one is already running for it.
-func (e *Engine) startSeq(chain string, carrier Action, oc occasion, subj entity.Ref, src refSource) {
+func (e *Engine) startSeq(chain string, carrier Action, oc occasion, subj entity.Ref, src refs.RefSource) {
 	// CLAIM FIRST, then decide — not the other way round, and not because it reads better.
 	// Checking `done` before claiming leaves a window: a firing reads "not done", the run
 	// already in progress finishes and RELEASES, and the reader then wins a free claim and
@@ -133,7 +134,7 @@ func (e *Engine) clearConclusion(chain string, subj entity.Ref) {
 // resumed says the elements run off a task's completion (resumeSeq) rather than off a firing
 // (startSeq). There an element is a completion hook in all but name — it reads the task's facts,
 // and the viff instance as it is when the task ended — and a failure is one too: see failResumed.
-func (e *Engine) advanceSeq(chain string, carrier Action, i int, oc occasion, subj entity.Ref, src refSource, resumed bool) {
+func (e *Engine) advanceSeq(chain string, carrier Action, i int, oc occasion, subj entity.Ref, src refs.RefSource, resumed bool) {
 	for ; i < len(carrier.Seq); i++ {
 		el := carrier.Seq[i]
 		elChain := ids.SeqChain(chain, i)
@@ -234,7 +235,7 @@ func occurrenceOf(oc occasion) int64 {
 // and no `done` is a run whose onDone is owed, and `done` is a run that owes nothing but its
 // claim. That second is also what a firing leaves that claimed a run already concluded and went
 // no further (startSeq), and the two are settled alike.
-func (e *Engine) finishSeq(chain string, carrier Action, oc occasion, subj entity.Ref, src refSource) {
+func (e *Engine) finishSeq(chain string, carrier Action, oc occasion, subj entity.Ref, src refs.RefSource) {
 	defer e.releaseRun(chain, subj)
 	defer e.publishSeq(chain, oc.parent, subj, entity.Obj{seqStep: len(carrier.Seq), seqDone: true})
 	if carrier.OnDone != nil {
@@ -339,7 +340,7 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 	e.publishSeq(carrierChain, oc.parent, subj, entity.Obj{seqStep: idx + 1})
 	// A resumed sequence is downstream of the task that just completed, so its elements
 	// read that task's facts — result and the rest — exactly as a hook does.
-	e.advanceSeq(carrierChain, *carrier, idx+1, oc, subj, fromCause, true)
+	e.advanceSeq(carrierChain, *carrier, idx+1, oc, subj, refs.FromCause, true)
 	return true
 }
 

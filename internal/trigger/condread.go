@@ -7,6 +7,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
@@ -53,7 +54,7 @@ func (e *Engine) conditionMatch(m match.Match, snap entity.Snapshot) (match.Matc
 	if pred == nil {
 		return m, nil
 	}
-	specs, err := readTargets(pred)
+	specs, err := refs.ReadTargets(pred)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +65,7 @@ func (e *Engine) conditionMatch(m match.Match, snap entity.Snapshot) (match.Matc
 	// `.[name]` is tony's to bind when the match runs, and evaluating it here, against an
 	// environment that binds nothing, would refuse every one of them.
 	expanded := pred.DeepCopy()
-	if err := answerReads(expanded, conditionEnv(), readerAt(snap)); err != nil {
+	if err := refs.AnswerReads(expanded, conditionEnv(), readerAt(snap)); err != nil {
 		return nil, err
 	}
 	out := make(match.Match, len(m))
@@ -76,9 +77,9 @@ func (e *Engine) conditionMatch(m match.Match, snap entity.Snapshot) (match.Matc
 }
 
 // readerAt binds a snapshot into the reader the expander calls.
-func readerAt(snap entity.Snapshot) readFn {
+func readerAt(snap entity.Snapshot) refs.ReadFn {
 	return func(node *ir.Node, env launch.Binding) (entity.Payload, error) {
-		return resolveReadAt(node, env, snap)
+		return refs.ResolveReadAt(node, env, snap)
 	}
 }
 
@@ -93,13 +94,13 @@ func conditionEnv() launch.Binding { return launch.Binding{} }
 // so the subtree is knowable without firing anything, which is what lets a read participate in
 // the skip rather than defeating it.
 func conditionReads(m match.Match) []match.Subtree {
-	specs, err := readTargets(m.Predicate())
+	specs, err := refs.ReadTargets(m.Predicate())
 	if err != nil {
 		return nil // a malformed read is refused at install; here it simply reads nothing
 	}
 	out := make([]match.Subtree, 0, len(specs))
 	for _, s := range specs {
-		out = append(out, match.SubtreeAt(s.place().Segs()...)) // the read's place, at whatever depth
+		out = append(out, match.SubtreeAt(s.Place().Segs()...)) // the read's place, at whatever depth
 	}
 	return out
 }
@@ -116,7 +117,7 @@ func checkConditionReads(m match.Match) error {
 	if pred == nil {
 		return nil
 	}
-	specs, err := readTargets(pred)
+	specs, err := refs.ReadTargets(pred)
 	if err != nil {
 		return err
 	}
@@ -126,25 +127,25 @@ func checkConditionReads(m match.Match) error {
 		// subject in an `at:` is refused the same way one that named it in an `id:` is. Asking
 		// the three dimensions alone was the same question only while they were the only
 		// spelling — an `at:` walked straight past this and failed at fire time instead.
-		segs := append(s.match().Segs(), s.Path)
+		segs := append(s.Match().Segs(), s.Path)
 		for _, seg := range segs {
 			if namesSubject(seg) {
 				return fmt.Errorf("a condition's read cannot name %s (%s): the subject is what "+
 					"the condition selects, so the firing has none yet — address the entity "+
-					"literally, or read it in the action instead", refSubject, s.target())
+					"literally, or read it in the action instead", refs.RefSubject, s.Target())
 			}
 			// THE OLD SPELLING, which is text now: `m.proposal.$kind` would read an entity
 			// named `$kind` and answer nothing. A condition's read has no reference to make
 			// in either spelling (checkNoBinding), so the refusal says to address it literally.
-			if ref := legacyRef(ir.FromString(seg)); ref != "" {
+			if ref := refs.LegacyRef(ir.FromString(seg)); ref != "" {
 				return fmt.Errorf("!%s %s carries $%s, the old spelling of a reference, which is "+
 					"text now: the read would name an entity called $%s and answer nothing. A "+
 					"condition's read is answered before the `!let` around it is evaluated and "+
 					"before there is a subject, so it has nothing to refer to: address the entity "+
-					"literally", s.kind, s.target(), ref, ref)
+					"literally", s.Kind, s.Target(), ref, ref)
 			}
 		}
-		if err := s.checkNoBinding(); err != nil {
+		if err := s.CheckNoBinding(); err != nil {
 			return err
 		}
 	}
@@ -154,7 +155,7 @@ func checkConditionReads(m match.Match) error {
 // namesSubject is whether a segment of a condition's read reads `subject`: in an expression, or
 // in the old spelling, `$subject`, which is refused here with the reason that is true of both.
 func namesSubject(seg string) bool {
-	if strings.Contains(seg, "$"+refSubject) {
+	if strings.Contains(seg, "$"+refs.RefSubject) {
 		return true
 	}
 	reads, err := exprs.ReadsIn(seg)
@@ -162,7 +163,7 @@ func namesSubject(seg string) bool {
 		return false
 	}
 	for _, r := range reads {
-		if r[0] == refSubject || r[0] == exprs.Env {
+		if r[0] == refs.RefSubject || r[0] == exprs.Env {
 			return true
 		}
 	}

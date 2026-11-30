@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -271,7 +272,7 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-		_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, fromSubject)
+		_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, refs.FromSubject)
 		return err
 	}
 	// AT THE DEPTH A FAN-OUT LANDS: the target `drift.finding`, the rule that derived, the
@@ -394,7 +395,7 @@ func TestEachRefusesAnElementWithNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-	_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, fromSubject)
+	_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, refs.FromSubject)
 	if err == nil {
 		t.Fatal("the firing succeeded; an element with no key must fail it")
 	}
@@ -494,7 +495,7 @@ func TestEachOverATaskAnswer(t *testing.T) {
 	}
 	subj := entity.RefAt("git", "commit", "viff/abc")
 	hook := trigs[0].Action.OnDone
-	if _, err := hook.applyOne("review.onDone", occasion{ev: entity.Event{Ref: subj, To: answer}}, subj, eng, fromCause); err != nil {
+	if _, err := hook.applyOne("review.onDone", occasion{ev: entity.Event{Ref: subj, To: answer}}, subj, eng, refs.FromCause); err != nil {
 		t.Fatalf("the hook failed: %v", err)
 	}
 
@@ -588,7 +589,7 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: head}}
-	if _, err := trigs[0].Action.applyOne("gather", oc, subj, eng, fromSubject); err != nil {
+	if _, err := trigs[0].Action.applyOne("gather", oc, subj, eng, refs.FromSubject); err != nil {
 		t.Fatalf("gather failed: %v", err)
 	}
 
@@ -597,7 +598,7 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the NEXT rule's spawn would interpolate.
-	outstanding := bound(t, launch.Spec{Prompt: "$[outstanding]"}, bindingFor(got.Payload, subj, got.Payload)).Prompt
+	outstanding := bound(t, launch.Spec{Prompt: "$[outstanding]"}, refs.BindingFor(got.Payload, subj, got.Payload)).Prompt
 	if !strings.Contains(outstanding, "entity.nodeToPayload") {
 		t.Errorf("$[outstanding] does not carry the open finding:\n%s", outstanding)
 	}

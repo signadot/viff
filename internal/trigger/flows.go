@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -377,7 +378,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 		// element above is the rule's as it stands, and reads by it.
 		oc.within = fp.within
 	}
-	err := hook.apply(chain, oc, []entity.Ref{subj}, e, fromCause)
+	err := hook.apply(chain, oc, []entity.Ref{subj}, e, refs.FromCause)
 	if errors.Is(err, ErrClosing) {
 		// Refused whole, as its charter is being taken down: no fault of the hook's, and nothing
 		// is written about it on a subject that outlives the charter.

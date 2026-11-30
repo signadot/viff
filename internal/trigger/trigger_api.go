@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	tonyeval "github.com/signadot/tony-format/go-tony/eval"
 	"github.com/signadot/tony-format/go-tony/gomap"
 	"github.com/signadot/tony-format/go-tony/ir"
 
@@ -20,7 +18,6 @@ import (
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
-	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
 )
 
@@ -771,98 +768,6 @@ func validTriggerName(name string) error {
 			name, name[i], ids.ChainSep, ids.AtSep, entity.HashSep)
 	}
 	return nil
-}
-
-// bindingFor is what an action's spawn expressions are evaluated against (launch.Binding): each
-// field of the payload its references read (see refSource), by its name, and `subject`, the
-// RESOLVED subject it is about, as {ref, name, value}: its address, the address's last segment,
-// and its payload.
-//
-// value is its own argument because it is not always payload: for a completion hook payload is
-// the finished task's record, whose fields are `status`, `result`, `data` and `err`, and value is
-// the subject as it is when the task ends (Engine.spawnSubjectValue). nil leaves
-// `subject.value` out, so an expression that reads it is refused as naming something absent.
-//
-// `subject` is set LAST: it is the one reserved name, and a payload field happening to be called
-// `subject` must not shadow it.
-//
-// entity.Fields and not ir.ToMap, because a payload put from a file with a head comment is stored
-// with it: its root is a Comment node wrapping the object. IsObj sees through the wrapper, so the
-// rule's condition matches; Fields unwraps, as the match does. A payload that is not an object (42,
-// true) has no named parts, so only `subject` is bound.
-//
-// CONVERTED ONCE where value is the payload, a rule's own firing and a gate's pose: its fields
-// are the entries of the whole, which an expression only reads.
-func bindingFor(payload entity.Payload, subject entity.Ref, value entity.Payload) launch.Binding {
-	b := launch.Binding{}
-	whole := anyOf(value)
-	if m, ok := whole.(map[string]any); ok && value == payload {
-		maps.Copy(b, m)
-	} else {
-		for k, v := range entity.Fields(payload) {
-			b[k] = anyOf(v)
-		}
-	}
-	subj := map[string]any{subjPartRef: subject.String(), subjPartName: subject.Name()}
-	if value != nil {
-		subj[subjPartValue] = whole
-	}
-	b[refSubject] = subj
-	return b
-}
-
-// taskFacts gives a completion hook's spawn every fact of the task that ended, whether or not
-// the task had it: `result` and `err` are "" where it said nothing, and `data` is null where its
-// result is no document. So `$[err]` in a prompt an onDone and an onFailed share reads the same
-// in both, as `$[status]` does. And `orphaned` is false where the record does not say it: an
-// absent path refuses a firing, so a hook that reads it finds it on every end.
-func taskFacts(b launch.Binding) {
-	for _, k := range []string{"result", "err"} {
-		if _, ok := b[k]; !ok {
-			b[k] = ""
-		}
-	}
-	if _, ok := b["data"]; !ok {
-		b["data"] = nil
-	}
-	if _, ok := b[mirror.OrphanedField]; !ok {
-		b[mirror.OrphanedField] = false
-	}
-}
-
-// anyOf is n as an expression reads it (eval.ToAny), nil for no node.
-func anyOf(n entity.Payload) any {
-	if n == nil {
-		return nil
-	}
-	return tonyeval.ToAny(n)
-}
-
-// payloadPaths is every field under a payload, keyed by its dotted path (`a.b`), at any depth of
-// objects: what the clobber advice compares between a derive and a patch (clobberNotes). A list
-// is one field, and its elements are not paths of their own: a patch writing `reviewers` writes
-// the list.
-//
-// A SEGMENT HOLDING A DOT IS SKIPPED, itself and everything under it: `a.b` as a field name and
-// `a` containing `b` would produce the same key, and one would silently win.
-func payloadPaths(payload entity.Payload) map[string]entity.Payload {
-	out := map[string]entity.Payload{}
-	var walk func(n entity.Payload, prefix string)
-	walk = func(n entity.Payload, prefix string) {
-		for k, v := range entity.Fields(ir.Uncomment(n)) {
-			if strings.Contains(k, ".") {
-				continue
-			}
-			path := k
-			if prefix != "" {
-				path = prefix + "." + k
-			}
-			out[path] = v
-			walk(v, path)
-		}
-	}
-	walk(payload, "")
-	return out
 }
 
 // ParseMode maps a gate mode name to a Mode.

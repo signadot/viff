@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -299,7 +300,7 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 			}
 			break
 		}
-		e.finishSeq(chain, *carrier, e.hookOccasion(rule, ev), subj, fromCause)
+		e.finishSeq(chain, *carrier, e.hookOccasion(rule, ev), subj, refs.FromCause)
 		return true
 	}
 	el, elChain := carrier.Seq[step], ids.SeqChain(chain, step)

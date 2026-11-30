@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/mirror"
@@ -107,13 +108,13 @@ func hooksOf(a *Action) []hookHere {
 func flatRefs(p entity.Payload) []string {
 	seen := map[string]bool{}
 	var out []string
-	eachText(p, func(s string) {
+	refs.EachText(p, func(s string) {
 		reads, err := exprs.ReadsIn(s)
 		if err != nil {
 			return
 		}
 		for _, r := range reads {
-			if name := r[0]; name != refSubject && name != exprs.Env && !seen[name] {
+			if name := r[0]; name != refs.RefSubject && name != exprs.Env && !seen[name] {
 				seen[name] = true
 				out = append(out, name)
 			}
@@ -268,7 +269,7 @@ func clobberNotes(deriver Trigger, writers []Trigger) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, d := range deriver.Action.allDerives() {
-		derived := payloadPaths(derivePayload(d))
+		derived := refs.PayloadPaths(derivePayload(d))
 		if len(derived) == 0 {
 			continue
 		}
@@ -280,7 +281,7 @@ func clobberNotes(deriver Trigger, writers []Trigger) []string {
 			if !cover.Contains(w.Condition.Subject) {
 				continue
 			}
-			for path := range payloadPaths(w.Action.Patch) {
+			for path := range refs.PayloadPaths(w.Action.Patch) {
 				if _, both := derived[path]; !both {
 					continue
 				}

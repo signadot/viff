@@ -19,6 +19,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -140,7 +141,7 @@ func (e *Engine) parkedOf(id string, rec entity.Payload) (parkedLaunch, bool) {
 		e.tracef("parked %s: its task has a record of this occurrence, so it started; removed", id)
 		return parkedLaunch{}, false
 	}
-	if b, ok := anyOf(entity.Get(rec, "binding")).(map[string]any); ok {
+	if b, ok := refs.AnyOf(entity.Get(rec, "binding")).(map[string]any); ok {
 		l.binding = launch.Binding(b)
 	}
 	if ps := ir.Uncomment(entity.Get(rec, "passed")); ps != nil && ps.Type == ir.ArrayType {

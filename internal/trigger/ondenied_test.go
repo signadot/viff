@@ -11,6 +11,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/parse"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -230,7 +231,7 @@ func TestOnDeniedRunsOnceAndReadsWhoRefused(t *testing.T) {
 			t.Errorf("%s = %q, want %q", field, got, want)
 		}
 	}
-	if got := anyOf(ir.Get(e.Payload, "runs")); fmt.Sprint(got) != "1" {
+	if got := refs.AnyOf(ir.Get(e.Payload, "runs")); fmt.Sprint(got) != "1" {
 		t.Errorf("runs = %v, want 1: two refusals of one firing are one no", got)
 	}
 	if got, _ := eng.Troubles(), 0; len(got) != 0 {

@@ -11,6 +11,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -293,7 +294,7 @@ func TestOneSnapshotPerFiring(t *testing.T) {
 		"b": get("git.repo.b"),
 		"c": get("git.repo.c"),
 	}.Payload()
-	out, err := expandPatch(patch, refEnv(nil, subjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), fromSubject),
+	out, err := refs.ExpandPatch(patch, refs.RefEnv(nil, refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromSubject),
 		eng.readerFor(oc))
 	if err != nil {
 		t.Fatalf("expanding three reads: %v", err)
