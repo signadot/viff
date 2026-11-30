@@ -16,6 +16,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -26,15 +27,15 @@ import (
 
 // observe/sdlc/effectuate — the ordering the design note is written around, which is what
 // most of these tests install.
-func demoStrata() []Stratum {
-	return []Stratum{
+func demoStrata() []strata.Stratum {
+	return []strata.Stratum{
 		{Name: "observe", Level: 0, Match: []match.Match{mm("gh")}},
 		{Name: "sdlc", Level: 10, Match: []match.Match{mm("signadot")}},
 		{Name: "effectuate", Level: 100, Match: []match.Match{mm("do")}},
 	}
 }
 
-func withStrata(t *testing.T, eng *Engine, strata ...Stratum) {
+func withStrata(t *testing.T, eng *Engine, strata ...strata.Stratum) {
 	t.Helper()
 	for _, s := range strata {
 		if err := eng.AddStratum(s); err != nil {
@@ -56,8 +57,8 @@ func newEng(t *testing.T) (*Engine, entity.Store) {
 // written in the first place.
 func TestTwoStrataCannotShareALevel(t *testing.T) {
 	eng, _ := newEng(t)
-	withStrata(t, eng, Stratum{Name: "a", Level: 10, Match: []match.Match{mm("x")}})
-	err := eng.AddStratum(Stratum{Name: "b", Level: 10, Match: []match.Match{mm("y")}})
+	withStrata(t, eng, strata.Stratum{Name: "a", Level: 10, Match: []match.Match{mm("x")}})
+	err := eng.AddStratum(strata.Stratum{Name: "b", Level: 10, Match: []match.Match{mm("y")}})
 	if err == nil {
 		t.Fatal("installed two strata at level 10")
 	}
@@ -70,8 +71,8 @@ func TestTwoStrataCannotShareALevel(t *testing.T) {
 // levels, and "strictly higher" has two answers for it.
 func TestOverlappingStrataAreRefused(t *testing.T) {
 	eng, _ := newEng(t)
-	withStrata(t, eng, Stratum{Name: "a", Level: 0, Match: []match.Match{mm("gh")}})
-	for _, over := range []Stratum{
+	withStrata(t, eng, strata.Stratum{Name: "a", Level: 0, Match: []match.Match{mm("gh")}})
+	for _, over := range []strata.Stratum{
 		{Name: "same", Level: 10, Match: []match.Match{mm("gh")}},
 		{Name: "narrower", Level: 20, Match: []match.Match{mm("gh.pr")}},
 		{Name: "everything", Level: 30, Match: []match.Match{{}}},
@@ -83,8 +84,8 @@ func TestOverlappingStrataAreRefused(t *testing.T) {
 	}
 	// Disjoint at any segment is fine.
 	withStrata(t, eng,
-		Stratum{Name: "other-place", Level: 50, Match: []match.Match{mm("linear")}},
-		Stratum{Name: "other-subplace", Level: 60, Match: []match.Match{mm("linear2.issue")}},
+		strata.Stratum{Name: "other-place", Level: 50, Match: []match.Match{mm("linear")}},
+		strata.Stratum{Name: "other-subplace", Level: 60, Match: []match.Match{mm("linear2.issue")}},
 	)
 }
 
@@ -92,7 +93,7 @@ func TestOverlappingStrataAreRefused(t *testing.T) {
 // would make a LEVEL depend on a state that rules change as they fire.
 func TestStratumMatchIsAddressOnly(t *testing.T) {
 	eng, _ := newEng(t)
-	bad := map[string]Stratum{
+	bad := map[string]strata.Stratum{
 		"a predicate":   {Name: "c", Level: 0, Match: []match.Match{{"path": pathOf("gh"), "value": map[string]any{"stage": "open"}}}},
 		"no match":      {Name: "d", Level: 0},
 		"a bad name":    {Name: "a.b", Level: 0, Match: []match.Match{mm("gh")}},
@@ -319,8 +320,8 @@ func TestDeriveContentMustBeLiteral(t *testing.T) {
 func TestDeriveResolvesSubjectAndStaysInert(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "raise",
@@ -502,8 +503,8 @@ func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 func TestDeriveIsIdempotentPerSubject(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "derive-one",
@@ -554,7 +555,7 @@ func TestARuleIsHeldUntilItsStratumArrives(t *testing.T) {
 		t.Fatal("two rules were held under one name")
 	}
 	// And it installs when its stratum does.
-	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
+	withStrata(t, eng, strata.Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
 	if len(eng.Triggers()) != 1 {
 		t.Fatalf("the held rule did not install when its stratum arrived: %d installed", len(eng.Triggers()))
 	}
@@ -575,7 +576,7 @@ func TestAHeldRuleCanBeRemoved(t *testing.T) {
 	if !eng.RemoveTrigger("early") {
 		t.Fatal("removing a held rule reported that it did not exist")
 	}
-	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
+	withStrata(t, eng, strata.Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
 	if len(eng.Triggers()) != 0 {
 		t.Fatal("a removed rule came back when its stratum arrived")
 	}
@@ -645,7 +646,7 @@ func TestStrataSurviveARestart(t *testing.T) {
 // ── the tony surface ──────────────────────────────────────────────────────────────
 
 func TestStratumRoundTrip(t *testing.T) {
-	for _, s := range []Stratum{
+	for _, s := range []strata.Stratum{
 		{Name: "one", Level: 0, Match: []match.Match{mm("gh")}},
 		{Name: "union", Level: 10, Match: []match.Match{mm("gh"), mm("linear"), mm("slack")}},
 		{Name: "kinded", Level: 20, Match: []match.Match{mm("do.approve")}},
@@ -654,7 +655,7 @@ func TestStratumRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: ToTonyIR: %v", s.Name, err)
 		}
-		var back Stratum
+		var back strata.Stratum
 		if err := back.FromTonyIR(node); err != nil {
 			t.Fatalf("%s: FromTonyIR: %v", s.Name, err)
 		}
@@ -673,7 +674,7 @@ func TestStratumRoundTrip(t *testing.T) {
 // changes what the ordering IS, so `levle: 10` installing at level 0 would be a different
 // charter than the one written, reported by nothing.
 func TestStratumRefusesUnknownFields(t *testing.T) {
-	var s Stratum
+	var s strata.Stratum
 	err := s.FromTonyIR(entity.Obj{"name": "a", "levle": 10, "match": "gh"}.Payload())
 	if err == nil {
 		t.Fatal("a misspelled field was silently dropped")
@@ -778,8 +779,8 @@ func TestUnknownRuleFieldsAreNamed(t *testing.T) {
 func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	// gh.issue.1 stage a → b (depth 1), b → derive (depth 2), and the level above acts off
 	// the derive (depth 3).

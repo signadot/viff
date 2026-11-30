@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -20,7 +21,7 @@ import (
 func TestAConditionComparesOneFieldWithAnother(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	for _, st := range []Stratum{
+	for _, st := range []strata.Stratum{
 		{Name: "status", Level: 0, Match: []match.Match{mm("quota")}},
 		{Name: "alerts", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "demo.alert"}`)}},
 	} {

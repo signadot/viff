@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -27,7 +28,7 @@ func TestAKeyedDeriveIsOneEntityPerValue(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
 
-	for _, st := range []Stratum{
+	for _, st := range []strata.Stratum{
 		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
 		{Name: "batches", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
 	} {
@@ -100,11 +101,11 @@ func TestAKeyedDeriveRefusesAKeyThatIsNotAnAddress(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng := New(entitytest.Store(t), task.AutoResolver{})
-			if err := eng.AddStratum(Stratum{Name: "reflected", Level: 0,
+			if err := eng.AddStratum(strata.Stratum{Name: "reflected", Level: 0,
 				Match: []match.Match{mm("git")}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := eng.AddStratum(Stratum{Name: "batches", Level: 10,
+			if err := eng.AddStratum(strata.Stratum{Name: "batches", Level: 10,
 				Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}}); err != nil {
 				t.Fatal(err)
 			}
@@ -142,7 +143,7 @@ func TestAKeyedDeriveRefusesAKeyThatIsNotAnAddress(t *testing.T) {
 func TestANamedDeriveIsAddressedByItsValue(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	for _, st := range []Stratum{
+	for _, st := range []strata.Stratum{
 		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
 		{Name: "batches", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
 	} {
@@ -187,7 +188,7 @@ func TestANamedDeriveIsAddressedByItsValue(t *testing.T) {
 func TestADeriveRefusesBothKeyAndID(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddStratum(Stratum{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}}); err != nil {
+	if err := eng.AddStratum(strata.Stratum{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}}); err != nil {
 		t.Fatal(err)
 	}
 	err := eng.AddTrigger(mustParseCharter(t, `
@@ -217,7 +218,7 @@ func TestADeriveRefusesBothKeyAndID(t *testing.T) {
 func TestANamedFanOutLandsOnAnotherRulesEntities(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	for _, st := range []Stratum{
+	for _, st := range []strata.Stratum{
 		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
 		{Name: "batches", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
 	} {

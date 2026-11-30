@@ -115,7 +115,7 @@ func NewSuspension(charter, rule, subject string, recursive bool) (Suspension, e
 	case "", Every:
 		s.Rule = Every
 	default:
-		if err := validTriggerName(rule); err != nil {
+		if err := ids.ValidName(rule); err != nil {
 			return Suspension{}, fmt.Errorf("rule: %w", err)
 		}
 		s.Rule = rule

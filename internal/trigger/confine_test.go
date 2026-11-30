@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -183,11 +184,11 @@ func TestAPackageMaySubjectOnASourceItOnlyReads(t *testing.T) {
 	// The levels as the real charter writes them: the SOURCE slice at the bottom — which is
 	// what a package's lowest level owns, since its rules select from what they read — and the
 	// package's own above it, because that is the only direction a derive may go.
-	if err := eng.AddStratum(Stratum{Name: "reflected", Level: 0,
+	if err := eng.AddStratum(strata.Stratum{Name: "reflected", Level: 0,
 		Match: []match.Match{mm("git")}}); err != nil {
 		t.Fatalf("stratum: %v", err)
 	}
-	if err := eng.AddStratum(Stratum{Name: "ours", Level: 10,
+	if err := eng.AddStratum(strata.Stratum{Name: "ours", Level: 10,
 		Match: []match.Match{mm("drift")}}); err != nil {
 		t.Fatalf("stratum: %v", err)
 	}

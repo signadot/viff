@@ -12,6 +12,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/runner"
@@ -229,11 +230,11 @@ func heredocs(src string, at func(int) int) []block {
 // parseWithin is parseBlock, bounded. The goroutine it abandons on a timeout is the price
 // of reporting a hang instead of becoming one; a hung parse holds one goroutine until the test
 // binary exits.
-func parseWithin(text string, d time.Duration) (trigs []Trigger, nodes []*ir.Node, strata []Stratum, pkg pkgDecl, ok, timedOut bool) {
+func parseWithin(text string, d time.Duration) (trigs []Trigger, nodes []*ir.Node, levels []strata.Stratum, pkg pkgDecl, ok, timedOut bool) {
 	type result struct {
 		trigs  []Trigger
 		nodes  []*ir.Node
-		strata []Stratum
+		strata []strata.Stratum
 		pkg    pkgDecl
 		ok     bool
 	}
@@ -268,7 +269,7 @@ type pkgDecl struct {
 // It reports false for anything that is not a charter — which is most blocks, and is the point:
 // a fragment, an entity payload and a goal record all fail to be a trigger with a subject. A
 // block of ONLY strata is not a charter either; there would be no rule to check against it.
-func parseBlock(text string) ([]Trigger, []*ir.Node, []Stratum, pkgDecl, bool) {
+func parseBlock(text string) ([]Trigger, []*ir.Node, []strata.Stratum, pkgDecl, bool) {
 	for _, f := range []codec.Format{codec.Tony, codec.JSON} {
 		defs, err := codec.ParseNodes([]byte(text), f)
 		if err != nil {
@@ -318,10 +319,10 @@ func parseBlock(text string) ([]Trigger, []*ir.Node, []Stratum, pkgDecl, bool) {
 // is neither. Told apart by decoding: a stratum refuses a field it does not know (so a rule
 // fails to be one), and a rule without a subject is not installable (so a stratum fails to be
 // one).
-func classify(defs []*ir.Node) ([]Trigger, []*ir.Node, []Stratum, pkgDecl, bool) {
+func classify(defs []*ir.Node) ([]Trigger, []*ir.Node, []strata.Stratum, pkgDecl, bool) {
 	var trigs []Trigger
 	var nodes []*ir.Node
-	var strata []Stratum
+	var levels []strata.Stratum
 	var pkg pkgDecl
 	for _, def := range defs {
 		if at, ok := declaredAt(def); ok {
@@ -332,9 +333,9 @@ func classify(defs []*ir.Node) ([]Trigger, []*ir.Node, []Stratum, pkgDecl, bool)
 			pkg = pkgDecl{at: at, reads: ims}
 			continue
 		}
-		var s Stratum
-		if err := s.FromTonyIR(def); err == nil && isOrdering([]Stratum{s}) {
-			strata = append(strata, s)
+		var s strata.Stratum
+		if err := s.FromTonyIR(def); err == nil && isOrdering([]strata.Stratum{s}) {
+			levels = append(levels, s)
 			continue
 		}
 		var t Trigger
@@ -345,7 +346,7 @@ func classify(defs []*ir.Node) ([]Trigger, []*ir.Node, []Stratum, pkgDecl, bool)
 		}
 		return nil, nil, nil, pkgDecl{}, false
 	}
-	return trigs, nodes, strata, pkg, len(trigs) > 0
+	return trigs, nodes, levels, pkg, len(trigs) > 0
 }
 
 // fielded reports whether a document is a fielded charter — `at:`, `reads:`, `strata:`,
@@ -411,7 +412,7 @@ func declaredAt(def *ir.Node) (string, bool) {
 
 // isOrdering reports whether this decoded as a real stratum — a name and a pattern, which a
 // trigger, a goal record and an entity payload all fail to have under these field names.
-func isOrdering(ss []Stratum) bool {
+func isOrdering(ss []strata.Stratum) bool {
 	if len(ss) == 0 {
 		return false
 	}

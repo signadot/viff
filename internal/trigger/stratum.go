@@ -31,7 +31,6 @@ import (
 	"strings"
 
 	tony "github.com/signadot/tony-format/go-tony"
-	"github.com/signadot/tony-format/go-tony/gomap"
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
@@ -39,121 +38,17 @@ import (
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 )
 
-// Stratum is one level of the ordering: what it owns, and where it sits.
-//
-// The codec is hand-written for the reason tonycodec.go gives for Match's: `match` accepts one
-// pattern bare or a union as a list, and a generator that has to be told a field takes two
-// shapes is being told to write the codec anyway.
-//
-//tony:schemagen=viff-stratum,notag,codec=custom
-type Stratum struct {
-	Name  string        `tony:"field=name"`
-	Level int           `tony:"field=level"`
-	Match []match.Match `tony:"field=match"`
-}
-
-// ToTonyIR writes the stratum as `{name, level, match}`.
-func (s *Stratum) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
-	if s == nil {
-		return ir.Null(), nil
-	}
-	m, err := match.Matches(s.Match).ToTonyIR(opts...)
-	if err != nil {
-		return nil, fmt.Errorf("stratum %q: %w", s.Name, err)
-	}
-	return ir.FromMap(map[string]*ir.Node{
-		"name":  ir.FromString(s.Name),
-		"level": ir.FromInt(int64(s.Level)),
-		"match": m,
-	}), nil
-}
-
-// FromTonyIR reads it back.
-func (s *Stratum) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
-	node = ir.Uncomment(node)
-	if node == nil || node.Type == ir.NullType {
-		return nil
-	}
-	if node.Type != ir.ObjectType {
-		return fmt.Errorf("stratum: want an object of {name, level, match}, got %v", node.Type)
-	}
-	for i, field := range node.Fields {
-		val := ir.Uncomment(node.Values[i])
-		switch field.String {
-		case "name":
-			if val.Type != ir.StringType {
-				return fmt.Errorf("stratum: %q must be a string, got %v", "name", val.Type)
-			}
-			s.Name = val.String
-		case "level":
-			// An INTEGER, not any number: 1.5 between two levels is a plausible thing to try
-			// and would order fine, but the level is also what a person reads as the charter's
-			// spine, and "level 1.5" is a renumbering nobody did on purpose.
-			if val.Type != ir.NumberType || val.Int64 == nil {
-				return fmt.Errorf("stratum %q: %q must be an integer, got %v", s.Name, "level", val.Type)
-			}
-			s.Level = int(*val.Int64)
-		case "match":
-			if err := (*match.Matches)(&s.Match).FromTonyIR(node.Values[i], opts...); err != nil {
-				return fmt.Errorf("stratum %q: %w", s.Name, err)
-			}
-		default:
-			// Named rather than ignored. A stratum has three fields and a misspelling of any
-			// of them is silent otherwise — `levle: 10` would install at level 0, which is a
-			// different ordering that nothing would report.
-			return fmt.Errorf("stratum: unknown field %q (want name, level, match)", field.String)
-		}
-	}
-	return nil
-}
-
-// validate reports whether the stratum is installable on its own terms. What it does not check
-// is anything about the OTHER strata — a duplicate level, an overlap — because those are
-// properties of the set and belong to addStratum.
-func (s Stratum) validate() error {
-	if err := validTriggerName(s.Name); err != nil {
-		return fmt.Errorf("stratum name: %w", err)
-	}
-	if s.Level < 0 {
-		return fmt.Errorf("stratum %q has level %d: a level orders, and a negative one buys "+
-			"nothing an insertion above zero does not", s.Name, s.Level)
-	}
-	if len(s.Match) == 0 {
-		return fmt.Errorf("stratum %q has no match: a stratum's pattern says both what subjects "+
-			"it owns and what derivations it accepts from below, so a stratum without one owns "+
-			"nothing and accepts nothing", s.Name)
-	}
-	for i, m := range s.Match {
-		if err := m.Validate(); err != nil {
-			return fmt.Errorf("stratum %q match[%d]: %w", s.Name, i, err)
-		}
-		// A stratum owns ADDRESSES, not states: what a node looks like changes as rules fire, so a
-		// level that depended on it would not be a level.
-		if m.HasPredicate() {
-			return fmt.Errorf("stratum %q match[%d] carries a payload predicate: a stratum owns "+
-				"ADDRESSES, not states. What a node looks like changes as rules fire, so a "+
-				"level that depended on it would not be a level", s.Name, i)
-		}
-		if len(m.SegNodes()) == 0 {
-			return fmt.Errorf("stratum %q match[%d] names no path: a stratum owns the addresses under "+
-				"a place, and one naming none would own the whole tree", s.Name, i)
-		}
-	}
-	// Within one stratum, two patterns that overlap are harmless (a union is a union), so
-	// nothing is checked here beyond each pattern standing on its own.
-	return nil
-}
-
 // Strata returns the installed strata, ordered by level. A copy, so a caller cannot mutate the
 // engine's ordering by holding the slice.
-func (e *Engine) Strata() []Stratum {
+func (e *Engine) Strata() []strata.Stratum {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
-	out := append([]Stratum(nil), e.strata...)
+	out := append([]strata.Stratum(nil), e.strata...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Level < out[j].Level })
 	return out
 }
@@ -163,28 +58,28 @@ func (e *Engine) Strata() []Stratum {
 var ErrNoStratum = errors.New("no such stratum")
 
 // Stratum returns one installed stratum by name.
-func (e *Engine) Stratum(name string) (Stratum, bool) { return e.stratum(name) }
+func (e *Engine) Stratum(name string) (strata.Stratum, bool) { return e.stratum(name) }
 
 // stratum looks one up by name.
-func (e *Engine) stratum(name string) (Stratum, bool) {
+func (e *Engine) stratum(name string) (strata.Stratum, bool) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	return e.stratumLocked(name)
 }
 
 // stratumLocked is stratum with trigMu HELD.
-func (e *Engine) stratumLocked(name string) (Stratum, bool) {
+func (e *Engine) stratumLocked(name string) (strata.Stratum, bool) {
 	for _, s := range e.strata {
 		if s.Name == name {
 			return s, true
 		}
 	}
-	return Stratum{}, false
+	return strata.Stratum{}, false
 }
 
 // AddStratum installs a stratum — durably, as its trigger:strata:<name> entity — refusing a
 // name in use. InstallStratum replaces.
-func (e *Engine) AddStratum(s Stratum) error {
+func (e *Engine) AddStratum(s strata.Stratum) error {
 	if _, stands := e.stratum(s.Name); stands {
 		return fmt.Errorf("stratum %q already exists (remove it first)", s.Name)
 	}
@@ -203,7 +98,7 @@ func (e *Engine) AddStratum(s Stratum) error {
 // naming itself. Nothing is left standing unchecked, and nothing has to be taken down to get
 // it. It is RecheckReads one axis over, which is what an operator NARROWING a `reads:`
 // declaration already gets.
-func (e *Engine) InstallStratum(s Stratum) error {
+func (e *Engine) InstallStratum(s strata.Stratum) error {
 	return e.InstallStratumAs(context.Background(), "", s)
 }
 
@@ -215,7 +110,7 @@ func (e *Engine) InstallStratum(s Stratum) error {
 // — the set's properties, and every rule's fit under the edited level — and are made in
 // memory, with the record written last so that a level the engine would not accept is not
 // one the records say. The follow finds the record saying what the ordering already does.
-func (e *Engine) InstallStratumAs(ctx context.Context, as string, s Stratum) error {
+func (e *Engine) InstallStratumAs(ctx context.Context, as string, s strata.Stratum) error {
 	if e.isClosing() {
 		return ErrClosing
 	}
@@ -265,8 +160,8 @@ func (e *Engine) RemoveStratumAs(ctx context.Context, principal, name string) er
 // that puts it back has finished. checkLevels takes the lock itself and holding it across them
 // would deadlock, and the window is the one an install already has between appending a level and
 // promoting the rules held for it — install-time, and bounded by a syntactic check.
-func (e *Engine) replaceStratum(ctx context.Context, old, s Stratum, as string) error {
-	if err := s.validate(); err != nil {
+func (e *Engine) replaceStratum(ctx context.Context, old, s strata.Stratum, as string) error {
+	if err := s.Validate(); err != nil {
 		return err
 	}
 	e.trigMu.Lock()
@@ -298,7 +193,7 @@ func (e *Engine) replaceStratum(ctx context.Context, old, s Stratum, as string) 
 // that is backing out. The engine's own act, asked of nobody, and it CLAIMS NOTHING: put back
 // as an install by nobody would be, the level would be taken for the system, and its installer
 // refused the next time they edited it.
-func (e *Engine) RestoreStratum(ctx context.Context, old Stratum) error {
+func (e *Engine) RestoreStratum(ctx context.Context, old strata.Stratum) error {
 	if _, ok := e.stratum(old.Name); !ok {
 		return e.addStratumTaking(ctx, old, "", false)
 	}
@@ -335,7 +230,7 @@ func (e *Engine) recheckLevels() error {
 // `replacing` names the stratum s stands in for, and is skipped: an edited level is not its own
 // neighbour, so comparing it with what it replaces would report every edit as a duplicate level.
 // Empty for a fresh install, where a name already there is the refusal.
-func (e *Engine) checkStrataSetLocked(s Stratum, replacing string) error {
+func (e *Engine) checkStrataSetLocked(s strata.Stratum, replacing string) error {
 	for _, x := range e.strata {
 		if replacing != "" && x.Name == replacing {
 			continue
@@ -363,14 +258,14 @@ func (e *Engine) checkStrataSetLocked(s Stratum, replacing string) error {
 }
 
 // swapStratum puts s in place of the installed stratum of the same name.
-func (e *Engine) swapStratum(s Stratum) {
+func (e *Engine) swapStratum(s strata.Stratum) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	e.swapStratumLocked(s)
 }
 
 // swapStratumLocked is swapStratum for a caller already holding trigMu.
-func (e *Engine) swapStratumLocked(s Stratum) {
+func (e *Engine) swapStratumLocked(s strata.Stratum) {
 	for i := range e.strata {
 		if e.strata[i].Name == s.Name {
 			e.strata[i] = s
@@ -383,8 +278,8 @@ func (e *Engine) swapStratumLocked(s Stratum) {
 // (Check), and for an install before it writes. The two set-properties live here rather than in
 // validate because neither is a property of the stratum being installed: both are about the
 // ordering it is joining.
-func (e *Engine) addStratum(s Stratum) error {
-	if err := s.validate(); err != nil {
+func (e *Engine) addStratum(s strata.Stratum) error {
+	if err := s.Validate(); err != nil {
 		return err
 	}
 	e.trigMu.Lock()
@@ -398,7 +293,7 @@ func (e *Engine) addStratum(s Stratum) error {
 
 // addStratumTaking installs a stratum durably, saying whether a system install claims the
 // record, and answers once the follow has it.
-func (e *Engine) addStratumTaking(ctx context.Context, s Stratum, as string, take bool) error {
+func (e *Engine) addStratumTaking(ctx context.Context, s strata.Stratum, as string, take bool) error {
 	if err := e.addStratum(s); err != nil {
 		return err
 	}
@@ -523,7 +418,7 @@ func (e *Engine) promote(string) { e.kick() }
 // persistStratum writes s into the viff instance as its stratum entity. Raw for the same reason a rule
 // is raw: a match is full of operator tags, and an unescaped write has the store execute them
 // rather than store them (see charter.go's charter.SpecField).
-func (e *Engine) persistStratum(s Stratum, as string, take bool) (int64, error) {
+func (e *Engine) persistStratum(s strata.Stratum, as string, take bool) (int64, error) {
 	doc, err := s.ToTonyIR()
 	if err != nil {
 		return 0, fmt.Errorf("stratum %q: encoding it: %w", s.Name, err)
@@ -546,16 +441,16 @@ func (e *Engine) persistStratum(s Stratum, as string, take bool) (int64, error) 
 // stratumOf decodes one stratum record. A name disagreeing with the address is refused for the
 // reason ruleOf gives: the name is what a rule references and the address is what a removal
 // deletes, so the two diverging leaves a stratum nothing can get rid of.
-func stratumOf(rec charter.Record) (Stratum, error) {
+func stratumOf(rec charter.Record) (strata.Stratum, error) {
 	if rec.Spec == nil {
-		return Stratum{}, fmt.Errorf("stratum %s: no %s field", rec.Ref, charter.SpecField)
+		return strata.Stratum{}, fmt.Errorf("stratum %s: no %s field", rec.Ref, charter.SpecField)
 	}
-	var s Stratum
+	var s strata.Stratum
 	if err := s.FromTonyIR(rec.Spec); err != nil {
-		return Stratum{}, fmt.Errorf("stratum %s: %w", rec.Ref, err)
+		return strata.Stratum{}, fmt.Errorf("stratum %s: %w", rec.Ref, err)
 	}
 	if s.Name != rec.Name { // the tail: a package's records carry its address
-		return Stratum{}, fmt.Errorf("stratum %s: it names itself %q; a stratum is addressed by "+
+		return strata.Stratum{}, fmt.Errorf("stratum %s: it names itself %q; a stratum is addressed by "+
 			"its name, so it would install as one and be removed as another", rec.Ref, s.Name)
 	}
 	return s, nil
@@ -629,7 +524,7 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 	above := e.strataAbove(st.Level)
 	for _, d := range t.Action.AllDerives() {
 		target := d.Match()
-		var landed *Stratum
+		var landed *strata.Stratum
 		for i := range above {
 			if match.Matches(above[i].Match).Contains(target) {
 				landed = &above[i]
@@ -656,8 +551,8 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 
 // strataAbove returns the strata strictly above a level, nearest first — so a derive lands in
 // the LOWEST stratum that owns it, which is the only answer disjointness leaves anyway.
-func (e *Engine) strataAbove(level int) []Stratum {
-	var out []Stratum
+func (e *Engine) strataAbove(level int) []strata.Stratum {
+	var out []strata.Stratum
 	for _, s := range e.Strata() {
 		if s.Level > level {
 			out = append(out, s)
@@ -668,24 +563,15 @@ func (e *Engine) strataAbove(level int) []Stratum {
 
 // stratumFor finds the stratum owning a target, at any level — used only to say a better thing
 // about a derive that landed in the wrong place.
-func (e *Engine) stratumFor(target match.Match) *Stratum {
+func (e *Engine) stratumFor(target match.Match) *strata.Stratum {
 	all := e.Strata()
-	return stratumIn(all, target)
+	return strata.For(all, target)
 }
 
 // stratumForLocked is stratumFor for a caller already holding trigMu — Strata takes it.
-func (e *Engine) stratumForLocked(target match.Match) *Stratum {
-	all := append([]Stratum(nil), e.strata...)
-	return stratumIn(all, target)
-}
-
-func stratumIn(all []Stratum, target match.Match) *Stratum {
-	for i := range all {
-		if match.Matches(all[i].Match).Contains(target) {
-			return &all[i]
-		}
-	}
-	return nil
+func (e *Engine) stratumForLocked(target match.Match) *strata.Stratum {
+	all := append([]strata.Stratum(nil), e.strata...)
+	return strata.For(all, target)
 }
 
 // eachElements resolves a fan-out's `over` and yields the elements to derive from.
@@ -877,7 +763,7 @@ func matchesText(ms []match.Match) string {
 	return fmt.Sprintf("%v", parts)
 }
 
-func strataText(all []Stratum) string {
+func strataText(all []strata.Stratum) string {
 	if len(all) == 0 {
 		return "none"
 	}

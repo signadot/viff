@@ -28,16 +28,6 @@ signature:
 ---
 context:
 - tony-format/context
-- match: go.viff.dev/viff/internal/trigger/match
-define:
-  level: .[int]
-  match: .[array(match:viff-match)]
-  name: .[string]
-signature:
-  name: viff-stratum
----
-context:
-- tony-format/context
 - action: go.viff.dev/viff/internal/trigger/action
 - condition: go.viff.dev/viff/internal/trigger/condition
 - gate: go.viff.dev/viff/internal/trigger/gate

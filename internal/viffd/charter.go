@@ -16,6 +16,7 @@ import (
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -1238,7 +1239,7 @@ func (tx *charterTx) imports(def *ir.Node) (int, error) {
 
 // stratum installs one level, remembering the one it replaced.
 func (tx *charterTx) stratum(def *ir.Node) (int, error) {
-	var st trigger.Stratum
+	var st strata.Stratum
 	if err := codec.FromNode(def, &st); err != nil {
 		return http.StatusBadRequest, err
 	}

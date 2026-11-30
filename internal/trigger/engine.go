@@ -16,6 +16,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -204,7 +205,7 @@ type Engine struct {
 	// change often. Guarded by trigMu with the charter it orders, because every level check
 	// reads both and a check split across two locks would be answering about two different
 	// charters. See stratum.go.
-	strata []Stratum
+	strata []strata.Stratum
 
 	// Per-trigger (subtree) observation mode. A scoped engine opens NO root watch; instead each trigger added gets a watch on exactly
 	// the (system,kind) subtree it matches. bgctx bounds those watchers.

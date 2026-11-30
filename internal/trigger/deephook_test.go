@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -34,7 +35,7 @@ func TestACompletionHookPatchesADeepSubject(t *testing.T) {
 	eng.SetSpawner(func(id string, spec launch.Spec) task.Handle {
 		return startHookTask(store, id, spec)
 	})
-	if err := eng.AddStratum(Stratum{Name: "tip", Level: 10,
+	if err := eng.AddStratum(strata.Stratum{Name: "tip", Level: 10,
 		Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}}); err != nil {
 		t.Fatal(err)
 	}

@@ -127,13 +127,13 @@ func TestHookFieldPairsWithHookFor(t *testing.T) {
 func TestTriggerNameValidation(t *testing.T) {
 	ok := []string{"review", "ship-reviewed", "review_2", "Review2"}
 	for _, n := range ok {
-		if err := validTriggerName(n); err != nil {
+		if err := ids.ValidName(n); err != nil {
 			t.Errorf("validTriggerName(%q) = %v; want nil", n, err)
 		}
 	}
 	bad := []string{"", "review.onDone", "review@demo", "review*", "review[2]", "a b", `re"view`, "review+1"}
 	for _, n := range bad {
-		if err := validTriggerName(n); err == nil {
+		if err := ids.ValidName(n); err == nil {
 			t.Errorf("validTriggerName(%q) = nil; want an error", n)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -29,7 +30,7 @@ func writeRule(t *testing.T, store entity.Store, tr Trigger) {
 }
 
 // writeStratum writes a level's record through the store alone.
-func writeStratum(t *testing.T, store entity.Store, s Stratum) {
+func writeStratum(t *testing.T, store entity.Store, s strata.Stratum) {
 	t.Helper()
 	doc, err := s.ToTonyIR()
 	if err != nil {
@@ -211,7 +212,7 @@ func TestARuleArmsWhenItsLevelsRecordIsIn(t *testing.T) {
 		Action:    seenAction(),
 	})
 	waitHeld(t, eng, "r", "waiting for stratum observe")
-	writeStratum(t, store, Stratum{Name: "observe", Level: 10, Match: []match.Match{mm("gh")}})
+	writeStratum(t, store, strata.Stratum{Name: "observe", Level: 10, Match: []match.Match{mm("gh")}})
 	waitArmed(t, eng, "r")
 	if got := eng.Strata(); len(got) != 1 || got[0].Name != "observe" {
 		t.Fatalf("strata = %+v", got)

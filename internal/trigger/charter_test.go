@@ -14,6 +14,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -507,7 +508,7 @@ func TestARuleKeepsEveryCommentItWasWrittenWith(t *testing.T) {
 		"  # the patch\n" +
 		"  patch: # merged into the subject\n" +
 		"    stage: reviewing # the new stage\n"
-	if err := eng.AddStratum(Stratum{Name: "base", Level: 1, Match: []match.Match{mm("demo")}}); err != nil {
+	if err := eng.AddStratum(strata.Stratum{Name: "base", Level: 1, Match: []match.Match{mm("demo")}}); err != nil {
 		t.Fatalf("AddStratum: %v", err)
 	}
 	node, err := codec.ParseNode([]byte(src), codec.Tony)

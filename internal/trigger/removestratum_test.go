@@ -6,6 +6,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -26,7 +27,7 @@ func TestAStratumADeriveTargetsIsInUse(t *testing.T) {
 	eng.Confine(match.SubtreeAt("viff-dev", "drift"))
 	eng.SetReads([]match.Subtree{match.SubtreeAt("git")})
 
-	for _, st := range []Stratum{
+	for _, st := range []strata.Stratum{
 		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
 		{Name: "tip", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}},
 		{Name: "ledger", Level: 20, Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.finding"}`)}},
@@ -59,7 +60,7 @@ func TestAStratumADeriveTargetsIsInUse(t *testing.T) {
 
 	// And the level nothing depends on still goes, so this did not turn into "no stratum may
 	// ever be removed".
-	if err := eng.AddStratum(Stratum{Name: "spare", Level: 30,
+	if err := eng.AddStratum(strata.Stratum{Name: "spare", Level: 30,
 		Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.spare"}`)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestAStratumRefusalNamesThePaths(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	eng.Confine(match.SubtreeAt("viff-dev", "drift"))
 	eng.SetReads([]match.Subtree{match.SubtreeAt("git")})
-	for _, st := range []Stratum{
+	for _, st := range []strata.Stratum{
 		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
 		{Name: "tip", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}},
 		{Name: "ledger", Level: 20, Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.finding"}`)}},

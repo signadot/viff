@@ -58,7 +58,7 @@ func TestIDsLeadWithTheEngineThatMintedThem(t *testing.T) {
 	}
 
 	// And a rule's name may not spell the address's separator, or `x:y@s` could be two rules.
-	if err := validTriggerName("x:y"); err == nil {
+	if err := ids.ValidName("x:y"); err == nil {
 		t.Error("a rule named x:y installed; its ids would read as rule y at x")
 	}
 }

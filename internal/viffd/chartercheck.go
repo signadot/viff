@@ -11,6 +11,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -132,13 +133,13 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 			}
 		}
 	}
-	var strata []trigger.Stratum
+	var levels []strata.Stratum
 	for _, def := range g.strata {
-		var st trigger.Stratum
+		var st strata.Stratum
 		if err := codec.FromNode(def, &st); err != nil {
 			return pkg, err
 		}
-		strata = append(strata, st)
+		levels = append(levels, st)
 	}
 	var rules []trigger.Trigger
 	for _, def := range g.rules {
@@ -157,7 +158,7 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 		}
 		rules = append(rules, t)
 	}
-	held, err := trigger.Check(store, confine, reads, installer, strata, rules, s.offerCheck(), runners)
+	held, err := trigger.Check(store, confine, reads, installer, levels, rules, s.offerCheck(), runners)
 	if err != nil {
 		return pkg, err
 	}
@@ -177,7 +178,7 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 	for _, t := range rules {
 		now["rules."+t.Name] = encoded(t)
 	}
-	for _, st := range strata {
+	for _, st := range levels {
 		now["strata."+st.Name] = encoded(st)
 	}
 	for name, b := range now {

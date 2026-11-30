@@ -15,6 +15,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -210,9 +211,9 @@ func TestReadAnswersAtTheCausingCommit(t *testing.T) {
 func TestReadInADeriveMustBeAtOrBelow(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
-		Stratum{Name: "mid", Level: 10, Match: []match.Match{mm("signadot")}},
-		Stratum{Name: "high", Level: 100, Match: []match.Match{mm("do")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "mid", Level: 10, Match: []match.Match{mm("signadot")}},
+		strata.Stratum{Name: "high", Level: 100, Match: []match.Match{mm("do")}},
 	)
 	derivingRead := func(name, stratum, subjAt string, addr string) Trigger {
 		return Trigger{
@@ -245,8 +246,8 @@ func TestReadInADeriveMustBeAtOrBelow(t *testing.T) {
 func TestReadInAPatchIsUnconstrained(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "reads-up",
@@ -497,8 +498,8 @@ func TestListPathsWildcardPath(t *testing.T) {
 func TestListPathsInADeriveMustBeAtOrBelow(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	err := eng.AddTrigger(Trigger{
 		Name: "lists-up", Stratum: "low",

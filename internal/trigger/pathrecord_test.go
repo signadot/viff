@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 )
 
@@ -21,22 +22,22 @@ import (
 // `viff-dev.merge` lost `train`, `train-load` and `train-run`. Nothing failed; there were simply
 // fewer rules than the store held.
 func TestAPathStratumSurvivesBeingWrittenDown(t *testing.T) {
-	head := Stratum{Name: "drift", Level: 10,
+	head := strata.Stratum{Name: "drift", Level: 10,
 		Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}}
-	ledger := Stratum{Name: "ledger", Level: 20,
+	ledger := strata.Stratum{Name: "ledger", Level: 20,
 		Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.finding"}`)}}
 
-	back := map[string]Stratum{}
-	for _, st := range []Stratum{head, ledger} {
+	back := map[string]strata.Stratum{}
+	for _, st := range []strata.Stratum{head, ledger} {
 		node, err := (&st).ToTonyIR()
 		if err != nil {
 			t.Fatalf("%s: %v", st.Name, err)
 		}
-		var got Stratum
+		var got strata.Stratum
 		if err := (&got).FromTonyIR(node); err != nil {
 			t.Fatalf("%s: %v", st.Name, err)
 		}
-		if err := got.validate(); err != nil {
+		if err := got.Validate(); err != nil {
 			t.Errorf("%s does not install after a round trip: %v", st.Name, err)
 		}
 		if len(got.Match) != 1 {
