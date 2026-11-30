@@ -3,6 +3,7 @@ package trigger
 import (
 	"fmt"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -126,7 +127,7 @@ func (e *Engine) reservedWrite(chain string, ref entity.Ref) error {
 	if !ref.Reserved() || entity.PolicyOf(e.store) == nil {
 		return nil
 	}
-	if entity.IsSystem(e.OwnerOf(ChainRule(chain))) {
+	if entity.IsSystem(e.OwnerOf(ids.ChainRule(chain))) {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", ref, errReservedWrite)

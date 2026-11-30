@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -36,7 +37,7 @@ func TestAStoppedEngineAnswersItsTasksAndStartsNothing(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _, sp, _ := deploying(t, store, reviewing(), func(sp *spawned) Spawner { return sp.spawn })
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
-	id := spawnID(eng.idOwner(), "review", prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), "review", prRef("1"))
 	h := sp.wait(t, id)
 	waitFacts(t, store, "the task to be tracked", func(map[string]any) bool { _, live := eng.Live(id); return live })
 
@@ -55,7 +56,7 @@ func TestAStoppedEngineAnswersItsTasksAndStartsNothing(t *testing.T) {
 	h.finish()
 	waitField(t, store, mirror.Ref(id), "status", string(task.Done))
 	time.Sleep(300 * time.Millisecond)
-	if sp.get(spawnID(eng.idOwner(), "review", prRef("2"))) != nil {
+	if sp.get(ids.SpawnID(eng.idOwner(), "review", prRef("2"))) != nil {
 		t.Fatal("a stopped engine's rule fired")
 	}
 	if e, _, _ := store.Get(prRef("2")); entity.Str(e.Payload, "stage") != "open" {
@@ -91,7 +92,7 @@ func TestStopWaitsForAFiringInProgress(t *testing.T) {
 	close(start)
 	select {
 	case got := <-stopped:
-		if id := spawnID(eng.idOwner(), "review", prRef("1")); len(got) != 1 || got[0].ID != id {
+		if id := ids.SpawnID(eng.idOwner(), "review", prRef("1")); len(got) != 1 || got[0].ID != id {
 			t.Fatalf("Stop answered %v, want the task the firing started", got)
 		}
 	case <-time.After(5 * time.Second):
@@ -137,7 +138,7 @@ func TestAClosedEngineLaunchesNothingAndTakesItsTasksEnds(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _, sp, _ := deploying(t, store, reviewing(), func(sp *spawned) Spawner { return sp.spawn })
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
-	id := spawnID(eng.idOwner(), "review", prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), "review", prRef("1"))
 	h := sp.wait(t, id)
 	waitFacts(t, store, "the task to be tracked", func(map[string]any) bool { _, live := eng.Live(id); return live })
 
@@ -158,7 +159,7 @@ func TestAClosedEngineLaunchesNothingAndTakesItsTasksEnds(t *testing.T) {
 	}
 	entitytest.Set(t, store, prRef("2"), entity.Obj{"stage": "open"}.Payload())
 	time.Sleep(300 * time.Millisecond)
-	if sp.get(spawnID(eng.idOwner(), "review", prRef("2"))) != nil {
+	if sp.get(ids.SpawnID(eng.idOwner(), "review", prRef("2"))) != nil {
 		t.Fatal("a closed engine's rule fired")
 	}
 	if e, _, _ := store.Get(prRef("2")); entity.Str(e.Payload, "stage") != "open" {
@@ -171,7 +172,7 @@ func TestAClosedEngineLaunchesNothingAndTakesItsTasksEnds(t *testing.T) {
 	waitFacts(t, store, "the engine to be done", func(map[string]any) bool { return !eng.Busy() })
 
 	eng.Reopen()
-	sp.wait(t, spawnID(eng.idOwner(), "review", prRef("2"))) // the rule fires again
+	sp.wait(t, ids.SpawnID(eng.idOwner(), "review", prRef("2"))) // the rule fires again
 }
 
 // A HOOK THAT WOULD LAUNCH IS REFUSED WHOLE IN A CLOSED ENGINE: its write with its spawn. The
@@ -185,7 +186,7 @@ func TestAClosedEnginesHookThatWouldLaunchIsRefusedWhole(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _, sp, _ := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
-	id := spawnID(eng.idOwner(), "review", prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), "review", prRef("1"))
 	h := sp.wait(t, id)
 	waitFacts(t, store, "the task to be tracked", func(map[string]any) bool { _, live := eng.Live(id); return live })
 
@@ -196,7 +197,7 @@ func TestAClosedEnginesHookThatWouldLaunchIsRefusedWhole(t *testing.T) {
 	if got := subjectNow(t, store); got["stage"] != "reviewing" {
 		t.Fatalf("subject = %v: the write of a hook that would launch landed in a closed engine", got)
 	}
-	if sp.get(spawnID(eng.idOwner(), chainID("review.onCancelled"), prRef("1"))) != nil {
+	if sp.get(ids.SpawnID(eng.idOwner(), ids.ChainID("review.onCancelled"), prRef("1"))) != nil {
 		t.Fatal("a hook launched a task in a closed engine")
 	}
 	// And nothing is said of it as a failure: the subject outlives the charter.
@@ -213,7 +214,7 @@ func TestAClosedEnginesHookThatWouldLaunchIsRefusedWhole(t *testing.T) {
 // its claim off, though the element ended done.
 func TestAClosedEngineEndsASequenceWhereItsElementEnds(t *testing.T) {
 	eng, _, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	eng.Close()
 	build.finish()
 	waitFacts(t, store, "the run to end cancelled", func(f map[string]any) bool { return f[seqEnded] == string(task.Cancelled) })
@@ -228,7 +229,7 @@ func TestAClosedEngineEndsASequenceWhereItsElementEnds(t *testing.T) {
 // run's claim comes off, and a lift starts nothing.
 func TestClosingDropsAParkedLaunchAndEndsItsRun(t *testing.T) {
 	eng, tbl, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	s := suspendPR1(t, tbl)
 	build.finish()
 	waitFacts(t, store, "its third element parked", func(map[string]any) bool { return eng.Parked() == 1 })
@@ -271,7 +272,7 @@ func TestClosingEndsAFiringWaitingOnItsGate(t *testing.T) {
 	if n := len(reg.Pending()); n != 0 {
 		t.Fatalf("%d questions of a closed engine stand on the docket", n)
 	}
-	if got := subjectNow(t, store); got["stage"] != "open" || sp.get(spawnID(eng.idOwner(), "review", prRef("1"))) != nil {
+	if got := subjectNow(t, store); got["stage"] != "open" || sp.get(ids.SpawnID(eng.idOwner(), "review", prRef("1"))) != nil {
 		t.Fatalf("the action of a firing that closing ended ran: subject %v", got)
 	}
 }
@@ -295,7 +296,7 @@ func TestAnEngineIsBusyWhileAnEndIsBeingTaken(t *testing.T) {
 		}
 	})
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
-	id := spawnID(eng.idOwner(), "review", prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), "review", prRef("1"))
 	h := sp.wait(t, id)
 	waitFacts(t, store, "the task to be tracked", func(map[string]any) bool { _, live := eng.Live(id); return live })
 	h.finish()

@@ -10,6 +10,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/schedule"
@@ -62,7 +63,7 @@ func (s *Server) packageEngineLocked(confine match.Subtree, reads []match.Subtre
 	if s.ctx == nil {
 		return nil, fmt.Errorf("engine not started")
 	}
-	if st := s.stopping[trigger.OwnerAt(confine)]; st != nil {
+	if st := s.stopping[ids.OwnerAt(confine)]; st != nil {
 		return nil, fmt.Errorf("%s: %w, and its tasks have not ended yet (%s): a charter is "+
 			"installed here once they have", confine.Stamp(), errStopping, strings.Join(st.ids, ", "))
 	}

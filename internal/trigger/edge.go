@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -290,7 +291,7 @@ func (e *Engine) working(t Trigger, subj entity.Ref) bool {
 	if t.Action.Spawn == nil {
 		return false // nothing it starts could still be running
 	}
-	id := spawnID(e.idOwner(), chainID(t.Name), subj)
+	id := ids.SpawnID(e.idOwner(), ids.ChainID(t.Name), subj)
 	e.liveMu.Lock()
 	defer e.liveMu.Unlock()
 	_, live := e.live[id]
@@ -307,7 +308,7 @@ func (e *Engine) heldForHook(t Trigger, subj entity.Ref) bool {
 	if !t.Action.hooked() {
 		return false
 	}
-	_, held, err := e.store.Get(mirror.ClaimRef(spawnID(e.idOwner(), chainID(t.Name), subj)))
+	_, held, err := e.store.Get(mirror.ClaimRef(ids.SpawnID(e.idOwner(), ids.ChainID(t.Name), subj)))
 	return err == nil && held
 }
 

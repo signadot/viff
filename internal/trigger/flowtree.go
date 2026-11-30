@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -405,7 +406,7 @@ func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *Act
 	// what happens AFTER the sequence.
 	stopped := false
 	for i := range act.Seq {
-		child := seqChain(chain, i)
+		child := ids.SeqChain(chain, i)
 		el := e.node(child, "seq", run, &act.Seq[i], n.Status)
 		if stopped && el.ID == "" {
 			// Everything after an element that ended badly is unreachable, not merely

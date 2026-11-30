@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -74,7 +75,7 @@ func pastTheCutoff(t *testing.T, store *entity.LogdStore, compact func(), specs 
 	case <-time.After(5 * time.Second):
 		t.Fatal("the rule never spawned")
 	}
-	id := spawnID("", chainID(spec.Chain), prRef("1"))
+	id := ids.SpawnID("", ids.ChainID(spec.Chain), prRef("1"))
 	deadline := time.After(5 * time.Second)
 	for {
 		if e, ok, _ := store.Get(mirror.Ref(id)); ok && entity.Str(e.Payload, "status") == "running" {
@@ -173,7 +174,7 @@ func TestAHookSpawnPastTheCutoffLaunches(t *testing.T) {
 			t.Errorf("ROUND = %q, want 4, from the task's answer", got)
 		}
 	case <-time.After(5 * time.Second):
-		e, _, _ := store.Get(mirror.Ref(spawnID("", "fix", prRef("1"))))
+		e, _, _ := store.Get(mirror.Ref(ids.SpawnID("", "fix", prRef("1"))))
 		t.Fatalf("the onDone never launched; the task's record: %v", e.Payload)
 	}
 }
@@ -249,7 +250,7 @@ func TestAHookedSpawnHoldsItsSubjectUntilTheHookHasRun(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the rule never spawned")
 	}
-	claim := mirror.ClaimRef(spawnID("", "fix", prRef("1")))
+	claim := mirror.ClaimRef(ids.SpawnID("", "fix", prRef("1")))
 	if _, held, _ := store.Get(claim); !held {
 		t.Fatalf("no claim at %s while the task runs", claim)
 	}
@@ -503,7 +504,7 @@ func TestAFailedHookIsOnItsSubjectUntilTheNextCleanOne(t *testing.T) {
 		}
 	}
 	rec := trouble()
-	id := spawnID("", "fix", prRef("1"))
+	id := ids.SpawnID("", "fix", prRef("1"))
 	if c := entity.Str(rec, "chain"); c != "fix.onDone" {
 		t.Errorf("the subject's record names chain %q, want fix.onDone", c)
 	}
@@ -593,7 +594,7 @@ func TestASequenceStepThatFailsOffACompletionEndsAndSaysWhy(t *testing.T) {
 	if r := entity.Str(f, seqReason); !strings.Contains(r, "verdict") {
 		t.Errorf("reason = %q, want the reference that failed", r)
 	}
-	id := spawnID("", chainID("fix.seq[0]"), prRef("1"))
+	id := ids.SpawnID("", ids.ChainID("fix.seq[0]"), prRef("1"))
 	rec := entity.Get(f, hookTrouble)
 	if c := entity.Str(rec, "chain"); c != "fix.seq[1]" {
 		t.Errorf("the subject's hook record names chain %q, want fix.seq[1]: %v", c, entity.ToObj(rec))

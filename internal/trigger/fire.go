@@ -9,6 +9,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -62,7 +63,7 @@ func (e *Engine) spawnLabel(t Trigger, subjects []entity.Ref) string {
 	if t.Action.Spawn == nil || len(subjects) == 0 {
 		return ""
 	}
-	return spawnID(e.idOwner(), t.Name, subjects[0])
+	return ids.SpawnID(e.idOwner(), t.Name, subjects[0])
 }
 
 // fireSubjects starts one firing per selected member, settling first what each one's causal
@@ -287,7 +288,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 	deadlines := map[int]*task.Deadline{}
 	// And the id each is asked under, which is the docket's to say: the one standing open, or a
 	// new one where the last was answered (askingID).
-	ids := map[int]string{}
+	qids := map[int]string{}
 	for i, gate := range t.AllGates() {
 		if m, _ := gate.mode(); !m.Blocks() {
 			continue
@@ -296,13 +297,13 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 		if gname == "" {
 			gname = t.Name
 		}
-		id, err := e.askingID(gateID(e.idOwner(), t.Name, gname, subjects))
+		id, err := e.askingID(ids.GateID(e.idOwner(), t.Name, gname, subjects))
 		if err != nil {
 			e.tracef("%s: gate %s on %s: the docket could not be read, so nothing is asked: %v",
 				t.Name, gname, subj, err)
 			return
 		}
-		ids[i] = id
+		qids[i] = id
 		who, err := e.answerersOf(gate, oc, subj)
 		if err != nil {
 			e.tracef("%s: gate %s on %s: who it asks could not be settled, so nothing is asked: %v",
@@ -332,7 +333,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 			continue
 		}
 		d := task.GateQuestion{
-			ID: ids[gi], Origin: t.Name, Gate: gname,
+			ID: qids[gi], Origin: t.Name, Gate: gname,
 			Reason: fmt.Sprintf("trigger %s gate %s on %s", t.Name, gname, subj),
 			// And the same thing in words, when the gate wrote any. `reason` says which rule
 			// asked; `pose` says what is being decided, which is the half a person needs.

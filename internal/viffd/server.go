@@ -34,6 +34,7 @@ import (
 
 	"go.viff.dev/viff/internal/resolver"
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/api"
@@ -616,7 +617,7 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 		}
 		// A RULE A TASK INSTALLED launches within the task, as its record says it was launched,
 		// bound as this firing bound it (chartertask.go).
-		if rule, ok := eng.Rule(trigger.ChainRule(spec.Chain)); ok {
+		if rule, ok := eng.Rule(ids.ChainRule(spec.Chain)); ok {
 			if err := s.heldByItsTask(rule, spec); err != nil {
 				h := task.FailedHandle(fmt.Sprintf("spawn %s: %v", id, err))
 				s.reflect(rec, id, 0, h, meta)
@@ -844,7 +845,7 @@ func (s *Server) handTasks(eng *trigger.Engine) {
 		if r.eng != nil || r.stopped {
 			continue
 		}
-		if r.chain == "" && eng != s.Eng || r.chain != "" && trigger.OwnerOf(r.id) != eng.Owner() {
+		if r.chain == "" && eng != s.Eng || r.chain != "" && ids.OwnerOf(r.id) != eng.Owner() {
 			continue
 		}
 		r.adopt(eng)
@@ -868,7 +869,7 @@ func (r *resumedRun) adopt(eng *trigger.Engine) {
 // packages of baseline: the one whose owner prefix its id carries, the root package's being
 // empty. nil where the id names a package that has no engine.
 func (s *Server) packageOf(id string) *trigger.Engine {
-	owner := trigger.OwnerOf(id)
+	owner := ids.OwnerOf(id)
 	if s.Eng.Owner() == owner {
 		return s.Eng
 	}
@@ -911,7 +912,7 @@ func (s *Server) settleTasks() error {
 	}
 	s.leftMu.Lock()
 	for _, r := range s.left {
-		owner := trigger.OwnerOf(r.id)
+		owner := ids.OwnerOf(r.id)
 		switch {
 		case r.eng != nil || r.stopped:
 		case r.chain == "" || has[owner]:
@@ -947,7 +948,7 @@ func (s *Server) settleTasks() error {
 		return entity.Unread(fmt.Errorf("claims could not be read, so none of a package that is gone were removed: %w", err))
 	}
 	for _, claim := range claims {
-		if stopping[trigger.OwnerOf(claim.Ref.Name())] || s.packageOf(claim.Ref.Name()) != nil {
+		if stopping[ids.OwnerOf(claim.Ref.Name())] || s.packageOf(claim.Ref.Name()) != nil {
 			continue // the stop's to remove, or its engine's to settle
 		}
 		fmt.Fprintf(os.Stderr, "viff: claim %s is removed: its charter package has no engine\n", claim.Ref.Name())
@@ -972,7 +973,7 @@ const noPackage = "the charter package of the rule that started this task could 
 // apart: a task run by hand in the scope carries none, and is not resumed.
 func (s *Server) resumeScope(ctx context.Context, eng *trigger.Engine, scope string) {
 	own := func(id string) *trigger.Engine {
-		if trigger.OwnerOf(id) == eng.Owner() {
+		if ids.OwnerOf(id) == eng.Owner() {
 			return eng
 		}
 		return nil

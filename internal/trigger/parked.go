@@ -18,6 +18,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -29,7 +30,9 @@ const parkedKind = "parked"
 func parkedRef(id string) entity.Ref { return entity.ViffRef(mirror.System, parkedKind, id) }
 
 // id is the task the launch would start.
-func (l parkedLaunch) id(e *Engine) string { return spawnID(e.idOwner(), chainID(l.chain), l.subj) }
+func (l parkedLaunch) id(e *Engine) string {
+	return ids.SpawnID(e.idOwner(), ids.ChainID(l.chain), l.subj)
+}
 
 // recordParked writes a parked launch's record. A store with no scratch, or one that refuses the
 // write, leaves the launch parked in this viff instance alone.
@@ -98,7 +101,7 @@ func (e *Engine) restoreParked(ctx context.Context) bool {
 		}
 	}
 	for id, rec := range entity.Fields(recs) {
-		if OwnerOf(id) != e.idOwner() {
+		if ids.OwnerOf(id) != e.idOwner() {
 			continue
 		}
 		l, ok := e.parkedOf(id, rec)
@@ -117,7 +120,7 @@ func (e *Engine) restoreParked(ctx context.Context) bool {
 func (e *Engine) parkedOf(id string, rec entity.Payload) (parkedLaunch, bool) {
 	chain := entity.Str(rec, "chain")
 	subj, err := entity.ParseAddr(entity.Str(rec, "flow"))
-	if err != nil || chain == "" || spawnID(e.idOwner(), chainID(chain), subj) != id {
+	if err != nil || chain == "" || ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj) != id {
 		e.tracef("parked %s: the record does not name its launch; removed", id)
 		return parkedLaunch{}, false
 	}

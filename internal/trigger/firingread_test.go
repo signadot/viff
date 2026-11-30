@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
@@ -206,7 +207,7 @@ func reviewReplacedWhileRunning(t *testing.T, pending bool) map[string]any {
 	eng.ObserveScoped(ctx)
 	<-eng.Opened()
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
-	id := spawnID(eng.idOwner(), chainID("review"), prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), ids.ChainID("review"), prRef("1"))
 	h := sp.wait(t, id)
 
 	// The rule is replaced by one of another shape, which reads nothing under git: armed, or
@@ -264,7 +265,7 @@ func TestASequenceEditedWhileItsElementRunsReadsByTheRuleAsItStands(t *testing.T
 	eng.ObserveScoped(ctx)
 	<-eng.Opened()
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
-	id := spawnID(eng.idOwner(), chainID(seqChain("review", 0)), prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), ids.ChainID(ids.SeqChain("review", 0)), prRef("1"))
 	h := sp.wait(t, id)
 
 	if err := eng.InstallTrigger(mustParseCharter(t, `

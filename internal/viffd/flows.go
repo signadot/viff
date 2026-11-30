@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -132,7 +133,7 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 func taskRow(eng *trigger.Engine, lt trigger.LiveTask) api.FlowRow {
 	row := api.FlowRow{Kind: api.FlowRowTask, Task: lt.ID, Subject: lt.Subject, HeldBy: lt.HeldBy}
 	if lt.Rule != "" {
-		row.Charter = eng.At() + trigger.AtSep + lt.Rule
+		row.Charter = eng.At() + ids.AtSep + lt.Rule
 	}
 	return row
 }

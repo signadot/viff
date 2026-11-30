@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -61,7 +62,7 @@ func (s *Server) stopPackage(at string) {
 	if err != nil {
 		return
 	}
-	key, owner := "at:"+confine.Stamp(), trigger.OwnerAt(confine)
+	key, owner := "at:"+confine.Stamp(), ids.OwnerAt(confine)
 	// Out of the registry and marked as stopping in one step, so that no engine is made at the
 	// address between the two. An engine stands only at an address that is not stopping
 	// (packageEngineLocked), so the mark is this stop's own.
@@ -150,7 +151,7 @@ func (s *Server) takeLeft(owner string) []stopTask {
 	s.leftMu.Lock()
 	defer s.leftMu.Unlock()
 	for _, r := range s.left {
-		if r.eng == nil && !r.stopped && r.chain != "" && trigger.OwnerOf(r.id) == owner {
+		if r.eng == nil && !r.stopped && r.chain != "" && ids.OwnerOf(r.id) == owner {
 			r.stopped = true
 			tasks = append(tasks, stopTask{id: r.id, h: r.h})
 		}
@@ -191,7 +192,7 @@ func (s *Server) removeClaims(owner string) error {
 		return entity.Unread(err)
 	}
 	for _, claim := range claims {
-		if trigger.OwnerOf(claim.Ref.Name()) != owner {
+		if ids.OwnerOf(claim.Ref.Name()) != owner {
 			continue
 		}
 		took, _, err := s.Store.Write(entity.Write{At: claim.Ref.At(), When: []entity.Require{{Pattern: entity.Unchanged(claim.Payload)}}})

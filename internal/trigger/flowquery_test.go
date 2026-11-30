@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
@@ -185,8 +186,8 @@ func TestSpawnDedupeIsPerSubject(t *testing.T) {
 	})
 	a := entity.RefAt("demo", "pr", "1")
 	b := entity.RefAt("demo", "pr", "2")
-	eng.Spawn(spawnID("", "review", a), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: a.String()})
-	eng.Spawn(spawnID("", "review", b), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: b.String()})
+	eng.Spawn(ids.SpawnID("", "review", a), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: a.String()})
+	eng.Spawn(ids.SpawnID("", "review", b), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: b.String()})
 
 	if n := len(eng.matchFlow(mustExpr(t, "demo.pr.*"))); n != 2 {
 		t.Fatalf("two subjects yielded %d live tasks, want 2", n)

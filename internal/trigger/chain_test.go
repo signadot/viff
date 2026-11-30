@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -16,8 +17,8 @@ import (
 func TestChainIsAKPath(t *testing.T) {
 	ref := entity.RefAt("demo", "pr", "1")
 	for _, chain := range []string{"review", "review.onDone", "review.onDone.onFailed"} {
-		id := spawnID("", chain, ref)
-		got, rest, ok := chainOf(id)
+		id := ids.SpawnID("", chain, ref)
+		got, rest, ok := ids.ChainOf(id)
 		if !ok || got != chain || rest != ref.Token() {
 			t.Errorf("chainOf(%q) = (%q, %q, %v); want (%q, %q, true)",
 				id, got, rest, ok, chain, ref.Token())
@@ -64,9 +65,9 @@ func TestChainPrefixMatching(t *testing.T) {
 func TestSpawnIDIsPasteSafe(t *testing.T) {
 	const globs = `*?[]{}()~!$&;'"<>|` + "`\\"
 	ids := []string{
-		spawnID("", "review", entity.RefAt("demo", "pr", "1")),
-		spawnID("", "review.onDone.onFailed", entity.RefAt("demo", "pr", "hotfix-1")),
-		spawnID("", "review", entity.RefAt("local", "file", "a/b c")),
+		ids.SpawnID("", "review", entity.RefAt("demo", "pr", "1")),
+		ids.SpawnID("", "review.onDone.onFailed", entity.RefAt("demo", "pr", "hotfix-1")),
+		ids.SpawnID("", "review", entity.RefAt("local", "file", "a/b c")),
 	}
 	for _, id := range ids {
 		if i := strings.IndexAny(id, globs); i >= 0 {
@@ -142,8 +143,8 @@ func TestTriggerNameValidation(t *testing.T) {
 // that.
 func TestDashInTriggerNameStillDecodes(t *testing.T) {
 	ref := entity.RefAt("demo", "pr", "hotfix-1")
-	id := spawnID("", "ship-reviewed", ref)
-	chain, rest, ok := chainOf(id)
+	id := ids.SpawnID("", "ship-reviewed", ref)
+	chain, rest, ok := ids.ChainOf(id)
 	if !ok || chain != "ship-reviewed" || rest != ref.Token() {
 		t.Fatalf("chainOf(%q) = (%q, %q, %v); want (\"ship-reviewed\", %q, true)",
 			id, chain, rest, ok, ref.Token())

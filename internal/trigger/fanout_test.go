@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
@@ -506,7 +507,7 @@ func TestSpawnLabelIsTheIDApplyWillUse(t *testing.T) {
 
 	for _, ref := range refs {
 		announced := New(nil, nil).spawnLabel(trig, []entity.Ref{ref})
-		if want := spawnID("", trig.Name, ref); announced != want {
+		if want := ids.SpawnID("", trig.Name, ref); announced != want {
 			t.Errorf("gate announced %q but apply will spawn %q", announced, want)
 		}
 	}

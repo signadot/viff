@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -94,8 +95,8 @@ func TestFlowTreeJoinsHistoryAndCharter(t *testing.T) {
 		if n.Status != string(task.Done) {
 			t.Errorf("node %q status = %q; want done", chain, n.Status)
 		}
-		if n.ID != chain+ChainSep+"demo.pr.1" {
-			t.Errorf("node %q id = %q; want %q", chain, n.ID, chain+ChainSep+"demo.pr.1")
+		if n.ID != chain+ids.ChainSep+"demo.pr.1" {
+			t.Errorf("node %q id = %q; want %q", chain, n.ID, chain+ids.ChainSep+"demo.pr.1")
 		}
 		if n.Prompt == "" {
 			t.Errorf("node %q has no task", chain)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -85,7 +86,7 @@ func TestASpawnCarriesTheGatesItsFiringPassed(t *testing.T) {
 			}
 			own := next("the rule's own spawn")
 			want := c.want
-			want.Gate, want.Question = "ok", gateID("", "deploy", "ok", []entity.Ref{prRef("1")})
+			want.Gate, want.Question = "ok", ids.GateID("", "deploy", "ok", []entity.Ref{prRef("1")})
 			free := launch.Passed{Gate: "free", How: launch.PassedAuto}
 			if len(own.Passed) != 2 || own.Passed[0] != free || own.Passed[1] != want {
 				t.Fatalf("the rule's own spawn passed %+v, want %+v then %+v", own.Passed, free, want)

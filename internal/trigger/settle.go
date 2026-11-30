@@ -3,9 +3,9 @@ package trigger
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -145,7 +145,7 @@ func (e *Engine) settleLeft(ctx context.Context) bool {
 				if ctx.Err() != nil {
 					return false
 				}
-				if OwnerOf(claim.Ref.Name()) != e.idOwner() {
+				if ids.OwnerOf(claim.Ref.Name()) != e.idOwner() {
 					continue
 				}
 				if (entity.Str(claim.Payload, mirror.ClaimOfField) == mirror.ClaimOfSpawn) == spawns {
@@ -211,7 +211,7 @@ func (e *Engine) settleClaim(claim entity.Entity) bool {
 		e.write(claim.Ref.At(), nil)
 		return true
 	}
-	if spawnID(e.idOwner(), chainID(chain), subj) != id {
+	if ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj) != id {
 		return false // another engine's: this one's rules take no claim at that id
 	}
 	// Still standing as listed.
@@ -242,7 +242,7 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	// A task of the run that is live carries it on when it ends: the element an earlier settle
 	// advanced the run to.
 	for _, fp := range e.liveTasks() {
-		if c, _, ok := seqIndexOf(fp.chain); ok && c == chain && fp.subject == subj.String() {
+		if c, _, ok := ids.SeqIndexOf(fp.chain); ok && c == chain && fp.subject == subj.String() {
 			return false
 		}
 	}
@@ -293,7 +293,7 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 			if carrier.Seq[i].Spawn == nil {
 				continue
 			}
-			ref := mirror.Ref(spawnID(e.idOwner(), chainID(seqChain(chain, i)), subj))
+			ref := mirror.Ref(ids.SpawnID(e.idOwner(), ids.ChainID(ids.SeqChain(chain, i)), subj))
 			if ent, ok, err := e.store.Get(ref); err == nil && ok && mirror.OccurrenceOf(ent.Payload) >= since {
 				ev = entity.Event{Ref: ref, To: ent.Payload}
 			}
@@ -302,14 +302,14 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 		e.finishSeq(chain, *carrier, e.hookOccasion(rule, ev), subj, fromCause)
 		return true
 	}
-	el, elChain := carrier.Seq[step], seqChain(chain, step)
+	el, elChain := carrier.Seq[step], ids.SeqChain(chain, step)
 	if el.Spawn == nil {
 		e.recordHookTrouble(subj, elChain, "", 0, errRestarted)
 		e.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: errRestarted.Error()})
 		e.releaseRun(chain, subj)
 		return true
 	}
-	return e.settleTask(spawnID(e.idOwner(), chainID(elChain), subj), subj, elChain, since)
+	return e.settleTask(ids.SpawnID(e.idOwner(), ids.ChainID(elChain), subj), subj, elChain, since)
 }
 
 // settleTask ends the task at id again, from its record, as the end of a task the engine tracks
@@ -358,10 +358,3 @@ func (e *Engine) settleTask(id string, subj entity.Ref, chain string, since int6
 
 // Owner is the prefix on every id this engine's rules mint: empty for the root package's.
 func (e *Engine) Owner() string { return e.idOwner() }
-
-// OwnerOf is the owner prefix an id carries, the Owner of the engine whose rule minted it. It
-// ends at the last AtSep ahead of the id's ChainSep, since neither stands in a chain.
-func OwnerOf(id string) string {
-	head, _, _ := strings.Cut(id, ChainSep)
-	return head[:strings.LastIndex(head, AtSep)+1]
-}

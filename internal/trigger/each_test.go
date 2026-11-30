@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/codec"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -301,7 +302,7 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 		// The ADDRESS carries (rule, subject) — a segment each, verbatim, rather than one id with
 		// them flattened into it. Flattening makes `viff/abc` into `viff_abc`; a segment holds
 		// the slash, so the subject reads back as itself.
-		want := append([]string{"drift", "finding"}, deriveSegs("fan", subj)...)
+		want := append([]string{"drift", "finding"}, ids.DeriveSegs("fan", subj)...)
 		if got := e.Ref.Segs(); len(got) != len(want)+1 {
 			t.Errorf("%s is %d segments, want the target, the rule, the subject and a key", e.Ref, len(got))
 			continue

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -809,7 +810,7 @@ func waitFacts(t *testing.T, store entity.Store, what string, ok func(map[string
 // not run. The lift starts the task, and its end finishes the run.
 func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
 	eng, tbl, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	s := suspendPR1(t, tbl)
 	build.finish()
 	waitField(t, store, prRef("1"), "built", "yes")
@@ -844,7 +845,7 @@ func TestAParkedElementThatDoesNotStartEndsItsRun(t *testing.T) {
 			return sp.spawn(id, spec)
 		}
 	})
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	s := suspendPR1(t, tbl)
 	build.finish()
 	// Parked, and not only at step 2: the step is written before its next element is tried.
@@ -880,7 +881,7 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 	eng, tbl, first, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	build := first.wait(t, elementID(eng, 0))
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	suspendPR1(t, tbl)
 	build.finish()
 	// Parked and recorded: the launch is listed a moment ahead of its record (park).
@@ -937,7 +938,7 @@ func TestAShutEngineStartsNoParkedLaunch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	eng.ObserveScoped(ctx)
-	eng.park(parkedLaunch{a: rule.Action.Seq[2], chain: seqChain("deploy", 2), subj: prRef("1"), binding: launch.Binding{}})
+	eng.park(parkedLaunch{a: rule.Action.Seq[2], chain: ids.SeqChain("deploy", 2), subj: prRef("1"), binding: launch.Binding{}})
 
 	eng.releaseLaunches() // what a lift does, with nothing holding the launch
 	if n := eng.Parked(); n != 1 || sp.get(elementID(eng, 2)) != nil {
@@ -958,7 +959,7 @@ func TestAParkedRecordWhoseTaskStartedIsRemoved(t *testing.T) {
 	rule := deploy()
 	first, _, _, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	id := elementID(first, 2)
-	first.recordParked(parkedLaunch{a: rule.Action.Seq[2], chain: seqChain("deploy", 2), subj: prRef("1"), occurrence: 7, binding: launch.Binding{}})
+	first.recordParked(parkedLaunch{a: rule.Action.Seq[2], chain: ids.SeqChain("deploy", 2), subj: prRef("1"), occurrence: 7, binding: launch.Binding{}})
 	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done), "occurrence": 7}.Payload())
 	stop()
 

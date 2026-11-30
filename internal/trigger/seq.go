@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
-	"github.com/signadot/tony-format/go-tony/ir/kpath"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -136,7 +136,7 @@ func (e *Engine) clearConclusion(chain string, subj entity.Ref) {
 func (e *Engine) advanceSeq(chain string, carrier Action, i int, oc occasion, subj entity.Ref, src refSource, resumed bool) {
 	for ; i < len(carrier.Seq); i++ {
 		el := carrier.Seq[i]
-		elChain := seqChain(chain, i)
+		elChain := ids.SeqChain(chain, i)
 		h, err := el.applyOne(elChain, oc, subj, e, src)
 		if errors.Is(err, errHeld) {
 			// The element's own hooked spawn is held — a task of it is still ending about this
@@ -271,7 +271,7 @@ func (e *Engine) finishSeq(chain string, carrier Action, oc occasion, subj entit
 // `step` is not touched: advanceSeq advances it only when an element COMPLETES, so it already
 // names the last one that did, and the element that failed is `step`+1.
 func (e *Engine) stopSeq(chain string, subj entity.Ref, status task.Status) {
-	carrier, idx, ok := seqIndexOf(chain)
+	carrier, idx, ok := ids.SeqIndexOf(chain)
 	if !ok {
 		return
 	}
@@ -293,7 +293,7 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 	// references, and the head for reads at a revision — the viff instance as it is now that the task
 	// has ended, so an element sees what the elements before it wrote. A resumed element begins
 	// a fresh causal chain (oc.parent is 0).
-	carrierChain, idx, ok := seqIndexOf(chain)
+	carrierChain, idx, ok := ids.SeqIndexOf(chain)
 	if !ok {
 		return false
 	}
@@ -488,7 +488,7 @@ func collectShapes(chain string, a *Action, into map[string]string) {
 		into[chain] = seqShapeHash(a.Seq)
 	}
 	for i := range a.Seq {
-		collectShapes(seqChain(chain, i), &a.Seq[i], into)
+		collectShapes(ids.SeqChain(chain, i), &a.Seq[i], into)
 	}
 	for _, h := range []struct {
 		field string
@@ -528,22 +528,6 @@ func seqShapeHash(seq []Action) string {
 	return fmt.Sprintf("%08x", h.Sum32())
 }
 
-// chainUnder reports whether target lies at or below prefix, comparing SEGMENTS rather than
-// characters — so `review.seq` does not match a trigger named `review.sequel` (which cannot
-// exist today, since a trigger name may not contain a dot, but the check should not depend on
-// that being true forever).
-func chainUnder(prefix, target string) bool {
-	p, err := kpath.Parse(prefix)
-	if err != nil {
-		return false
-	}
-	t, err := kpath.Parse(target)
-	if err != nil {
-		return false
-	}
-	return p.MatchesPrefix(t)
-}
-
 // ── claiming a run ───────────────────────────────────────────────────────────
 
 // claimRun takes the exclusive claim on a sequence for a subject, atomically. It reports
@@ -561,7 +545,7 @@ func chainUnder(prefix, target string) bool {
 // A hooked spawn's hold on its subject is the same claim (applyOne), marked on its payload,
 // since a restart settles the two by different rules (Settle): more is what the mark adds.
 func (e *Engine) claimRun(chain string, subj entity.Ref, more entity.Obj) bool {
-	ref := mirror.ClaimRef(spawnID(e.idOwner(), chainID(chain), subj))
+	ref := mirror.ClaimRef(ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj))
 	// `taken` is which claim this is: a claim's address is the same from one run to the next, and
 	// a release is of the claim it read (releaseRun).
 	payload := entity.Obj{"flow": subj.String(), "chain": chain, takenField: time.Now().UTC().Format(time.RFC3339Nano)}
@@ -590,7 +574,7 @@ func (e *Engine) claimRun(chain string, subj entity.Ref, more entity.Obj) bool {
 // else removes a claim of this viff instance's while it is up, so a release that was dropped is a subject the rule
 // never fires about again.
 func (e *Engine) releaseRun(chain string, subj entity.Ref, late ...func()) bool {
-	ref := mirror.ClaimRef(spawnID(e.idOwner(), chainID(chain), subj))
+	ref := mirror.ClaimRef(ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj))
 	var when []entity.Require
 	read := false
 	release := func() error {

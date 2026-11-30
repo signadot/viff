@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -685,7 +686,7 @@ func TestStratumRefusesUnknownFields(t *testing.T) {
 // derived entity under it, this passes only on the right one.
 func waitDerived(t *testing.T, s entity.Store, target []string, rule string, subj entity.Ref) entity.Entity {
 	t.Helper()
-	ref := entity.RefAt(append(append([]string{}, target...), deriveSegs(rule, subj)...)...)
+	ref := entity.RefAt(append(append([]string{}, target...), ids.DeriveSegs(rule, subj)...)...)
 	deadline := time.After(3 * time.Second)
 	for {
 		if e, ok, _ := s.Get(ref); ok {

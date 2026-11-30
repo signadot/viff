@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -248,7 +249,7 @@ func TestSeqClaimIsNotReactiveFuel(t *testing.T) {
 	eng.claimRun("review", prRef("1"), nil)
 	time.Sleep(150 * time.Millisecond) // give a dispatch, if one were coming, time to arrive
 	// the claim entity exists…
-	if _, ok, _ := store.Get(mirror.ClaimRef(spawnID("", "review", prRef("1")))); !ok {
+	if _, ok, _ := store.Get(mirror.ClaimRef(ids.SpawnID("", "review", prRef("1")))); !ok {
 		t.Fatal("claim not written")
 	}
 	// …and nothing reacted to it
@@ -323,7 +324,7 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	// Every later firing on the subject (the off-ramp's own writes fire it) takes the claim for
 	// the moment it decides under it, as startSeq must, and gives it back; so it is free at some
 	// instant rather than stably free, and what a leak looks like is a claim that never is.
-	claim := mirror.ClaimRef(spawnID("", "review", ref))
+	claim := mirror.ClaimRef(ids.SpawnID("", "review", ref))
 	held := true
 	for range 100 {
 		if _, held, _ = store.Get(claim); !held {
@@ -442,8 +443,8 @@ func TestChainRenderingsRoundTrip(t *testing.T) {
 		"review.seq[12].onFailed",
 		"review.onDone.onFailed",
 	} {
-		id := chainID(canonical)
-		if back := chainKPath(id); back != canonical {
+		id := ids.ChainID(canonical)
+		if back := ids.ChainKPath(id); back != canonical {
 			t.Errorf("chainKPath(chainID(%q)) = %q", canonical, back)
 		}
 		if got := seqChainSegments(id); got {
@@ -453,7 +454,7 @@ func TestChainRenderingsRoundTrip(t *testing.T) {
 	// the id form is paste-safe, which is the reason it exists at all
 	const globs = `*?[]{}()~!$&;'"<>|`
 	for _, canonical := range []string{"review.seq[0]", "review.seq[12].onFailed"} {
-		id := chainID(canonical)
+		id := ids.ChainID(canonical)
 		for _, r := range globs {
 			if containsRune(id, r) {
 				t.Errorf("id %q carries %q, which a shell reads as punctuation", id, r)
@@ -465,14 +466,14 @@ func TestChainRenderingsRoundTrip(t *testing.T) {
 // seqIndexOf reads an element chain back into (carrier, index) — the step completion needs to
 // know which sequence it belonged to and how far along it was.
 func TestSeqIndexOf(t *testing.T) {
-	if c, i, ok := seqIndexOf("review.seq[2]"); !ok || c != "review" || i != 2 {
+	if c, i, ok := ids.SeqIndexOf("review.seq[2]"); !ok || c != "review" || i != 2 {
 		t.Errorf(`seqIndexOf("review.seq[2]") = (%q, %d, %v)`, c, i, ok)
 	}
-	if c, i, ok := seqIndexOf("review.onDone.seq[0]"); !ok || c != "review.onDone" || i != 0 {
+	if c, i, ok := ids.SeqIndexOf("review.onDone.seq[0]"); !ok || c != "review.onDone" || i != 0 {
 		t.Errorf(`nested carrier = (%q, %d, %v)`, c, i, ok)
 	}
 	for _, bad := range []string{"review", "review.onDone", "review.seq"} {
-		if _, _, ok := seqIndexOf(bad); ok {
+		if _, _, ok := ids.SeqIndexOf(bad); ok {
 			t.Errorf("seqIndexOf(%q) claimed an element", bad)
 		}
 	}

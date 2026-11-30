@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sort"
 
-	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/task"
 )
 
@@ -211,13 +210,4 @@ func (e *Engine) closeContextLocked() {
 	if e.closeCtx == nil {
 		e.closeCtx, e.closeNow = context.WithCancel(context.Background())
 	}
-}
-
-// OwnerAt is the Owner of the engine of the charter package at an address in baseline.
-func OwnerAt(at match.Subtree) string {
-	var path []string
-	if at.Confined() {
-		path = at.Path()
-	}
-	return ownerOf("", path)
 }

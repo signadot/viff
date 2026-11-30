@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
@@ -1384,7 +1385,7 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 					e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
 					return nil, err
 				}
-				segs := eachSegs(chainID(chain), subj, key)
+				segs := eachSegs(ids.ChainID(chain), subj, key)
 				if d.Each.ID != nil {
 					segs = namedSegs(key) // author-named: the place plus the value, see deriveTarget.ID
 				}
@@ -1398,7 +1399,7 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 			}
 			continue
 		}
-		segs := deriveSegs(chainID(chain), subj)
+		segs := ids.DeriveSegs(ids.ChainID(chain), subj)
 		if d.Key != nil {
 			// A KEYED derive: one entity per value, addressed the way a fan-out's elements are.
 			// The key is read from the same environment the content is, so
@@ -1413,7 +1414,7 @@ func (a Action) resolveDerives(chain string, oc occasion, subj entity.Ref, e *En
 				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.addr(), err)
 				return nil, err
 			}
-			segs = eachSegs(chainID(chain), subj, key)
+			segs = eachSegs(ids.ChainID(chain), subj, key)
 		}
 		if d.ID != nil {
 			// AN AUTHOR-NAMED derive: the same key, addressed by itself. See deriveTarget.ID
@@ -1513,7 +1514,7 @@ func (e *Engine) launch(a Action, chain string, subj entity.Ref, b launch.Bindin
 	// fire when it reaches a terminal status. chain is this action's kpath, so a hook's own
 	// spawn — or a sequence's next element — gets a distinct, deterministic id.
 	hooks := a
-	id := spawnID(e.idOwner(), chainID(chain), subj)
+	id := ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj)
 	// AN EXPRESSION THAT WILL NOT EXPAND REFUSES THE LAUNCH, as an absent reference refuses a
 	// patch: a `$[subject.value.handoff.summary]` put after the handoff was cleared, a
 	// `$[data.summary]` on a result without one, a `$[now()]`. Bind left it as written, and a

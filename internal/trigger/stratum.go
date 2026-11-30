@@ -36,6 +36,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
@@ -1208,7 +1209,7 @@ func eachEnvFor(subject map[string]any, item entity.Payload) launch.Binding {
 // flattened alike shared one entity, which is a fan-out silently losing a member, invisible
 // because the ledger simply reads short. Nothing flattens now, so nothing can collide.
 func eachSegs(chain string, ref entity.Ref, key string) []string {
-	return append(deriveSegs(chain, ref), key)
+	return append(ids.DeriveSegs(chain, ref), key)
 }
 
 // deriveFromField is where the engine records what a derived entity is about, under the reserved
@@ -1315,7 +1316,7 @@ func keyText(key entity.Payload, env launch.Binding) (string, error) {
 // make every firing new bytes: `mirror.schedule.date` would commit at every hourly tick rather
 // than once a day, which is the whole point of a fact standing at its own address.
 func deriveLinkage(payload entity.Payload, chain string, subj entity.Ref, projection bool) (entity.Payload, error) {
-	from := entity.Obj{"rule": chainKPath(chain)}
+	from := entity.Obj{"rule": ids.ChainKPath(chain)}
 	if !projection {
 		from["subject"] = subj.String()
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -183,7 +184,7 @@ func (s Suspension) ID() string {
 	if s.Recursive {
 		charter += Recursive
 	}
-	return charter + AtSep + s.Rule + ChainSep + s.Subject
+	return charter + ids.AtSep + s.Rule + ids.ChainSep + s.Subject
 }
 
 // Payload is the record as it is written, holders included.
@@ -349,9 +350,9 @@ func (s Suspension) Within(o Suspension) bool {
 func (s Suspension) CharterFlag() string {
 	switch {
 	case s.Rule != Every:
-		return s.Charter + AtSep + s.Rule
+		return s.Charter + ids.AtSep + s.Rule
 	case s.Charter == "":
-		return AtSep
+		return ids.AtSep
 	}
 	return s.Charter
 }
@@ -360,7 +361,7 @@ func (s Suspension) CharterFlag() string {
 // holds none: `viff-dev.drift:claim`, `:claim` for baseline's rule, `:` for all of baseline's
 // rules, and an address alone for every rule of the charter there.
 func ParseCharterFlag(s string) (charter, rule string) {
-	if i := strings.LastIndex(s, AtSep); i >= 0 {
+	if i := strings.LastIndex(s, ids.AtSep); i >= 0 {
 		return s[:i], s[i+1:]
 	}
 	return s, Every
@@ -644,7 +645,7 @@ func recordsCompletion(chain string) bool {
 	segs := strings.FieldsFunc(chain, func(r rune) bool { return r == '.' || r == '[' || r == ']' })
 	for _, seg := range segs[min(1, len(segs)):] { // past the rule's own name
 		switch seg {
-		case "onDone", "onFailed", "onCancelled", seqField:
+		case "onDone", "onFailed", "onCancelled", ids.SeqField:
 			return true
 		}
 	}
@@ -873,7 +874,7 @@ func (e *Engine) parkedIn(chain string, subj entity.Ref) bool {
 	e.parkMu.Lock()
 	defer e.parkMu.Unlock()
 	for _, l := range e.parked {
-		if c, _, ok := seqIndexOf(l.chain); ok && c == chain && l.subj == subj {
+		if c, _, ok := ids.SeqIndexOf(l.chain); ok && c == chain && l.subj == subj {
 			return true
 		}
 	}
@@ -933,7 +934,7 @@ func (e *Engine) releaseLaunches() {
 		// And a sequence's element that started nothing leaves no task to carry its run on: the
 		// run ends here, with the reason, as one whose element failed off a completion does
 		// (failResumed).
-		if carrier, _, ok := seqIndexOf(l.chain); ok && h == nil {
+		if carrier, _, ok := ids.SeqIndexOf(l.chain); ok && h == nil {
 			if err == nil {
 				err = errNotStarted
 			}

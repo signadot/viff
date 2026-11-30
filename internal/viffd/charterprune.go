@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/schedule"
@@ -131,7 +132,7 @@ func (h *taskCharter) ownPackageAmong(gone []string) string {
 		return ""
 	}
 	for _, at := range gone {
-		if confine, err := trigger.ParseAt(at); err == nil && trigger.OwnerOf(h.task) == trigger.OwnerAt(confine) {
+		if confine, err := trigger.ParseAt(at); err == nil && ids.OwnerOf(h.task) == ids.OwnerAt(confine) {
 			return at
 		}
 	}

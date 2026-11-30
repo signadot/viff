@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -58,7 +59,7 @@ func TestARefusedLaunchsOnFailedReadsTheSubject(t *testing.T) {
 	if why := entity.Str(e.Payload, "why"); !strings.Contains(why, `no "never" in subject.value`) {
 		t.Errorf("why = %q, want the refusal naming the reference", why)
 	}
-	id := spawnID(eng.idOwner(), chainID("develop"), prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), ids.ChainID("develop"), prRef("1"))
 	if rec, ok, _ := store.Get(mirror.Ref(id)); ok && entity.Get(rec.Payload, "hook") != nil {
 		t.Errorf("the task's record holds a hook failure: %v", entity.ToObj(rec.Payload))
 	}

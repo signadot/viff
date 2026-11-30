@@ -1,9 +1,7 @@
 package trigger
 
 import (
-	"strconv"
-	"strings"
-
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 )
@@ -34,7 +32,7 @@ import (
 // an open question in two.
 func (e *Engine) askingID(base string) (string, error) {
 	ents, err := entity.BelowErr(e.store, func(ref entity.Ref) bool {
-		_, ok := askingOrdinal(base, ref.Name())
+		_, ok := ids.AskingOrdinal(base, ref.Name())
 		return ok
 	}, 1, entity.ViffRoot, mirror.AskSystem)
 	if err != nil {
@@ -42,7 +40,7 @@ func (e *Engine) askingID(base string) (string, error) {
 	}
 	top, open := 0, 0
 	for _, ent := range ents {
-		n, _ := askingOrdinal(base, ent.Ref.Name())
+		n, _ := ids.AskingOrdinal(base, ent.Ref.Name())
 		top = max(top, n)
 		if !answered(ent.Payload) {
 			open = max(open, n)
@@ -50,39 +48,15 @@ func (e *Engine) askingID(base string) (string, error) {
 	}
 	switch {
 	case open > 0:
-		return askingName(base, open), nil
+		return ids.AskingName(base, open), nil
 	case top == 0:
 		return base, nil
 	default:
-		return askingName(base, top+1), nil
+		return ids.AskingName(base, top+1), nil
 	}
 }
 
 // answered reports whether an ask has been decided: answered, or carrying a verdict.
 func answered(p entity.Payload) bool {
 	return entity.Str(p, "status") == mirror.QuestionAnswered || entity.Str(p, "verdict") != ""
-}
-
-// askingName is the id of the nth asking of base, the first being base itself.
-func askingName(base string, n int) string {
-	if n <= 1 {
-		return base
-	}
-	return base + "-" + strconv.Itoa(n)
-}
-
-// askingOrdinal is which asking of base the id name is, and whether it is one at all.
-func askingOrdinal(base, name string) (int, bool) {
-	if name == base {
-		return 1, true
-	}
-	rest, ok := strings.CutPrefix(name, base+"-")
-	if !ok {
-		return 0, false
-	}
-	n, err := strconv.Atoi(rest)
-	if err != nil || n < 2 || askingName(base, n) != name {
-		return 0, false
-	}
-	return n, true
 }

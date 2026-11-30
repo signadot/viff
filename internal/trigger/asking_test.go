@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -18,7 +19,7 @@ import (
 // a withdrawal — the firing joins it; where it was answered, the firing asks a new question
 // under an id of its own, the number after the highest standing.
 func TestAnAskingJoinsTheOpenAskAndOtherwiseAsksANewOne(t *testing.T) {
-	base := gateID("", "land", "ok", []entity.Ref{entity.RefAt("demo", "pr", "1")})
+	base := ids.GateID("", "land", "ok", []entity.Ref{entity.RefAt("demo", "pr", "1")})
 	answered := entity.Obj{"status": mirror.QuestionAnswered, "verdict": "proceed"}
 	pending := entity.Obj{"status": mirror.QuestionPending}
 	orphaned := entity.Obj{"status": mirror.QuestionOrphaned}
@@ -71,7 +72,7 @@ func TestAnAskingJoinsTheOpenAskAndOtherwiseAsksANewOne(t *testing.T) {
 func TestAFiringAsksTheOpenQuestionAndANewOneAfterAnAnswer(t *testing.T) {
 	store := entitytest.Store(t)
 	subj := entity.RefAt("demo", "pr", "1")
-	base := gateID("", "ship", "ok", []entity.Ref{subj})
+	base := ids.GateID("", "ship", "ok", []entity.Ref{subj})
 	entitytest.Set(t, store, mirror.QuestionRef(base), entity.Obj{"status": mirror.QuestionPending}.Payload())
 
 	asked := make(chan task.GateQuestion, 8)

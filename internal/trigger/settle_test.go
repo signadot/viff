@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -36,7 +37,7 @@ func settleWorld(t *testing.T, rule Trigger, stage string) (*Engine, entity.Stor
 // one left it, taken at the commit occurrence, and answers it with the id of the task it guards.
 func claimAt(t *testing.T, eng *Engine, store entity.Store, chain string, spawn bool, occurrence int64) (entity.Entity, string) {
 	t.Helper()
-	id := spawnID(eng.idOwner(), chainID(chain), prRef("1"))
+	id := ids.SpawnID(eng.idOwner(), ids.ChainID(chain), prRef("1"))
 	payload := entity.Obj{"flow": prRef("1").String(), "chain": chain, takenField: "2026-01-01T00:00:00Z"}
 	if spawn {
 		payload[mirror.ClaimOfField] = mirror.ClaimOfSpawn
@@ -159,7 +160,7 @@ func charterFacts(t *testing.T, store entity.Store) map[string]any {
 }
 
 func elementID(eng *Engine, i int) string {
-	return spawnID(eng.idOwner(), chainID(seqChain("deploy", i)), prRef("1"))
+	return ids.SpawnID(eng.idOwner(), ids.ChainID(ids.SeqChain("deploy", i)), prRef("1"))
 }
 
 // A RUN CLAIM FOUND WITH NO TASK IS SETTLED BY ITS ELEMENT IN FLIGHT, the one at `step`.
@@ -253,7 +254,7 @@ func TestSettlingARunClaim(t *testing.T) {
 func TestAnElementsEndRunTwiceAdvancesOnce(t *testing.T) {
 	eng, store, sp, _, _ := run(t, 0)
 	entitytest.Set(t, store, mirror.Ref(elementID(eng, 0)), entity.Obj{"status": string(task.Done)}.Payload())
-	eng.settleTask(elementID(eng, 0), prRef("1"), seqChain("deploy", 0), 0)
+	eng.settleTask(elementID(eng, 0), prRef("1"), ids.SeqChain("deploy", 0), 0)
 	if sp.get(elementID(eng, 2)) == nil {
 		t.Fatal("the first end did not carry the run to its third element")
 	}
@@ -261,7 +262,7 @@ func TestAnElementsEndRunTwiceAdvancesOnce(t *testing.T) {
 	now := subjectNow(t, store)
 	now["built"] = "once"
 	entitytest.Set(t, store, prRef("1"), entity.Obj(now).Payload())
-	eng.settleTask(elementID(eng, 0), prRef("1"), seqChain("deploy", 0), 0)
+	eng.settleTask(elementID(eng, 0), prRef("1"), ids.SeqChain("deploy", 0), 0)
 	if got := subjectNow(t, store); got["built"] != "once" {
 		t.Fatalf("subject = %v: the second end ran the second element again", got)
 	}
@@ -288,9 +289,9 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 	})
 	t.Run("of a task this engine tracks", func(t *testing.T) {
 		eng, store, _ := settleWorld(t, deploy(), "deploying")
-		claim, id := claimAt(t, eng, store, seqChain("deploy", 0), true, 0)
+		claim, id := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
 		entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Running)}.Payload())
-		eng.AdoptChain(prRef("1").String(), id, seqChain("deploy", 0), live())
+		eng.AdoptChain(prRef("1").String(), id, ids.SeqChain("deploy", 0), live())
 		if eng.settleClaim(claim) || !claimStands(t, store, id) {
 			t.Fatal("Settle paid the claim of a tracked task")
 		}
@@ -301,7 +302,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 	t.Run("the run of a sequence whose element this engine tracks", func(t *testing.T) {
 		eng, store, _, claim, id := run(t, 0)
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 0)), entity.Obj{"status": string(task.Running)}.Payload())
-		eng.AdoptChain(prRef("1").String(), elementID(eng, 0), seqChain("deploy", 0), live())
+		eng.AdoptChain(prRef("1").String(), elementID(eng, 0), ids.SeqChain("deploy", 0), live())
 		if eng.settleClaim(claim) || !claimStands(t, store, id) {
 			t.Fatal("Settle paid the run claim of a sequence whose element is tracked")
 		}
@@ -311,9 +312,9 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 	})
 	t.Run("but a tracked task of the hook does not hold the spawn's claim", func(t *testing.T) {
 		eng, store, _ := settleWorld(t, deploy(), "deploying")
-		claim, id := claimAt(t, eng, store, seqChain("deploy", 0), true, 0)
-		hook := seqChain("deploy", 0) + ".onFailed"
-		eng.AdoptChain(prRef("1").String(), spawnID(eng.idOwner(), chainID(hook), prRef("1")), hook, live())
+		claim, id := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
+		hook := ids.SeqChain("deploy", 0) + ".onFailed"
+		eng.AdoptChain(prRef("1").String(), ids.SpawnID(eng.idOwner(), ids.ChainID(hook), prRef("1")), hook, live())
 		if !eng.settleClaim(claim) || claimStands(t, store, id) {
 			t.Fatal("a task of the hook kept the claim of the spawn the hook is of")
 		}
@@ -355,7 +356,7 @@ func TestSettleDoesNotReadTheRunBeforesRecord(t *testing.T) {
 // does nothing to the run, and the run's claim then stops it.
 func TestAnElementsClaimSettledFirstDoesNotKeepItsRunsClaim(t *testing.T) {
 	eng, store, _, runClaim, runID := run(t, 2)
-	elClaim, elID := claimAt(t, eng, store, seqChain("deploy", 0), true, 0)
+	elClaim, elID := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
 	entitytest.Set(t, store, mirror.Ref(elID), entity.Obj{"status": string(task.Done)}.Payload())
 	entitytest.Set(t, store, mirror.Ref(elementID(eng, 2)), entity.Obj{"status": string(task.Failed)}.Payload())
 	if !eng.settleClaim(elClaim) || claimStands(t, store, elID) {
@@ -421,7 +422,7 @@ func TestAnEngineIsShutUntilItsTasksAreIn(t *testing.T) {
 	if got := subjectNow(t, store); got["stage"] != "reviewing" || !claimStands(t, store, id) {
 		t.Fatalf("subject = %v: the hook ran, or the claim came off, while the engine was shut", got)
 	}
-	other := spawnID(eng.idOwner(), "review", prRef("2"))
+	other := ids.SpawnID(eng.idOwner(), "review", prRef("2"))
 	if sp.get(other) != nil {
 		t.Fatal("the rule fired while the engine was shut")
 	}
@@ -478,7 +479,7 @@ func TestASequenceIsDoneOnceItsOnDoneHasRun(t *testing.T) {
 // for the task the lift starts.
 func TestSettleLeavesARunWaitingAtAParkedElement(t *testing.T) {
 	eng, store, _, claim, id := run(t, 2)
-	eng.park(parkedLaunch{a: deploy().Action.Seq[2], chain: seqChain("deploy", 2), subj: prRef("1")})
+	eng.park(parkedLaunch{a: deploy().Action.Seq[2], chain: ids.SeqChain("deploy", 2), subj: prRef("1")})
 	if eng.settleClaim(claim) || !claimStands(t, store, id) {
 		t.Fatal("Settle paid the claim of a run waiting at a parked element")
 	}
@@ -515,7 +516,7 @@ func TestSettleLeavesAClaimWaitingOnAParkedLaunch(t *testing.T) {
 func TestAnElementsEndAdvancesARunWhoseStepIsBehind(t *testing.T) {
 	eng, store, _, _, id := run(t, 0)
 	entitytest.Set(t, store, mirror.Ref(elementID(eng, 2)), entity.Obj{"status": string(task.Done)}.Payload())
-	eng.settleTask(elementID(eng, 2), prRef("1"), seqChain("deploy", 2), 0)
+	eng.settleTask(elementID(eng, 2), prRef("1"), ids.SeqChain("deploy", 2), 0)
 	if got := subjectNow(t, store); got["stage"] != "shipped" {
 		t.Fatalf("subject = %v, want the sequence's onDone to have run", got)
 	}
