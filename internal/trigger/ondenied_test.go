@@ -3,11 +3,13 @@ package trigger
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"github.com/signadot/tony-format/go-tony/parse"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -29,9 +31,9 @@ func TestOnDeniedLatchesTheSubject(t *testing.T) {
 		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approval", Mode: "ask",
-			OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 		}}},
-		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action:   Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -63,9 +65,9 @@ func TestOnDeniedOnAThresholdGate(t *testing.T) {
 		Condition: Condition{Subject: mm(merged.String()), When: MatchWhen(mm("change.*.*"))},
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approvals", Need: 2,
-			OnDenied: &Action{Patch: entity.Obj{"outcome": "rejected"}.Payload()},
 		}}},
-		Action: Action{Patch: entity.Obj{"outcome": "merged"}.Payload()},
+		Action:   Action{Patch: entity.Obj{"outcome": "merged"}.Payload()},
+		OnDenied: &Action{Patch: entity.Obj{"outcome": "rejected"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -105,9 +107,9 @@ func TestNoDecisionWritesNothing(t *testing.T) {
 		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approval", Mode: "ask",
-			OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 		}}},
-		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action:   Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -126,13 +128,17 @@ func TestNoDecisionWritesNothing(t *testing.T) {
 // refusal because re-asking is a legitimate policy: "ask again next time somebody touches it"
 // is a real thing to want, and a rule that means it is indistinguishable from one that forgot.
 func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
-	gated := func(g Gate) Trigger {
-		return Trigger{
+	gated := func(g Gate, denied ...entity.Obj) Trigger {
+		r := Trigger{
 			Name:      "guard",
 			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 			Gating:    &Gating{Gates: []Gate{g}},
 			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		}
+		for _, d := range denied {
+			r.OnDenied = &Action{Patch: d.Payload()}
+		}
+		return r
 	}
 	notes := advise(gated(Gate{Name: "approval", Mode: "ask"}))
 	if len(notes) != 1 || !strings.Contains(notes[0], "onDenied") {
@@ -142,13 +148,13 @@ func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
 		t.Fatalf("the note does not name the field to advance: %v", notes[0])
 	}
 	// Latched: silent.
-	if notes := advise(gated(Gate{Name: "approval", Mode: "ask",
-		OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()}})); len(notes) != 0 {
+	if notes := advise(gated(Gate{Name: "approval", Mode: "ask"},
+		entity.Obj{"stage": "rejected"})); len(notes) != 0 {
 		t.Fatalf("a latched deny still earned a note: %v", notes)
 	}
 	// An onDenied that writes the WRONG field does not latch, and is named.
-	if notes := advise(gated(Gate{Name: "approval", Mode: "ask",
-		OnDenied: &Action{Patch: entity.Obj{"seen": true}.Payload()}})); len(notes) != 1 {
+	if notes := advise(gated(Gate{Name: "approval", Mode: "ask"},
+		entity.Obj{"seen": true})); len(notes) != 1 {
 		t.Fatalf("an onDenied writing an unread field passed as a latch: %v", notes)
 	}
 	// auto asks nobody, so it refuses nobody.
@@ -157,8 +163,8 @@ func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
 	}
 	// An onDenied that writes the same value back does NOT latch, and the note says so — the
 	// key intersection called this one latched, and re-posed the question forever.
-	if notes := advise(gated(Gate{Name: "approval", Mode: "ask",
-		OnDenied: &Action{Patch: entity.Obj{"stage": "open"}.Payload()}})); len(notes) != 1 {
+	if notes := advise(gated(Gate{Name: "approval", Mode: "ask"},
+		entity.Obj{"stage": "open"})); len(notes) != 1 {
 		t.Fatalf("an onDenied writing the subject's own state back passed as a latch: %v", notes)
 	}
 }
@@ -176,9 +182,9 @@ func TestAdviseReadsACompoundPredicate(t *testing.T) {
 		return Trigger{
 			Name:      "guard",
 			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": compound}},
-			Gating: &Gating{Gates: []Gate{{Name: "approval", Mode: "ask",
-				OnDenied: &Action{Patch: denied}}}},
-			Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			Gating:    &Gating{Gates: []Gate{{Name: "approval", Mode: "ask"}}},
+			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDenied:  &Action{Patch: denied},
 		}
 	}
 	if notes := advise(gated(entity.Obj{"stage": "rejected"}.Payload())); len(notes) != 0 {
@@ -189,6 +195,144 @@ func TestAdviseReadsACompoundPredicate(t *testing.T) {
 		t.Fatalf("the note does not name what a compound predicate reads: %v", notes)
 	}
 	t.Log(notes[0])
+}
+
+// THE RULE HAS ONE, AND IT RUNS ONCE. Two gates that both refuse are one no: the consequence is
+// the rule's, applied once, and told of the first refusal by the gates' order in the rule and
+// not by which answer arrived first. Its expressions read which gate, on what option, by whom.
+func TestOnDeniedRunsOnceAndReadsWhoRefused(t *testing.T) {
+	store := entitytest.Store(t)
+	eng := New(store, denyResolver{})
+	pr := entity.RefAt("demo", "pr", "1")
+	if err := eng.AddTrigger(Trigger{
+		Name:      "guard",
+		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Gates:     []Gate{{Name: "security", Mode: "ask"}, {Name: "release", Mode: "ask"}},
+		Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		OnDenied: &Action{Patch: entity.Obj{
+			"stage": "rejected", "at": ".[denied.gate]", "option": ".[denied.option]", "by": ".[denied.by]",
+			"runs": ".[(subject.value.runs ?? 0) + 1]",
+		}.Payload()},
+	}); err != nil {
+		t.Fatalf("AddTrigger: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng.Start(ctx)
+
+	entitytest.Set(t, store, pr, entity.Obj{"stage": "open"}.Payload())
+	waitStage(t, store, pr, "rejected")
+	time.Sleep(100 * time.Millisecond) // a second run would have landed by now
+	e, _, _ := store.Get(pr)
+	for field, want := range map[string]string{"at": "security", "option": "deny", "by": "deny"} {
+		if got := entity.Str(e.Payload, field); got != want {
+			t.Errorf("%s = %q, want %q", field, got, want)
+		}
+	}
+	if got := anyOf(ir.Get(e.Payload, "runs")); fmt.Sprint(got) != "1" {
+		t.Errorf("runs = %v, want 1: two refusals of one firing are one no", got)
+	}
+	if got, _ := eng.Troubles(), 0; len(got) != 0 {
+		t.Errorf("the refusal left trouble on the rule: %+v", got)
+	}
+}
+
+// A GATE'S OWN onDenied IS THE OLDER SPELLING, read where it says what the rule's does: one
+// action, for a rule whose only asking gate carries it. A charter written that way acts as it
+// did, under the rule's chain.
+func TestAGatesOnDeniedReadsAsTheRules(t *testing.T) {
+	store := entitytest.Store(t)
+	eng := New(store, denyResolver{})
+	pr := entity.RefAt("demo", "pr", "1")
+	rule := Trigger{
+		Name:      "guard",
+		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Gates: []Gate{{Name: "noted", Mode: "auto"}, {Name: "approval", Mode: "ask",
+			OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()}}},
+		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+	}
+	if err := eng.AddTrigger(rule); err != nil {
+		t.Fatalf("AddTrigger: %v", err)
+	}
+	if act, ok := navigate(rule, "guard.onDenied"); !ok || act != rule.Gates[1].OnDenied {
+		t.Fatalf("guard.onDenied does not address the gate's action: %v %v", act, ok)
+	}
+	if notes := advise(rule); len(notes) != 0 {
+		t.Fatalf("a latched deny in the older spelling earned a note: %v", notes)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng.Start(ctx)
+	entitytest.Set(t, store, pr, entity.Obj{"stage": "open"}.Payload())
+	waitStage(t, store, pr, "rejected")
+}
+
+// And refused where it says something the rule's field cannot, with what to write: read as the
+// rule's, it would run on a refusal its author gave no consequence.
+func TestAnOnDeniedTheRuleCannotSayIsRefused(t *testing.T) {
+	act := func(stage string) *Action { return &Action{Patch: entity.Obj{"stage": stage}.Payload()} }
+	for _, tc := range []struct {
+		name   string
+		gates  []Gate
+		denied *Action
+		want   string
+	}{
+		{"two gates with one each",
+			[]Gate{{Name: "a", Mode: "ask", OnDenied: act("x")}, {Name: "b", Mode: "ask", OnDenied: act("y")}}, nil,
+			"denied.gate"},
+		{"one gate's, beside a gate that asks without",
+			[]Gate{{Name: "a", Mode: "ask", OnDenied: act("x")}, {Name: "b", Need: 2}}, nil,
+			"denied.gate"},
+		{"the rule's and a gate's",
+			[]Gate{{Name: "a", Mode: "ask", OnDenied: act("x")}}, act("y"),
+			"written twice"},
+	} {
+		eng := New(entitytest.Store(t), denyResolver{})
+		err := eng.AddTrigger(Trigger{
+			Name:      "guard",
+			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+			Gates:     tc.gates,
+			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDenied:  tc.denied,
+		})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// The rule's field is a field of the rule's document: written, read back, and checked for a
+// misspelling inside it as an action anywhere is.
+func TestOnDeniedIsAFieldOfTheRule(t *testing.T) {
+	const doc = `
+name: guard
+condition: {subject: {path: "demo.pr.*", value: {stage: open}}}
+gates: [{name: approval, mode: ask}]
+action: {patch: {stage: reviewed}}
+onDenied: {patch: {stage: rejected, at: ".[denied.gate]"}}
+`
+	node, err := parse.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckFields(node); err != nil {
+		t.Fatalf("CheckFields: %v", err)
+	}
+	var rule Trigger
+	if err := rule.FromTonyIR(node); err != nil {
+		t.Fatal(err)
+	}
+	if rule.OnDenied == nil || rule.OnDenied.Patch == nil {
+		t.Fatalf("the rule's onDenied was not read: %+v", rule)
+	}
+	back, err := rule.ToTonyIR()
+	if err != nil || ir.Get(back, "onDenied") == nil {
+		t.Fatalf("the rule's onDenied was not written back: %v %v", back, err)
+	}
+	bad, _ := parse.Parse([]byte(strings.Replace(doc, "onDenied: {patch:", "onDenied: {pach:", 1)))
+	if err := CheckFields(bad); err == nil || !strings.Contains(err.Error(), "pach") {
+		t.Fatalf("a misspelt field under onDenied passed: %v", err)
+	}
 }
 
 // errResolver stands for every way an answer fails to arrive that is not a refusal.

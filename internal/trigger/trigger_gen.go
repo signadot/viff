@@ -476,6 +476,15 @@ func (s *Trigger) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 	}
 	irMap["action"] = node
 
+	// Field: OnDenied (optional)
+	if s.OnDenied != nil {
+		node, err = s.OnDenied.ToTonyIR(opts...)
+		if err != nil {
+			return nil, err
+		}
+		irMap["onDenied"] = node
+	}
+
 	res := ir.FromMap(irMap)
 	if len(s.Note) > 0 {
 		res.Comment = &ir.Node{Type: ir.CommentType, Lines: s.Note, Parent: res}
@@ -590,6 +599,12 @@ func (s *Trigger) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			// Field: Action
 			if err := s.Action.FromTonyIR(fieldNode, opts...); err != nil {
 				return fmt.Errorf("field %q: %w", "action", err)
+			}
+		case "onDenied":
+			// Field: OnDenied
+			s.OnDenied = &Action{}
+			if err := s.OnDenied.FromTonyIR(fieldNode, opts...); err != nil {
+				return err
 			}
 		default:
 			if gomap.IsStrict(opts...) {

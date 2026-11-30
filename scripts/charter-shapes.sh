@@ -76,7 +76,8 @@ shape_tony() {
 			  condition:
 			    subject: {path: "demo.ask.*", value: { stage: open }}
 			  gates:
-			  - { name: approval, mode: ask, onDenied: { patch: { stage: rejected } } }
+			  - { name: approval, mode: ask }
+			  onDenied: { patch: { stage: rejected } }
 			  action:
 			    patch:  { stage: reviewing }
 			    spawn:  { script: 'echo reviewing "$SUBJECT"; sleep 2', environment: {vars: {SUBJECT: $[subject.ref]}, systems: {network: {mode: open}}} }

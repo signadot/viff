@@ -31,9 +31,11 @@ func (t Trigger) ActsAsSubjectOver() (entity.Ref, bool) {
 }
 
 func (t Trigger) spawnsAsSubject() bool {
-	if asSubject(&t.Action) {
+	if asSubject(&t.Action) || asSubject(t.OnDenied) {
 		return true
 	}
+	// And a gate's, the older spelling, wherever one is written: this is asked of rules that
+	// were not vetted, and a spawn `as: subject` is one whichever reading it has.
 	gates := t.Gates
 	if t.Gating != nil {
 		gates = append(append([]Gate(nil), gates...), t.Gating.Gates...)

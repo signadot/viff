@@ -131,8 +131,9 @@ func TestAScopedRulesGateStaysInItsScope(t *testing.T) {
 	addScopedRule(t, ts, scope, `{
 		name: scoped-ask,
 		condition: {subject: {path: "demo.ask.*", value: {stage: open}}},
-		gates: [{name: approval, mode: ask, onDenied: {patch: {stage: rejected}}}],
+		gates: [{name: approval, mode: ask}],
 		action: {patch: {stage: reviewing}},
+		onDenied: {patch: {stage: rejected}},
 	}`)
 
 	scoped := srv.Store.Scope(scope)

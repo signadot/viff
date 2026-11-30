@@ -60,10 +60,10 @@ rules:
     mode: ask
     answerers: [ana@example.com]
     deadline: {within: "4h", default: deny}
-    onDenied:
-      patch: {stage: held}
   action:
     patch: {stage: shipped}
+  onDenied:
+    patch: {stage: held}
 EOF
 viff data viff-tutorial release 1 -put '{stage: ready}'
 viff data viff-tutorial ci main -put '{state: green}'

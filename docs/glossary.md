@@ -297,7 +297,8 @@ See [The action of a rule](reference/action.md#seq-sequence-along-the-chain-para
 ### hook
 
 A hook is an action that fires when the task of a `spawn`, or a `seq`, ends, such as
-`onDone`. `onDenied` is a field of a gate: it fires when somebody answers no.
+`onDone`. `onDenied` is not a hook. It is a field of a rule, beside `action`: it runs when the rule's gates
+refuse.
 
 See [The action of a rule](reference/action.md#completion-hooks-one-trigger-chaining-visible)
 and [The gates of a rule](reference/gates.md#ondenied-what-a-no-means).

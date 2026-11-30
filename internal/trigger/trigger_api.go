@@ -351,13 +351,19 @@ func (e *Engine) vet(t Trigger, as string, runners Runners) (*cause, error) {
 		if _, err := g.mode(); err != nil {
 			return nil, err
 		}
-		// An onDenied is an ordinary action and faces every check one faces — including
-		// that ITS own completion hooks need a spawn. What it does not need is a spawn of
-		// its own: it is not a completion hook, it is what a refusal means.
-		if g.OnDenied != nil {
-			if err := g.OnDenied.validate(); err != nil {
-				return nil, fmt.Errorf("trigger %q: gate %q onDenied: %w", t.Name, g.Name, err)
-			}
+	}
+	// WHAT A NO MEANS, however it was written (Denied): the rule's own field, or its gate's
+	// where that says the same thing, and refused where the two disagree or the gate's says
+	// something the rule's cannot. It is an ordinary action and faces every check one faces —
+	// including that ITS own completion hooks need a spawn. What it does not need is a spawn
+	// of its own: it is not a completion hook, it is what a refusal means.
+	denied, err := t.Denied()
+	if err != nil {
+		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
+	}
+	if denied != nil {
+		if err := denied.validate(); err != nil {
+			return nil, fmt.Errorf("trigger %q: onDenied: %w", t.Name, err)
 		}
 	}
 	// LEVEL DISCIPLINE: a subject inside its stratum's pattern, a derive inside some strictly
@@ -678,9 +684,14 @@ func namedSegs(key string) []string { return []string{key} }
 func CheckFields(node *ir.Node) error {
 	return checkFields(node, "trigger", map[string]bool{
 		"name": true, "stratum": true, "condition": true, "gates": true, "gating": true,
-		"action": true,
+		"action": true, deniedField: true,
 	}, func(field string, val *ir.Node) error {
 		switch field {
+		case deniedField:
+			if err := checkAction(val); err != nil {
+				return fmt.Errorf("%s: %w", deniedField, err)
+			}
+			return nil
 		case "condition":
 			return checkFields(val, "condition", map[string]bool{
 				"subject": true, "on": true, "when": true,

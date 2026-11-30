@@ -113,6 +113,7 @@ define:
   gates: .[array(viff-trigger-gate)]
   gating: .[nullable(viff-gating)]
   name: .[string]
+  onDenied: .[nullable(viff-action)]
   stratum: .[string]
 signature:
   name: viff-trigger

@@ -144,32 +144,29 @@ func adviseDenyLatch(t Trigger) []string {
 		// deny could write would deselect it. A different note, and not this one.
 		return nil
 	}
+	// The rule's refusal, however it was written; one that cannot be read is vet's to refuse.
+	var denied Action
+	if d := t.denied(); d != nil {
+		denied = *d
+	}
+	// The same relation the refusal uses, and the same tolerance: a note is earned by a
+	// refusal the check can SEE leaves the subject where it was, never by one it merely
+	// cannot decide. Advice that is wrong is worse than silence for whoever reads it.
+	if latches(pred, denied) {
+		return nil
+	}
 	var out []string
 	for _, g := range t.AllGates() {
 		m, err := g.mode()
 		if err != nil || !m.Blocks() {
 			continue // auto passes without asking anybody; nothing to refuse
 		}
-		var denied Action
-		if g.OnDenied != nil {
-			denied = *g.OnDenied
-		}
-		// The same relation the refusal uses, and the same tolerance: a note is earned by a
-		// refusal the check can SEE leaves the subject where it was, never by one it merely
-		// cannot decide. Advice that is wrong is worse than silence for whoever reads it.
-		if latches(pred, denied) {
-			continue
-		}
-		name := g.Name
-		if name == "" {
-			name = t.Name
-		}
 		out = append(out, fmt.Sprintf("gate %q blocks, and its refusal does not advance the "+
 			"subject past its own predicate (%s): a denied firing writes nothing at all, so "+
 			"the subject stays in the state that asked and the next commit to touch it re-poses "+
 			"this question over the answer it already has. Say what a no means — "+
-			"`onDenied: {patch: {…}}` on the gate, writing one of those paths a value the "+
-			"predicate refuses", name, pathList(readPaths(pred))))
+			"`onDenied: {patch: {…}}` on the rule, beside `action`, writing one of those paths a "+
+			"value the predicate refuses", g.nameIn(t.Name), pathList(readPaths(pred))))
 	}
 	return out
 }

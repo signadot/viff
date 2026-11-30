@@ -43,7 +43,7 @@ type Trouble struct {
 	Rule string `tony:"field=rule"`
 	Kind string `tony:"field=kind"`
 	// Chain is the place in the rule that failed — `review`, `review.onDone`,
-	// `review.approval.onDenied` — and absent for a commit that was not read, which is the
+	// `review.onDenied` — and absent for a commit that was not read, which is the
 	// whole rule's.
 	Chain string `tony:"field=chain,omitzero"`
 	// Subject is what the firing was about, where there was one.

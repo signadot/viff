@@ -108,6 +108,28 @@ type Trigger struct {
 	// was open on one side of the design and shut on the other.
 	Gating *Gating `tony:"field=gating,omitzero"`
 	Action Action  `tony:"field=action"`
+	// OnDenied is what a NO means for the subject: the action applied when the rule's gates
+	// refuse, about the same subject the firing was about. It is the other branch of the
+	// gates' verdict, beside Action: a yes runs Action, a no runs OnDenied, and a question
+	// nobody settled (an answerer unreached, a subject that left the selection) runs neither.
+	//
+	// It exists because a denied firing otherwise writes nothing at all, so the subject is
+	// left in the state that asked the question. Any later commit that touches it re-selects
+	// it, the rule fires again, and the gate asks again — a new question, about what somebody
+	// already answered. The latch a well-formed rule carries lives in Action, and on a deny
+	// Action never runs.
+	//
+	// ONE PER RULE, AND IT RUNS ONCE PER DENIED FIRING, whichever gates refused and however
+	// many did. Which gate refused, on which option and by whom is what its expressions read
+	// as `denied` (deniedRecord), so a rule whose gates refuse for different reasons writes
+	// the reason down rather than carrying an action for each.
+	//
+	// It is an ordinary action and not a completion hook: it needs no spawn, and its own
+	// onDone/onFailed/onCancelled are its spawn's. Its chain is `<rule>.onDenied`.
+	//
+	// A gate's own `onDenied` (Gate.OnDenied) is the older spelling of this field, still read
+	// where it says the same thing: see Denied.
+	OnDenied *Action `tony:"field=onDenied,omitzero"`
 
 	// Task is the task whose tools installed the rule, or "" for one a person or the system
 	// installed. TaskEnvironment is what that task could hand on when it installed the rule, its
@@ -141,6 +163,80 @@ func (t Trigger) AllGates() []Gate {
 		return t.Gating.Gates
 	}
 	return t.Gates
+}
+
+// deniedField is the field a rule's refusal action is written under, and the segment its chain
+// descends by: `<rule>.onDenied`.
+const deniedField = "onDenied"
+
+// Denied is the rule's onDenied however it was written: the rule's own, or the one its gate
+// carries, which is the older spelling. nil where the rule says nothing about a no.
+//
+// The two are one field read two ways, as `gates:` and `gating.gates` are, and a rule that
+// writes both is refused rather than merged. The gate's spelling is read only where it means
+// what the rule's does — ONE action, run when the rule's gates refuse:
+//
+//   - one gate carries it, and
+//   - every gate that asks is that gate.
+//
+// Anything else said something the rule's field cannot: two gates with an action each, or a
+// gate that asks beside one whose refusal alone had a consequence. Those are refused with what
+// to write, because reading them as the rule's would run an action on a refusal its author gave
+// none.
+func (t Trigger) Denied() (*Action, error) {
+	var carrier = -1
+	var carriers []string
+	gates := t.AllGates()
+	for i, g := range gates {
+		if g.OnDenied == nil {
+			continue
+		}
+		carrier = i
+		carriers = append(carriers, g.nameIn(t.Name))
+	}
+	if t.OnDenied != nil {
+		if len(carriers) > 0 {
+			return nil, fmt.Errorf("onDenied is written twice — on the rule and on gate %q. They are "+
+				"one field read two ways; keep the rule's", carriers[0])
+		}
+		return t.OnDenied, nil
+	}
+	switch len(carriers) {
+	case 0:
+		return nil, nil
+	case 1:
+	default:
+		return nil, fmt.Errorf("gates %s each carry an onDenied, and a rule has one: it runs once "+
+			"when its gates refuse, whichever did. Write one `onDenied` on the rule, beside "+
+			"`action`; which gate refused is `denied.gate` in its expressions "+
+			"(`patch: {rejectedAt: .[denied.gate]}`)", strings.Join(carriers, ", "))
+	}
+	for i, g := range gates {
+		if i == carrier {
+			continue
+		}
+		if m, err := g.mode(); err == nil && m.Blocks() {
+			return nil, fmt.Errorf("gate %q carries an onDenied and gate %q, which also asks, carries "+
+				"none: a rule's onDenied runs when its gates refuse, whichever did. Write it on the "+
+				"rule, beside `action`; which gate refused is `denied.gate` in its expressions",
+				carriers[0], g.nameIn(t.Name))
+		}
+	}
+	return gates[carrier].OnDenied, nil
+}
+
+// denied is Denied for a rule that was vetted: the action, or nil.
+func (t Trigger) denied() *Action {
+	a, _ := t.Denied()
+	return a
+}
+
+// nameIn is the gate's name in rule: its own, or the rule's where it has none.
+func (g Gate) nameIn(rule string) string {
+	if g.Name == "" {
+		return rule
+	}
+	return g.Name
 }
 
 // Condition is the ECA "cause": what the firing is about, and what fires it. Subject and
@@ -366,21 +462,11 @@ type Gate struct {
 	// Labels ride on the gate's question — `team: payments` — for whoever watches asks to match
 	// on. Words the charter's author and the resolvers agree on; viff routes nothing by one.
 	Labels map[string]string `tony:"field=labels,omitzero"`
-	// OnDenied is what a NO means for the subject — an action applied when this gate
-	// refuses, about the same subjects the firing was about.
-	//
-	// It exists because a denied firing otherwise writes nothing at all (see Engine.fire:
-	// "no budget consumed"), so the subject is left in the state that asked the question.
-	// Any later commit that touches it re-selects it, the rule fires again, and the gate asks
-	// again — a new question, about what somebody already answered. No rule
-	// shape can author its way out of that, because the latch a well-formed rule carries
-	// lives in the action, and on a deny the action never runs.
-	//
-	// It hangs off the GATE rather than the action because a no is the gate's outcome: two
-	// gates on one rule refuse for different reasons, and each says what its own refusal
-	// means. That also keeps it clear of onDone/onFailed/onCancelled, which are
-	// completion hooks for a spawn — a denied gate has no task to complete, which is why
-	// Action.validate requires a spawn for those and must not for this one.
+	// OnDenied is the OLDER SPELLING of the rule's onDenied (Trigger.OnDenied), kept so a
+	// charter written before that field reads as it did. Nothing applies it from here: a no
+	// is the gates' verdict and what follows it is the rule's, so the rule reads it
+	// (Trigger.Denied), and only where it says what the rule's own field would. New charters
+	// write `onDenied` on the rule, beside `action`.
 	OnDenied *Action `tony:"field=onDenied,omitzero"`
 }
 
@@ -585,9 +671,39 @@ type occasion struct {
 	// applied: what the rule's own spawn carries as launch.Spec.Passed. Empty for a completion
 	// hook and for a sequence's steps, which no gate was asked about when they start.
 	passed []launch.Passed
+	// denied is the refusal this occasion's action is the consequence of (deniedRecord), set for
+	// a rule's onDenied and nil for everything else. It is what that action's own patch and
+	// spawn read as `denied`; its sequence's steps and its spawn's hooks start later, off a
+	// task's end, and do not carry it.
+	denied map[string]any
 	// begun says the work this occasion is part of is counted as work that may launch (begin),
 	// by whoever started it, until that returns: an action applied under it does not ask again.
 	begun bool
+}
+
+// refDenied is the name a rule's onDenied reads its refusal by, and the parts of the record.
+const (
+	refDenied        = "denied"
+	deniedPartGate   = "gate"
+	deniedPartOption = "option"
+	deniedPartBy     = "by"
+)
+
+// deniedRecord is what `denied` is bound to in a rule's onDenied: the gate that refused, the
+// option the question settled on (`deny`, or one of the gate's own that is not `proceed`), and
+// who settled it, as the resolution says (task.Resolution.By).
+func deniedRecord(gate string, res task.Resolution) map[string]any {
+	return map[string]any{deniedPartGate: gate, deniedPartOption: res.Chosen(), deniedPartBy: res.By}
+}
+
+// bindDenied adds `denied` to what an action's expressions read, where the occasion is a
+// refusal's. Set over a payload field of the same name, as `subject` is: in an onDenied the name
+// is the refusal's, and the subject's own field is `subject.value.denied`.
+func (oc occasion) bindDenied(b launch.Binding) launch.Binding {
+	if oc.denied != nil {
+		b[refDenied] = oc.denied
+	}
+	return b
 }
 
 // reads is the store the occasion's reads go through.
@@ -1051,6 +1167,7 @@ func (a Action) apply(chain string, oc occasion, subjects []entity.Ref, e *Engin
 			// was answered: what it passed is the rule's own spawn's to carry, and not theirs.
 			steps := oc
 			steps.passed = nil
+			steps.denied = nil // as passed: the first step would have it and the rest would not
 			e.startSeq(chain, a, steps, subj, src)
 		}
 	}
@@ -1137,7 +1254,7 @@ func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engi
 			e.tracef("trigger %s: %v; not spawning", chain, err)
 			return nil, err
 		}
-		patch, err = expandPatch(a.Patch, refEnv(root, sn, src), e.readerFor(oc))
+		patch, err = expandPatch(a.Patch, oc.bindDenied(refEnv(root, sn, src)), e.readerFor(oc))
 		if err != nil {
 			e.tracef("trigger %s: patch on %s could not be resolved (%v); not spawning", chain, subj, err)
 			return nil, err
@@ -1184,7 +1301,7 @@ func (a Action) applyClaimed(chain string, oc occasion, subj entity.Ref, e *Engi
 		e.tracef("trigger %s: %v; not spawning", chain, err)
 		return nil, err
 	}
-	b := bindingFor(root, subj, value)
+	b := oc.bindDenied(bindingFor(root, subj, value))
 	if src == fromCause {
 		taskFacts(b)
 	}

@@ -109,7 +109,7 @@ func (s Subtree) String() string {
 // reading `git:*` is the ordinary case for, not the exotic one.
 //
 // So: a `derive` target is always checked, since a derive writes one; the subject is checked
-// when the action, one of its completion hooks, a sequence element or a gate's `onDenied`
+// when the action, one of its completion hooks, a sequence element or the rule's `onDenied`
 // carries a `patch`, since that is what writes the subject.
 //
 // A subject that NAMES one entity is checked the same way a selecting one is — the containment
@@ -262,16 +262,14 @@ func ParseAt(at string) (Subtree, error) {
 //
 // A `patch` is the only thing that writes the subject: a `derive` writes the address it names,
 // a `spawn` writes a task record in viff's own half, and neither is the subject. The walk goes
-// through the same places `allDerives` looks — hooks, sequence elements — plus a gate's
+// through the same places `allDerives` looks — hooks, sequence elements — plus the rule's
 // `onDenied`, which is an action about the same subjects and is how a refusal is recorded.
 func (t Trigger) writesSubject() bool {
 	if t.Action.writesSubject() {
 		return true
 	}
-	for _, g := range t.AllGates() {
-		if g.OnDenied != nil && g.OnDenied.writesSubject() {
-			return true
-		}
+	if d := t.denied(); d != nil && d.writesSubject() {
+		return true
 	}
 	return false
 }

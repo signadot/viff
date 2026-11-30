@@ -99,8 +99,8 @@ func seqIndexOf(chain string) (carrier string, idx int, ok bool) {
 // advancing a sequence needs, and what finding a resumed task's hooks needs
 // (docs/trigger-model.md).
 //
-// Only the shapes a chain can actually have are walked: the root is the trigger name, a field
-// segment is one of the four completion hooks, and an index segment selects a `seq` element.
+// Only the shapes a chain can actually have are walked: the root is the trigger name, then
+// `onDenied` for the rule's refusal action, a field segment is one of the completion hooks, and an index segment selects a `seq` element.
 // Anything else is not a chain this engine built.
 func navigate(t Trigger, chain string) (*Action, bool) {
 	kp, err := kpath.Parse(chain)
@@ -108,7 +108,16 @@ func navigate(t Trigger, chain string) (*Action, bool) {
 		return nil, false
 	}
 	cur := &t.Action
-	for seg := kp.Next; seg != nil; seg = seg.Next {
+	first := kp.Next
+	// `<rule>.onDenied` is the rule's other action, what a refusal means (Trigger.Denied), and
+	// everything beneath it is addressed as beneath the rule's own.
+	if first != nil && first.Field != nil && *first.Field == deniedField {
+		if cur = t.denied(); cur == nil {
+			return nil, false
+		}
+		first = first.Next
+	}
+	for seg := first; seg != nil; seg = seg.Next {
 		switch {
 		case seg.Field != nil && *seg.Field == seqField:
 			// `seq` names the list, not an element — the element is the NEXT segment, so

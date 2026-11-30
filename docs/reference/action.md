@@ -432,6 +432,9 @@ on. So `review $[subject.ref]` in the prompt of a spawn names the PR the firing 
 change that fired was a task's and not the PR's. `stage` is the stage of that PR, and
 not of the task.
 
+A rule's [`onDenied`](gates.md#ondenied-what-a-no-means) is a firing of the rule, and reads the
+same. It reads one name more, `denied`: the gate that refused, the option, and who settled it.
+
 **A completion hook reads the payload of the finished task.** So does an element of a sequence
 that a hook drives. `status`, `result`, `data` and `err` are the facts it exists to read. That
 payload is the task's record as it ended: a task ends when its record says so, and the hook

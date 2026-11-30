@@ -268,7 +268,9 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 	// proceed": a resolver that errored, or a monitor that ended before its motion committed,
 	// said nothing. Applying a refusal's consequence to those would write a rejection nobody
 	// made.
-	var denied []Gate
+	// Kept by the gate's place in the rule, so that which refusal the rule's onDenied is told
+	// of does not depend on which answer arrived first.
+	denied := map[int]map[string]any{}
 	// And the ones that were passed, by the gate's place in the rule, with how each settled:
 	// what the rule's own spawn carries, for a credential to vouch for (launch.Spec.Passed).
 	passed := map[int]launch.Passed{}
@@ -426,7 +428,7 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 			mu.Lock()
 			allProceed = false
 			if err == nil { // answered, and the answer was no
-				denied = append(denied, g)
+				denied[gi] = deniedRecord(gname, res)
 			}
 			mu.Unlock()
 		}(gi, gate, d, gname)
@@ -442,22 +444,28 @@ func (e *Engine) fireOne(ctx context.Context, t Trigger, oc occasion, subj entit
 		// a deny the action never runs.
 		//
 		// So the charter says what a no means, and the engine writes nothing of its own
-		// invention. A gate with no onDenied behaves exactly as it did (advise names it at
+		// invention. A rule with no onDenied behaves exactly as it did (advise names it at
 		// install), which is what keeps this additive.
-		for _, g := range denied {
-			if g.OnDenied == nil {
-				continue
+		//
+		// ONCE, however many gates refused: the consequence is the rule's, and two refusals of
+		// one firing are one no. It is told of the first by the gates' order in the rule
+		// (`denied`), which is the same on every run.
+		act := t.denied()
+		if act == nil || len(denied) == 0 {
+			return // nobody refused, or the rule says nothing about a no — no budget consumed
+		}
+		for gi := range t.AllGates() {
+			if d, ok := denied[gi]; ok {
+				oc.denied = d
+				break
 			}
-			gname := g.Name
-			if gname == "" {
-				gname = t.Name
-			}
-			// Addressed as its place in the charter, like a completion hook's chain: the
-			// id it writes or spawns under is where a reader can go and find the words.
-			// What fails in it is kept on the rule by apply, per subject.
-			if err := g.OnDenied.apply(t.Name+"."+gname+".onDenied", oc, subjects, e, fromSubject); err != nil {
-				e.tracef("gate %s/%s onDenied: %v", t.Name, gname, err)
-			}
+		}
+		// Addressed as its place in the charter, like a completion hook's chain: the id it
+		// writes or spawns under is where a reader can go and find the words. What fails in
+		// it is kept on the rule by apply, per subject.
+		chain := t.Name + "." + deniedField
+		if err := act.apply(chain, oc, subjects, e, fromSubject); err != nil {
+			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.denied[deniedPartGate], err)
 		}
 		return // some gate denied — no budget consumed
 	}

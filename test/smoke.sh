@@ -374,8 +374,9 @@ step "gate: an ask gate holds; answering it releases the action"
 v charter -a --file - >/dev/null <<'JSON' || die "gated charter -a failed"
 [ { "name": "smoke-gated",
     "condition": { "subject": { "path": "demo.release.*", "value": { "stage": "open" } } },
-    "gates":     [ { "name": "ship", "mode": "ask", "onDenied": { "patch": { "stage": "held" } } } ],
-    "action":    { "patch": { "stage": "shipped" } } } ]
+    "gates":     [ { "name": "ship", "mode": "ask" } ],
+    "action":    { "patch": { "stage": "shipped" } },
+    "onDenied":  { "patch": { "stage": "held" } } } ]
 JSON
 v data demo release 1 --put '{"stage":"open"}' >/dev/null || die "data --put failed"
 # A gate id is a whole path with a `~` in it (mirror.trigger.smoke-gated.ship~1), so it is cut by
