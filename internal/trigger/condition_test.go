@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -38,7 +39,7 @@ func TestCompletionWhenSweepsItsSubject(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "reviewed",
 		Condition: Condition{
-			When:    MatchWhen(Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
+			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			Subject: mm("demo.pr.*"),
 		},
 		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -84,9 +85,9 @@ func TestSubjectBindingIsTheResolvedSubject(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "on-complete",
 		Condition: Condition{
-			When: MatchWhen(Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
+			When: match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			// A predicate the action advances past, so the rule has an end state.
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewing"}},
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewing"}},
 		},
 		Action: Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "follow up on $[subject.ref]"},
@@ -136,7 +137,7 @@ func TestUnresolvableSubjectDoesNotFire(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "needs-flow",
 		Condition: Condition{
-			When:    MatchWhen(mm("mirror.task.instance.*")),
+			When:    match.MatchWhen(mm("mirror.task.instance.*")),
 			Subject: mm("demo.pr.*"),
 		},
 		Gates:  []Gate{{Mode: "ask"}},
@@ -178,26 +179,26 @@ func TestAddTriggerRejectsBadCondition(t *testing.T) {
 			Condition{}, "condition.subject required",
 		},
 		"empty subject": {
-			Condition{Subject: Match{}}, "condition.subject required",
+			Condition{Subject: match.Match{}}, "condition.subject required",
 		},
 		"bad when match": {
-			Condition{Subject: mm("demo.pr.*"), When: MatchWhen(Match{"sytem": "demo"})}, "condition.when",
+			Condition{Subject: mm("demo.pr.*"), When: match.MatchWhen(match.Match{"sytem": "demo"})}, "condition.when",
 		},
 		// A subject that has to SELECT — one whose firing is some other entity's change — must
 		// start at a place, because a selection is read out of the store under it. The same
 		// subject with no `when` beside it is fine (TestSubjectOnlyNeedsNoKind): nothing selects
 		// then.
 		"selecting subject opening on a wildcard": {
-			Condition{When: MatchWhen(mm("ci.*.*")), Subject: mm("*.pr.*")},
+			Condition{When: match.MatchWhen(mm("ci.*.*")), Subject: mm("*.pr.*")},
 			"must be a path beginning with a literal",
 		},
 		"bad subject key": {
-			Condition{When: MatchWhen(mm("ci.*.*")), Subject: Match{"sytem": "demo"}},
+			Condition{When: match.MatchWhen(mm("ci.*.*")), Subject: match.Match{"sytem": "demo"}},
 			"condition.subject",
 		},
 		// The positional keys are refused by name, not read as a path.
 		"a positional key": {
-			Condition{Subject: Match{"system": "demo", "kind": "pr"}},
+			Condition{Subject: match.Match{"system": "demo", "kind": "pr"}},
 			"is not a key",
 		},
 	}
@@ -268,7 +269,7 @@ func TestSubjectIsASelectionNotTheChangedEntity(t *testing.T) {
 // An empty `when` matches everything — parity with the old empty pattern list, so the
 // ignition-guard/budget behaviour that relied on it is unchanged.
 func TestEmptyWhenMatchesEverything(t *testing.T) {
-	var f Formula
+	var f match.Formula
 	if err := codec.Unmarshal([]byte(`{}`), &f, codec.JSON); err != nil {
 		t.Fatalf("unmarshal {}: %v", err)
 	}
@@ -289,7 +290,7 @@ func TestEmptyWhenMatchesEverything(t *testing.T) {
 // went — a create is the rising edge of "this exists", which is what `on` says.
 func TestOpIsNoLongerAMatchDimension(t *testing.T) {
 	const in = `{"path":"demo.file.*","op":"set"}`
-	var f Formula
+	var f match.Formula
 	if err := codec.Unmarshal([]byte(in), &f, codec.JSON); err == nil {
 		if err := f.Req.Facts.Validate(); err == nil {
 			t.Fatalf("a match carrying `op` was accepted: %+v", f)
@@ -312,7 +313,7 @@ func TestMixedMatchAndTagObjectRejected(t *testing.T) {
 		`{"path":["demo","*","*"],"quorum":2}`,
 		`{"value":{"stage":"open"},"until":[{"quorum":2}]}`,
 	} {
-		var f Formula
+		var f match.Formula
 		if err := codec.Unmarshal([]byte(in), &f, codec.JSON); err == nil {
 			t.Fatalf("accepted the ambiguous object %s (as %+v)", in, f)
 		}
@@ -321,7 +322,7 @@ func TestMixedMatchAndTagObjectRejected(t *testing.T) {
 
 // An unknown single tag must error rather than be accepted as some requirement kind.
 func TestUnknownFormulaTagRejected(t *testing.T) {
-	var f Formula
+	var f match.Formula
 	if err := codec.Unmarshal([]byte(`{"whenever":2}`), &f, codec.JSON); err == nil {
 		t.Fatalf("accepted an unknown tag as %+v", f)
 	}

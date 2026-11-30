@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -150,9 +151,9 @@ func mustSelect(t *testing.T, charter, subject string) Suspension {
 }
 
 // mustExpr parses a flow address for a test.
-func mustExpr(t *testing.T, s string) Match {
+func mustExpr(t *testing.T, s string) match.Match {
 	t.Helper()
-	m, err := ParseExpr(s)
+	m, err := match.ParseExpr(s)
 	if err != nil {
 		t.Fatalf("ParseExpr(%q): %v", s, err)
 	}

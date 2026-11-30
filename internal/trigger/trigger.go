@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
@@ -274,7 +275,7 @@ type Condition struct {
 	// system+kind selector is a pattern — the changed entity when there is no When,
 	// otherwise the firing's own subject (a reflected task's `flow`) when it carries
 	// one, else the SET of matching entities in the store, one action per member.
-	Subject Match `tony:"field=subject"`
+	Subject match.Match `tony:"field=subject"`
 	// On is the CAUSE, as a rising edge of a store predicate: the trigger fires at the commit
 	// where `on` first holds, having not held at the commit before. Optional.
 	//
@@ -295,7 +296,7 @@ type Condition struct {
 	// where its predicate already holds, there is no rising edge to observe, where a
 	// subject-dispatched trigger acts on everything already standing (see the level-triggered
 	// seed in docs/change-events.md).
-	On *Formula `tony:"field=on,omitzero"`
+	On *match.Formula `tony:"field=on,omitzero"`
 	// When fires the trigger. Its atom form is a single match, dispatched on the edge of
 	// one change event; temporal operators relate the viff instance's evolution instead.
 	//
@@ -304,7 +305,7 @@ type Condition struct {
 	// be the common case paying for the general one. A When is what a trigger adds when the
 	// cause and the subject come apart — a completion trigger firing on `task:instance`
 	// but acting on the PR, or one change advancing a whole selected set.
-	When *Formula `tony:"field=when,omitzero"`
+	When *match.Formula `tony:"field=when,omitzero"`
 }
 
 // validate reports whether the condition is installable. It is deliberately strict: the

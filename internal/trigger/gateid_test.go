@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -62,7 +63,7 @@ func TestRepeatedFiringsShareOneGateQuestion(t *testing.T) {
 		Name: "ship",
 		// It latches on `stage`, so once shipped it stops selecting. Until then every write
 		// re-evaluates it and asks the same question again.
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "release", "*"),
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "release", "*"),
 			"value": map[string]any{"stage": "open"}}},
 		Gates:  []Gate{{Name: "approve", Mode: "ask"}},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},

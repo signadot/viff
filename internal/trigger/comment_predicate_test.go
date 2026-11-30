@@ -8,6 +8,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -149,7 +150,7 @@ func TestACommentDoesNotHideAScalar(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		got, ok := scalarText(ir.Get(ir.Uncomment(n), "a"))
+		got, ok := match.ScalarText(ir.Get(ir.Uncomment(n), "a"))
 		if !ok || got != tc.want {
 			t.Errorf("%s: scalarText = %q, %v — a firing that needs this text fails", tc.name, got, ok)
 		}

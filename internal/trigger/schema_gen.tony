@@ -16,32 +16,11 @@ signature:
 ---
 context:
 - tony-format/context
-define: {}
-signature:
-  name: viff-match
----
-context:
-- tony-format/context
+- match: go.viff.dev/viff/internal/trigger/match
 define:
-  Facts: .[object(object)]
-  Kind: .[string]
-signature:
-  name: viff-requirement
----
-context:
-- tony-format/context
-define:
-  op: .[string]
-  req: .[nullable(viff-requirement)]
-signature:
-  name: viff-formula
----
-context:
-- tony-format/context
-define:
-  on: .[nullable(viff-formula)]
-  subject: .[object(object)]
-  when: .[nullable(viff-formula)]
+  on: .[nullable(match:viff-formula)]
+  subject: !match:viff-match null
+  when: .[nullable(match:viff-formula)]
 signature:
   name: viff-condition
 ---
@@ -98,9 +77,10 @@ signature:
 ---
 context:
 - tony-format/context
+- match: go.viff.dev/viff/internal/trigger/match
 define:
   level: .[int]
-  match: .[array(object)]
+  match: .[array(match:viff-match)]
   name: .[string]
 signature:
   name: viff-stratum

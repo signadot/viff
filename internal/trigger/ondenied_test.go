@@ -10,6 +10,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/parse"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -28,7 +29,7 @@ func TestOnDeniedLatchesTheSubject(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "1")
 	if err := eng.AddTrigger(Trigger{
 		Name:      "guard",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approval", Mode: "ask",
 		}}},
@@ -62,7 +63,7 @@ func TestOnDeniedOnAThresholdGate(t *testing.T) {
 	merged := entity.RefAt("result", "merged", "f")
 	if err := eng.AddTrigger(Trigger{
 		Name:      "merge",
-		Condition: Condition{Subject: mm(merged.String()), When: MatchWhen(mm("change.*.*"))},
+		Condition: Condition{Subject: mm(merged.String()), When: match.MatchWhen(mm("change.*.*"))},
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approvals", Need: 2,
 		}}},
@@ -104,7 +105,7 @@ func TestNoDecisionWritesNothing(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "2")
 	if err := eng.AddTrigger(Trigger{
 		Name:      "guard",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gating: &Gating{Gates: []Gate{{
 			Name: "approval", Mode: "ask",
 		}}},
@@ -131,7 +132,7 @@ func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
 	gated := func(g Gate, denied ...entity.Obj) Trigger {
 		r := Trigger{
 			Name:      "guard",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 			Gating:    &Gating{Gates: []Gate{g}},
 			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		}
@@ -181,7 +182,7 @@ func TestAdviseReadsACompoundPredicate(t *testing.T) {
 	gated := func(denied entity.Payload) Trigger {
 		return Trigger{
 			Name:      "guard",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": compound}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": compound}},
 			Gating:    &Gating{Gates: []Gate{{Name: "approval", Mode: "ask"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 			OnDenied:  &Action{Patch: denied},
@@ -206,7 +207,7 @@ func TestOnDeniedRunsOnceAndReadsWhoRefused(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "1")
 	if err := eng.AddTrigger(Trigger{
 		Name:      "guard",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []Gate{{Name: "security", Mode: "ask"}, {Name: "release", Mode: "ask"}},
 		Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		OnDenied: &Action{Patch: entity.Obj{
@@ -246,7 +247,7 @@ func TestAGatesOnDeniedReadsAsTheRules(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "1")
 	rule := Trigger{
 		Name:      "guard",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates: []Gate{{Name: "noted", Mode: "auto"}, {Name: "approval", Mode: "ask",
 			OnDenied: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()}}},
 		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -290,7 +291,7 @@ func TestAnOnDeniedTheRuleCannotSayIsRefused(t *testing.T) {
 		eng := New(entitytest.Store(t), denyResolver{})
 		err := eng.AddTrigger(Trigger{
 			Name:      "guard",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 			Gates:     tc.gates,
 			Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 			OnDenied:  tc.denied,

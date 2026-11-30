@@ -6,6 +6,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
@@ -47,7 +48,7 @@ import (
 //   - IT CANNOT NAME `subject`. In an action the subject is settled and its fields are the useful
 //     thing to address by; in a condition the subject is what is being SELECTED, so there is no
 //     one entity to be about yet. Refused by name below rather than resolving to nothing.
-func (e *Engine) conditionMatch(m Match, snap entity.Snapshot) (Match, error) {
+func (e *Engine) conditionMatch(m match.Match, snap entity.Snapshot) (match.Match, error) {
 	pred := m.Predicate()
 	if pred == nil {
 		return m, nil
@@ -66,11 +67,11 @@ func (e *Engine) conditionMatch(m Match, snap entity.Snapshot) (Match, error) {
 	if err := answerReads(expanded, conditionEnv(), readerAt(snap)); err != nil {
 		return nil, err
 	}
-	out := make(Match, len(m))
+	out := make(match.Match, len(m))
 	for k, v := range m {
 		out[k] = v
 	}
-	out[mKeyValue] = expanded
+	out[match.KeyValue] = expanded
 	return out, nil
 }
 
@@ -91,14 +92,14 @@ func conditionEnv() launch.Binding { return launch.Binding{} }
 // System and kind are always literal in a path read — path.go turns the level check on that —
 // so the subtree is knowable without firing anything, which is what lets a read participate in
 // the skip rather than defeating it.
-func conditionReads(m Match) []Subtree {
+func conditionReads(m match.Match) []match.Subtree {
 	specs, err := readTargets(m.Predicate())
 	if err != nil {
 		return nil // a malformed read is refused at install; here it simply reads nothing
 	}
-	out := make([]Subtree, 0, len(specs))
+	out := make([]match.Subtree, 0, len(specs))
 	for _, s := range specs {
-		out = append(out, SubtreeAt(s.place().Segs()...)) // the read's place, at whatever depth
+		out = append(out, match.SubtreeAt(s.place().Segs()...)) // the read's place, at whatever depth
 	}
 	return out
 }
@@ -110,7 +111,7 @@ func conditionReads(m Match) []Subtree {
 // failures read differently to whoever wrote the rule. "no such name subject" invites them to go
 // looking for a typo; this says the thing that is actually true — a condition is what chooses
 // the subject, so there is not one yet to read a field from.
-func checkConditionReads(m Match) error {
+func checkConditionReads(m match.Match) error {
 	pred := m.Predicate()
 	if pred == nil {
 		return nil

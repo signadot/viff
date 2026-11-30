@@ -9,6 +9,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -520,7 +521,7 @@ func (e *Engine) untilMoot(ctx context.Context, t Trigger, subj entity.Ref, chan
 	if subj == (entity.Ref{}) {
 		return wctx, stop
 	}
-	st := SubtreeAt(subj.Segs()...)
+	st := match.SubtreeAt(subj.Segs()...)
 	ch, unsub, err := e.store.WatchSubtree(st.Depth(), st.Path()...)
 	if err != nil {
 		return wctx, stop

@@ -3,6 +3,7 @@ package trigger
 import (
 	"slices"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -31,7 +32,7 @@ func (e *Engine) stillSelects(t Trigger, subj entity.Ref) bool {
 	// one), so it costs nothing and is the store's head rather than the last CHANGED commit —
 	// which is what "as of now" means here. It can lag an idle store by a heartbeat; a resume
 	// is not that, and this function already errs toward keeping a question when it cannot tell.
-	now, err := e.reader(t.Name).AsOf(e.store.Head(), paths(t.reads())...)
+	now, err := e.reader(t.Name).AsOf(e.store.Head(), match.Paths(t.reads())...)
 	if err != nil {
 		return true
 	}
@@ -52,7 +53,7 @@ func (e *Engine) stillSelects(t Trigger, subj entity.Ref) bool {
 // where stillSelects answers true: here the cost of a wrong yes is an action applied, and the
 // next commit that touches what the rule reads asks again.
 func (e *Engine) selectsNow(t Trigger, subj entity.Ref) bool {
-	now, err := e.reader(t.Name).AsOf(e.store.Head(), paths(t.reads())...)
+	now, err := e.reader(t.Name).AsOf(e.store.Head(), match.Paths(t.reads())...)
 	if err != nil {
 		return false
 	}

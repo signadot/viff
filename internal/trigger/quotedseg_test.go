@@ -3,6 +3,7 @@ package trigger
 import (
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -24,12 +25,12 @@ func TestAQuotedSegmentNamesItInEverySpelling(t *testing.T) {
 		{`demo.pr.".."`, false, true, false}, // the name that is two dots
 		{`demo.pr.1`, false, false, true},
 	} {
-		m, err := ParseExpr(c.addr)
+		m, err := match.ParseExpr(c.addr)
 		if err != nil {
 			t.Errorf("ParseExpr(%q): %v", c.addr, err)
 			continue
 		}
-		p, err := m.pattern()
+		p, err := m.Pattern()
 		if err != nil {
 			t.Errorf("%q: %v", c.addr, err)
 			continue
@@ -40,7 +41,7 @@ func TestAQuotedSegmentNamesItInEverySpelling(t *testing.T) {
 	}
 	// A descent is still a descent, and a quoted one is a name: the two cannot be told apart by
 	// their characters alone, which is why the kind is kept rather than the text.
-	if m, err := ParseExpr("demo..finding"); err != nil || len(m.Segs()) != 3 || m.Segs()[1] != ".." {
+	if m, err := match.ParseExpr("demo..finding"); err != nil || len(m.Segs()) != 3 || m.Segs()[1] != ".." {
 		t.Errorf("ParseExpr(demo..finding) = (%v, %v), want the descent as its own segment", m, err)
 	}
 }
@@ -55,11 +56,11 @@ func TestAReadAndACharterAgreeOnAQuotedStar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := ParseExpr(`demo.pr."*"`)
+	m, err := match.ParseExpr(`demo.pr."*"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := m.pattern()
+	p, err := m.Pattern()
 	if err != nil {
 		t.Fatal(err)
 	}

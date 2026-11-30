@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -40,8 +41,8 @@ func TestASpawnCarriesTheCommitThatCausedIt(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "review",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewing"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewing"}},
 		},
 		Action: Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},

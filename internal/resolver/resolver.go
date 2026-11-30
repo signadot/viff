@@ -17,7 +17,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/task"
@@ -57,7 +57,7 @@ type Match struct {
 	// About is the address the ask is about, as a kinded path: an ask about that node or one
 	// beneath it is matched. A path and nothing else: a value changes while an ask stands, and
 	// two matches over values could not be told apart at install.
-	About trigger.Match `tony:"field=about,omitzero"`
+	About match.Match `tony:"field=about,omitzero"`
 	// Labels are the labels the ask carries, each equal (mirror.LabelsOf).
 	Labels map[string]string `tony:"field=labels,omitzero"`
 }

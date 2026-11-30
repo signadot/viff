@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -30,8 +31,8 @@ const claimCharter = `
 func TestALiteralSubjectWakesWhenItsConditionReadMoves(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.Confine(SubtreeAt("drift"))
-	eng.SetReads([]Subtree{SubtreeAt("git")})
+	eng.Confine(match.SubtreeAt("drift"))
+	eng.SetReads([]match.Subtree{match.SubtreeAt("git")})
 
 	head := entity.RefAt("git", "viff", "head")
 	at := entity.RefAt("drift", "cursor", "at")
@@ -55,8 +56,8 @@ func TestALiteralSubjectWakesWhenItsConditionReadMoves(t *testing.T) {
 func TestALiteralSubjectWakesWhenAReadThatDidNotExistYetMoves(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.Confine(SubtreeAt("drift"))
-	eng.SetReads([]Subtree{SubtreeAt("git")})
+	eng.Confine(match.SubtreeAt("drift"))
+	eng.SetReads([]match.Subtree{match.SubtreeAt("git")})
 
 	head := entity.RefAt("git", "viff", "head")
 	at := entity.RefAt("drift", "cursor", "at")

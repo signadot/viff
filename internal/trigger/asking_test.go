@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
@@ -77,7 +78,7 @@ func TestAFiringAsksTheOpenQuestionAndANewOneAfterAnAnswer(t *testing.T) {
 	eng := New(store, countingResolver{asked})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "ship",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []Gate{{Name: "ok", Mode: "ask"}},
 		Action:    Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {

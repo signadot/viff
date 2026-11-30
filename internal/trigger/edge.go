@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 )
@@ -40,8 +41,8 @@ import (
 // subjectAddr is a subject's ADDRESS for a trace line — without the predicate, which
 // subjectText appends and which is a whole charter paragraph once a rule has comments in it.
 // A trace says which rule and where; the predicate is in `viff c rules <name>`.
-func subjectAddr(m Match) string {
-	if s, ok := m.address(); ok {
+func subjectAddr(m match.Match) string {
+	if s, ok := m.Address(); ok {
 		return s
 	}
 	if segs := m.Segs(); len(segs) > 0 {
@@ -78,7 +79,7 @@ func (e *Engine) evaluate(ctx context.Context, t Trigger, c entity.Commit) {
 	// condition over what they may not read does not hold, and a subject they may not read is
 	// not selected.
 	store := e.reader(t.Name)
-	now, err := store.AsOf(c.Rev, paths(reads)...)
+	now, err := store.AsOf(c.Rev, match.Paths(reads)...)
 	if err != nil {
 		// NOT EVALUATED, AND NOT LOOKED AT AGAIN: the commit is marked seen above. It is
 		// kept on the rule so that its author, and whoever counts how often the store does
@@ -86,7 +87,7 @@ func (e *Engine) evaluate(ctx context.Context, t Trigger, c entity.Commit) {
 		e.unread(t.Name, c.Rev, err)
 		return
 	}
-	if e.onlyOwnBookkeeping(t, c, store, paths(reads), now) {
+	if e.onlyOwnBookkeeping(t, c, store, match.Paths(reads), now) {
 		e.tracef("%s: rev %d changed only its own bookkeeping; not a cause", t.Name, c.Rev)
 		return
 	}
@@ -98,7 +99,7 @@ func (e *Engine) evaluate(ctx context.Context, t Trigger, c entity.Commit) {
 		// this is the state as of the commit before C whether or not C-1 is itself a commit.
 		// Deriving the edge from the store instead of from engine memory is what makes a
 		// replayed commit (a catch-up, a restart) reach the same verdict as the live one.
-		before, err := store.AsOf(c.Rev-1, paths(reads)...)
+		before, err := store.AsOf(c.Rev-1, match.Paths(reads)...)
 		if err != nil {
 			e.unread(t.Name, c.Rev, fmt.Errorf("reading the commit before it, rev %d: %w", c.Rev-1, err))
 			return
@@ -223,10 +224,10 @@ func (s *sight) forgetFrom(rev int64) {
 // condition, and the set it acts on. It is both what a scoped engine watches and what the
 // commit skip is asked about — the same list, because a trigger's verdict can only change when
 // something it reads does.
-func (t Trigger) reads() []Subtree {
-	seen := map[Subtree]bool{}
-	var out []Subtree
-	add := func(sts []Subtree) {
+func (t Trigger) reads() []match.Subtree {
+	seen := map[match.Subtree]bool{}
+	var out []match.Subtree
+	add := func(sts []match.Subtree) {
 		for _, st := range sts {
 			if !seen[st] {
 				seen[st] = true
@@ -236,7 +237,7 @@ func (t Trigger) reads() []Subtree {
 	}
 	add(t.Condition.On.Subtrees())
 	add(t.Condition.When.Subtrees())
-	add(matchFormula(t.Condition.Subject).Subtrees())
+	add(match.MatchWhen(t.Condition.Subject).Subtrees())
 	// What the SUBJECT's own predicate reads, which is a read like any other for this purpose.
 	// `touches` skips a commit on the argument that a trigger whose reads did not change reaches
 	// the same verdict — and a condition comparing against another entity's field reaches a
@@ -261,7 +262,7 @@ func (t Trigger) touches(c entity.Commit) bool {
 		// `demo`, or `demo` removed, replaces everything a rule about `demo.pr.*` reads though
 		// no address under it is named. A rule about `demo.pr.*` is still not woken by the task
 		// record of the run reviewing it: the segments are compared as segments.
-		if c.Touches(st.pattern()) {
+		if c.Touches(st.KPattern()) {
 			return true
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -53,8 +54,8 @@ func prRef(id string) entity.Ref { return entity.RefAt("demo", "pr", id) }
 // prSubject is a demo:pr at a specific stage — the subject of most of these triggers, and
 // with no `when` beside it, their cause too. A field predicate rather than a bare kind, so
 // advancing the stage does not re-fire the trigger.
-func prSubject(stage string) Match {
-	return Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": stage}}
+func prSubject(stage string) match.Match {
+	return match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": stage}}
 }
 
 // waitField polls until store[ref].Payload[key] == want, or fails after a deadline.
@@ -226,7 +227,7 @@ func TestOnHookValidation(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	// A subject the action can advance past: these cases are about onX validation, and a
 	// charter that would re-spawn forever is a poor example to make them from.
-	cond := Condition{Subject: Match{"path": pathOf("demo", "pr", "*"),
+	cond := Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 		"value": map[string]any{"stage": "open"}}}
 
 	if err := eng.AddTrigger(Trigger{

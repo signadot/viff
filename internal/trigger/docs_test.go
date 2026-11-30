@@ -11,6 +11,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/runner"
@@ -258,7 +259,7 @@ func parseWithin(text string, d time.Duration) (trigs []Trigger, nodes []*ir.Nod
 // example in trigger-model.md derived with no stratum and did not install.)
 type pkgDecl struct {
 	at    string
-	reads []Subtree
+	reads []match.Subtree
 }
 
 // parseBlock reads a block as a charter, in either dialect: a fielded charter, or the shorthand —

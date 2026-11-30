@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -22,9 +23,9 @@ import (
 // most of these tests install.
 func demoStrata() []Stratum {
 	return []Stratum{
-		{Name: "observe", Level: 0, Match: []Match{mm("gh")}},
-		{Name: "sdlc", Level: 10, Match: []Match{mm("signadot")}},
-		{Name: "effectuate", Level: 100, Match: []Match{mm("do")}},
+		{Name: "observe", Level: 0, Match: []match.Match{mm("gh")}},
+		{Name: "sdlc", Level: 10, Match: []match.Match{mm("signadot")}},
+		{Name: "effectuate", Level: 100, Match: []match.Match{mm("do")}},
 	}
 }
 
@@ -50,8 +51,8 @@ func newEng(t *testing.T) (*Engine, entity.Store) {
 // written in the first place.
 func TestTwoStrataCannotShareALevel(t *testing.T) {
 	eng, _ := newEng(t)
-	withStrata(t, eng, Stratum{Name: "a", Level: 10, Match: []Match{mm("x")}})
-	err := eng.AddStratum(Stratum{Name: "b", Level: 10, Match: []Match{mm("y")}})
+	withStrata(t, eng, Stratum{Name: "a", Level: 10, Match: []match.Match{mm("x")}})
+	err := eng.AddStratum(Stratum{Name: "b", Level: 10, Match: []match.Match{mm("y")}})
 	if err == nil {
 		t.Fatal("installed two strata at level 10")
 	}
@@ -64,12 +65,12 @@ func TestTwoStrataCannotShareALevel(t *testing.T) {
 // levels, and "strictly higher" has two answers for it.
 func TestOverlappingStrataAreRefused(t *testing.T) {
 	eng, _ := newEng(t)
-	withStrata(t, eng, Stratum{Name: "a", Level: 0, Match: []Match{mm("gh")}})
+	withStrata(t, eng, Stratum{Name: "a", Level: 0, Match: []match.Match{mm("gh")}})
 	for _, over := range []Stratum{
-		{Name: "same", Level: 10, Match: []Match{mm("gh")}},
-		{Name: "narrower", Level: 20, Match: []Match{mm("gh.pr")}},
-		{Name: "everything", Level: 30, Match: []Match{{}}},
-		{Name: "anykind", Level: 40, Match: []Match{mm("*.pr")}},
+		{Name: "same", Level: 10, Match: []match.Match{mm("gh")}},
+		{Name: "narrower", Level: 20, Match: []match.Match{mm("gh.pr")}},
+		{Name: "everything", Level: 30, Match: []match.Match{{}}},
+		{Name: "anykind", Level: 40, Match: []match.Match{mm("*.pr")}},
 	} {
 		if err := eng.AddStratum(over); err == nil {
 			t.Errorf("%s: installed a stratum overlapping gh", over.Name)
@@ -77,8 +78,8 @@ func TestOverlappingStrataAreRefused(t *testing.T) {
 	}
 	// Disjoint at any segment is fine.
 	withStrata(t, eng,
-		Stratum{Name: "other-place", Level: 50, Match: []Match{mm("linear")}},
-		Stratum{Name: "other-subplace", Level: 60, Match: []Match{mm("linear2.issue")}},
+		Stratum{Name: "other-place", Level: 50, Match: []match.Match{mm("linear")}},
+		Stratum{Name: "other-subplace", Level: 60, Match: []match.Match{mm("linear2.issue")}},
 	)
 }
 
@@ -87,11 +88,11 @@ func TestOverlappingStrataAreRefused(t *testing.T) {
 func TestStratumMatchIsAddressOnly(t *testing.T) {
 	eng, _ := newEng(t)
 	bad := map[string]Stratum{
-		"a predicate":   {Name: "c", Level: 0, Match: []Match{{"path": pathOf("gh"), "value": map[string]any{"stage": "open"}}}},
+		"a predicate":   {Name: "c", Level: 0, Match: []match.Match{{"path": pathOf("gh"), "value": map[string]any{"stage": "open"}}}},
 		"no match":      {Name: "d", Level: 0},
-		"a bad name":    {Name: "a.b", Level: 0, Match: []Match{mm("gh")}},
-		"a bad level":   {Name: "e", Level: -1, Match: []Match{mm("gh")}},
-		"an empty name": {Name: "", Level: 0, Match: []Match{mm("gh")}},
+		"a bad name":    {Name: "a.b", Level: 0, Match: []match.Match{mm("gh")}},
+		"a bad level":   {Name: "e", Level: -1, Match: []match.Match{mm("gh")}},
+		"an empty name": {Name: "", Level: 0, Match: []match.Match{mm("gh")}},
 	}
 	for why, s := range bad {
 		if err := eng.AddStratum(s); err == nil {
@@ -123,7 +124,7 @@ func TestSubjectMustBeInsideItsStratum(t *testing.T) {
 		// The case containment exists for: this OVERLAPS gh and is not contained by it, so a
 		// rule written this way would act on entities at every level.
 		"any first segment": {Name: "x2", Stratum: "observe", Condition: Condition{Subject: mm("*.issue.*")}},
-		"everything":        {Name: "x3", Stratum: "observe", Condition: Condition{Subject: Match{}}},
+		"everything":        {Name: "x3", Stratum: "observe", Condition: Condition{Subject: match.Match{}}},
 	}
 	for why, tr := range bad {
 		if err := eng.AddTrigger(tr); err == nil {
@@ -313,8 +314,8 @@ func TestDeriveContentMustBeLiteral(t *testing.T) {
 func TestDeriveResolvesSubjectAndStaysInert(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "raise",
@@ -496,8 +497,8 @@ func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 func TestDeriveIsIdempotentPerSubject(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "derive-one",
@@ -548,7 +549,7 @@ func TestARuleIsHeldUntilItsStratumArrives(t *testing.T) {
 		t.Fatal("two rules were held under one name")
 	}
 	// And it installs when its stratum does.
-	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []Match{mm("gh")}})
+	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
 	if len(eng.Triggers()) != 1 {
 		t.Fatalf("the held rule did not install when its stratum arrived: %d installed", len(eng.Triggers()))
 	}
@@ -569,7 +570,7 @@ func TestAHeldRuleCanBeRemoved(t *testing.T) {
 	if !eng.RemoveTrigger("early") {
 		t.Fatal("removing a held rule reported that it did not exist")
 	}
-	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []Match{mm("gh")}})
+	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
 	if len(eng.Triggers()) != 0 {
 		t.Fatal("a removed rule came back when its stratum arrived")
 	}
@@ -631,7 +632,7 @@ func TestStrataSurviveARestart(t *testing.T) {
 	waitArmed(t, second, "r") // the rule came back installed, whichever record the picture gave first
 	// The match round-tripped as a match, not as whatever a naive encoding would have made
 	// of it — this is what the raw escape on the stratum entity is for.
-	if !Matches(got[0].Match).contains(mm("gh.issue.*")) {
+	if !match.Matches(got[0].Match).Contains(mm("gh.issue.*")) {
 		t.Fatalf("the stratum's pattern did not survive the round trip: %+v", got[0].Match)
 	}
 }
@@ -640,9 +641,9 @@ func TestStrataSurviveARestart(t *testing.T) {
 
 func TestStratumRoundTrip(t *testing.T) {
 	for _, s := range []Stratum{
-		{Name: "one", Level: 0, Match: []Match{mm("gh")}},
-		{Name: "union", Level: 10, Match: []Match{mm("gh"), mm("linear"), mm("slack")}},
-		{Name: "kinded", Level: 20, Match: []Match{mm("do.approve")}},
+		{Name: "one", Level: 0, Match: []match.Match{mm("gh")}},
+		{Name: "union", Level: 10, Match: []match.Match{mm("gh"), mm("linear"), mm("slack")}},
+		{Name: "kinded", Level: 20, Match: []match.Match{mm("do.approve")}},
 	} {
 		node, err := s.ToTonyIR()
 		if err != nil {
@@ -772,20 +773,20 @@ func TestUnknownRuleFieldsAreNamed(t *testing.T) {
 func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	// gh.issue.1 stage a → b (depth 1), b → derive (depth 2), and the level above acts off
 	// the derive (depth 3).
 	for _, tr := range []Trigger{{
 		Name:      "advance",
 		Stratum:   "low",
-		Condition: Condition{Subject: Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "a"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "a"}}},
 		Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 	}, {
 		Name:      "derives",
 		Stratum:   "low",
-		Condition: Condition{Subject: Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "b"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "b"}}},
 		Action:    deriveAction("signadot.feature", entity.Obj{"priority": "urgent"}),
 	}, {
 		Name:    "consumes",
@@ -863,7 +864,7 @@ func TestSubjectPartsResolveInAPatch(t *testing.T) {
 			t.Errorf("%s: %v", in, err)
 			continue
 		}
-		if txt, _ := scalarText(got); txt != want {
+		if txt, _ := match.ScalarText(got); txt != want {
 			t.Errorf("%s = %q, want %q", in, txt, want)
 		}
 	}
@@ -885,7 +886,7 @@ func TestAFiringWithdrawsWhenItsSubjectMovesOnUnderTheGate(t *testing.T) {
 	eng := New(store, blockingResolver{release: release})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "record",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []Gate{{Mode: "ask"}},
 		Action:    Action{Patch: entity.Obj{"sawStage": ".[subject.value.stage]", "sawAt": ".[subject.commit]"}.Payload()},
 	}); err != nil {
@@ -929,9 +930,9 @@ func (r blockingResolver) Resolve(ctx context.Context, q task.GateQuestion, tu t
 
 // mustSteps builds a path match from steps — the spelling a charter writes as
 // `path: "a.b.*"`, for a test assembling a rule in Go.
-func mustSteps(t *testing.T, steps ...string) Match {
+func mustSteps(t *testing.T, steps ...string) match.Match {
 	t.Helper()
-	m, err := ParseSteps(steps)
+	m, err := match.ParseSteps(steps)
 	if err != nil {
 		t.Fatalf("ParseSteps(%v): %v", steps, err)
 	}
@@ -940,7 +941,7 @@ func mustSteps(t *testing.T, steps ...string) Match {
 
 // withValue puts a payload predicate on a match — the `value:` a charter writes beside its
 // `path:`.
-func withValue(m Match, pred map[string]any) Match {
+func withValue(m match.Match, pred map[string]any) match.Match {
 	m["value"] = pred
 	return m
 }

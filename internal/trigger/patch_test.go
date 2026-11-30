@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -113,7 +114,7 @@ func TestPatchCreatesNamedSubject(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "record",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
+			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: mm("audit.record.latest"),
 		},
 		Action: Action{Patch: entity.Obj{"stage": "noted"}.Payload()},

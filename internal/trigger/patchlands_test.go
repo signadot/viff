@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -22,7 +23,7 @@ func TestAPatchDoesNotReplaceTheContainerItLandsOn(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "tally",
-		Condition: Condition{Subject: Match{
+		Condition: Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "counting"},
 		}},
@@ -77,7 +78,7 @@ func TestAPatchStillCreatesANestedKey(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name: "note",
-		Condition: Condition{Subject: Match{
+		Condition: Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "shipping"},
 		}},

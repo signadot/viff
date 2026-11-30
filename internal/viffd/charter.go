@@ -15,6 +15,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -1314,7 +1315,7 @@ func (tx *charterTx) rule(def *ir.Node) (int, error) {
 	//
 	// Decided before anything is read from the store: whose a rule stands as is the perms
 	// mirror's (ActsAs), and the record snapshot below is only for undoing an install.
-	if had && tx.as() == entity.SystemCharter && before == tx.as() && trigger.SameText(old, t) {
+	if had && tx.as() == entity.SystemCharter && before == tx.as() && match.SameText(old, t) {
 		return http.StatusCreated, nil
 	}
 	// AND WHOSE IT STOOD AS, which is its perms record and not anything in the rule. An install

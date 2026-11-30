@@ -5,6 +5,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -54,7 +55,7 @@ func TestADeepReadAddressAnswers(t *testing.T) {
 // getPathOf is a `!get-path` whose address is one kinded path string, built as a node so the quoting in
 // it is the path's own rather than tony's.
 func getPathOf(addr string) func(*testing.T) *ir.Node {
-	return func(*testing.T) *ir.Node { return ir.FromString(addr).WithTag("!" + GetPathTag) }
+	return func(*testing.T) *ir.Node { return ir.FromString(addr).WithTag("!" + match.GetPathTag) }
 }
 
 // readNode is a read written as tony.

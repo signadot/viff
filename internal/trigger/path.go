@@ -75,16 +75,10 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
-)
-
-// The two tags, and the payload-path key they share.
-const (
-	GetPathTag   = "get-path"
-	ListPathsTag = "list-paths"
-	pathKey      = "path"
 )
 
 // isWildSeg reports whether a segment is a bare `*` — a whole position left open, as against a
@@ -119,11 +113,11 @@ func addressPattern(v *ir.Node) ([]*ir.Node, error) {
 		}
 		return segs, nil
 	case v.Type == ir.ArrayType:
-		if !isLayoutTag(v.Tag) {
+		if !match.IsLayoutTag(v.Tag) {
 			return nil, fmt.Errorf("an address is a list of segments, and !%s is not one of its "+
-				"spellings — write `[git, repo, abc]`", tagName(v))
+				"spellings — write `[git, repo, abc]`", match.TagName(v))
 		}
-		m, err := PathMatch(v.Values)
+		m, err := match.PathMatch(v.Values)
 		if err != nil {
 			return nil, err
 		}
@@ -219,7 +213,7 @@ func (p pathSpec) validateAt() error {
 				p.kind, p.target(), i+1)
 		}
 	}
-	if p.kind != GetPathTag {
+	if p.kind != match.GetPathTag {
 		return nil
 	}
 	// What makes it a GET: neither the entity nor the field may name several things. An entity
@@ -227,11 +221,11 @@ func (p pathSpec) validateAt() error {
 	// and is asked again then: readAddress validates the address it expanded.
 	if lit, ok := entity.PathLiteral(p.At[len(p.At)-1]); !ok || strings.ContainsAny(lit, "*?[") && !exprs.Templated(lit) {
 		return fmt.Errorf("!%s %s: the last segment can name several entities. Use !%s, which "+
-			"answers with a list", p.kind, p.target(), ListPathsTag)
+			"answers with a list", p.kind, p.target(), match.ListPathsTag)
 	}
 	if strings.Contains(p.Path, "*") && !exprs.Templated(p.Path) {
 		return fmt.Errorf("!%s %s: the path %q has a wildcard, which can name several values. "+
-			"Use !%s, which answers with a list", p.kind, p.target(), p.Path, ListPathsTag)
+			"Use !%s, which answers with a list", p.kind, p.target(), p.Path, match.ListPathsTag)
 	}
 	return nil
 }
@@ -270,10 +264,10 @@ func (p pathSpec) checkNoBinding() error {
 		}
 	}
 	if name := tonyeval.GetRaw(p.Path); name != "" {
-		return p.bindingRefusal(name, "its "+pathKey)
+		return p.bindingRefusal(name, "its "+match.PathKey)
 	}
 	if name := firstLetRef(p.Value); name != "" {
-		return p.bindingRefusal(name, "its "+mKeyValue)
+		return p.bindingRefusal(name, "its "+match.KeyValue)
 	}
 	return nil
 }
@@ -312,11 +306,11 @@ func pathKind(n *ir.Node) string {
 	if n == nil {
 		return ""
 	}
-	switch tagName(n) {
-	case GetPathTag:
-		return GetPathTag
-	case ListPathsTag:
-		return ListPathsTag
+	switch match.TagName(n) {
+	case match.GetPathTag:
+		return match.GetPathTag
+	case match.ListPathsTag:
+		return match.ListPathsTag
 	}
 	return ""
 }
@@ -338,10 +332,10 @@ func (p pathSpec) target() string { return strings.Join(p.match().Segs(), ".") }
 
 // match is the read's address as a pattern — what it selects, and what the level check compares
 // against a stratum.
-func (p pathSpec) match() Match {
-	m := Match{mKeyPath: p.At}
+func (p pathSpec) match() match.Match {
+	m := match.Match{match.KeyPath: p.At}
 	if p.Value != nil {
-		m[mKeyValue] = p.Value
+		m[match.KeyValue] = p.Value
 	}
 	return m
 }
@@ -350,7 +344,7 @@ func (p pathSpec) match() Match {
 // check compares against: the literal PREFIX, calculated. A stratum's pattern has to prefix the
 // place to contain it, so a place that stops above the level being decided is contained by
 // nothing and is refused by the check that is the reason for the rule.
-func (p pathSpec) place() Match { return Match{mKeyPath: literalPrefix(p.At)} }
+func (p pathSpec) place() match.Match { return match.Match{match.KeyPath: literalPrefix(p.At)} }
 
 // literalPrefix is the leading segments of an address that name a place rather than leaving one
 // open — the deepest part of it that is settled at install.
@@ -399,12 +393,12 @@ func readSpec(n *ir.Node) (pathSpec, error) {
 		for i, f := range body.Fields {
 			v := ir.Uncomment(body.Values[i])
 			switch f.String {
-			case mKeyValue:
-				if kind == GetPathTag {
+			case match.KeyValue:
+				if kind == match.GetPathTag {
 					return spec, fmt.Errorf("!%s carries a payload predicate, which can name "+
 						"several nodes — a node that is not there does not satisfy it, and one that "+
 						"is might not either. A value slot takes one thing. Use !%s, which answers "+
-						"with a list", kind, ListPathsTag)
+						"with a list", kind, match.ListPathsTag)
 				}
 				spec.Value = body.Values[i]
 			case readKeyAt:
@@ -413,15 +407,15 @@ func readSpec(n *ir.Node) (pathSpec, error) {
 					return spec, fmt.Errorf("!%s: %s: %w", kind, readKeyAt, err)
 				}
 				spec.At = at
-			case pathKey:
+			case match.PathKey:
 				if v == nil || v.Type != ir.StringType {
-					return spec, fmt.Errorf("!%s: %q must be a string", kind, pathKey)
+					return spec, fmt.Errorf("!%s: %q must be a string", kind, match.PathKey)
 				}
 				spec.Path = v.String
 			default:
 				return spec, fmt.Errorf("!%s: unknown key %q (want %s and %s%s) — an address is a "+
-					"kinded path, `at: \"git.viff.head\"`", kind, f.String, readKeyAt, pathKey,
-					map[bool]string{true: ", " + mKeyValue}[kind == ListPathsTag])
+					"kinded path, `at: \"git.viff.head\"`", kind, f.String, readKeyAt, match.PathKey,
+					map[bool]string{true: ", " + match.KeyValue}[kind == match.ListPathsTag])
 			}
 		}
 	default:
@@ -554,7 +548,7 @@ func readAddress(node *ir.Node, env launch.Binding) (pathSpec, error) {
 
 // answer reads whichever cardinality this spec is.
 func (p pathSpec) answer(snap entity.Snapshot) (entity.Payload, error) {
-	if p.kind == GetPathTag {
+	if p.kind == match.GetPathTag {
 		return p.get(snap)
 	}
 	return p.list(snap)
@@ -580,10 +574,10 @@ func (p pathSpec) get(snap entity.Snapshot) (entity.Payload, error) {
 	}
 	v, err := payload.GetKPath(p.Path)
 	if err != nil {
-		return nil, fmt.Errorf("!%s %s: %s %q: %w", p.kind, ref, pathKey, p.Path, err)
+		return nil, fmt.Errorf("!%s %s: %s %q: %w", p.kind, ref, match.PathKey, p.Path, err)
 	}
 	if v == nil {
-		return nil, fmt.Errorf("!%s %s: %s %q is not there", p.kind, ref, pathKey, p.Path)
+		return nil, fmt.Errorf("!%s %s: %s %q is not there", p.kind, ref, match.PathKey, p.Path)
 	}
 	return v, nil
 }
@@ -611,7 +605,7 @@ func (p pathSpec) list(snap entity.Snapshot) (entity.Payload, error) {
 		}
 		vals, err := payload.ListKPath(nil, p.Path)
 		if err != nil {
-			return nil, fmt.Errorf("!%s %s: %s %q: %w", p.kind, ref, pathKey, p.Path, err)
+			return nil, fmt.Errorf("!%s %s: %s %q: %w", p.kind, ref, match.PathKey, p.Path, err)
 		}
 		out = append(out, vals...)
 	}
@@ -633,7 +627,7 @@ func payloadOrNull(p entity.Payload) entity.Payload {
 // it back, so readSpec still knows which cardinality it is answering for.
 func untag(n *ir.Node) *ir.Node {
 	out := n.Clone()
-	out.Tag = ir.TagRemove(ir.TagRemove(out.Tag, "!"+GetPathTag), "!"+ListPathsTag)
+	out.Tag = ir.TagRemove(ir.TagRemove(out.Tag, "!"+match.GetPathTag), "!"+match.ListPathsTag)
 	return out
 }
 

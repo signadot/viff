@@ -34,6 +34,7 @@ import (
 
 	"go.viff.dev/viff/internal/resolver"
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -4008,7 +4009,7 @@ func (s *Server) flowTree(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subject required (an entity address, e.g. demo.pr.1 or demo.pr.*)", http.StatusBadRequest)
 		return
 	}
-	m, err := trigger.ParseExpr(addr)
+	m, err := match.ParseExpr(addr)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

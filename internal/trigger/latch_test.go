@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
 	"github.com/signadot/tony-format/go-tony/ir"
@@ -19,7 +20,7 @@ import (
 // The latch check, over the shapes a charter actually comes in. It is advisory today (see
 // AddTrigger) — what is pinned here is WHICH shapes it names, since that is the judgement.
 func TestLatchCheck(t *testing.T) {
-	pr := func(pred map[string]any) Match {
+	pr := func(pred map[string]any) match.Match {
 		m := mm("demo.pr.*")
 		if pred != nil {
 			m["value"] = pred
@@ -94,7 +95,7 @@ func TestLatchCheck(t *testing.T) {
 // predicate MEANS: `!not {validated: null}` is "no such field" (a null in a match value is a
 // wildcard, so `{validated: null}` is presence), and writing ANY value falsifies it.
 func TestAbsenceLatchShapeLatches(t *testing.T) {
-	unvalidated := Condition{Subject: Match{
+	unvalidated := Condition{Subject: match.Match{
 		"path": pathOf("demo", "file", "*"),
 		"value": ir.FromKeyVals([]ir.KeyVal{
 			{Key: ir.FromString("validated"), Val: ir.Null()},
@@ -130,7 +131,7 @@ func TestAbsenceLatchShapeLatches(t *testing.T) {
 func TestLatchDecidesShapesKeysCouldNot(t *testing.T) {
 	spawn := &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}
 	subject := func(pred *ir.Node) Condition {
-		return Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": pred}}
+		return Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": pred}}
 	}
 	nested := subject(entity.Obj{"labels": entity.Obj{"urgent": true}}.Payload())
 
@@ -259,7 +260,7 @@ func TestLatchRefusesOnlyWhatItCanSee(t *testing.T) {
 			if got := latchOf(pred, c.act); got != c.want {
 				t.Fatalf("latchOf = %d, want %d", got, c.want)
 			}
-			if err := checkLatch(Condition{Subject: Match{
+			if err := checkLatch(Condition{Subject: match.Match{
 				"path": pathOf("demo", "pr", "*"), "value": pred}}, c.act); (err != nil) != (c.want == latchUntouched || c.want == latchMatches) {
 				t.Fatalf("refusal disagrees with the verdict: %v", err)
 			}
@@ -288,7 +289,7 @@ func TestAFiringDoesNotAskAgainWhileItsWorkRuns(t *testing.T) {
 		Name: "review",
 		// Latches through its onDone — but the task blocks forever, so the latch never
 		// lands and the subject stays selected the whole time.
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"),
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "open"}}},
 		Gates: []Gate{{Name: "go", Mode: "ask"}},
 		Action: Action{
@@ -380,7 +381,7 @@ func TestAddTriggerRefusesAnUnlatchedSpawn(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	err := eng.AddTrigger(Trigger{
 		Name:      "spin",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}},
 	})
 	if err == nil {
@@ -405,11 +406,11 @@ func TestAddTriggerRefusesAnUnlatchedSpawn(t *testing.T) {
 
 // A narrow `on` SAMPLES, and the note says which of the two sentences the charter wrote.
 func TestSamplingAdvice(t *testing.T) {
-	ship := Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}
+	ship := match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}
 	// `on` covers only ci.status, and the subject reads demo.pr — so a PR arriving after the
 	// edge waits for CI to go red and green again.
 	narrow := Trigger{Name: "ship", Condition: Condition{
-		On:      MatchWhen(Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
+		On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
 		Subject: ship,
 	}}
 	notes := advise(narrow)
@@ -425,7 +426,7 @@ func TestSamplingAdvice(t *testing.T) {
 	}
 	// An `on` that covers what the rule reads is not sampling either.
 	full := Trigger{Name: "ship", Condition: Condition{
-		On:      MatchWhen(Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}),
+		On:      match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}),
 		Subject: ship,
 	}}
 	if notes := advise(full); len(notes) != 0 {

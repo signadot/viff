@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -113,7 +114,7 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 	if err != nil {
 		return pkg, err
 	}
-	var reads []trigger.Subtree
+	var reads []match.Subtree
 	for _, def := range g.reads {
 		subs, err := trigger.ReadsFromNode(def)
 		if err != nil {
@@ -200,7 +201,7 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 }
 
 // standingPackage is the engine running the package at confine, where one stands.
-func (s *Server) standingPackage(confine trigger.Subtree) (*trigger.Engine, bool) {
+func (s *Server) standingPackage(confine match.Subtree) (*trigger.Engine, bool) {
 	s.scopeMu.Lock()
 	defer s.scopeMu.Unlock()
 	pe, ok := s.scopeEngs["at:"+confine.Stamp()]
@@ -226,7 +227,7 @@ func encoded(v any) []byte {
 	if err != nil {
 		return nil
 	}
-	b, err := codec.NodeBytes(trigger.Canonical(ir.StripComments(n)), codec.Tony)
+	b, err := codec.NodeBytes(match.Canonical(ir.StripComments(n)), codec.Tony)
 	if err != nil {
 		return nil
 	}

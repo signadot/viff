@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -31,7 +32,7 @@ func TestParseExpr(t *testing.T) {
 		{"local.file.a/b:c", []string{"local", "file", "a/b:c"}},
 	}
 	for _, c := range cases {
-		got, err := ParseExpr(c.in)
+		got, err := match.ParseExpr(c.in)
 		if err != nil {
 			t.Errorf("ParseExpr(%q): %v", c.in, err)
 			continue
@@ -41,12 +42,12 @@ func TestParseExpr(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "   ", ".pr.1"} {
-		if m, err := ParseExpr(bad); err == nil {
+		if m, err := match.ParseExpr(bad); err == nil {
 			t.Errorf("ParseExpr(%q) accepted, got %v", bad, m)
 		}
 	}
 	// A DESCENT IS A QUESTION, and a subject asks one: `demo..1` selects every `1` beneath demo.
-	if m, err := ParseExpr("demo..1"); err != nil || len(m.Segs()) != 3 || m.Segs()[1] != ".." {
+	if m, err := match.ParseExpr("demo..1"); err != nil || len(m.Segs()) != 3 || m.Segs()[1] != ".." {
 		t.Errorf("ParseExpr(demo..1) = (%v, %v), want the descent as its own segment", m.Segs(), err)
 	}
 }

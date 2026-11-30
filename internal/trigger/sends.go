@@ -6,6 +6,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -86,7 +87,7 @@ func SendsFromNode(node *ir.Node, at string) ([]Send, error) {
 }
 
 // sendOf reads one entry, its `from` resolved under the package's address.
-func sendOf(n *ir.Node, pkg Subtree) (Send, error) {
+func sendOf(n *ir.Node, pkg match.Subtree) (Send, error) {
 	if n == nil || n.Type != ir.ObjectType {
 		return Send{}, fmt.Errorf("an outbox is `{from: <place in this package>, to: <io out place>}`")
 	}

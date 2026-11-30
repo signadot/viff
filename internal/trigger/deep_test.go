@@ -8,6 +8,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -18,7 +19,7 @@ import (
 // its entities are `viff-dev.drift.head.<id>` and `viff-dev.drift.finding.<sym>`, four
 // segments. A path carries it whole.
 func TestAMatchMayNameAPathOfAnyDepth(t *testing.T) {
-	m, err := ParseSteps([]string{"viff-dev", "drift", "head", "abc"})
+	m, err := match.ParseSteps([]string{"viff-dev", "drift", "head", "abc"})
 	if err != nil {
 		t.Fatalf("four steps: %v", err)
 	}
@@ -39,7 +40,7 @@ func TestAMatchMayNameAPathOfAnyDepth(t *testing.T) {
 	}
 
 	// A wildcard is a POSITION: `*` means "any one segment, then the rest".
-	star, err := ParseSteps([]string{"viff-dev", "drift", "*", "abc"})
+	star, err := match.ParseSteps([]string{"viff-dev", "drift", "*", "abc"})
 	if err != nil {
 		t.Fatalf("a wildcard step: %v", err)
 	}
@@ -57,12 +58,12 @@ func TestAMatchMayNameAPathOfAnyDepth(t *testing.T) {
 
 	// And the watch it opens is the path up to that wildcard — never the leaf, which would see
 	// an entity's own changes and not its appearance.
-	if got := subtreeOf(star).Path(); len(got) != 2 || got[0] != "viff-dev" || got[1] != "drift" {
+	if got := match.SubtreeOf(star).Path(); len(got) != 2 || got[0] != "viff-dev" || got[1] != "drift" {
 		t.Errorf("the watch subtree is %v, want the path up to the wildcard", got)
 	}
 
 	// A shorter path covers what is under it: MatchRef is "at or under".
-	prefix, _ := ParseSteps([]string{"viff-dev"})
+	prefix, _ := match.ParseSteps([]string{"viff-dev"})
 	if !prefix.MatchRef(entity.RefAt("viff-dev", "drift", "head", "abc")) {
 		t.Error("a one-segment path stopped covering what is under it")
 	}
@@ -86,12 +87,12 @@ func TestARuleSelectsEntitiesFourSegmentsDeep(t *testing.T) {
 	}
 
 	// Select by path, at the pattern's own depth.
-	m, err := ParseSteps([]string{"viff-dev", "drift", "head", "*"})
+	m, err := match.ParseSteps([]string{"viff-dev", "drift", "head", "*"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m[mKeyValue] = ir.FromMap(map[string]*ir.Node{"reviewed": ir.FromString("pending")})
-	pat, err := m.pattern()
+	m[match.KeyValue] = ir.FromMap(map[string]*ir.Node{"reviewed": ir.FromString("pending")})
+	pat, err := m.Pattern()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,11 +102,11 @@ func TestARuleSelectsEntitiesFourSegmentsDeep(t *testing.T) {
 	}
 
 	// The sibling place is a different path, and is not swept in by a wildcard at the leaf.
-	all, err := ParseSteps([]string{"viff-dev", "drift", "head", "*"})
+	all, err := match.ParseSteps([]string{"viff-dev", "drift", "head", "*"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pat, _ = all.pattern()
+	pat, _ = all.Pattern()
 	if len(pat.Select(store)) != 2 {
 		t.Errorf("a leaf wildcard selected %d, want the two under `head`", len(pat.Select(store)))
 	}
@@ -152,13 +153,13 @@ func TestTheIDThatIsAnAsteriskIsNameable(t *testing.T) {
 func TestAPackageKeepsTwoLevelsUnderOneAddress(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.Confine(SubtreeAt("viff-dev", "drift"))
-	eng.SetReads([]Subtree{SubtreeAt("git")})
+	eng.Confine(match.SubtreeAt("viff-dev", "drift"))
+	eng.SetReads([]match.Subtree{match.SubtreeAt("git")})
 
 	for _, st := range []Stratum{
-		{Name: "reflected", Level: 0, Match: []Match{mm("git")}},
-		{Name: "tip", Level: 10, Match: []Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}},
-		{Name: "ledger", Level: 20, Match: []Match{mustPathMatch(t, `{path: "viff-dev.drift.finding"}`)}},
+		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
+		{Name: "tip", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}},
+		{Name: "ledger", Level: 20, Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.finding"}`)}},
 	} {
 		if err := eng.AddStratum(st); err != nil {
 			t.Fatalf("stratum %q: %v", st.Name, err)
@@ -241,13 +242,13 @@ func waitDeep(t *testing.T, store entity.Store, at []string, depth int) {
 }
 
 // mustPathMatch parses one match written in tony, for a test that wants a path pattern.
-func mustPathMatch(t *testing.T, src string) Match {
+func mustPathMatch(t *testing.T, src string) match.Match {
 	t.Helper()
 	node, err := codec.ParseNode([]byte(src), codec.Tony)
 	if err != nil {
 		t.Fatalf("parse %s: %v", src, err)
 	}
-	var m Match
+	var m match.Match
 	if err := m.FromTonyIR(node); err != nil {
 		t.Fatalf("match %s: %v", src, err)
 	}
@@ -362,19 +363,19 @@ func TestAPathContainsOnlyWhatItMatches(t *testing.T) {
 		{`{path: "other.abc"}`, false, false},
 	} {
 		inner := mustPathMatch(t, c.inner)
-		if got := matchContains(name, inner); got != c.contains {
+		if got := match.Contains(name, inner); got != c.contains {
 			t.Errorf("demo.abc contains %s = %v, want %v", c.inner, got, c.contains)
 		}
-		if got := matchOverlap(name, inner); got != c.overlaps {
+		if got := match.Overlap(name, inner); got != c.overlaps {
 			t.Errorf("demo.abc overlaps %s = %v, want %v", c.inner, got, c.overlaps)
 		}
 	}
 	// And the ordinary cases are what they were: `*` contains anything, a prefix contains what
 	// extends it, and crossed wildcards meet.
-	if !matchContains(mustPathMatch(t, `{path: "demo.*"}`), mustPathMatch(t, `{path: "demo.b.c"}`)) {
+	if !match.Contains(mustPathMatch(t, `{path: "demo.*"}`), mustPathMatch(t, `{path: "demo.b.c"}`)) {
 		t.Error("[demo, *] does not contain [demo, b, c]")
 	}
-	if !matchOverlap(mustPathMatch(t, `{path: "demo.*.x"}`), mustPathMatch(t, `{path: "*.pr.x"}`)) {
+	if !match.Overlap(mustPathMatch(t, `{path: "demo.*.x"}`), mustPathMatch(t, `{path: "*.pr.x"}`)) {
 		t.Error("[demo, *, x] and [*, pr, x] do not meet at demo.pr.x")
 	}
 }

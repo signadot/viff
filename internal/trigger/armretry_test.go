@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -35,7 +36,7 @@ func TestARestoredRuleKeepsAskingForItsWatch(t *testing.T) {
 	for _, name := range []string{"review", "other"} {
 		if err := eng.AddTrigger(Trigger{
 			Name:      name,
-			Condition: Condition{Subject: Match{"path": pathOf("demo", name, "*"), "value": map[string]any{"stage": "open"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", name, "*"), "value": map[string]any{"stage": "open"}}},
 			Action:    setStage("reviewed"),
 		}); err != nil {
 			t.Fatalf("AddTrigger %s: %v", name, err)
@@ -97,7 +98,7 @@ func TestArmingSaysWhatTheStoreIsDoing(t *testing.T) {
 	eng.ObserveScoped(t.Context())
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -138,7 +139,7 @@ func TestReadyClosesWhenARuleIsRemovedWhileArming(t *testing.T) {
 	eng.ObserveScoped(t.Context())
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -168,7 +169,7 @@ func TestAFailedWatchReleasesTheWait(t *testing.T) {
 	eng.ObserveScoped(t.Context())
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -197,7 +198,7 @@ func TestReadyFollowsARuleThroughALift(t *testing.T) {
 	eng.ObserveScoped(t.Context())
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)

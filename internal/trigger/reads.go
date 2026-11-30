@@ -6,9 +6,9 @@ import (
 	"strings"
 
 	"github.com/signadot/tony-format/go-tony/ir"
-	"github.com/signadot/tony-format/go-tony/ir/kpath"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -66,25 +66,25 @@ import (
 // declared set rather than accumulating into it, so an operator narrows a package by setting a
 // smaller list; it does not itself check what is already installed against the new set —
 // checkReads does that, at install.
-func (e *Engine) SetReads(in []Subtree) {
-	e.reads = append([]Subtree(nil), in...)
+func (e *Engine) SetReads(in []match.Subtree) {
+	e.reads = append([]match.Subtree(nil), in...)
 	// A rule held for reading what was not declared yet is armed by the next pass; and a
 	// narrowing is RecheckReads's to refuse, not this.
 	e.kick()
 }
 
 // Imports is what this engine declares it reads beyond its own address.
-func (e *Engine) Reads() []Subtree { return append([]Subtree(nil), e.reads...) }
+func (e *Engine) Reads() []match.Subtree { return append([]match.Subtree(nil), e.reads...) }
 
 // readable is everything this engine may read: its own address, and what it declares it reads.
 //
 // Its own address is always readable and is never written down — a package reading what it
 // wrote is not a dependency on anybody, and requiring it to be declared would make every
 // charter carry a line that says nothing.
-func (e *Engine) readable() Matches {
-	out := Matches{e.confine.match()}
+func (e *Engine) readable() match.Matches {
+	out := match.Matches{e.confine.Match()}
 	for _, im := range e.reads {
-		out = append(out, im.match())
+		out = append(out, im.Match())
 	}
 	return out
 }
@@ -94,41 +94,33 @@ func (e *Engine) readable() Matches {
 // Unconfined engines are unchecked: baseline has no address to be outside of, and a charter that
 // may write anywhere has nothing a reads graph would tell anybody.
 func (e *Engine) checkReads(t Trigger) error {
-	if !e.confine.confined() {
+	if !e.confine.Confined() {
 		return nil
 	}
 	allowed := e.readable()
 	for _, st := range t.outsideReads() {
-		if allowed.contains(st.match()) {
+		if allowed.Contains(st.Match()) {
 			continue
 		}
 		return fmt.Errorf("rule %q reads %s, which %s does not declare: a charter installed at an "+
 			"address reads inside it and what it declares, so that the graph over packages can be "+
 			"checked for a cycle. Add it: `reads: [%s]`%s",
-			t.Name, st.readText(), e.confine, st.stamp(), readsHint(e.reads))
+			t.Name, st.ReadText(), e.confine, st.Stamp(), readsHint(e.reads))
 	}
 	return nil
 }
 
 // readsHint says what is declared already, so a refusal does not send somebody to look it up.
-func readsHint(in []Subtree) string {
+func readsHint(in []match.Subtree) string {
 	if len(in) == 0 {
 		return " (this package reads nothing)"
 	}
 	var names []string
 	for _, im := range in {
-		names = append(names, im.stamp())
+		names = append(names, im.Stamp())
 	}
 	sort.Strings(names)
 	return " (it reads " + strings.Join(names, ", ") + ")"
-}
-
-// readText is a subtree as a refusal names it — the address prefix a read landed in.
-func (s Subtree) readText() string {
-	if !s.confined() {
-		return "anywhere (a read with no system names every entity there is)"
-	}
-	return s.String()
 }
 
 // importReads is every subtree this rule READS: its condition's, and the path reads anywhere in
@@ -138,10 +130,10 @@ func (s Subtree) readText() string {
 // watched (a read inside an action is answered when the action fires, not before) and is a
 // dependency all the same. So this walks the rule's own document for path reads rather than
 // enumerating the places an action can hold one — a walk cannot fall behind a new field.
-func (t Trigger) outsideReads() []Subtree {
-	seen := map[Subtree]bool{}
-	var out []Subtree
-	add := func(st Subtree) {
+func (t Trigger) outsideReads() []match.Subtree {
+	seen := map[match.Subtree]bool{}
+	var out []match.Subtree
+	add := func(st match.Subtree) {
 		if !seen[st] {
 			seen[st] = true
 			out = append(out, st)
@@ -158,7 +150,7 @@ func (t Trigger) outsideReads() []Subtree {
 				// a path read carries as a path rather than as two dimensions. Reading
 				// System/Kind here answered "" for an `at:` read, so a declared read of
 				// `viff-dev.drift.finding` looked like a read of everything.
-				add(SubtreeAt(sp.place().Segs()...))
+				add(match.SubtreeAt(sp.place().Segs()...))
 			}
 		}
 	}
@@ -173,14 +165,14 @@ func (t Trigger) outsideReads() []Subtree {
 // installing there would let a charter write the records viff keeps about its own running, and a
 // read writes nothing. What a package's rules see there is still what their installer may read.
 // It used to be parsed as an install address and refused with that address's reason.
-func ParseReads(in []string) ([]Subtree, error) {
-	out := make([]Subtree, 0, len(in))
+func ParseReads(in []string) ([]match.Subtree, error) {
+	out := make([]match.Subtree, 0, len(in))
 	for _, s := range in {
 		st, err := parseRead(s)
 		if err != nil {
 			return nil, fmt.Errorf("reads: %w", err)
 		}
-		if !st.confined() {
+		if !st.Confined() {
 			return nil, fmt.Errorf("reads: an empty address reads the whole viff instance, which is "+
 				"what having a declaration is for; name a system (`git`) or a system and a kind "+
 				"(`demo.pr`) — got %q", s)
@@ -191,53 +183,30 @@ func ParseReads(in []string) ([]Subtree, error) {
 }
 
 // parseRead is ParseAt for an address a package reads: the same spelling, viff's half allowed.
-func parseRead(at string) (Subtree, error) {
+func parseRead(at string) (match.Subtree, error) {
 	if at == "" {
-		return Subtree{}, nil
+		return match.Subtree{}, nil
 	}
 	segs, err := entity.PathSegs(at)
 	if err != nil {
-		return Subtree{}, fmt.Errorf("an address %q: %w", at, err)
+		return match.Subtree{}, fmt.Errorf("an address %q: %w", at, err)
 	}
 	for _, sg := range segs {
 		if sg == "" {
-			return Subtree{}, fmt.Errorf("an address has an empty segment: %q", at)
+			return match.Subtree{}, fmt.Errorf("an address has an empty segment: %q", at)
 		}
 	}
-	return SubtreeAt(segs...), nil
+	return match.SubtreeAt(segs...), nil
 }
 
 // StampReads renders the declaration the way a record stores them: the dotted address each, in the
 // order they were declared.
-func StampReads(in []Subtree) []string {
+func StampReads(in []match.Subtree) []string {
 	out := make([]string, 0, len(in))
 	for _, st := range in {
-		out = append(out, st.stamp())
+		out = append(out, st.Stamp())
 	}
 	return out
-}
-
-// Overlaps reports whether two subtrees can name one address — which is the question a read
-// graph asks: package P depends on package Q exactly when what P reads meets what Q may write.
-//
-// Level by level, where an empty level is a wildcard: `demo` overlaps `demo.pr` because one
-// contains the other, and `demo.pr` and `demo.issue` overlap nowhere.
-func (s Subtree) Overlaps(o Subtree) bool {
-	// SEGMENT BY SEGMENT, as far as the shorter goes, each asked of kpath (entity.Overlap,
-	// entity.KPathDisjoint): `demo` meets `demo.pr` because one extends the other, `demo.pr`
-	// misses `demo.issue`, and `demo.*.x` meets `*.pr.x` at `demo.pr.x` — which neither is a
-	// prefix of, so asking MatchesPrefix each way would miss it. Parsing rather than splitting is
-	// what keeps a quoted segment (`demo."a.b"`) one segment.
-	mine, err := kpath.Parse(s.kp)
-	if err != nil {
-		return false
-	}
-	theirs, err := kpath.Parse(o.kp)
-	if err != nil {
-		return false
-	}
-	return entity.Overlap(entity.KPathSegments(mine), entity.KPathSegments(theirs), entity.KPathDisjoint,
-		func(kp *kpath.KPath) bool { return kp.Descend })
 }
 
 // ── the reads graph ─────────────────────────────────────────────────────────
@@ -257,14 +226,14 @@ func (s Subtree) Overlaps(o Subtree) bool {
 // It is asked of the WHOLE graph rather than of the new package's neighbours, because an install
 // changes one node's edges and a cycle is a property of the graph — and it is asked on every
 // install, including a re-install that narrows what it reads, since the graph moves either way.
-func Cycle(pkgs map[string][]Subtree) string {
+func Cycle(pkgs map[string][]match.Subtree) string {
 	// The nodes, in one order, so two runs report the same cycle out of several.
 	names := make([]string, 0, len(pkgs))
 	for at := range pkgs {
 		names = append(names, at)
 	}
 	sort.Strings(names)
-	at := map[string]Subtree{}
+	at := map[string]match.Subtree{}
 	for _, n := range names {
 		st, err := ParseAt(n)
 		if err != nil {
@@ -350,7 +319,7 @@ func (e *Engine) RecheckReads() error {
 // address is written as steps everywhere else in a charter (tonycodec.go), and a declaration
 // that took only the dotted form would be the one place in the grammar where the printed form
 // of an address cannot be pasted back.
-func ReadsFromNode(node *ir.Node) ([]Subtree, error) {
+func ReadsFromNode(node *ir.Node) ([]match.Subtree, error) {
 	node = ir.Uncomment(node)
 	if node == nil {
 		return nil, nil
@@ -371,7 +340,7 @@ func ReadsFromNode(node *ir.Node) ([]Subtree, error) {
 		return nil, fmt.Errorf("reads: a list of addresses (`reads: [git, drift]`), not %v",
 			field.Type)
 	}
-	out := make([]Subtree, 0, len(field.Values))
+	out := make([]match.Subtree, 0, len(field.Values))
 	for _, v := range field.Values {
 		st, err := importSubtree(v)
 		if err != nil {
@@ -383,18 +352,18 @@ func ReadsFromNode(node *ir.Node) ([]Subtree, error) {
 }
 
 // importSubtree reads one element of the list: a place, as a kinded path.
-func importSubtree(v *ir.Node) (Subtree, error) {
-	if tagName(v) == ViffPathTag {
-		return Subtree{}, fmt.Errorf("reads: !%s is not a spelling of an address — write the "+
-			"kinded path (`git`, `demo.pr`)", ViffPathTag)
+func importSubtree(v *ir.Node) (match.Subtree, error) {
+	if match.TagName(v) == match.ViffPathTag {
+		return match.Subtree{}, fmt.Errorf("reads: !%s is not a spelling of an address — write the "+
+			"kinded path (`git`, `demo.pr`)", match.ViffPathTag)
 	}
-	text, ok := stepText(ir.Uncomment(v))
+	text, ok := match.StepText(ir.Uncomment(v))
 	if !ok {
-		return Subtree{}, fmt.Errorf("reads: an address is a kinded path; got %v", v.Type)
+		return match.Subtree{}, fmt.Errorf("reads: an address is a kinded path; got %v", v.Type)
 	}
 	sts, err := ParseReads([]string{text})
 	if err != nil {
-		return Subtree{}, err
+		return match.Subtree{}, err
 	}
 	return sts[0], nil
 }

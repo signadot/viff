@@ -1,4 +1,4 @@
-package trigger
+package match
 
 import (
 	"fmt"
@@ -101,14 +101,14 @@ type Match map[string]any
 
 // The keys a match carries: the address it reaches and the payload predicate.
 const (
-	mKeyPath  = "path"  // the address as a path: `[viff-dev, drift, head, "*"]`
-	mKeyValue = "value" // the payload predicate: any tony match, at the payload root
+	KeyPath  = "path"  // the address as a path: `[viff-dev, drift, head, "*"]`
+	KeyValue = "value" // the payload predicate: any tony match, at the payload root
 )
 
 // matchKeys is the closed set of keys a Match may carry. Its disjointness from the formula tag
 // names is load-bearing and asserted in match_test.go: an object is classified as a match or as a
 // formula tag by its keys, so the two namespaces must not collide.
-var matchKeys = map[string]bool{mKeyPath: true, mKeyValue: true}
+var Keys = map[string]bool{KeyPath: true, KeyValue: true}
 
 // removedKeys are keys a match does not take, named so a charter carrying one fails with the
 // spelling it wants instead of "unknown key".
@@ -133,26 +133,26 @@ func (m Match) Validate() error {
 		if why, gone := removedKeys[k]; gone {
 			return fmt.Errorf("match: %q is not a key: %s", k, why)
 		}
-		if !matchKeys[k] {
+		if !Keys[k] {
 			unknown = append(unknown, k)
 		}
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
 		return fmt.Errorf("match: unknown key(s) %s (want %s and %s)",
-			strings.Join(unknown, ", "), mKeyPath, mKeyValue)
+			strings.Join(unknown, ", "), KeyPath, KeyValue)
 	}
-	if p, present := m[mKeyPath]; present {
+	if p, present := m[KeyPath]; present {
 		segs, ok := p.([]*ir.Node)
 		if !ok || len(segs) == 0 {
-			return fmt.Errorf("match: %q is a list of segments", mKeyPath)
+			return fmt.Errorf("match: %q is a list of segments", KeyPath)
 		}
 		for i, n := range segs {
 			if n == nil {
 				return fmt.Errorf("match: segment %d of the path is empty", i+1)
 			}
-			if isLayoutTag(n.Tag) {
-				if _, ok := stepText(n); !ok {
+			if IsLayoutTag(n.Tag) {
+				if _, ok := StepText(n); !ok {
 					return fmt.Errorf("match: segment %d is a name or a match over one; got %v", i+1, n.Type)
 				}
 				continue
@@ -172,13 +172,13 @@ func (m Match) Validate() error {
 	// refused here is a Go value tony cannot represent at all, and a tag that names no operator:
 	// tony skips a tag it does not know, so `{stage: !gloob "op*"}` would match by plain
 	// equality against a value no payload holds, and the rule would install and never fire.
-	if v, present := m[mKeyValue]; present {
+	if v, present := m[KeyValue]; present {
 		pred, ok := predicateNode(v)
 		if !ok {
-			return fmt.Errorf("match: %q must be a payload predicate, got %T", mKeyValue, v)
+			return fmt.Errorf("match: %q must be a payload predicate, got %T", KeyValue, v)
 		}
 		if err := checkOps(pred); err != nil {
-			return fmt.Errorf("match: %q: %w", mKeyValue, err)
+			return fmt.Errorf("match: %q: %w", KeyValue, err)
 		}
 	}
 	return nil
@@ -189,7 +189,7 @@ func (m Match) Validate() error {
 // (`value: {stage: !glob "review*"}`) through to tony.Match, and what lets a predicate be a
 // scalar so a scalar payload can be matched.
 func (m Match) Predicate() *ir.Node {
-	n, _ := predicateNode(m[mKeyValue])
+	n, _ := predicateNode(m[KeyValue])
 	return n
 }
 
@@ -259,7 +259,7 @@ func (m Match) Selects() bool {
 // MatchEvent reports whether an observed change satisfies the match — the EDGE face, used to
 // dispatch a `when` against one change event. An invalid match matches nothing.
 func (m Match) MatchEvent(ev entity.Event) bool {
-	p, err := m.pattern()
+	p, err := m.Pattern()
 	if err != nil {
 		return false
 	}
@@ -285,7 +285,7 @@ func (m Match) Select(r entity.Reader) []entity.Ref {
 		}
 		return []entity.Ref{ref}
 	}
-	p, err := m.pattern()
+	p, err := m.Pattern()
 	if err != nil {
 		return nil
 	}
@@ -295,7 +295,7 @@ func (m Match) Select(r entity.Reader) []entity.Ref {
 }
 
 // pattern is the match as the store's selector: its path and its predicate.
-func (m Match) pattern() (entity.Pattern, error) {
+func (m Match) Pattern() (entity.Pattern, error) {
 	if err := m.Validate(); err != nil {
 		return entity.Pattern{}, err
 	}
@@ -315,7 +315,7 @@ func (m Match) pattern() (entity.Pattern, error) {
 var layoutTags = map[string]bool{"!bracket": true, "!literal": true}
 
 // semTags returns the tags an AUTHOR wrote, in chain order, each "!"-prefixed.
-func semTags(tag string) []string {
+func SemTags(tag string) []string {
 	var out []string
 	for tag != "" {
 		head, _, rest := ir.TagArgs(tag)
@@ -328,7 +328,7 @@ func semTags(tag string) []string {
 }
 
 // isLayoutTag reports whether a tag chain carries nothing an author wrote.
-func isLayoutTag(tag string) bool { return len(semTags(tag)) == 0 }
+func IsLayoutTag(tag string) bool { return len(SemTags(tag)) == 0 }
 
 // checkOps reports the first tag in a match that names no operator.
 //
@@ -340,7 +340,7 @@ func checkOps(n *ir.Node) error {
 	if n == nil {
 		return nil
 	}
-	for _, t := range semTags(n.Tag) {
+	for _, t := range SemTags(n.Tag) {
 		name, _, _ := ir.TagArgs(t)
 		name = strings.TrimPrefix(name, "!")
 		// A path read is viff's own, answered before tony is handed the match (path.go), so
@@ -368,7 +368,7 @@ func tagText(n *ir.Node) string {
 	if n == nil {
 		return "null"
 	}
-	if ts := semTags(n.Tag); len(ts) > 0 {
+	if ts := SemTags(n.Tag); len(ts) > 0 {
 		return strings.Join(ts, ".")
 	}
 	return n.Type.String()
@@ -461,7 +461,7 @@ func ParseSteps(steps []string) (Match, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("match: a path names no segments")
 	}
-	return Match{mKeyPath: out}, nil
+	return Match{KeyPath: out}, nil
 }
 
 // Segs is the path as names, an operator read as `*` — what a prefix, a watch and a message want.
@@ -480,7 +480,7 @@ func (m Match) Segs() []string {
 
 // SegNodes is the path as PATTERNS, one per segment — the reading that keeps an operator.
 func (m Match) SegNodes() []*ir.Node {
-	p, _ := m[mKeyPath].([]*ir.Node)
+	p, _ := m[KeyPath].([]*ir.Node)
 	return p
 }
 
@@ -494,8 +494,8 @@ func PathMatch(steps []*ir.Node) (Match, error) {
 		}
 		// A NAME is its text, whatever scalar it was written as — `1` is the id of half the nodes
 		// anybody writes down — and a tag the parser attached to record layout is no tag.
-		if isLayoutTag(u.Tag) {
-			text, ok := stepText(u)
+		if IsLayoutTag(u.Tag) {
+			text, ok := StepText(u)
 			if !ok {
 				return nil, fmt.Errorf("match: segment %d is a name or a match over one; got %v",
 					i+1, u.Type)
@@ -509,7 +509,7 @@ func PathMatch(steps []*ir.Node) (Match, error) {
 	if len(segs) == 0 {
 		return nil, fmt.Errorf("match: a path names no segments")
 	}
-	return Match{mKeyPath: segs}, nil
+	return Match{KeyPath: segs}, nil
 }
 
 // Subtree is a watched slice of the viff instance: the address levels above an entity's id, root
@@ -612,7 +612,7 @@ func (s Subtree) root() string {
 // subtree is a path and "is this address under it" is a question the path grammar already
 // answers, wildcards and quoting included. Hand-rolled segment loops got the quoting wrong the
 // moment an id held a dot.
-func (s Subtree) covers(ref entity.Ref) bool {
+func (s Subtree) Covers(ref entity.Ref) bool {
 	if s.kp == "" {
 		return true // the root: every address is under it
 	}
@@ -622,7 +622,7 @@ func (s Subtree) covers(ref entity.Ref) bool {
 
 // pattern is the subtree as one kinded path — the root (nil) when it names no path, which every
 // change is under.
-func (s Subtree) pattern() *kpath.KPath {
+func (s Subtree) KPattern() *kpath.KPath {
 	if s.kp == "" {
 		return nil
 	}
@@ -646,7 +646,7 @@ func (s Subtree) segments() []*kpath.KPath {
 // subtreeOf is the subtree a match reads: the path UP TO ITS FIRST WILDCARD, and never the leaf
 // itself — a subtree watch at the node would see that node's own changes and not its appearance —
 // watched for nodes at the path's own depth.
-func subtreeOf(m Match) Subtree {
+func SubtreeOf(m Match) Subtree {
 	segs := m.Segs()
 	cut := len(segs) - 1
 	if cut < 0 {
@@ -668,7 +668,7 @@ func subtreeOf(m Match) Subtree {
 }
 
 // paths renders subtrees as the segment lists a read or a watch takes.
-func paths(sts []Subtree) [][]string {
+func Paths(sts []Subtree) [][]string {
 	out := make([][]string, 0, len(sts))
 	for _, st := range sts {
 		out = append(out, st.Path())

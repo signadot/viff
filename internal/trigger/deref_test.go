@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -328,8 +329,8 @@ func TestReferencesReadTheSubjectNotTheCause(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		// branch is a field of the PR. The CI status has no such field — and carries a
 		// `branch` of its own precisely to catch a binding that read the cause instead.
@@ -371,7 +372,7 @@ func TestReferencesOnASubjectOnlyTriggerReadTheEvent(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "1")
 	if err := eng.AddTrigger(Trigger{
 		Name:      "note",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    Action{Patch: entity.Obj{"noted": ".[branch]", "stage": "seen"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)

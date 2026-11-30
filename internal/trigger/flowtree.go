@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -111,7 +112,7 @@ type FlowTree struct {
 
 // FlowTrees renders the flow tree of every subject the address selects, as this engine alone
 // sees it. FlowTreesAcross is the same over every engine a request may see.
-func (e *Engine) FlowTrees(m Match) []FlowTree {
+func (e *Engine) FlowTrees(m match.Match) []FlowTree {
 	return FlowTreesAcross([]*Engine{e}, m, nil)
 }
 
@@ -129,7 +130,7 @@ func (e *Engine) FlowTrees(m Match) []FlowTree {
 // engine's to answer: asked of baseline's, a package's task has no charter shape to extend, holds
 // nothing and is covered only by suspensions of every charter. A task goes to the engine tracking
 // it live, else to the engine whose prefix its id carries (ownerOf), else to the first.
-func FlowTreesAcross(engines []*Engine, m Match, active *bool) []FlowTree {
+func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree {
 	if len(engines) == 0 {
 		return []FlowTree{}
 	}

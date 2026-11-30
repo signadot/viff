@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -41,7 +42,7 @@ func find(nodes []FlowNode, chain string) (FlowNode, bool) {
 
 func onlyTree(t *testing.T, eng *Engine, addr string) FlowTree {
 	t.Helper()
-	m, err := ParseExpr(addr)
+	m, err := match.ParseExpr(addr)
 	if err != nil {
 		t.Fatalf("ParseExpr(%q): %v", addr, err)
 	}
@@ -269,11 +270,11 @@ func TestFlowTreeAddressing(t *testing.T) {
 		entitytest.Set(t, store, entity.ViffRef("task", "instance", "review@demo.pr."+id),
 			entity.Obj{"status": "done", "flow": `demo.pr."` + id + `"`, "chain": "review", "trigger": "review"}.Payload())
 	}
-	m, _ := ParseExpr("demo.pr.*")
+	m, _ := match.ParseExpr("demo.pr.*")
 	if trees := eng.FlowTrees(m); len(trees) != 2 {
 		t.Fatalf("pattern selected %d trees; want 2", len(trees))
 	}
-	m, _ = ParseExpr(`demo.pr."99"`)
+	m, _ = match.ParseExpr(`demo.pr."99"`)
 	if trees := eng.FlowTrees(m); len(trees) != 0 {
 		t.Fatalf("untouched subject yielded %d trees; want 0", len(trees))
 	}

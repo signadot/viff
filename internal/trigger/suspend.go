@@ -22,6 +22,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -64,10 +65,10 @@ type Suspension struct {
 	// Held is who holds it, by principal. A suspension stands while anybody does.
 	Held map[string]Holder
 
-	charter    []string // parsed
-	charterAll bool     // Every
-	subject    []string // parsed steps, Every where a segment is open
-	subjectM   Match    // the selector the steps read as
+	charter    []string    // parsed
+	charterAll bool        // Every
+	subject    []string    // parsed steps, Every where a segment is open
+	subjectM   match.Match // the selector the steps read as
 }
 
 // Holder is one party's hold on a suspension: why, since when, and the store revision the hold
@@ -133,11 +134,11 @@ func NewSuspension(charter, rule, subject string, recursive bool) (Suspension, e
 // steps its one spelling is rendered from. A trailing `*` asks for the depth, and stays. A payload
 // predicate has no string spelling, and would let an ordinary write take the subject out of the
 // match and so lift the suspension.
-func subjectSelector(subject string) ([]string, Match, error) {
+func subjectSelector(subject string) ([]string, match.Match, error) {
 	if strings.TrimSpace(subject) == "" {
 		return nil, nil, fmt.Errorf("a suspension names its subject: an address, or %q for every subject", Every)
 	}
-	m, err := ParseExpr(subject)
+	m, err := match.ParseExpr(subject)
 	if err != nil {
 		return nil, nil, fmt.Errorf("subject %q: %w", subject, err)
 	}
@@ -148,7 +149,7 @@ func subjectSelector(subject string) ([]string, Match, error) {
 	// segment has no step spelling. The one way to write one today is a quoted `"*"` or `".."`,
 	// which names a node whose name is those characters.
 	for _, seg := range m.SegNodes() {
-		if _, ok := entity.PathLiteral(seg); ok || isAnySeg(seg) {
+		if _, ok := entity.PathLiteral(seg); ok || match.IsAnySeg(seg) {
 			continue
 		}
 		return nil, nil, fmt.Errorf("subject %q: a suspension's subject is names and `*`, and a "+
@@ -279,10 +280,10 @@ func (s Suspension) CoversSubject(subj entity.Ref) bool {
 // EverySubject reports whether its subject path reaches every subject — what a whole rule being
 // held means. It is a question about the path, answered by containment: whether it contains the
 // path of one `*`, which every address is under.
-func (s Suspension) EverySubject() bool { return matchContains(s.subjectM, everySubject) }
+func (s Suspension) EverySubject() bool { return match.Contains(s.subjectM, everySubject) }
 
 // everySubject is the path every address is under: one segment, any name.
-var everySubject = Match{mKeyPath: []*ir.Node{ir.FromString(Every)}}
+var everySubject = match.Match{match.KeyPath: []*ir.Node{ir.FromString(Every)}}
 
 // EveryCharter reports whether it names every charter.
 func (s Suspension) EveryCharter() bool { return s.charterAll }
@@ -340,7 +341,7 @@ func (s Suspension) Within(o Suspension) bool {
 		return false
 	}
 	// Everything s's subject path reaches, o's reaches too: path containment, as a stratum asks it.
-	return matchContains(o.subjectM, s.subjectM)
+	return match.Contains(o.subjectM, s.subjectM)
 }
 
 // CharterFlag is the charter side as `--charter` spells it: the address, and `:<rule>` when it
@@ -623,7 +624,7 @@ func (e *Engine) mayHold(holder, rule string, subj entity.Ref) bool {
 // charterPlace is the node control over a rule's charter is held at: a package's address, or a
 // baseline or scope rule's own record.
 func (e *Engine) charterPlace(rule string) entity.Ref {
-	if e.confine.confined() {
+	if e.confine.Confined() {
 		return entity.RefAt(e.confine.Path()...)
 	}
 	return charter.RuleRef("", rule)
@@ -631,7 +632,7 @@ func (e *Engine) charterPlace(rule string) entity.Ref {
 
 // atSegs is this engine's charter address as segments, none for an unaddressed charter.
 func (e *Engine) atSegs() []string {
-	if !e.confine.confined() {
+	if !e.confine.Confined() {
 		return nil
 	}
 	return e.confine.Path()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -108,7 +109,7 @@ func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 	// an ordinary trigger matching that finding — no knowledge of tasks at all
 	if err := eng.AddTrigger(Trigger{
 		Name: "escalate",
-		Condition: Condition{Subject: Match{
+		Condition: Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "reviewed", "severity": "high"},
 		}},

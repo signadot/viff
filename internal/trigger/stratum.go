@@ -36,6 +36,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/launch"
@@ -49,85 +50,9 @@ import (
 //
 //tony:schemagen=viff-stratum,notag,codec=custom
 type Stratum struct {
-	Name  string  `tony:"field=name"`
-	Level int     `tony:"field=level"`
-	Match []Match `tony:"field=match"`
-}
-
-// Matches is a UNION of match patterns — "this stratum owns any of these".
-//
-// It is a list rather than a Match carrying an operator because a Match cannot carry one at the
-// root: `system` and `kind` are refused an operator on purpose (they become a watch path and a
-// store prefilter, and neither can be a predicate — see Match.Validate), and a stratum spanning
-// five systems is the ordinary case rather than the exotic one. A single pattern may be written
-// bare; the list form is the general one.
-type Matches []Match
-
-// ToTonyIR writes a single pattern bare and a union as a list, so a round trip gives back what
-// was written rather than expanding one match into a list of one.
-func (ms Matches) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
-	if len(ms) == 0 {
-		return ir.Null(), nil
-	}
-	if len(ms) == 1 {
-		return ms[0].ToTonyIR(opts...)
-	}
-	out := make([]*ir.Node, len(ms))
-	for i, m := range ms {
-		n, err := m.ToTonyIR(opts...)
-		if err != nil {
-			return nil, fmt.Errorf("match[%d]: %w", i, err)
-		}
-		out[i] = n
-	}
-	return ir.FromSlice(out), nil
-}
-
-// FromTonyIR accepts either spelling: one match (an address string or the object form), or a
-// list of them.
-func (ms *Matches) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
-	node = ir.Uncomment(node)
-	if node == nil || node.Type == ir.NullType {
-		*ms = nil
-		return nil
-	}
-	// A TAGGED ARRAY IS ONE MATCH, not a union of its steps, and the tag is what says so —
-	// `!viff-path [viff-dev, drift, finding]` is an address, and its three steps are not three
-	// matches. tonycodec's own note on the tag names this hazard ("the union form a stratum's
-	// `match` takes is already one"), and reading it wrong is not a parse error: each step reads
-	// as a bare name, which matches a system and so matches nearly everything.
-	//
-	// It cost a restart. A stratum written down as a path came back as a union that overlapped
-	// its neighbour, so restore refused it — and then refused every rule whose derive needed the
-	// level it named. The charter SHRANK across a restart, silently, in the store's own copy of
-	// itself: `viff-dev.drift` lost `ledger` and `comment-drift`, `viff-dev.merge` lost `train`
-	// and the two rules that run on it.
-	if node.Type == ir.ArrayType && tagName(node) == ViffPathTag {
-		var m Match
-		if err := m.FromTonyIR(node, opts...); err != nil {
-			return err
-		}
-		*ms = Matches{m}
-		return nil
-	}
-	if node.Type == ir.ArrayType {
-		out := make(Matches, 0, len(node.Values))
-		for i, v := range node.Values {
-			var m Match
-			if err := m.FromTonyIR(v, opts...); err != nil {
-				return fmt.Errorf("match[%d]: %w", i, err)
-			}
-			out = append(out, m)
-		}
-		*ms = out
-		return nil
-	}
-	var m Match
-	if err := m.FromTonyIR(node, opts...); err != nil {
-		return err
-	}
-	*ms = Matches{m}
-	return nil
+	Name  string        `tony:"field=name"`
+	Level int           `tony:"field=level"`
+	Match []match.Match `tony:"field=match"`
 }
 
 // ToTonyIR writes the stratum as `{name, level, match}`.
@@ -135,7 +60,7 @@ func (s *Stratum) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 	if s == nil {
 		return ir.Null(), nil
 	}
-	m, err := Matches(s.Match).ToTonyIR(opts...)
+	m, err := match.Matches(s.Match).ToTonyIR(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("stratum %q: %w", s.Name, err)
 	}
@@ -172,7 +97,7 @@ func (s *Stratum) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			}
 			s.Level = int(*val.Int64)
 		case "match":
-			if err := (*Matches)(&s.Match).FromTonyIR(node.Values[i], opts...); err != nil {
+			if err := (*match.Matches)(&s.Match).FromTonyIR(node.Values[i], opts...); err != nil {
 				return fmt.Errorf("stratum %q: %w", s.Name, err)
 			}
 		default:
@@ -183,87 +108,6 @@ func (s *Stratum) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 		}
 	}
 	return nil
-}
-
-// contains reports whether every entity the inner match can pick is one this union owns.
-//
-// CONTAINMENT, not intersection, and the difference is the whole point of check #1: a rule whose
-// subject is `{kind: pr}` selects prs in every system, so a stratum owning only `gh` does not
-// contain it even though the two plainly overlap. Answering "do they overlap" there would admit
-// a rule that acts outside its own level.
-func (ms Matches) contains(inner Match) bool {
-	for _, m := range ms {
-		if matchContains(m, inner) {
-			return true
-		}
-	}
-	return false
-}
-
-// overlaps reports whether any entity could satisfy both unions — the disjointness check, read
-// positively.
-func (ms Matches) overlaps(other []Match) bool {
-	for _, a := range ms {
-		for _, b := range other {
-			if matchOverlap(a, b) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// matchContains reports whether outer picks everything inner can: its path is no longer than the
-// inner's, and at each position it admits every name the inner one does (segContains).
-func matchContains(outer, inner Match) bool {
-	return entity.Under(outer.SegNodes(), inner.SegNodes(), segContains)
-}
-
-// segContains reports whether every name the inner segment admits, the outer one admits too.
-//
-// SEGMENT BY SEGMENT, and the outer path may be SHORTER: `[viff-dev, drift]` contains
-// `[viff-dev, drift, head]` (entity.Under). An outer `*` contains anything at its position. An
-// inner literal is contained by an outer segment that admits it — the same name, or an operator
-// that matches it. An inner `*` or operator admits names nobody listed, so only an outer `*` can
-// contain it: `!glob "a*"` does not contain a `*` that could be `b`.
-func segContains(outer, inner *ir.Node) bool {
-	if isAnySeg(outer) {
-		return true
-	}
-	if lit, ok := entity.PathLiteral(inner); ok {
-		return entity.SegMatches(outer, lit)
-	}
-	return false
-}
-
-// Overlaps reports whether some address could satisfy both matches' paths.
-func (m Match) Overlaps(o Match) bool { return matchOverlap(m, o) }
-
-// matchOverlap reports whether some address could satisfy both paths.
-func matchOverlap(a, b Match) bool {
-	return entity.Overlap(a.SegNodes(), b.SegNodes(), segDisjoint, entity.PathIsDescend)
-}
-
-// segDisjoint reports whether two segments admit no common name. It PROVES, and answers false
-// whenever it cannot: two literals are disjoint unless equal, a literal and an operator are when
-// the operator does not match the literal, and anything with a `*` or two operators may meet.
-func segDisjoint(a, b *ir.Node) bool {
-	al, aLit := entity.PathLiteral(a)
-	bl, bLit := entity.PathLiteral(b)
-	switch {
-	case aLit && bLit:
-		return al != bl
-	case aLit:
-		return !entity.SegMatches(b, al)
-	case bLit:
-		return !entity.SegMatches(a, bl)
-	}
-	return false
-}
-
-// isAnySeg reports whether a segment is the bare wildcard, which admits every name.
-func isAnySeg(n *ir.Node) bool {
-	return n != nil && n.Tag == "" && n.Type == ir.StringType && n.String == "*"
 }
 
 // validate reports whether the stratum is installable on its own terms. What it does not check
@@ -397,7 +241,7 @@ func (e *Engine) MayRemoveStratum(principal, name string) error {
 	if _, ok := e.stratum(name); !ok {
 		return nil
 	}
-	return entity.Check(e.store, principal, entity.OwnerLevel, charter.StratumRef(e.confine.stamp(), name), "removing it")
+	return entity.Check(e.store, principal, entity.OwnerLevel, charter.StratumRef(e.confine.Stamp(), name), "removing it")
 }
 
 // RemoveStratumAs is RemoveStratum on behalf of a principal, refused where they may not.
@@ -508,7 +352,7 @@ func (e *Engine) checkStrataSetLocked(s Stratum, replacing string) error {
 		}
 		// Without disjointness the ordering is vacuous: an entity landing in the intersection
 		// of two strata is both above and at, and a derive into it has two answers.
-		if Matches(x.Match).overlaps(s.Match) {
+		if match.Matches(x.Match).Overlaps(s.Match) {
 			return fmt.Errorf("stratum %q overlaps %q: an entity matching both would be at two "+
 				"levels at once, and \"strictly higher\" would have two answers for it. Strata "+
 				"must be pairwise disjoint", s.Name, x.Name)
@@ -630,9 +474,9 @@ func (e *Engine) removeStratumAt(ctx context.Context, name string) error {
 		return fmt.Errorf("stratum %q at %s still holds %d rule(s) (%s): removing it would leave "+
 			"them installed and unchecked — every subject that passed its pattern would be "+
 			"answering to nothing. Remove the rules first, or move them",
-			name, charter.StratumRef(e.confine.stamp(), name), len(users), strings.Join(shown, ", "))
+			name, charter.StratumRef(e.confine.Stamp(), name), len(users), strings.Join(shown, ", "))
 	}
-	ref := charter.StratumRef(e.confine.stamp(), name)
+	ref := charter.StratumRef(e.confine.Stamp(), name)
 	_, rev, err := e.store.Write(entity.Write{At: ref.At()})
 	if err != nil {
 		return fmt.Errorf("%w: stratum %q: deleting %s: %w", ErrCharter, name, ref, err)
@@ -683,7 +527,7 @@ func (e *Engine) persistStratum(s Stratum, as string, take bool) (int64, error) 
 	if err != nil {
 		return 0, fmt.Errorf("stratum %q: encoding it: %w", s.Name, err)
 	}
-	ref := charter.StratumRef(e.confine.stamp(), s.Name)
+	ref := charter.StratumRef(e.confine.Stamp(), s.Name)
 	_, rev, err := e.store.Write(entity.Write{
 		At:        ref.At(),
 		Value:     e.record(doc),
@@ -744,7 +588,7 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 	if !ok {
 		return false, nil // dormant: held until its stratum arrives
 	}
-	if !Matches(st.Match).contains(t.Condition.Subject) {
+	if !match.Matches(st.Match).Contains(t.Condition.Subject) {
 		return false, fmt.Errorf("subject %s is outside stratum %q (%s): a rule acts on what it "+
 			"selects, and a stratum's pattern says which subjects it owns — a rule reaching past "+
 			"it is acting at a level it did not declare",
@@ -786,7 +630,7 @@ func (e *Engine) checkLevels(t Trigger) (bool, error) {
 		target := d.match()
 		var landed *Stratum
 		for i := range above {
-			if Matches(above[i].Match).contains(target) {
+			if match.Matches(above[i].Match).Contains(target) {
 				landed = &above[i]
 				break
 			}
@@ -823,20 +667,20 @@ func (e *Engine) strataAbove(level int) []Stratum {
 
 // stratumFor finds the stratum owning a target, at any level — used only to say a better thing
 // about a derive that landed in the wrong place.
-func (e *Engine) stratumFor(target Match) *Stratum {
+func (e *Engine) stratumFor(target match.Match) *Stratum {
 	all := e.Strata()
 	return stratumIn(all, target)
 }
 
 // stratumForLocked is stratumFor for a caller already holding trigMu — Strata takes it.
-func (e *Engine) stratumForLocked(target Match) *Stratum {
+func (e *Engine) stratumForLocked(target match.Match) *Stratum {
 	all := append([]Stratum(nil), e.strata...)
 	return stratumIn(all, target)
 }
 
-func stratumIn(all []Stratum, target Match) *Stratum {
+func stratumIn(all []Stratum, target match.Match) *Stratum {
 	for i := range all {
-		if Matches(all[i].Match).contains(target) {
+		if match.Matches(all[i].Match).Contains(target) {
 			return &all[i]
 		}
 	}
@@ -902,7 +746,7 @@ func (d deriveTarget) refFor(segs ...string) entity.Ref {
 // match is the target as the pattern the level and confinement checks compare against. A
 // literal `id` is part of the address the checks can see, so a level may own exactly the
 // entity a projection writes rather than the whole place beneath it.
-func (d deriveTarget) match() Match {
+func (d deriveTarget) match() match.Match {
 	segs := make([]*ir.Node, 0, len(d.Path)+1)
 	for _, sg := range d.Path {
 		segs = append(segs, ir.FromString(sg))
@@ -910,7 +754,7 @@ func (d deriveTarget) match() Match {
 	if lit := literalKey(d.ID); lit != "" {
 		segs = append(segs, ir.FromString(lit))
 	}
-	return Match{mKeyPath: segs}
+	return match.Match{match.KeyPath: segs}
 }
 
 func (d deriveTarget) addr() string { return entity.JoinSegs(d.segs()) }
@@ -952,7 +796,7 @@ func isEach(n entity.Payload) bool {
 	if n == nil {
 		return false
 	}
-	for _, t := range semTags(n.Tag) {
+	for _, t := range match.SemTags(n.Tag) {
 		if head, _, _ := ir.TagArgs(t); head == eachTag {
 			return true
 		}
@@ -1107,7 +951,7 @@ func addressSegs(n *ir.Node) ([]string, bool) {
 	}
 	out := make([]string, 0, len(n.Values))
 	for _, v := range n.Values {
-		text, ok := stepText(ir.Uncomment(v))
+		text, ok := match.StepText(ir.Uncomment(v))
 		if !ok || text == "" {
 			return nil, false
 		}
@@ -1451,7 +1295,7 @@ func keyText(key entity.Payload, env launch.Binding) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("key %s: %w", x, err)
 	}
-	s, ok := scalarText(n)
+	s, ok := match.ScalarText(n)
 	if !ok {
 		return "", fmt.Errorf("key %s is %s, which is not a name: an address segment is the "+
 			"text of a scalar", x, ir.Uncomment(n).Type)
@@ -1490,22 +1334,22 @@ func deriveLinkage(payload entity.Payload, chain string, subj entity.Ref, projec
 }
 
 // subjectText / matchesText / strataText render for error messages only.
-func subjectText(m Match) string {
-	if s, ok := m.address(); ok {
+func subjectText(m match.Match) string {
+	if s, ok := m.Address(); ok {
 		return s
 	}
 	// A PATH renders as the address it is, never as the Go map holding it.
 	if segs := m.Segs(); len(segs) > 0 {
 		out := strings.Join(segs, ".")
 		if p := m.Predicate(); p != nil {
-			out += " " + matchText(map[string]any{mKeyValue: p})
+			out += " " + matchText(map[string]any{match.KeyValue: p})
 		}
 		return out
 	}
 	return matchText(map[string]any(m))
 }
 
-func matchesText(ms []Match) string {
+func matchesText(ms []match.Match) string {
 	parts := make([]string, 0, len(ms))
 	for _, m := range ms {
 		parts = append(parts, subjectText(m))

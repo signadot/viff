@@ -3,6 +3,7 @@ package trigger
 import (
 	"fmt"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/exprs"
 	"go.viff.dev/viff/pkg/mirror"
@@ -189,12 +190,12 @@ func adviseSampling(t Trigger) string {
 	if t.Condition.On == nil {
 		return "" // no cause named: every commit re-evaluates, so nothing is sampled
 	}
-	covered := map[Subtree]bool{}
+	covered := map[match.Subtree]bool{}
 	for _, st := range t.Condition.On.Subtrees() {
 		covered[st] = true
 	}
-	var missed []Subtree
-	for _, st := range append(t.Condition.When.Subtrees(), matchFormula(t.Condition.Subject).Subtrees()...) {
+	var missed []match.Subtree
+	for _, st := range append(t.Condition.When.Subtrees(), match.MatchWhen(t.Condition.Subject).Subtrees()...) {
 		if !covered[st] && !covered[st.Parent()] {
 			missed = append(missed, st)
 		}
@@ -210,7 +211,7 @@ func adviseSampling(t Trigger) string {
 }
 
 // subtreeList renders (system, kind) pairs for a diagnostic.
-func subtreeList(sts []Subtree) string {
+func subtreeList(sts []match.Subtree) string {
 	out := ""
 	for i, st := range sts {
 		if i > 0 {
@@ -271,12 +272,12 @@ func clobberNotes(deriver Trigger, writers []Trigger) []string {
 		if len(derived) == 0 {
 			continue
 		}
-		cover := Matches{d.match()}
+		cover := match.Matches{d.match()}
 		for _, w := range writers {
 			if w.Name == deriver.Name {
 				continue
 			}
-			if !cover.contains(w.Condition.Subject) {
+			if !cover.Contains(w.Condition.Subject) {
 				continue
 			}
 			for path := range payloadPaths(w.Action.Patch) {

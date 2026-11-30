@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -13,7 +14,7 @@ import (
 // A formula is a match: every spelling a match takes reads as one, and renders back as one.
 func TestFormulaIsAMatch(t *testing.T) {
 	for _, in := range []string{`demo.pr.*`, `{path: "demo.pr.*"}`, `{path: "demo.pr.*", value: {stage: open}}`, `!match {path: "demo.*.*"}`} {
-		var f Formula
+		var f match.Formula
 		if err := codec.Unmarshal([]byte(in), &f, codec.Tony); err != nil {
 			t.Fatalf("%s: %v", in, err)
 		}
@@ -24,7 +25,7 @@ func TestFormulaIsAMatch(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal %s: %v", in, err)
 		}
-		var g Formula
+		var g match.Formula
 		if err := codec.Unmarshal(out, &g, codec.Tony); err != nil {
 			t.Fatalf("re-parse of %s: %v", out, err)
 		}
@@ -47,7 +48,7 @@ func TestTheTemporalGrammarIsRefusedByName(t *testing.T) {
 		{`!deadline "4h"`, codec.Tony},
 	}
 	for _, c := range cases {
-		var f Formula
+		var f match.Formula
 		err := codec.Unmarshal([]byte(c.in), &f, c.fmt)
 		if err == nil {
 			t.Fatalf("%s parsed as %+v; want it refused", c.in, f)
@@ -64,7 +65,7 @@ func TestTheTemporalGrammarIsRefusedByName(t *testing.T) {
 // store, and the refs that stood are reported.
 func TestFormulaEvalIsPresence(t *testing.T) {
 	st := entitytest.Store(t)
-	green := matchFormula(mm("ci.status.green"))
+	green := match.MatchWhen(mm("ci.status.green"))
 	if ok, _ := green.Eval(st); ok {
 		t.Fatal("a named entity that does not exist held")
 	}

@@ -15,6 +15,7 @@ import (
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -89,11 +90,11 @@ type Engine struct {
 	// loop, which firings do not run on.
 	// confine is the subtree this engine's charter may write in — zero for a baseline engine,
 	// which may write anywhere. See confine.go.
-	confine Subtree
+	confine match.Subtree
 	// reads is what this engine's charter declares it READS outside its confinement. Empty on
 	// a package means it reads only inside its own address; meaningless on baseline, which is
 	// unconfined. See reads.go.
-	reads   []Subtree
+	reads   []match.Subtree
 	chainMu sync.Mutex
 	causes  map[int64]link
 	trips   int // firings refused for running past the depth bound (see throttled)

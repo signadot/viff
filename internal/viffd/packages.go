@@ -10,6 +10,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/schedule"
 )
@@ -53,7 +54,7 @@ var errStopping = errors.New("the charter package that was here is being stopped
 // builds several in one pass — and reads what the package declares it reads, for an engine made
 // here: set before the engine observes, since its rules are placed from their records the
 // moment it does and each is checked against the declaration as it is placed.
-func (s *Server) packageEngineLocked(confine trigger.Subtree, reads []trigger.Subtree) (*trigger.Engine, error) {
+func (s *Server) packageEngineLocked(confine match.Subtree, reads []match.Subtree) (*trigger.Engine, error) {
 	key := "at:" + confine.Stamp()
 	if pe, ok := s.scopeEngs[key]; ok {
 		return pe.eng, nil
@@ -334,7 +335,7 @@ func logPackage(format string, a ...any) {
 //
 // Then the engine is told, and the record is written — in that order, so a declaration the
 // engine refuses is not one a restart brings back.
-func (s *Server) setPackageImports(store entity.Store, at string, subs []trigger.Subtree) error {
+func (s *Server) setPackageImports(store entity.Store, at string, subs []match.Subtree) error {
 	confine, err := trigger.ParseAt(at)
 	if err != nil {
 		return err
@@ -436,7 +437,7 @@ func (s *Server) putPackageDecl(store entity.Store, at string, was entity.Payloa
 // packageImports reads the declared graph out of the store, reporting the read that did not
 // happen: a graph read as empty is one where every package reads nothing, which is the opposite
 // fact.
-func (s *Server) packageImports() (map[string][]trigger.Subtree, error) {
+func (s *Server) packageImports() (map[string][]match.Subtree, error) {
 	charter, err := entity.BelowErr(s.Store, isCharterRecord, 2, entity.ViffRoot, charter.System)
 	if err != nil {
 		return nil, entity.Unread(err)
@@ -451,8 +452,8 @@ func (s *Server) packageImports() (map[string][]trigger.Subtree, error) {
 // importsIn is the declared graph in a listing of the charter: every package named, and what it
 // declares it reads. A package with rules and no declaration reads nothing, which is the default
 // the declaration replaces.
-func importsIn(records []entity.Entity, names []string) map[string][]trigger.Subtree {
-	out := map[string][]trigger.Subtree{}
+func importsIn(records []entity.Entity, names []string) map[string][]match.Subtree {
+	out := map[string][]match.Subtree{}
 	for _, at := range names {
 		out[at] = nil
 	}
@@ -477,7 +478,7 @@ func importsIn(records []entity.Entity, names []string) map[string][]trigger.Sub
 // restorePackageImports gives each package engine its declaration back, BEFORE the rules are
 // loaded — a rule is checked against the reads declaration as it installs, so a restore that loaded the
 // charter first would refuse the very rules it is bringing back.
-func (s *Server) restorePackageImports(imports map[string][]trigger.Subtree) {
+func (s *Server) restorePackageImports(imports map[string][]match.Subtree) {
 	for at, subs := range imports {
 		if len(subs) == 0 {
 			continue

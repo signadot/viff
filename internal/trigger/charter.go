@@ -30,7 +30,7 @@ import (
 func (e *Engine) record(doc *ir.Node) entity.Payload { return e.recordObj(doc).Payload() }
 
 func (e *Engine) recordObj(doc *ir.Node) entity.Obj {
-	return charter.Payload(doc, e.scope, e.confine.stamp())
+	return charter.Payload(doc, e.scope, e.confine.Stamp())
 }
 
 // installer is who an install acting as `as` is by: `as`, or the principal the engine's own
@@ -44,10 +44,10 @@ func (e *Engine) installer(as string) string {
 
 // RuleRef is where the rule of this name stands in this engine's charter, and StratumRef a
 // level: the address its content is at, and the one its perms record is about.
-func (e *Engine) RuleRef(name string) entity.Ref { return charter.RuleRef(e.confine.stamp(), name) }
+func (e *Engine) RuleRef(name string) entity.Ref { return charter.RuleRef(e.confine.Stamp(), name) }
 
 func (e *Engine) StratumRef(name string) entity.Ref {
-	return charter.StratumRef(e.confine.stamp(), name)
+	return charter.StratumRef(e.confine.Stamp(), name)
 }
 
 // OwnerOf is whose the rule of this name is, and so who it fires as: the owner on its record
@@ -106,7 +106,7 @@ func (e *Engine) persist(t Trigger, as string, take bool) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("trigger %q: encoding it for the charter: %w", t.Name, err)
 	}
-	ref := charter.RuleRef(e.confine.stamp(), t.Name)
+	ref := charter.RuleRef(e.confine.Stamp(), t.Name)
 	// The installing task is written with the rule, or taken off: a write merges, and a rule a
 	// person installs over a task's is theirs, held by nothing the task was.
 	rec := e.recordObj(doc)
@@ -160,7 +160,7 @@ func (e *Engine) takeForTheSystem(ref entity.Ref, as string) error {
 // name nothing holds take this same path, with no second one. Its failure is returned: the
 // record is the rule, so a delete that did not land is a removal that did not happen.
 func (e *Engine) forget(name string) (int64, error) {
-	ref := charter.RuleRef(e.confine.stamp(), name)
+	ref := charter.RuleRef(e.confine.Stamp(), name)
 	_, rev, err := e.store.Write(entity.Write{At: ref.At()})
 	if err != nil {
 		return 0, fmt.Errorf("%w: trigger %q: deleting %s: %w", ErrCharter, name, ref, err)

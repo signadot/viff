@@ -3,8 +3,7 @@ package trigger
 import (
 	"fmt"
 
-	"github.com/signadot/tony-format/go-tony/ir"
-
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -53,10 +52,10 @@ import (
 // It is set before rules are installed and does not change afterwards: a confinement that could
 // be widened later is not one, since the rules that were refused under the old one are exactly
 // the ones somebody would widen it for.
-func (e *Engine) Confine(at Subtree) { e.confine = at }
+func (e *Engine) Confine(at match.Subtree) { e.confine = at }
 
 // Confinement is the subtree this engine may write in, zero when it may write anywhere.
-func (e *Engine) Confinement() Subtree { return e.confine }
+func (e *Engine) Confinement() match.Subtree { return e.confine }
 
 // At is the ADDRESS of the charter this engine runs — `viff-dev.merge` — and empty for
 // baseline. It is the confinement said as a place rather than as a permission, and it is what
@@ -67,36 +66,6 @@ func (e *Engine) Confinement() Subtree { return e.confine }
 // and everything that stores one — a gate question's `from.rule` — stores half an identity
 // without it, which is why `from.at` sits beside it.
 func (e *Engine) At() string { return e.confine.KPath() }
-
-// confined reports whether a subtree is set at all.
-func (s Subtree) confined() bool { return s != Subtree{} }
-
-// match renders the confinement as the pattern the containment checks compare against.
-//
-// It writes the address into the dimensions a Match has today — root, then system, then kind —
-// which is what containment compares. A subtree deeper than that has no dimension left to hold
-// its tail, and that is the next step of the path model rather than a silent
-// truncation: it is refused where it is parsed (ParseAt), so nothing reaches here that this
-// cannot say.
-func (s Subtree) match() Match {
-	segs := s.Path()
-	nodes := make([]*ir.Node, 0, len(segs))
-	for _, sg := range segs {
-		nodes = append(nodes, ir.FromString(sg))
-	}
-	if len(nodes) == 0 {
-		return Match{}
-	}
-	return Match{mKeyPath: nodes}
-}
-
-// String is the confinement as an address prefix — what an error message shows.
-func (s Subtree) String() string {
-	if !s.confined() {
-		return "*"
-	}
-	return entity.JoinSegs(s.Path()) + ".*"
-}
 
 // checkConfined refuses a rule that would write outside this engine's confinement.
 //
@@ -164,18 +133,18 @@ func (e *Engine) reservedWrite(chain string, ref entity.Ref) error {
 }
 
 func (e *Engine) checkConfined(t Trigger) error {
-	if !e.confine.confined() {
+	if !e.confine.Confined() {
 		return nil
 	}
-	outer := Matches{e.confine.match()}
-	if t.writesSubject() && !outer.contains(t.Condition.Subject) {
+	outer := match.Matches{e.confine.Match()}
+	if t.writesSubject() && !outer.Contains(t.Condition.Subject) {
 		return fmt.Errorf("subject %s is outside %s: a charter installed at an address may only "+
 			"write inside it, and this rule patches the subject it selects (a rule that only "+
 			"READS its subject — deriving elsewhere from it — may select anywhere)",
 			subjectText(t.Condition.Subject), e.confine)
 	}
 	for _, d := range t.Action.allDerives() {
-		if !outer.contains(d.match()) {
+		if !outer.Contains(d.match()) {
 			return fmt.Errorf("derive into %s is outside %s: a charter installed at an address "+
 				"may only write inside it", d.addr(), e.confine)
 		}
@@ -198,29 +167,14 @@ func (e *Engine) checkConfined(t Trigger) error {
 // It is asked on the CHARTER's writes — a patch, a derive — and not on the engine's own, which
 // are about viff's running rather than about the world and live in the reserved half.
 func (e *Engine) mayWrite(ref entity.Ref) error {
-	if !e.confine.confined() {
+	if !e.confine.Confined() {
 		return nil
 	}
-	if e.confine.covers(ref) {
+	if e.confine.Covers(ref) {
 		return nil
 	}
 	return fmt.Errorf("%s is outside %s: this charter may only write inside the address it was "+
 		"installed at", ref, e.confine)
-}
-
-// stamp is the confinement as a charter record writes it down — the address a package was
-// installed at, empty for a charter that may write anywhere.
-//
-// It is the kinded-path spelling (`demo.pr`) rather than the ref one, because it names a
-// SUBTREE rather than an entity, and the two grammars already split that way: a colon address
-// names a thing, a dotted path names a place.
-func (s Subtree) Stamp() string { return s.stamp() }
-
-func (s Subtree) stamp() string {
-	if !s.confined() {
-		return ""
-	}
-	return s.KPath() // the kinded path, quoting where a segment needs it
 }
 
 // ParseAt reads a charter's address — the subtree a package is installed at — from the kinded
@@ -233,28 +187,28 @@ func (s Subtree) stamp() string {
 //
 // `viff` is still refused as the first segment: viff's own half is not somebody's to install a
 // charter into.
-func ParseAt(at string) (Subtree, error) {
+func ParseAt(at string) (match.Subtree, error) {
 	if at == "" {
-		return Subtree{}, nil
+		return match.Subtree{}, nil
 	}
 	segs, err := entity.PathSegs(at)
 	if err != nil {
-		return Subtree{}, fmt.Errorf("a charter's address %q: %w", at, err)
+		return match.Subtree{}, fmt.Errorf("a charter's address %q: %w", at, err)
 	}
 	if len(segs) == 0 {
-		return Subtree{}, nil
+		return match.Subtree{}, nil
 	}
 	if segs[0] == entity.ViffRoot {
-		return Subtree{}, fmt.Errorf("a charter may not be installed at %s: %s is viff's own "+
+		return match.Subtree{}, fmt.Errorf("a charter may not be installed at %s: %s is viff's own "+
 			"half of the tree, and a charter installed there could write the records viff "+
 			"keeps about its own running", at, entity.ViffRoot)
 	}
 	for _, sg := range segs {
 		if sg == "" {
-			return Subtree{}, fmt.Errorf("a charter's address has an empty segment: %q", at)
+			return match.Subtree{}, fmt.Errorf("a charter's address has an empty segment: %q", at)
 		}
 	}
-	return SubtreeAt(segs...), nil // no root: a charter's address never names one
+	return match.SubtreeAt(segs...), nil // no root: a charter's address never names one
 }
 
 // writesSubject reports whether a rule writes the entity it selects — which is what makes the

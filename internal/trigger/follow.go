@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -317,7 +318,7 @@ func (e *Engine) applyCharter(c entity.Commit) {
 		switch {
 		case ch.Deleted:
 			e.unplaceRecord(ch)
-		case ch.Scope != e.scope || ch.At != e.confine.stamp():
+		case ch.Scope != e.scope || ch.At != e.confine.Stamp():
 			// Another charter's: baseline's seen through a scope, a package's beside baseline.
 		case ch.Kind == charter.RuleKind:
 			e.placeRecord(ch.Record)
@@ -339,8 +340,8 @@ func (e *Engine) placeRecord(rec charter.Record) {
 		e.badRecord(rec, err)
 		return
 	}
-	if old, stands := e.Rule(t.Name); stands && SameValue(old, t) {
-		if !SameText(old, t) {
+	if old, stands := e.Rule(t.Name); stands && match.SameValue(old, t) {
+		if !match.SameText(old, t) {
 			e.reword(t)
 		}
 		return

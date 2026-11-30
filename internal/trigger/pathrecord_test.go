@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 )
 
@@ -21,9 +22,9 @@ import (
 // fewer rules than the store held.
 func TestAPathStratumSurvivesBeingWrittenDown(t *testing.T) {
 	head := Stratum{Name: "drift", Level: 10,
-		Match: []Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}}
+		Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}}
 	ledger := Stratum{Name: "ledger", Level: 20,
-		Match: []Match{mustPathMatch(t, `{path: "viff-dev.drift.finding"}`)}}
+		Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.finding"}`)}}
 
 	back := map[string]Stratum{}
 	for _, st := range []Stratum{head, ledger} {
@@ -48,7 +49,7 @@ func TestAPathStratumSurvivesBeingWrittenDown(t *testing.T) {
 		back[st.Name] = got
 	}
 
-	if Matches(back["drift"].Match).overlaps(back["ledger"].Match) {
+	if match.Matches(back["drift"].Match).Overlaps(back["ledger"].Match) {
 		t.Error("two disjoint places overlap after a round trip, which is what restore refused")
 	}
 }
@@ -61,7 +62,7 @@ func TestATaggedListIsRefusedNotAUnion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ms Matches
+	var ms match.Matches
 	if err := ms.FromTonyIR(node); err == nil {
 		t.Fatalf("`!viff-path` read as %d matches; want a refusal", len(ms))
 	}
@@ -70,7 +71,7 @@ func TestATaggedListIsRefusedNotAUnion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var union Matches
+	var union match.Matches
 	if err := union.FromTonyIR(node); err != nil {
 		t.Fatal(err)
 	}
@@ -90,10 +91,10 @@ func TestADeepSubjectRendersAsAPath(t *testing.T) {
 	if err := codec.EncodeNode(&out, node, codec.Tony); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), ViffPathTag) {
+	if strings.Contains(out.String(), match.ViffPathTag) {
 		t.Errorf("a place is written down with the folding spelling: %s", out.String())
 	}
-	var got Match
+	var got match.Match
 	if err := got.FromTonyIR(node); err != nil {
 		t.Fatal(err)
 	}

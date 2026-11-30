@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -76,7 +77,7 @@ func TestReplayedCommitsFireTriggers(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.AddTrigger(Trigger{
 		Name: "advance",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "x", "*"),
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "x", "*"),
 			"value": map[string]any{"stage": "new"}}},
 		Action: Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	})

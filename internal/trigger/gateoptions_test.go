@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -44,7 +45,7 @@ func gated(t *testing.T, store entity.Store, res task.Resolver, g Gate) *Engine 
 	eng := New(store, res)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "merge",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Gates:     []Gate{g},
 		Action:    Action{Patch: entity.Obj{"stage": "merged"}.Payload()},
 	}); err != nil {

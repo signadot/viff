@@ -11,6 +11,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/mergeop"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -66,7 +67,7 @@ func TestCharterSurvivesARestart(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -89,7 +90,7 @@ func TestARulesTaskSurvivesARestart(t *testing.T) {
 	}}}}
 	rule := Trigger{
 		Name:            "review",
-		Condition:       Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition:       Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:          setStage("reviewed"),
 		Task:            "installer",
 		TaskEnvironment: &env,
@@ -120,7 +121,7 @@ func TestRestoredTriggerActsOnWhatArrivedWhileDown(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -141,7 +142,7 @@ func TestRemovedTriggerStaysRemoved(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	trig := Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}
 	if err := eng.AddTrigger(trig); err != nil {
@@ -296,7 +297,7 @@ func TestUnreadableRuleIsReportedAndSkipped(t *testing.T) {
 	eng := New(first, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -504,7 +505,7 @@ func TestARuleKeepsEveryCommentItWasWrittenWith(t *testing.T) {
 		"  # the patch\n" +
 		"  patch: # merged into the subject\n" +
 		"    stage: reviewing # the new stage\n"
-	if err := eng.AddStratum(Stratum{Name: "base", Level: 1, Match: []Match{mm("demo")}}); err != nil {
+	if err := eng.AddStratum(Stratum{Name: "base", Level: 1, Match: []match.Match{mm("demo")}}); err != nil {
 		t.Fatalf("AddStratum: %v", err)
 	}
 	node, err := codec.ParseNode([]byte(src), codec.Tony)

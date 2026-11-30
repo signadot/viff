@@ -16,6 +16,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -126,7 +127,7 @@ func (e *Engine) passed(ctx context.Context, name string) {
 // author left above it moved — is a commit it says nothing of. The record holds the words, a
 // restart reads them, and the engine's copy follows here.
 func (e *Engine) reworded(t Trigger) {
-	if cur, ok := e.Rule(t.Name); ok && SameValue(cur, t) && !SameText(cur, t) {
+	if cur, ok := e.Rule(t.Name); ok && match.SameValue(cur, t) && !match.SameText(cur, t) {
 		e.reword(t)
 	}
 }
@@ -173,7 +174,7 @@ func (e *Engine) MayRemoveTrigger(principal, name string) error {
 	if _, ok := e.Rule(name); !ok {
 		return nil
 	}
-	return entity.Check(e.store, principal, entity.OwnerLevel, charter.RuleRef(e.confine.stamp(), name), "removing it")
+	return entity.Check(e.store, principal, entity.OwnerLevel, charter.RuleRef(e.confine.Stamp(), name), "removing it")
 }
 
 // RemoveTrigger removes a rule by name — armed or pending, since either occupies the name — and
@@ -617,7 +618,7 @@ func ownerOf(scope string, at []string) string {
 // idOwner is ownerOf for this engine.
 func (e *Engine) idOwner() string {
 	var at []string
-	if e.confine.confined() {
+	if e.confine.Confined() {
 		at = e.confine.Path()
 	}
 	return ownerOf(e.scope, at)

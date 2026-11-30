@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -549,7 +550,7 @@ func (e *Engine) Flows() []string {
 // primitive: a flow is not a stored key but the answer to "which live tasks are about
 // entities matching this". A payload predicate (`value`) is applied by reading the subject
 // entity.
-func (e *Engine) matchFlow(m Match) []flowTask {
+func (e *Engine) matchFlow(m match.Match) []flowTask {
 	e.liveMu.Lock()
 	all := make([]flowTask, 0, len(e.live))
 	for _, fp := range e.live {

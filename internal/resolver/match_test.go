@@ -6,17 +6,17 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 )
 
-func about(t *testing.T, s string) trigger.Match {
+func about(t *testing.T, s string) match.Match {
 	t.Helper()
 	if s == "" {
 		return nil
 	}
-	m, err := trigger.ParseExpr(s)
+	m, err := match.ParseExpr(s)
 	if err != nil {
 		t.Fatal(err)
 	}

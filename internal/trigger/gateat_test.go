@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -31,7 +32,7 @@ func TestAFiringGateNamesItsCharter(t *testing.T) {
 	store := entitytest.Store(t)
 	res := &captureResolver{}
 	eng := New(store, res)
-	eng.Confine(SubtreeAt("viff-dev", "merge"))
+	eng.Confine(match.SubtreeAt("viff-dev", "merge"))
 	if err := eng.AddTrigger(Trigger{
 		Name:      "train-run",
 		Condition: Condition{Subject: mm("viff-dev.merge.*")},

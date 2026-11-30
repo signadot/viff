@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -19,13 +20,13 @@ func ci(t *testing.T, store entity.Store, state string) {
 
 // onWhen builds the canonical edge trigger: on CI going green, if `when` holds, ship every
 // reviewed PR.
-func onWhen(when *Formula) Trigger {
+func onWhen(when *match.Formula) Trigger {
 	return Trigger{
 		Name: "ship",
 		Condition: Condition{
-			On:      MatchWhen(Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
+			On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
 			When:    when,
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}
@@ -108,7 +109,7 @@ func TestOnDoesNotReFireWhileItHolds(t *testing.T) {
 func TestOnIsGuardedByWhen(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	when := MatchWhen(Match{"path": pathOf("demo", "notion", "*"), "value": map[string]any{"ok": true}})
+	when := match.MatchWhen(match.Match{"path": pathOf("demo", "notion", "*"), "value": map[string]any{"ok": true}})
 	if err := eng.AddTrigger(onWhen(when)); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -179,8 +180,8 @@ func TestOnWithAPinnedIDReadsItsPredicate(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			On:      MatchWhen(Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
@@ -209,8 +210,8 @@ func TestWhenWithAPinnedIDBlocksOnItsPredicate(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			When:    MatchWhen(Match{"path": pathOf("ci", "status", "build"), "value": map[string]any{"state": "green"}}),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(match.Match{"path": pathOf("ci", "status", "build"), "value": map[string]any{"state": "green"}}),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
@@ -240,7 +241,7 @@ func TestSubjectDispatchIsUnchangedAlongsideOn(t *testing.T) {
 	}
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger(subject): %v", err)
@@ -293,15 +294,15 @@ func TestEdgeReadsOneSnapshot(t *testing.T) {
 func TestAddTriggerRejectsBadOn(t *testing.T) {
 	cases := map[string]Condition{
 		"on opening on a wildcard": {
-			On:      MatchWhen(mm("*.status.*")),
+			On:      match.MatchWhen(mm("*.status.*")),
 			Subject: mm("demo.pr.*"),
 		},
 		"on carrying op": {
-			On:      MatchWhen(Match{"path": pathOf("ci", "status", "*"), "op": "set"}),
+			On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "op": "set"}),
 			Subject: mm("demo.pr.*"),
 		},
 		"on with a subject that cannot select": {
-			On:      MatchWhen(mm("ci.status.*")),
+			On:      match.MatchWhen(mm("ci.status.*")),
 			Subject: mm("*.pr.*"), // opens on a wildcard — a selection starts at a place
 		},
 	}
@@ -324,8 +325,8 @@ func TestAddTriggerRejectsBadOn(t *testing.T) {
 // is hand-written).
 func TestConditionOnRoundTrips(t *testing.T) {
 	in := Condition{
-		On:      MatchWhen(Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
-		When:    MatchWhen(mm("demo.notion.*")),
+		On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
+		When:    match.MatchWhen(mm("demo.notion.*")),
 		Subject: mm("demo.pr.*"),
 	}
 	node, err := in.ToTonyIR()

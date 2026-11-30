@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -27,12 +28,12 @@ func TestCausalDepthClimbsWithEachHop(t *testing.T) {
 	for _, tr := range []Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "onward",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "c"}.Payload()},
 		},
 	} {
@@ -252,12 +253,12 @@ func TestRunawayCycleStopsAtTheTriggerCount(t *testing.T) {
 	for _, tr := range []Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
 	} {
@@ -312,13 +313,13 @@ func TestPacedCycleNeverTrips(t *testing.T) {
 	for _, tr := range []Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
 			Gates:     []Gate{{Name: "go", Mode: "ask"}},
 			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
 			Gates:     []Gate{{Name: "go", Mode: "ask"}},
 			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
@@ -360,7 +361,7 @@ func TestBurstOfExternalWritesDoesNotTrip(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	if err := eng.AddTrigger(Trigger{
 		Name:      "greet",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "new"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "new"}}},
 		Action:    Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
@@ -452,12 +453,12 @@ func TestTripReportsTheCycleByName(t *testing.T) {
 	for _, tr := range []Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
 	} {
@@ -574,12 +575,12 @@ func TestTrippedChainIsPacedNotStopped(t *testing.T) {
 	for _, tr := range []Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
 			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
 	} {

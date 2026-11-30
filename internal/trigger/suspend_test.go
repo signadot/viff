@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -38,7 +39,7 @@ func suspending(t *testing.T, store entity.Store, holder string, shapes ...[3]st
 func reviewRule(name string, patch entity.Obj) Trigger {
 	return Trigger{
 		Name:      name,
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    Action{Patch: patch.Payload()},
 	}
 }
@@ -458,7 +459,7 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		},
 		{
 			Name:      "triage",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
+			Condition: Condition{Subject: match.Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
 			Action: Action{
 				Patch:  entity.Obj{"stage": "triaging"}.Payload(),
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "triage"},
@@ -668,8 +669,8 @@ func TestALiftActsOnTheWorldAsItStands(t *testing.T) {
 		{
 			Name: "start",
 			Condition: Condition{
-				On:      MatchWhen(Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
-				Subject: Match{"path": pathOf("demo", "job", "*"), "value": map[string]any{"stage": "waiting"}},
+				On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
+				Subject: match.Match{"path": pathOf("demo", "job", "*"), "value": map[string]any{"stage": "waiting"}},
 			},
 			Action: Action{Patch: entity.Obj{"stage": "started"}.Payload()},
 		},

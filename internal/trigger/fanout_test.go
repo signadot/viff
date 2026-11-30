@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -43,8 +44,8 @@ func TestSetValuedSubjectFansOut(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship-all-reviewed",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
@@ -94,8 +95,8 @@ func TestFanOutSpawnsPerMember(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "ship $[subject.ref]"},
@@ -170,8 +171,8 @@ func TestFanOutRefireIsIdempotentPerMember(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "ship $[subject.ref]"},
@@ -218,8 +219,8 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
@@ -260,8 +261,8 @@ func TestFanOutOverEmptySetIsANoOp(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
@@ -282,7 +283,7 @@ func TestFanOutOverEmptySetIsANoOp(t *testing.T) {
 func TestSubjectSelectionIsDeterministic(t *testing.T) {
 	store := entitytest.Store(t)
 	prs(t, store, "reviewed", "b", "a", "c")
-	m := Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}
+	m := match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}
 	want := []string{"demo.pr.a", "demo.pr.b", "demo.pr.c"}
 	for range 20 { // map iteration order varies per range, so repeat
 		refs := m.Select(store)
@@ -311,8 +312,8 @@ func TestEachSubjectRaisesItsOwnGate(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "ship",
 		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		Gates:  []Gate{{Name: "ship", Mode: "ask"}},
 		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
@@ -470,7 +471,7 @@ func TestSubjectSelectsOnlyWhatItNames(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "reviewed",
 		Condition: Condition{
-			When:    MatchWhen(Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
+			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			Subject: mm("demo.pr.*"), // acts on demo:pr, whatever the cause carries
 		},
 		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},

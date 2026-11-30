@@ -7,6 +7,7 @@ import (
 
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -41,7 +42,7 @@ func TestSelectionSkipsAVanishingEntity(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -72,7 +73,7 @@ func TestReaperIsAnOrdinaryTrigger(t *testing.T) {
 
 	if err := eng.AddTrigger(Trigger{
 		Name: "reap",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"),
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 			"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}},
 		Action: Action{Patch: entity.Removed()}, // `!delete null` at the root removes the entity
 	}); err != nil {
@@ -113,7 +114,7 @@ func TestVanishingIsARisingEdge(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "note-departures",
 		Condition: Condition{
-			On: MatchWhen(Match{"path": pathOf("demo", "pr", "*"),
+			On: match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"),
 				"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}),
 			Subject: mm(audit.String()),
 		},
@@ -177,7 +178,7 @@ func TestARuleCannotResurrectWhatIsLeaving(t *testing.T) {
 	if err := eng.AddTrigger(Trigger{
 		Name: "farewell",
 		Condition: Condition{
-			On: MatchWhen(Match{"path": pathOf("demo", "pr", "*"),
+			On: match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"),
 				"value": map[string]any{"@sys": map[string]any{"meta": map[string]any{"vanishing": nil}}}}),
 			Subject: mm(ref.String()), // named — and leaving
 		},

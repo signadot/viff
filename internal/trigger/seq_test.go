@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -239,7 +240,7 @@ func TestSeqClaimIsNotReactiveFuel(t *testing.T) {
 	// a claim write wakes anything at all.
 	if err := eng.AddTrigger(Trigger{
 		Name:      "watchall",
-		Condition: Condition{Subject: mm(`demo.pr."1"`), When: MatchWhen(Match{})},
+		Condition: Condition{Subject: mm(`demo.pr."1"`), When: match.MatchWhen(match.Match{})},
 		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -482,7 +483,7 @@ func TestSeqValidation(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	// A subject the action can advance past: these cases are about seq validation, and a
 	// charter that would re-spawn forever is a poor example to make them from.
-	cond := Condition{Subject: Match{"path": pathOf("demo", "pr", "*"),
+	cond := Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 		"value": map[string]any{"stage": "open"}}}
 	cases := []struct {
 		name string

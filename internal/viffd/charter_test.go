@@ -7,14 +7,15 @@ import (
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
 
 // matchAt is a match over the nodes at a kinded path, narrowed by a payload predicate when value
 // is non-nil — the Go spelling of `{path: "demo.pr.*", value: {stage: open}}`.
-func matchAt(path string, value map[string]any) trigger.Match {
-	m, err := trigger.ParseExpr(path)
+func matchAt(path string, value map[string]any) match.Match {
+	m, err := match.ParseExpr(path)
 	if err != nil {
 		panic(err)
 	}

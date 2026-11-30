@@ -1,4 +1,4 @@
-package trigger
+package match
 
 import (
 	"go.viff.dev/viff/pkg/entity"
@@ -47,20 +47,17 @@ const ReqMatch RequirementKind = "match"
 // retiredFormulaTags is the temporal grammar a charter may still carry from before a gate
 // became a question. Each is refused where it is read, naming what replaced it, so a
 // charter is told rather than matched on a field literally named `quorum`.
-var retiredFormulaTags = map[string]bool{
+var RetiredFormulaTags = map[string]bool{
 	"until": true, "eventually": true, "always": true, "sequence": true,
 	"quorum": true, "fact": true, "deadline": true, "judgment": true, "ask": true, "default": true,
-}
-
-// matchFormula wraps a point-in-time Match as the atom Formula — the form a `when` takes.
-func matchFormula(m Match) *Formula {
-	return &Formula{Op: OpAtom, Req: &Requirement{Kind: ReqMatch, Facts: m}}
 }
 
 // MatchWhen builds a Condition.When from a point-in-time Match — the Go-side equivalent of
 // writing the match object inline in a charter. For a Go caller assembling a trigger
 // programmatically (tests) rather than parsing JSON.
-func MatchWhen(m Match) *Formula { return matchFormula(m) }
+func MatchWhen(m Match) *Formula {
+	return &Formula{Op: OpAtom, Req: &Requirement{Kind: ReqMatch, Facts: m}}
+}
 
 // MatchEvent is the EDGE face of a formula: whether one observed change satisfies it.
 func (f *Formula) MatchEvent(ev entity.Event) bool {
@@ -101,5 +98,5 @@ func (f *Formula) Subtrees() []Subtree {
 	if !f.IsMatchAtom() {
 		return nil
 	}
-	return []Subtree{subtreeOf(f.Req.Facts)}
+	return []Subtree{SubtreeOf(f.Req.Facts)}
 }

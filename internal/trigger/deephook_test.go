@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -29,12 +30,12 @@ import (
 func TestACompletionHookPatchesADeepSubject(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.Confine(SubtreeAt("viff-dev", "drift"))
+	eng.Confine(match.SubtreeAt("viff-dev", "drift"))
 	eng.SetSpawner(func(id string, spec launch.Spec) task.Handle {
 		return startHookTask(store, id, spec)
 	})
 	if err := eng.AddStratum(Stratum{Name: "tip", Level: 10,
-		Match: []Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}}); err != nil {
+		Match: []match.Match{mustPathMatch(t, `{path: "viff-dev.drift.head"}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/task"
 
 	tony "github.com/signadot/tony-format/go-tony"
@@ -16,9 +17,9 @@ import (
 )
 
 // mustMatch decodes a charter-authored match, in whichever dialect it was written.
-func mustMatch(t *testing.T, src string, f codec.Format) Match {
+func mustMatch(t *testing.T, src string, f codec.Format) match.Match {
 	t.Helper()
-	var m Match
+	var m match.Match
 	if err := codec.Unmarshal([]byte(src), &m, f); err != nil {
 		t.Fatalf("decoding %s: %v", src, err)
 	}
@@ -28,7 +29,7 @@ func mustMatch(t *testing.T, src string, f codec.Format) Match {
 // matchErr decodes and returns the error, for the cases that must be refused.
 func matchErr(t *testing.T, src string, f codec.Format) string {
 	t.Helper()
-	var m Match
+	var m match.Match
 	err := codec.Unmarshal([]byte(src), &m, f)
 	if err == nil {
 		t.Fatalf("%s was accepted as %#v, want an error", src, map[string]any(m))
@@ -86,7 +87,7 @@ func TestAPathTakesNoOperatorAndNoList(t *testing.T) {
 	}
 	// A glob inside a segment is a NAME with an asterisk in it, as it is at a read.
 	m := mustMatch(t, `"demo.pr.hotfix-*"`, codec.Tony)
-	p, err := m.pattern()
+	p, err := m.Pattern()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestPatchOnAScalarPayloadReplacesItForNow(t *testing.T) {
 	eng.ObserveScoped(ctx)
 	if err := eng.AddTrigger(Trigger{
 		Name:      "milestone",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "count", "*"), "value": int64(100)}},
+		Condition: Condition{Subject: match.Match{"path": pathOf("demo", "count", "*"), "value": int64(100)}},
 		Action:    Action{Patch: entity.Obj{"note": "milestone"}.Payload()},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
@@ -315,7 +316,7 @@ func TestAPredicateNamingNoOperatorIsRefused(t *testing.T) {
 		`{path: "demo.pr.*", value: {covers: !get-path {path: "git.viff.head"}}}`,
 		`{path: "demo.pr.*", value: {files: !list-paths {path: "git.viff.files"}}}`,
 	} {
-		var m Match
+		var m match.Match
 		if err := codec.Unmarshal([]byte(src), &m, codec.Tony); err != nil {
 			t.Errorf("%s was refused: %v", src, err)
 		}

@@ -168,35 +168,6 @@ func eachText(n entity.Payload, fn func(string)) {
 	}
 }
 
-// scalarText renders a leaf as the text of an address segment. A composite has none, and
-// neither has null: a key is a name, and `null` is not one (keyText).
-func scalarText(n entity.Payload) (string, bool) {
-	// PAST THE COMMENT WRAPPER, for the reason the walks around it do it: a head comment makes
-	// the value under it a wrapper node, and asking a wrapper for its type answers CommentType —
-	// so a scalar somebody wrote a note above rendered as "no text at all".
-	n = ir.Uncomment(n)
-	if n == nil {
-		return "", false
-	}
-	switch n.Type {
-	case ir.StringType:
-		return n.String, true
-	case ir.BoolType:
-		return strconv.FormatBool(n.Bool), true
-	case ir.NumberType:
-		switch {
-		case n.Int64 != nil:
-			return strconv.FormatInt(*n.Int64, 10), true
-		case n.Float64 != nil:
-			return strconv.FormatFloat(*n.Float64, 'g', -1, 64), true
-		}
-		return n.Number, n.Number != ""
-	case ir.NullType:
-		return "", true
-	}
-	return "", false
-}
-
 // expandPatch returns the document with every expression in a string value evaluated against
 // env, and every path read answered by read, or the first error.
 //
