@@ -5,8 +5,8 @@ const link = (href: string) => (pathname.startsWith(href) ? 'active' : '');
 <header class="nav">
   <div class="nav-inner">
     <a class="brand" href="/" aria-label="viff home">
-      <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="word">viff</span>
+      <img class="logo logo-dark" src="/viff-logo-dark.svg" alt="viff" width="64" height="26" />
+      <img class="logo logo-light" src="/viff-logo.svg" alt="viff" width="64" height="26" />
     </a>
     <nav class="nav-links">
       <a href="/concepts" class={link('/concepts')}>Concepts</a>
@@ -35,14 +35,15 @@ const link = (href: string) => (pathname.startsWith(href) ? 'active' : '');
     border-bottom: 1px solid var(--line-soft);
   }
   .nav-inner { height: 100%; max-width: var(--max); margin-inline: auto; padding: 0 24px; display: flex; align-items: center; gap: 30px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); }
+  .brand { display: inline-flex; align-items: center; }
   .brand:hover { text-decoration: none; }
-  .bars { display: flex; gap: 3px; align-items: flex-end; height: 18px; }
-  .bars i { width: 3.5px; border-radius: 2px; display: block; }
-  .bars i:nth-child(1) { height: 18px; background: var(--auto); box-shadow: 0 0 7px rgba(var(--auto-rgb), .55); }
-  .bars i:nth-child(2) { height: 13px; background: var(--ask); }
-  .bars i:nth-child(3) { height: 8px; background: var(--park); }
-  .word { font-size: 18px; letter-spacing: -.01em; }
+  .logo { height: 26px; width: auto; display: block; }
+  /* the palette is dark by default, so show the white-wordmark logo; the light
+     logo appears only when the light theme is chosen. */
+  .logo-light { display: none; }
+  .logo-dark { display: block; }
+  :root[data-theme='light'] .logo-light { display: block; }
+  :root[data-theme='light'] .logo-dark { display: none; }
   .nav-links { display: flex; gap: 24px; font-size: 14.5px; color: var(--ink-dim); }
   .nav-links a { transition: color .14s; }
   .nav-links a:hover, .nav-links a.active { color: var(--ink); text-decoration: none; }
