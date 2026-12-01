@@ -7,6 +7,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -53,10 +54,10 @@ func TestAChangeElsewhereDuringAFiringIsNotLost(t *testing.T) {
 	waitBranch("main")
 	time.Sleep(100 * time.Millisecond) // the firing its own write woke has ended
 
-	held := func() *flight {
+	held := func() *firing.Flight {
 		t.Helper()
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-			if fl, ok := eng.claimFlight("copy", pr); ok {
+			if fl, ok := eng.inflight.Claim("copy", pr); ok {
 				return fl
 			}
 			if time.Now().After(deadline) {
@@ -64,12 +65,10 @@ func TestAChangeElsewhereDuringAFiringIsNotLost(t *testing.T) {
 			}
 		}
 	}
-	kept := func(fl *flight) bool {
-		fl.mu.Lock()
-		defer fl.mu.Unlock()
-		return fl.again != nil
+	kept := func(fl *firing.Flight) bool {
+		return fl.Deferred()
 	}
-	waitKept := func(fl *flight) {
+	waitKept := func(fl *firing.Flight) {
 		t.Helper()
 		for deadline := time.Now().Add(5 * time.Second); !kept(fl); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(deadline) {
@@ -141,19 +140,15 @@ func TestAKeptFiringOfAGatedRuleAsksItsQuestion(t *testing.T) {
 	}
 	entitytest.Set(t, store, pr, entity.Obj{"stage": "open"}.Payload())
 	id := asked("the rule's firing")
-	fl := func() *flight {
-		eng.flightMu.Lock()
-		defer eng.flightMu.Unlock()
-		return eng.inflight["ship\x00"+pr.String()]
+	fl := func() *firing.Flight {
+		return eng.inflight.Get("ship", pr)
 	}()
 	if fl == nil {
 		t.Fatal("no firing is under way while its question stands")
 	}
 	entitytest.Set(t, store, repo, entity.Obj{"branch": "dev"}.Payload())
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		fl.mu.Lock()
-		kept := fl.again != nil
-		fl.mu.Unlock()
+		kept := fl.Deferred()
 		if kept {
 			break
 		}

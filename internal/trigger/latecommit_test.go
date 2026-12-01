@@ -58,7 +58,7 @@ func TestACommitDeliveredLateStillWakesTheRule(t *testing.T) {
 		}
 	}
 
-	if _, ok := eng.claimFlight("load", train); !ok {
+	if _, ok := eng.inflight.Claim("load", train); !ok {
 		t.Fatal("the flight was not free")
 	}
 	setPayload(t, store, prop, `{branch: a, says: x}`) // W: what the condition reads
@@ -68,7 +68,7 @@ func TestACommitDeliveredLateStillWakesTheRule(t *testing.T) {
 
 	eng.evaluate(ctx, rule, y)
 	time.Sleep(100 * time.Millisecond) // its firing reaches the held flight and is dropped
-	eng.releaseFlight("load", train)
+	eng.inflight.Release("load", train)
 	eng.evaluate(ctx, rule, w)
 
 	deadline := time.Now().Add(5 * time.Second)

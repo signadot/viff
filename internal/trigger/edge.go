@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
-	"go.viff.dev/viff/internal/trigger/causal"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -342,126 +341,10 @@ func (e *Engine) reconsider(name string, subj entity.Ref) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	oc := occasion{commit: entity.Commit{Rev: e.store.Head()}, snap: &snapCache{},
-		within: rules.FiringWithin(t), reader: e.reader(t.Name)}
-	e.tracef("%s: %s was held and has changed; firing at rev %d", t.Name, subj, oc.commit.Rev)
+	oc := firing.Occasion{Commit: entity.Commit{Rev: e.store.Head()}, Snap: &firing.SnapCache{},
+		Within: rules.FiringWithin(t), Reader: e.reader(t.Name)}
+	e.tracef("%s: %s was held and has changed; firing at rev %d", t.Name, subj, oc.Commit.Rev)
 	go e.fireOne(ctx, t, oc, subj)
-}
-
-// flight is one (trigger, subject) firing under way, and the questions it has in front of people
-// right now. A suspension that lands withdraws them (withdraw), and the firing, still holding its
-// flight, waits for the lift and asks again.
-type flight struct {
-	rule string
-	subj entity.Ref
-
-	mu    sync.Mutex
-	poses map[int]context.CancelCauseFunc
-	next  int
-	// withdrawn is the suspensions its question stands withdrawn by, until it is asked again.
-	withdrawn []string
-	// again is the latest firing about this subject that arrived while this one ran and was woken
-	// by a change to something ELSE (a `when`, a condition read). It is fired when this
-	// one ends, if the rule still selects the subject then (endFlight). nil is none.
-	again *occasion
-}
-
-// setWithdrawn records what the firing's question stands withdrawn by; nil once asked again.
-func (f *flight) setWithdrawn(ids []string) {
-	f.mu.Lock()
-	f.withdrawn = ids
-	f.mu.Unlock()
-}
-
-// posing registers the cancel of one question being asked, until done is called.
-func (f *flight) posing(cancel context.CancelCauseFunc) (done func()) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.poses == nil {
-		f.poses = map[int]context.CancelCauseFunc{}
-	}
-	n := f.next
-	f.next++
-	f.poses[n] = cancel
-	return func() {
-		f.mu.Lock()
-		delete(f.poses, n)
-		f.mu.Unlock()
-	}
-}
-
-// withdraw takes every question the firing is asking off the docket, with cause as the reason.
-func (f *flight) withdraw(cause error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, cancel := range f.poses {
-		cancel(cause)
-	}
-}
-
-// claimFlight reserves a (trigger, subject) firing, handing back its flight when it was free.
-// release gives it back when the firing ends.
-func (e *Engine) claimFlight(name string, subj entity.Ref) (*flight, bool) {
-	return e.claimOrDefer(name, subj, nil)
-}
-
-// claimOrDefer is claimFlight that, finding the subject already firing, keeps oc to fire when
-// that firing ends, where oc was woken by a change to something other than the subject.
-//
-// A FIRING ARRIVING DURING ANOTHER ABOUT ITS SUBJECT USED TO BE DROPPED, on the argument that the
-// running one's write re-selects the subject and the next commit asks again. That holds for a
-// change to the subject, which the running firing is usually the author of. It does not hold for
-// a change elsewhere — a `when`, or what a condition reads — since nothing commits after it and
-// the rule never sees it (git-issue 8z4azhtjh12krmmqqsn0).
-//
-// The subject's own changes are still dropped. Firing again on them would, for a gated rule,
-// ask its question a second time about the write its own answer caused.
-func (e *Engine) claimOrDefer(name string, subj entity.Ref, oc *occasion) (*flight, bool) {
-	key := name + "\x00" + subj.String()
-	e.flightMu.Lock()
-	defer e.flightMu.Unlock()
-	if e.inflight == nil {
-		e.inflight = map[string]*flight{}
-	}
-	if f := e.inflight[key]; f != nil {
-		if oc != nil && !causal.ChangedIn(oc.commit, subj) {
-			f.mu.Lock()
-			if f.again == nil || f.again.commit.Rev < oc.commit.Rev {
-				later := *oc
-				f.again = &later
-			}
-			f.mu.Unlock()
-		}
-		return nil, false
-	}
-	f := &flight{rule: name, subj: subj}
-	e.inflight[key] = f
-	return f, true
-}
-
-// flights is every firing under way.
-func (e *Engine) flights() []*flight {
-	e.flightMu.Lock()
-	defer e.flightMu.Unlock()
-	out := make([]*flight, 0, len(e.inflight))
-	for _, f := range e.inflight {
-		out = append(out, f)
-	}
-	return out
-}
-
-func (e *Engine) releaseFlight(name string, subj entity.Ref) *occasion {
-	key := name + "\x00" + subj.String()
-	e.flightMu.Lock()
-	f := e.inflight[key]
-	delete(e.inflight, key)
-	e.flightMu.Unlock()
-	if f == nil {
-		return nil
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.again
 }
 
 // endFlight releases a firing and fires what arrived during it (claimOrDefer), with the rule as
@@ -469,7 +352,7 @@ func (e *Engine) releaseFlight(name string, subj entity.Ref) *occasion {
 // now, so a firing whose own write moved the subject out of the selection is not followed by one
 // about the world before it.
 func (e *Engine) endFlight(ctx context.Context, name string, subj entity.Ref) {
-	again := e.releaseFlight(name, subj)
+	again := e.inflight.Release(name, subj)
 	if again == nil || ctx.Err() != nil {
 		return
 	}

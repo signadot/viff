@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -18,7 +19,7 @@ import (
 // A fan-out is where it matters: the members that did NOT change would otherwise be read at
 // whatever the store says now, so a firing about a set would mix one member's state at C with
 // another's at some later commit. That is the inconsistency Store.AsOf exists to remove.
-func (e *Engine) subjectFor(oc occasion, subj entity.Ref, w refs.SubjectWants) (map[string]any, error) {
+func (e *Engine) subjectFor(oc firing.Occasion, subj entity.Ref, w refs.SubjectWants) (map[string]any, error) {
 	var value entity.Payload
 	var commit int64
 	if w.Value {
@@ -29,27 +30,27 @@ func (e *Engine) subjectFor(oc occasion, subj entity.Ref, w refs.SubjectWants) (
 		value = v
 	}
 	if w.Commit {
-		if oc.commit.Rev == 0 {
+		if oc.Commit.Rev == 0 {
 			return nil, fmt.Errorf("%s.%s: this firing has no causing commit, so there is no "+
 				"revision to name. A completion hook reads at the head, the viff instance as it is when "+
 				"its task ends, and names that", refs.RefSubject, refs.SubjPartCommit)
 		}
-		commit = oc.commit.Rev
+		commit = oc.Commit.Rev
 	}
 	return refs.SubjectRecord(subj, value, commit), nil
 }
 
 // subjectValueAt reads the subject's payload at the occasion's commit: the one that caused the
 // firing, and for a completion hook the head, the viff instance as it is when the task ends (applyHook).
-func (e *Engine) subjectValueAt(oc occasion, subj entity.Ref) (entity.Payload, error) {
+func (e *Engine) subjectValueAt(oc firing.Occasion, subj entity.Ref) (entity.Payload, error) {
 	// Free when the causing commit changed this subject, which is the ordinary rule about the
 	// entity that changed: the payload at C is already in the commit.
-	for _, ch := range oc.commit.Changes {
+	for _, ch := range oc.Commit.Changes {
 		if ch.Ref == subj && ch.To != nil {
 			return ch.To, nil
 		}
 	}
-	if oc.commit.Rev == 0 {
+	if oc.Commit.Rev == 0 {
 		return nil, fmt.Errorf("%s.%s: this firing has no causing commit to read at, so there "+
 			"is no revision at which to pin the subject's state. A completion hook reads at "+
 			"the head, the viff instance as it is when its task ends", refs.RefSubject, refs.SubjPartValue)
@@ -63,15 +64,15 @@ func (e *Engine) subjectValueAt(oc occasion, subj entity.Ref) (entity.Payload, e
 	// costing seconds on a store of any age. It is also the same world the rule's other reads
 	// see, and as the rule's owner rather than as the engine, which is what a reference is
 	// supposed to resolve through.
-	snap, err := oc.snapshot(e)
+	snap, err := oc.Snapshot(e.store)
 	if err != nil {
 		return nil, fmt.Errorf("%s.%s: reading %s at commit %d: %w",
-			refs.RefSubject, refs.SubjPartValue, subj, oc.commit.Rev, err)
+			refs.RefSubject, refs.SubjPartValue, subj, oc.Commit.Rev, err)
 	}
 	ent, ok, err := snap.Get(subj)
 	if err != nil {
 		return nil, fmt.Errorf("%s.%s: reading %s at commit %d: %w",
-			refs.RefSubject, refs.SubjPartValue, subj, oc.commit.Rev, err)
+			refs.RefSubject, refs.SubjPartValue, subj, oc.Commit.Rev, err)
 	}
 	if !ok {
 		// Absent at C is a real state, not a failure: a named subject may be written by the
@@ -108,12 +109,12 @@ func (e *Engine) refPayload(ev entity.Event, subj entity.Ref, src refs.RefSource
 
 // resolveRead answers one path read at fire time: expand the references in its address, then
 // read from the firing's snapshot.
-func (e *Engine) resolveRead(node *ir.Node, env launch.Binding, oc occasion) (entity.Payload, error) {
+func (e *Engine) resolveRead(node *ir.Node, env launch.Binding, oc firing.Occasion) (entity.Payload, error) {
 	spec, err := refs.ReadAddress(node, env)
 	if err != nil {
 		return nil, err
 	}
-	snap, err := oc.snapshot(e)
+	snap, err := oc.Snapshot(e.store)
 	if err != nil {
 		return nil, fmt.Errorf("!%s %s: %w", spec.Kind, spec.Target(), err)
 	}
@@ -121,7 +122,7 @@ func (e *Engine) resolveRead(node *ir.Node, env launch.Binding, oc occasion) (en
 }
 
 // readerFor binds a firing's occasion into the reader the expander calls.
-func (e *Engine) readerFor(oc occasion) refs.ReadFn {
+func (e *Engine) readerFor(oc firing.Occasion) refs.ReadFn {
 	return func(node *ir.Node, env launch.Binding) (entity.Payload, error) {
 		return e.resolveRead(node, env, oc)
 	}

@@ -35,6 +35,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
@@ -628,7 +629,7 @@ const deriveFromField = "derivedFrom"
 
 // deriveContent resolves what a derive writes: its expressions evaluated against `subject` alone,
 // then the engine's linkage merged in.
-func (e *Engine) deriveContent(payload entity.Payload, chain string, oc occasion, subj entity.Ref, projection bool) (entity.Payload, error) {
+func (e *Engine) deriveContent(payload entity.Payload, chain string, oc firing.Occasion, subj entity.Ref, projection bool) (entity.Payload, error) {
 	sn, err := e.deriveSubject(oc, subj, payload)
 	if err != nil {
 		return nil, err
@@ -648,7 +649,7 @@ func (e *Engine) deriveContent(payload entity.Payload, chain string, oc occasion
 // derive, and clearing it here means the expression cannot resolve either: two ends saying the
 // same thing, so relaxing one alone cannot open the other. A derive that wrote something new on
 // every lap would wake the level above, which wakes the rule again.
-func (e *Engine) deriveSubject(oc occasion, subj entity.Ref, content entity.Payload) (map[string]any, error) {
+func (e *Engine) deriveSubject(oc firing.Occasion, subj entity.Ref, content entity.Payload) (map[string]any, error) {
 	w := refs.WantsOf(content)
 	w.Commit = false
 	return e.subjectFor(oc, subj, w)
@@ -657,7 +658,7 @@ func (e *Engine) deriveSubject(oc occasion, subj entity.Ref, content entity.Payl
 // eachContent resolves what ONE element derives: its `value` with `item` and the subject sn
 // evaluated, then the engine's linkage. deriveContent's twin. sn is deriveSubject's for
 // spec.Value, asked once per firing by the caller: it is the same for every element.
-func (e *Engine) eachContent(spec *action.EachSpec, chain string, oc occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
+func (e *Engine) eachContent(spec *action.EachSpec, chain string, oc firing.Occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
 	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), e.readerFor(oc))
 	if err != nil {
 		return nil, err

@@ -17,6 +17,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/claims"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -121,8 +122,7 @@ type Engine struct {
 	//
 	// Each carries what the firing is asking (flight), so a suspension can withdraw a question
 	// from in front of people while the firing keeps its place and waits to ask it again.
-	flightMu sync.Mutex
-	inflight map[string]*flight
+	inflight firing.Flights
 
 	// refused holds the (trigger, subject) pairs a HOLD refused a firing of: a hooked task running
 	// (working), or standing between its end and its hook's write (heldForHook). The subject is

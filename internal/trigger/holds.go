@@ -11,6 +11,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -148,7 +149,7 @@ func (e *Engine) atSegs() []string {
 // the lift. Then, if the rule still selects the subject, it asks the same question again under
 // the same id, joining what was cast, with the time it had left on its clock. Mootness still ends
 // a suspended firing, since the pose sits under it.
-func (e *Engine) ask(wctx context.Context, fl *flight, t rules.Trigger, subj entity.Ref, d task.GateQuestion) (task.Resolution, error) {
+func (e *Engine) ask(wctx context.Context, fl *firing.Flight, t rules.Trigger, subj entity.Ref, d task.GateQuestion) (task.Resolution, error) {
 	tool := task.ToolUse{Name: "viff:trigger:" + t.Name}
 	for withdrawn := false; ; {
 		if !e.awaitLift(wctx, t.Name, subj) {
@@ -162,7 +163,7 @@ func (e *Engine) ask(wctx context.Context, fl *flight, t rules.Trigger, subj ent
 			e.resumeClock(d.ID)
 		}
 		pctx, cancel := context.WithCancelCause(wctx)
-		done := fl.posing(cancel)
+		done := fl.Posing(cancel)
 		// Asked again once the pose is registered: a suspension landing between the wait above and
 		// here has already walked the flights, and would otherwise be missed.
 		if held := e.settled(t.Name, subj); len(held) > 0 {
@@ -174,11 +175,11 @@ func (e *Engine) ask(wctx context.Context, fl *flight, t rules.Trigger, subj ent
 		if err != nil && wctx.Err() == nil && errors.As(context.Cause(pctx), &susp) {
 			cancel(nil)
 			e.tracef("gate %s on %s: %v", d.ID, subj, susp)
-			fl.setWithdrawn(susp.IDs)
+			fl.SetWithdrawn(susp.IDs)
 			withdrawn = true
 			continue
 		}
-		fl.setWithdrawn(nil)
+		fl.SetWithdrawn(nil)
 		cancel(nil)
 		return res, err
 	}
@@ -221,9 +222,9 @@ func (e *Engine) signalLift() {
 
 // withdrawHeld withdraws every question a firing of this engine is asking about work now held.
 func (e *Engine) withdrawHeld() {
-	for _, f := range e.flights() {
-		if held := e.settled(f.rule, f.subj); len(held) > 0 {
-			f.withdraw(suspend.Error{IDs: held})
+	for _, f := range e.inflight.All() {
+		if held := e.settled(f.Rule, f.Subject); len(held) > 0 {
+			f.Withdraw(suspend.Error{IDs: held})
 		}
 	}
 }
@@ -458,12 +459,10 @@ func (e *Engine) HeldNow() (tasks []flow.LiveTask, questions, launches int) {
 			tasks = append(tasks, fp.Listing())
 		}
 	}
-	for _, f := range e.flights() {
-		f.mu.Lock()
-		if len(f.withdrawn) > 0 {
+	for _, f := range e.inflight.All() {
+		if len(f.WithdrawnBy()) > 0 {
 			questions++
 		}
-		f.mu.Unlock()
 	}
 	return tasks, questions, e.Parked()
 }
@@ -476,12 +475,10 @@ func (e *Engine) Holds(id string) (tasks, questions, launches int) {
 			tasks++
 		}
 	}
-	for _, f := range e.flights() {
-		f.mu.Lock()
-		if slices.Contains(f.withdrawn, id) {
+	for _, f := range e.inflight.All() {
+		if slices.Contains(f.WithdrawnBy(), id) {
 			questions++
 		}
-		f.mu.Unlock()
 	}
 	e.parkMu.Lock()
 	parked := append([]parkedLaunch(nil), e.parked...)

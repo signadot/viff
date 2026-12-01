@@ -12,6 +12,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
@@ -269,7 +270,7 @@ func TestReadInAPatchIsUnconstrained(t *testing.T) {
 // no record says — a task the charter did not start.
 func TestReadWithNoCauseHasNoCommit(t *testing.T) {
 	eng, _ := newEng(t)
-	oc := occasion{} // no cause: nothing to be as of
+	oc := firing.Occasion{} // no cause: nothing to be as of
 	_, err := eng.resolveRead(get("git.repo.abc"), nil, oc)
 	if err == nil {
 		t.Fatal("a read resolved with no causing commit")
@@ -293,7 +294,7 @@ func TestOneSnapshotPerFiring(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		entitytest.Set(t, store, entity.RefAt("git", "repo", id), entity.Obj{"n": id}.Payload())
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}}
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}}
 	patch := entity.Obj{
 		"a": get("git.repo.a"),
 		"b": get("git.repo.b"),

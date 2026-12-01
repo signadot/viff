@@ -8,6 +8,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
@@ -98,7 +99,7 @@ func TestEachKeyComposesAndRefusesNull(t *testing.T) {
 		if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 			t.Fatal(err)
 		}
-		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
+		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
 		_, err = eng.applyOne(tr.Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
@@ -263,7 +264,7 @@ func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 	if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 		t.Fatal(err)
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
 	_, err := eng.applyOne(tr.Action, "absent", oc, subj, refs.FromSubject)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("firing = %v, want it refused for the absent field", err)

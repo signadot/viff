@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
@@ -84,14 +85,14 @@ func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Com
 	// request took sixty-three snapshots of the whole github subtree for one commit, and the
 	// store's session budget ran out under them. Shared, it is taken by whichever member asks
 	// first and read by the rest. A member that is paced (below) reads it later, still at c.
-	snap := &snapCache{}
+	snap := &firing.SnapCache{}
 	reader := e.reader(t.Name)
 	for _, subj := range subjects {
 		parent := e.causal.CauseFor(t, c, subj)
 		// The causing commit rides ALONGSIDE the causal parent rather than replacing it: parent
 		// is zeroed when this firing begins a fresh chain, and c is the commit that caused it
 		// either way. See occasion.
-		oc := occasion{commit: c, parent: parent, snap: snap, within: within, reader: reader}
+		oc := firing.Occasion{Commit: c, Parent: parent, Snap: snap, Within: within, Reader: reader}
 		// Before the throttle, which counts the trip and marks the chain reported: a firing a
 		// suspension holds is not one the throttle should have seen.
 		if held := e.holding(t.Name, subj); len(held) > 0 {
@@ -105,7 +106,7 @@ func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Com
 			// Pace it: hold the firing for D and then let it through, so a tripped chain
 			// runs at a dull steady rate rather than at the speed of the store. The wait is
 			// in this goroutine, not on the dispatch path — see pauseFor.
-			go func(subj entity.Ref, oc occasion) {
+			go func(subj entity.Ref, oc firing.Occasion) {
 				if !e.causal.PauseFor(ctx, subj, e.tripPace) {
 					return
 				}
@@ -131,11 +132,11 @@ func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Com
 // A sentence that will not expand does not stop the question. The words are dropped and the
 // failure is kept on the rule (trouble.go), so its author sees that the charter is broken
 // while the people it waits on are still asked, in the terms `reason` has always given.
-func (e *Engine) pose(rule string, g gate.Gate, oc occasion, subj entity.Ref) string {
+func (e *Engine) pose(rule string, g gate.Gate, oc firing.Occasion, subj entity.Ref) string {
 	if g.Pose == "" {
 		return ""
 	}
-	v := e.refPayload(oc.ev, subj, refs.FromSubject)
+	v := e.refPayload(oc.Event, subj, refs.FromSubject)
 	said, err := launch.Expand(g.Pose, refs.BindingFor(v, subj, v))
 	if err != nil {
 		e.tracef("%s: gate %s: its pose did not expand: %v", g.Name, subj, err)
@@ -150,11 +151,11 @@ func (e *Engine) pose(rule string, g gate.Gate, oc occasion, subj entity.Ref) st
 // list. What the subject contributes is held to the checks a gate's own names meet at install,
 // asked now because it could not be asked then: a name somebody wrote into a record is exactly
 // as likely to be a typo, a group that was removed, or one person short of the threshold.
-func (e *Engine) answerersOf(g gate.Gate, oc occasion, subj entity.Ref) ([]string, error) {
+func (e *Engine) answerersOf(g gate.Gate, oc firing.Occasion, subj entity.Ref) ([]string, error) {
 	if _, reads := g.AnswerersPath(); !reads {
 		return g.Answerers, nil
 	}
-	v := readField(e.refPayload(oc.ev, subj, refs.FromSubject), g.AnswerersFrom)
+	v := readField(e.refPayload(oc.Event, subj, refs.FromSubject), g.AnswerersFrom)
 	var named []string
 	switch {
 	case v == nil:
@@ -231,7 +232,7 @@ func DateAt(v entity.Payload, path string) (time.Time, error) {
 // The subject is settled before any gate — selected from the snapshot the rule was evaluated
 // against — which is what lets a gate say what it is deciding about, and stops a long approval
 // sliding the answer underneath itself.
-func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj entity.Ref) {
+func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasion, subj entity.Ref) {
 	// One firing at a time per subject, for as long as the WORK lasts — which is two things,
 	// because a firing can outlive its own function call:
 	//
@@ -261,7 +262,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 	if e.heldOff(t, subj) {
 		return
 	}
-	fl, ok := e.claimOrDefer(t.Name, subj, &oc)
+	fl, ok := e.inflight.ClaimOrDefer(t.Name, subj, &oc)
 	if !ok {
 		return
 	}
@@ -272,11 +273,11 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 	// give one verdict of the firing (askGates). And the verdict picks what runs: `action` where
 	// they passed, `onDenied` where one refused, nothing where the question went moot.
 	v := e.askGates(ctx, fl, t, oc, subj, subjects)
-	if !v.asked {
+	if !v.Asked {
 		return
 	}
 
-	if !v.proceed {
+	if !v.Proceed {
 		// A no is a decision, and until this it was a decision with no consequence in the
 		// store: nothing was written, so the subject stayed in the state that asked the
 		// question, and the next commit to touch it for any reason re-fired the rule and
@@ -292,16 +293,16 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 		// one firing are one no. It is told of the first by the gates' order in the rule
 		// (`denied`), which is the same on every run.
 		act := t.DeniedAction()
-		if act == nil || v.denied == nil {
+		if act == nil || v.Denied == nil {
 			return // nobody refused, or the rule says nothing about a no — no budget consumed
 		}
-		oc.denied = v.denied
+		oc.Denied = v.Denied
 		// Addressed as its place in the charter, like a completion hook's chain: the id it
 		// writes or spawns under is where a reader can go and find the words. What fails in
 		// it is kept on the rule by apply, per subject.
 		chain := t.Name + "." + rules.DeniedField
 		if err := e.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
-			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.denied[deniedPartGate], err)
+			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.Denied[firing.DeniedPartGate], err)
 		}
 		return // some gate denied — no budget consumed
 	}
@@ -317,30 +318,14 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 	//
 	// What fails in it is kept on the rule by apply, per subject (trouble.go): the firing has no
 	// task to write a failure on, and its author is who can mend it.
-	oc.passed = append(oc.passed, v.passed...)
+	oc.Passed = append(oc.Passed, v.Passed...)
 	_ = e.applyAction(t.Action, t.Name, oc, subjects, refs.FromSubject)
-}
-
-// verdict is what a rule's gates said of one firing: the one thing its action and its onDenied
-// are chosen by.
-type verdict struct {
-	// asked is false where a question could not be put at all — its docket, its answerers or its
-	// deadline could not be settled — and the firing does nothing.
-	asked bool
-	// proceed is every gate passed. False with denied nil is a firing gone moot: a question
-	// withdrawn, or a subject that left the selection while it stood.
-	proceed bool
-	// passed is the gates that passed, in the rule's order, as the action's spawn is told of them.
-	passed []launch.Passed
-	// denied is the first gate that refused, by the rule's order (`denied` in onDenied), nil where
-	// none did.
-	denied map[string]any
 }
 
 // askGates puts the rule's gates to their answerers about subj and waits for all of them. An auto
 // gate passes without asking. fl is the firing's flight, under which a standing question is
 // withdrawn (ask).
-func (e *Engine) askGates(ctx context.Context, fl *flight, t rules.Trigger, oc occasion, subj entity.Ref, subjects []entity.Ref) verdict {
+func (e *Engine) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigger, oc firing.Occasion, subj entity.Ref, subjects []entity.Ref) firing.Verdict {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	allProceed := true
@@ -379,21 +364,21 @@ func (e *Engine) askGates(ctx context.Context, fl *flight, t rules.Trigger, oc o
 		if err != nil {
 			e.tracef("%s: gate %s on %s: the docket could not be read, so nothing is asked: %v",
 				t.Name, gname, subj, err)
-			return verdict{}
+			return firing.Verdict{}
 		}
 		qids[i] = id
 		who, err := e.answerersOf(g, oc, subj)
 		if err != nil {
 			e.tracef("%s: gate %s on %s: who it asks could not be settled, so nothing is asked: %v",
 				t.Name, g.Name, subj, err)
-			return verdict{}
+			return firing.Verdict{}
 		}
 		answerers[i] = who
-		clock, err := e.deadlineOf(g, e.refPayload(oc.ev, subj, refs.FromSubject))
+		clock, err := e.deadlineOf(g, e.refPayload(oc.Event, subj, refs.FromSubject))
 		if err != nil {
 			e.tracef("%s: gate %s on %s: its deadline could not be settled, so nothing is asked: %v",
 				t.Name, g.Name, subj, err)
-			return verdict{}
+			return firing.Verdict{}
 		}
 		deadlines[i] = clock
 	}
@@ -508,20 +493,20 @@ func (e *Engine) askGates(ctx context.Context, fl *flight, t rules.Trigger, oc o
 			mu.Lock()
 			allProceed = false
 			if err == nil { // answered, and the answer was no
-				denied[gi] = deniedRecord(gname, res)
+				denied[gi] = firing.DeniedRecord(gname, res)
 			}
 			mu.Unlock()
 		}(gi, g, d, gname)
 	}
 	wg.Wait()
 
-	v := verdict{asked: true, proceed: allProceed}
+	v := firing.Verdict{Asked: true, Proceed: allProceed}
 	for gi := range t.AllGates() {
 		if p, ok := passed[gi]; ok {
-			v.passed = append(v.passed, p)
+			v.Passed = append(v.Passed, p)
 		}
-		if d, ok := denied[gi]; ok && v.denied == nil {
-			v.denied = d
+		if d, ok := denied[gi]; ok && v.Denied == nil {
+			v.Denied = d
 		}
 	}
 	return v

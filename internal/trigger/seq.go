@@ -7,6 +7,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -74,7 +75,7 @@ const (
 const seqEndedError = "error"
 
 // startSeq begins carrier's sequence about subj, unless one is already running for it.
-func (e *Engine) startSeq(chain string, carrier action.Action, oc occasion, subj entity.Ref, src refs.RefSource) {
+func (e *Engine) startSeq(chain string, carrier action.Action, oc firing.Occasion, subj entity.Ref, src refs.RefSource) {
 	// CLAIM FIRST, then decide — not the other way round, and not because it reads better.
 	// Checking `done` before claiming leaves a window: a firing reads "not done", the run
 	// already in progress finishes and RELEASES, and the reader then wins a free claim and
@@ -83,7 +84,7 @@ func (e *Engine) startSeq(chain string, carrier action.Action, oc occasion, subj
 	//
 	// The rule it teaches: every predicate guarding a decision must be evaluated UNDER the
 	// exclusive thing, or the exclusion guards nothing.
-	if !e.claims.Take(chain, subj, entity.Obj{"occurrence": oc.commit.Rev}) {
+	if !e.claims.Take(chain, subj, entity.Obj{"occurrence": oc.Commit.Rev}) {
 		e.tracef("seq %s: another run holds the claim for %s", chain, subj)
 		return
 	}
@@ -97,7 +98,7 @@ func (e *Engine) startSeq(chain string, carrier action.Action, oc occasion, subj
 		return
 	}
 	e.clearConclusion(chain, subj)
-	e.publishSeq(chain, oc.parent, subj, entity.Obj{
+	e.publishSeq(chain, oc.Parent, subj, entity.Obj{
 		seqStep:  0,
 		seqSteps: len(carrier.Seq),
 		seqShape: shape,
@@ -134,7 +135,7 @@ func (e *Engine) clearConclusion(chain string, subj entity.Ref) {
 // resumed says the elements run off a task's completion (resumeSeq) rather than off a firing
 // (startSeq). There an element is a completion hook in all but name — it reads the task's facts,
 // and the viff instance as it is when the task ended — and a failure is one too: see failResumed.
-func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc occasion, subj entity.Ref, src refs.RefSource, resumed bool) {
+func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc firing.Occasion, subj entity.Ref, src refs.RefSource, resumed bool) {
 	for ; i < len(carrier.Seq); i++ {
 		el := carrier.Seq[i]
 		elChain := ids.SeqChain(chain, i)
@@ -181,7 +182,7 @@ func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc occas
 		if h != nil {
 			return // in flight; its completion resumes us
 		}
-		e.publishSeq(chain, oc.parent, subj, entity.Obj{seqStep: i + 1})
+		e.publishSeq(chain, oc.Parent, subj, entity.Obj{seqStep: i + 1})
 	}
 	e.finishSeq(chain, carrier, oc, subj, src)
 }
@@ -201,10 +202,10 @@ func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc occas
 // alive. Ended, it is concluded at this shape like any off-ramp (seqConcluded).
 //
 // The record goes down before the claim comes back, for the reason stopSeq gives.
-func (e *Engine) failResumed(chain, elChain string, oc occasion, subj entity.Ref, err error) {
+func (e *Engine) failResumed(chain, elChain string, oc firing.Occasion, subj entity.Ref, err error) {
 	e.tracef("seq %s: element %s failed off a completion (%v); sequence ends", chain, elChain, err)
-	if mirror.IsTask(oc.ev.Ref) {
-		e.recordHookFailure(oc.ev.Ref, subj, elChain, occurrenceOf(oc), err)
+	if mirror.IsTask(oc.Event.Ref) {
+		e.recordHookFailure(oc.Event.Ref, subj, elChain, occurrenceOf(oc), err)
 	} else {
 		e.recordHookTrouble(subj, elChain, "", occurrenceOf(oc), err)
 	}
@@ -215,11 +216,11 @@ func (e *Engine) failResumed(chain, elChain string, oc occasion, subj entity.Ref
 // occurrenceOf is the firing a hook's or a resumed element's trouble is about: the commit the
 // rule fired at, off the task's record where the occasion is a task's completion, and the firing's
 // own commit where a sequence of bare patches finished off the firing itself.
-func occurrenceOf(oc occasion) int64 {
-	if mirror.IsTask(oc.ev.Ref) {
-		return mirror.OccurrenceOf(oc.ev.To)
+func occurrenceOf(oc firing.Occasion) int64 {
+	if mirror.IsTask(oc.Event.Ref) {
+		return mirror.OccurrenceOf(oc.Event.To)
 	}
-	return oc.commit.Rev
+	return oc.Commit.Rev
 }
 
 // finishSeq fires the carrier's own onDone — the hook that means "after the whole sequence"
@@ -235,9 +236,9 @@ func occurrenceOf(oc occasion) int64 {
 // and no `done` is a run whose onDone is owed, and `done` is a run that owes nothing but its
 // claim. That second is also what a firing leaves that claimed a run already concluded and went
 // no further (startSeq), and the two are settled alike.
-func (e *Engine) finishSeq(chain string, carrier action.Action, oc occasion, subj entity.Ref, src refs.RefSource) {
+func (e *Engine) finishSeq(chain string, carrier action.Action, oc firing.Occasion, subj entity.Ref, src refs.RefSource) {
 	defer e.claims.Release(chain, subj)
-	defer e.publishSeq(chain, oc.parent, subj, entity.Obj{seqStep: len(carrier.Seq), seqDone: true})
+	defer e.publishSeq(chain, oc.Parent, subj, entity.Obj{seqStep: len(carrier.Seq), seqDone: true})
 	if carrier.OnDone != nil {
 		hook := chain + "." + "onDone"
 		if err := e.applyAction(*carrier.OnDone, hook, oc, []entity.Ref{subj}, src); err != nil {
@@ -245,8 +246,8 @@ func (e *Engine) finishSeq(chain string, carrier action.Action, oc occasion, sub
 			// finish without one — every element being a bare patch completes immediately — and
 			// then ev is the original triggering change, whose ref is the subject rather than a
 			// task. There is no task to hang it on in that case, so only the subject says.
-			if mirror.IsTask(oc.ev.Ref) {
-				e.recordHookFailure(oc.ev.Ref, subj, hook, occurrenceOf(oc), err)
+			if mirror.IsTask(oc.Event.Ref) {
+				e.recordHookFailure(oc.Event.Ref, subj, hook, occurrenceOf(oc), err)
 			} else {
 				e.recordHookTrouble(subj, hook, "", occurrenceOf(oc), err)
 			}
@@ -289,7 +290,7 @@ func (e *Engine) stopSeq(chain string, subj entity.Ref, status task.Status) {
 
 // resumeSeq continues the sequence a just-completed element belonged to. Returns false if the
 // chain does not address a sequence element, in which case the ordinary hook path applies.
-func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
+func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc firing.Occasion) bool {
 	// oc is the completion's occasion, built by applyHook: the finished task's event for its
 	// references, and the head for reads at a revision — the viff instance as it is now that the task
 	// has ended, so an element sees what the elements before it wrote. A resumed element begins
@@ -306,7 +307,7 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 		return true
 	}
 	defer e.flow.Begun()
-	oc.begun = true
+	oc.Begun = true
 	t, ok := e.Rule(mirror.TriggerOf(chain))
 	if !ok {
 		e.tracef("seq %s: trigger gone; sequence cannot continue", chain)
@@ -337,7 +338,7 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 	if step, ok := e.seqStep(carrierChain, subj); ok && step > idx {
 		return true
 	}
-	e.publishSeq(carrierChain, oc.parent, subj, entity.Obj{seqStep: idx + 1})
+	e.publishSeq(carrierChain, oc.Parent, subj, entity.Obj{seqStep: idx + 1})
 	// A resumed sequence is downstream of the task that just completed, so its elements
 	// read that task's facts — result and the rest — exactly as a hook does.
 	e.advanceSeq(carrierChain, *carrier, idx+1, oc, subj, refs.FromCause, true)

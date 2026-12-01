@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
@@ -271,7 +272,7 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 		if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 			t.Fatal(err)
 		}
-		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
+		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
 		_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
@@ -394,7 +395,7 @@ func TestEachRefusesAnElementWithNoKey(t *testing.T) {
 	if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 		t.Fatal(err)
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
 	_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 	if err == nil {
 		t.Fatal("the firing succeeded; an element with no key must fail it")
@@ -495,7 +496,7 @@ func TestEachOverATaskAnswer(t *testing.T) {
 	}
 	subj := entity.RefAt("git", "commit", "viff/abc")
 	hook := trigs[0].Action.OnDone
-	if _, err := eng.applyOne(*hook, "review.onDone", occasion{ev: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
+	if _, err := eng.applyOne(*hook, "review.onDone", firing.Occasion{Event: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
 		t.Fatalf("the hook failed: %v", err)
 	}
 
@@ -588,7 +589,7 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 	if _, _, err := store.Write(entity.Write{At: subj.At(), Value: head}); err != nil {
 		t.Fatal(err)
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: head}}
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: head}}
 	if _, err := eng.applyOne(trigs[0].Action, "gather", oc, subj, refs.FromSubject); err != nil {
 		t.Fatalf("gather failed: %v", err)
 	}

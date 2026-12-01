@@ -18,10 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
@@ -38,119 +38,6 @@ func readField(v entity.Payload, path string) entity.Payload {
 	return v
 }
 
-// occasion is what an action needs to know about the firing it is running for. It exists
-// because two revisions live here that are easy to conflate, and conflating them is a real bug
-// rather than a tidiness question:
-//
-//	parent — the causal PARENT, for the throttle: the commit this firing's writes descend from.
-//	         It is deliberately 0 when the firing begins a fresh chain — a gate paced it, or the
-//	         waking commit did not change this subject (see causeFor).
-//	commit — the commit that CAUSED this firing. Never zeroed for pacing: a gated firing still
-//	         happened because of one particular commit, and that commit is the state the rule
-//	         was evaluated against, which is what subject.value must be read at and what
-//	         subject.commit names.
-//
-// Before this they were one field and `parent` won, so a firing held at a gate reported no
-// causing commit at all.
-type occasion struct {
-	// ev is the CHANGE, carried for a completion hook, whose references read the task's
-	// payload rather than the subject's (see refSource). Zero for a subject-dispatched firing,
-	// where the change is a doorbell and nothing reads it.
-	ev entity.Event
-	// commit is the causing commit, with its per-entity changes — so a subject that was itself
-	// changed by it yields its payload at C for free, and only a fan-out member that did NOT
-	// change costs a read at a revision.
-	commit entity.Commit
-	parent int64
-	// snap is the firing's snapshot of the viff instance at that commit, taken at most once and shared
-	// by everything in the action that needs one. A pointer, because an occasion is copied
-	// down the action tree and the whole point is that the copies agree.
-	//
-	// One per FIRING rather than one per reference: Store.AsOf answers by replaying the log to
-	// that commit, so an action with three path reads would otherwise pay three replays to learn
-	// three things about one world — and, worse, could learn them about three different ones if
-	// the replays were not pinned to the same revision. They are, so this is about cost; and the
-	// cost is real: see within.
-	snap *snapCache
-	// within is the places that snapshot holds — firingWithin, computed from the rule. Empty
-	// reads the whole viff instance, which is what a rule reading a place it cannot name leaves as the
-	// only safe answer.
-	within [][]string
-	// reader is the store this firing reads through: the engine's, as the rule that is
-	// firing, so what a reference resolves to is what the rule's owner may read. nil reads as
-	// the engine itself.
-	reader entity.Store
-	// passed is the gates this firing passed, set once they all have and before its action is
-	// applied: what the rule's own spawn carries as launch.Spec.Passed. Empty for a completion
-	// hook and for a sequence's steps, which no gate was asked about when they start.
-	passed []launch.Passed
-	// denied is the refusal this occasion's action is the consequence of (deniedRecord), set for
-	// a rule's onDenied and nil for everything else. It is what that action's own patch and
-	// spawn read as `denied`; its sequence's steps and its spawn's hooks start later, off a
-	// task's end, and do not carry it.
-	denied map[string]any
-	// begun says the work this occasion is part of is counted as work that may launch (begin),
-	// by whoever started it, until that returns: an action applied under it does not ask again.
-	begun bool
-}
-
-// refDenied is the name a rule's onDenied reads its refusal by, and the parts of the record.
-const (
-	refDenied        = "denied"
-	deniedPartGate   = "gate"
-	deniedPartOption = "option"
-	deniedPartBy     = "by"
-)
-
-// deniedRecord is what `denied` is bound to in a rule's onDenied: the gate that refused, the
-// option the question settled on (`deny`, or one of the gate's own that is not `proceed`), and
-// who settled it, as the resolution says (task.Resolution.By).
-func deniedRecord(gate string, res task.Resolution) map[string]any {
-	return map[string]any{deniedPartGate: gate, deniedPartOption: res.Chosen(), deniedPartBy: res.By}
-}
-
-// bindDenied adds `denied` to what an action's expressions read, where the occasion is a
-// refusal's. Set over a payload field of the same name, as `subject` is: in an onDenied the name
-// is the refusal's, and the subject's own field is `subject.value.denied`.
-func (oc occasion) bindDenied(b launch.Binding) launch.Binding {
-	if oc.denied != nil {
-		b[refDenied] = oc.denied
-	}
-	return b
-}
-
-// reads is the store the occasion's reads go through.
-func (oc occasion) reads(e *Engine) entity.Store {
-	if oc.reader != nil {
-		return oc.reader
-	}
-	return e.store
-}
-
-// snapCache is a snapshot taken lazily and at most once. A charter that never reads at a
-// revision never takes one.
-type snapCache struct {
-	once sync.Once
-	snap entity.Snapshot
-	err  error
-}
-
-// snapshot returns the firing's view of the viff instance at the commit that caused it.
-func (oc occasion) snapshot(e *Engine) (entity.Snapshot, error) {
-	if oc.commit.Rev == 0 {
-		return nil, fmt.Errorf("this firing has no causing commit to read at, so there is no " +
-			"revision to be as of. A completion hook reads at the head, the viff instance as it is when " +
-			"its task ends")
-	}
-	if oc.snap == nil {
-		return oc.reads(e).AsOf(oc.commit.Rev, oc.within...) // no cache wired: correct, just unshared
-	}
-	oc.snap.once.Do(func() {
-		oc.snap.snap, oc.snap.err = oc.reads(e).AsOf(oc.commit.Rev, oc.within...)
-	})
-	return oc.snap.snap, oc.snap.err
-}
-
 // Action is what a trigger does when it fires
 
 // apply runs the action once per resolved subject: apply the Set (a state transition on
@@ -161,17 +48,17 @@ func (oc occasion) snapshot(e *Engine) (entity.Snapshot, error) {
 // one member's bad reference must not stop the others — but the error is reported rather
 // than only traced, so a caller that has somewhere to record it (a completion hook, which
 // knows the task it belongs to) can persist it instead of dropping it into the log.
-func (e *Engine) applyAction(a action.Action, chain string, oc occasion, subjects []entity.Ref, src refs.RefSource) error {
+func (e *Engine) applyAction(a action.Action, chain string, oc firing.Occasion, subjects []entity.Ref, src refs.RefSource) error {
 	// AN ACTION THAT WOULD LAUNCH IS REFUSED WHOLE WHILE ITS CHARTER IS BEING TAKEN DOWN, its
 	// write with its launch: a hook's as a firing's. Asked under the lock the closing is set
 	// under and counted until this returns, so a close waits for a launch that began (Close),
 	// and for the steps of a sequence that run off it here.
-	if (a.Spawn != nil || len(a.Seq) > 0) && !oc.begun {
+	if (a.Spawn != nil || len(a.Seq) > 0) && !oc.Begun {
 		if !e.flow.Begin() {
 			return ErrClosing
 		}
 		defer e.flow.Begun()
-		oc.begun = true
+		oc.Begun = true
 	}
 	var first error
 	for _, subj := range subjects {
@@ -197,8 +84,8 @@ func (e *Engine) applyAction(a action.Action, chain string, oc occasion, subject
 			// The steps start as the ones before them finish, which may be long after the gate
 			// was answered: what it passed is the rule's own spawn's to carry, and not theirs.
 			steps := oc
-			steps.passed = nil
-			steps.denied = nil // as passed: the first step would have it and the rest would not
+			steps.Passed = nil
+			steps.Denied = nil // as passed: the first step would have it and the rest would not
 			e.startSeq(chain, a, steps, subj, src)
 		}
 	}
@@ -209,7 +96,7 @@ func (e *Engine) applyAction(a action.Action, chain string, oc occasion, subject
 // spawned task (nil when the action starts none) and the write's error, which is what lets
 // a sequence tell "this element is running" from "this element is already finished" — the
 // distinction advanceSeq turns on.
-func (e *Engine) applyOne(a action.Action, chain string, oc occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+func (e *Engine) applyOne(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
 	// A HOOKED SPAWN HOLDS ITS SUBJECT. An action whose spawn carries a completion hook takes a
 	// claim on (action, subject) before it writes anything, and the rule does not fire about
 	// the subject again until the hook has run: applyHook releases the claim on every path out,
@@ -223,7 +110,7 @@ func (e *Engine) applyOne(a action.Action, chain string, oc occasion, subj entit
 	// pays what it is owed where no task is left to (Settle). fireOne asks the
 	// same question before the gates (heldForHook); this is the answer that cannot be raced.
 	hooked := a.Hooked()
-	if hooked && !e.claims.Take(chain, subj, entity.Obj{mirror.ClaimOfField: mirror.ClaimOfSpawn, "occurrence": oc.commit.Rev}) {
+	if hooked && !e.claims.Take(chain, subj, entity.Obj{mirror.ClaimOfField: mirror.ClaimOfSpawn, "occurrence": oc.Commit.Rev}) {
 		e.tracef("trigger %s: a task of this action holds %s until its hook has run; not firing", chain, subj)
 		return nil, errHeld
 	}
@@ -249,10 +136,10 @@ var errParked = errors.New("a suspension holds the launch until it lifts")
 var errHeld = errors.New("a task of this action holds the subject until its hook has run")
 
 // applyClaimed is applyOne past the claim: the write, then the spawn.
-func (e *Engine) applyClaimed(a action.Action, chain string, oc occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+func (e *Engine) applyClaimed(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
 	// What expressions read by name: the cause's payload for a hook, the subject's own otherwise.
 	// Resolved once, so a patch and a spawn in one action cannot disagree about what `x` means.
-	root := e.refPayload(oc.ev, subj, src)
+	root := e.refPayload(oc.Event, subj, src)
 
 	// EVERYTHING IS RESOLVED BEFORE ANYTHING IS WRITTEN. The patch is what takes the subject
 	// out of the rule's selection, so a patch that lands ahead of a derive that then fails is
@@ -279,7 +166,7 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc occasion, subj e
 			e.tracef("trigger %s: %v; not spawning", chain, err)
 			return nil, err
 		}
-		patch, err = refs.ExpandPatch(a.Patch, oc.bindDenied(refs.RefEnv(root, sn, src)), e.readerFor(oc))
+		patch, err = refs.ExpandPatch(a.Patch, oc.BindDenied(refs.RefEnv(root, sn, src)), e.readerFor(oc))
 		if err != nil {
 			e.tracef("trigger %s: patch on %s could not be resolved (%v); not spawning", chain, subj, err)
 			return nil, err
@@ -296,7 +183,7 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc occasion, subj e
 		// no engine-caused cause — a completion hook, whose event comes off a task finishing —
 		// and 0 is exactly right there: the world came back, so the chain starts again. See
 		// causal.go.
-		if err := e.patchEntity(chain, oc.parent, subj, subj, patch); err != nil {
+		if err := e.patchEntity(chain, oc.Parent, subj, subj, patch); err != nil {
 			// Fail the firing rather than continuing into the spawn: a task started about
 			// a state the trigger FAILED to establish is worse than no task at all, and it
 			// would be the harder failure to read afterwards.
@@ -313,7 +200,7 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc occasion, subj e
 		// level. Losing it would not loosen the throttle's bound — a chain never returns to a
 		// stratum it has left, so a per-segment count still trips — but it would truncate the
 		// report, which names the rules that looped by walking back parents (causal.go).
-		if err := e.patchEntity(chain, oc.parent, subj, d.ref, d.payload); err != nil {
+		if err := e.patchEntity(chain, oc.Parent, subj, d.ref, d.payload); err != nil {
 			e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.ref, err)
 			return nil, err
 		}
@@ -326,11 +213,11 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc occasion, subj e
 		e.tracef("trigger %s: %v; not spawning", chain, err)
 		return nil, err
 	}
-	b := oc.bindDenied(refs.BindingFor(root, subj, value))
+	b := oc.BindDenied(refs.BindingFor(root, subj, value))
 	if src == refs.FromCause {
 		refs.TaskFacts(b)
 	}
-	return e.launchSpawn(a, chain, subj, b, oc.commit.Rev, oc.passed, oc.within)
+	return e.launchSpawn(a, chain, subj, b, oc.Commit.Rev, oc.Passed, oc.Within)
 }
 
 // spawnSubjectValue is what `subject.value` is in a spawn's expressions: the subject's payload,
@@ -346,12 +233,12 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc occasion, subj e
 // A firing with no commit has nothing to read the subject at, so its subject has no value, and an
 // expression reading one is refused as any absent path is. A read that fails fails the firing,
 // as the hook's patch does.
-func (e *Engine) spawnSubjectValue(chain string, oc occasion, subj entity.Ref, root entity.Payload,
+func (e *Engine) spawnSubjectValue(chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload,
 	src refs.RefSource) (entity.Payload, error) {
 	if src != refs.FromCause {
 		return root, nil
 	}
-	if oc.commit.Rev == 0 {
+	if oc.Commit.Rev == 0 {
 		e.tracef("trigger %s: no causing commit to read %s at; the spawn's %s has no %s",
 			chain, subj, refs.RefSubject, refs.SubjPartValue)
 		return nil, nil
@@ -372,7 +259,7 @@ type derivedWrite struct {
 // resolved against a root holding nothing else. What the engine adds beyond that is the
 // linkage — which subject this derivation is about — on the precedent the spawn sets for its
 // own subject.
-func (e *Engine) resolveDerives(a action.Action, chain string, oc occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
+func (e *Engine) resolveDerives(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
 	var out []derivedWrite
 	for _, d := range a.Derives() {
 		// A FAN-OUT: one derived entity per element of `over`, addressed by `key`.

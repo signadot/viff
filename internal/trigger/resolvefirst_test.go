@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -62,7 +63,7 @@ func TestAFiringThatCannotBeResolvedWritesNothing(t *testing.T) {
 		if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 			t.Fatal(err)
 		}
-		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
+		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
 		_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}

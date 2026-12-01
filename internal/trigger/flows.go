@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
@@ -184,13 +185,13 @@ func (e *Engine) hooksOf(fp flow.Task) *action.Action {
 // are narrowed by the rule armed or pending, as hooksOf finds it: a hook paid before the engine
 // opens, when nothing is armed, reads as narrowly as one paid after. A hook the firing carried
 // is narrowed by that firing's rule instead (flowTask.within, in applyHook).
-func (e *Engine) hookOccasion(rule string, ev entity.Event) occasion {
+func (e *Engine) hookOccasion(rule string, ev entity.Event) firing.Occasion {
 	var within [][]string
 	if t, ok := e.Rule(rule); ok {
 		within = rules.FiringWithin(t)
 	}
-	return occasion{ev: ev, commit: entity.Commit{Rev: e.store.Head()},
-		snap: &snapCache{}, within: within, reader: e.reader(rule)}
+	return firing.Occasion{Event: ev, Commit: entity.Commit{Rev: e.store.Head()},
+		Snap: &firing.SnapCache{}, Within: within, Reader: e.reader(rule)}
 }
 
 // applyHook fires the completion hook for a terminated task's status (if any), scoped to
@@ -303,7 +304,7 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 	if o := owedOn(fp); o != nil {
 		// The firing's action, and so the firing's reads (flowTask.within). A sequence's next
 		// element above is the rule's as it stands, and reads by it.
-		oc.within = o.within
+		oc.Within = o.within
 	}
 	err := e.applyAction(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
 	if errors.Is(err, ErrClosing) {
