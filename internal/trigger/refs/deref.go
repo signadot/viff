@@ -45,8 +45,8 @@ const (
 	// fromCause — a completion hook, or a sequence element one drives. The action is
 	// downstream of a TASK, and `result`, `err` and `data` are exactly the facts it exists to
 	// read. That payload is the task's record as it ended, which is the event that woke the
-	// hook (Engine.reap); for work that never started it is the engine's own account
-	// (Engine.neverStarted).
+	// hook (flow.Tracker.Reap); for work that never started it is the tracker's own account
+	// (flow.Tracker.neverStarted).
 	FromCause
 )
 
@@ -526,7 +526,7 @@ func identPart(c byte) bool { return identStart(c) || (c >= '0' && c <= '9') }
 //
 // value is its own argument because it is not always payload: for a completion hook payload is
 // the finished task's record, whose fields are `status`, `result`, `data` and `err`, and value is
-// the subject as it is when the task ends (Engine.spawnSubjectValue). nil leaves
+// the subject as it is when the task ends (apply.Applier.spawnSubjectValue). nil leaves
 // `subject.value` out, so an expression that reads it is refused as naming something absent.
 //
 // `subject` is set LAST: it is the one reserved name, and a payload field happening to be called

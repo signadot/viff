@@ -131,7 +131,7 @@ func (ms *Matches) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 	}
 	// A TAGGED ARRAY IS ONE MATCH, not a union of its steps, and the tag is what says so —
 	// `!viff-path [viff-dev, drift, finding]` is an address, and its three steps are not three
-	// matches. tonycodec's own note on the tag names this hazard ("the union form a stratum's
+	// matches. ViffPathTag's own doc comment below names this hazard ("the union form a stratum's
 	// `match` takes is already one"), and reading it wrong is not a parse error: each step reads
 	// as a bare name, which matches a system and so matches nearly everything.
 	//

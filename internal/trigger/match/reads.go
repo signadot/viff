@@ -218,7 +218,7 @@ func Cycle(pkgs map[string][]Subtree) string {
 //	reads: [!viff-path [demo pr], drift]  an address as a list of segments
 //
 // The second is why this exists rather than a `[]string` decode: `!viff-path` is how an
-// address is written as steps everywhere else in a charter (tonycodec.go), and a declaration
+// address is written as steps everywhere else in a charter (match/subtree.go), and a declaration
 // that took only the dotted form would be the one place in the grammar where the printed form
 // of an address cannot be pasted back.
 func ReadsFromNode(node *ir.Node) ([]Subtree, error) {

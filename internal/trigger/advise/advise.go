@@ -12,7 +12,7 @@ import (
 	"go.viff.dev/viff/pkg/mirror"
 )
 
-// advise returns the notes a charter earns without being wrong: shapes that install and run,
+// On returns the notes a charter earns without being wrong: shapes that install and run,
 // and that an author may not have meant.
 //
 // They are warnings rather than refusals because each is a legitimate thing to write. What
@@ -225,7 +225,7 @@ func subtreeList(sts []match.Subtree) string {
 	return out
 }
 
-// clobberNotes is one direction: the fields deriver's derives write that any of writers' patches
+// Clobber is one direction: the fields deriver's derives write that any of writers' patches
 // also write, at an address the derive covers.
 func Clobber(deriver rules.Trigger, writers []rules.Trigger) []string {
 	var out []string
