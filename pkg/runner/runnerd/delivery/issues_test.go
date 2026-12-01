@@ -158,7 +158,7 @@ func TestALinearIssueIsCreatedWithTheRunnersCredential(t *testing.T) {
 	if len(auths) != 2 || auths[0] != "lin_api_x" || auths[1] != "lin_api_x" {
 		t.Errorf("Linear saw %v, want the runner's credential on both calls", auths)
 	}
-	if rep := s.answer(tk, frame(t, Request{Op: OpLinearIssueCreate, Fields: map[string]string{"team": "NOPE", "title": "x"}})); rep.Error == "" || !strings.Contains(rep.Error, "no team NOPE") {
+	if rep := s.answer(tk, frame(t, Request{Op: OpLinearIssueCreate, Fields: map[string]string{"team": "NOPE", "title": "x"}})); rep.Refused != "no team NOPE this credential can see" {
 		t.Errorf("an unknown team: %+v", rep)
 	}
 	none := &Server{Log: io.Discard, Ceilings: performs("linear-issue")}
@@ -193,10 +193,10 @@ func TestCommentAndCloseAtTheRemoteTrackers(t *testing.T) {
 		switch {
 		case strings.Contains(in.Query, "states("):
 			linearSaw = append(linearSaw, "states")
-			_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42","team":{"key":"ENG","states":{"nodes":[{"id":"s9","name":"Done","type":"completed"}]}}}}}`))
+			_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42","identifier":"ENG-42","team":{"key":"ENG","states":{"nodes":[{"id":"s9","name":"Done","type":"completed"}]}}}}}`))
 		case strings.Contains(in.Query, "issue(id:"):
 			linearSaw = append(linearSaw, "issue")
-			_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42"}}}`))
+			_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42","identifier":"ENG-42"}}}`))
 		case strings.Contains(in.Query, "commentCreate("):
 			linearSaw = append(linearSaw, "comment:"+in.Variables["body"].(string))
 			_, _ = w.Write([]byte(`{"data":{"commentCreate":{"success":true,"comment":{"id":"c1","url":"https://linear.app/x/issue/ENG-42#c1"}}}}`))
@@ -235,8 +235,8 @@ func TestCommentAndCloseAtTheRemoteTrackers(t *testing.T) {
 
 // AN ISSUE VERB DOES NOT ACT ON A PULL REQUEST. GitHub keeps a pull request's conversation as an
 // issue's, so its issue routes take a pull request's number; the runner reads the number first,
-// refuses a comment naming github-comment-pr and a close saying github-issue closes none, and
-// writes nothing. A number that is nothing is refused as no issue.
+// refuses each verb that names a number, naming the `github` verb that does it on a pull request,
+// and reads and writes nothing more. A number that is nothing is refused as no issue.
 func TestAnIssueVerbRefusesAPullRequest(t *testing.T) {
 	var writes []string
 	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -263,7 +263,11 @@ func TestAnIssueVerbRefusesAPullRequest(t *testing.T) {
 		refused string
 	}{
 		{Request{Op: OpGitHubIssueComment, Body: "on it", Fields: map[string]string{"issue": "71"}}, "#71 is a pull request: comment on it with github-comment-pr"},
-		{Request{Op: OpGitHubIssueClose, Fields: map[string]string{"issue": "71"}}, "#71 is a pull request, and github-issue does not close one"},
+		{Request{Op: OpGitHubIssueClose, Fields: map[string]string{"issue": "71"}}, "#71 is a pull request: close it with github-close-pr"},
+		{Request{Op: OpGitHubIssueRead, Fields: map[string]string{"issue": "71"}}, "#71 is a pull request: read it with github-read-pr"},
+		{Request{Op: OpGitHubIssueUpdate, Body: "new words", Fields: map[string]string{"issue": "71"}}, "#71 is a pull request: update it with github-update-pr"},
+		{Request{Op: OpGitHubIssueRead, Fields: map[string]string{"issue": "72"}}, "there is no issue #72 at acme/app"},
+		{Request{Op: OpGitHubIssueUpdate, Body: "new words", Fields: map[string]string{"issue": "72"}}, "there is no issue #72 at acme/app"},
 		{Request{Op: OpGitHubIssueComment, Body: "on it", Fields: map[string]string{"issue": "72"}}, "there is no issue #72 at acme/app"},
 		{Request{Op: OpGitHubIssueClose, Fields: map[string]string{"issue": "72"}}, "there is no issue #72 at acme/app"},
 	} {

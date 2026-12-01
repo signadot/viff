@@ -1,10 +1,12 @@
 package delivery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -14,9 +16,9 @@ import (
 )
 
 // AN ISSUE TRACKER IS A SYSTEM WITH A NAME, and each act on one is a verb of it. GitHub's issues
-// and a Linear team are remote trackers, where every write is a call made with a credential, so
-// each is performed here, by the runner, over the task's channel: `github-issue.create`,
-// `github-issue.comment`, `github-issue.close`, and `linear-issue.create`, `.comment`, `.close`.
+// and a Linear team are remote trackers, where every call is made with a credential, a read as a
+// write is, so each is performed here, by the runner, over the task's channel: `create`,
+// `update`, `list`, `read`, `comment` and `close`, of `github-issue` and of `linear-issue`.
 // A repository's own git-issue tracker is distributed, the way its code is: a task files,
 // comments and closes in its checkout with no credential, in its own process, as it commits;
 // `git-issue.push` is what sends the tracker to the remote and is the runner's act, as a push
@@ -27,9 +29,15 @@ const (
 	OpGitIssuePull       = "git-issue.pull"
 	OpGitIssuePush       = "git-issue.push"
 	OpGitHubIssueCreate  = "github-issue.create"
+	OpGitHubIssueUpdate  = "github-issue.update"
+	OpGitHubIssueList    = "github-issue.list"
+	OpGitHubIssueRead    = "github-issue.read"
 	OpGitHubIssueComment = "github-issue.comment"
 	OpGitHubIssueClose   = "github-issue.close"
 	OpLinearIssueCreate  = "linear-issue.create"
+	OpLinearIssueUpdate  = "linear-issue.update"
+	OpLinearIssueList    = "linear-issue.list"
+	OpLinearIssueRead    = "linear-issue.read"
 	OpLinearIssueComment = "linear-issue.comment"
 	OpLinearIssueClose   = "linear-issue.close"
 )
@@ -97,21 +105,161 @@ func (s *Server) gitIssuePush(ctx context.Context, tk Task, req Request) (asked,
 	})
 }
 
-// githubIssue answers a `github-issue.create`, `.comment` or `.close` at the forge with the
-// runner's token for the repository. A comment or a close reads the number first: one that is a
-// pull request is refused, the comment naming github-comment-pr, and one that is nothing is
-// refused as no issue.
+// ghIssue is an issue as the reads decode it. PullRequest is only asked whether it is there:
+// GitHub keeps a pull request's conversation as an issue's, so its issue routes answer for a pull
+// request's number too, and absent or null is what says the number is an issue's.
+type ghIssue struct {
+	Number      int      `json:"number"`
+	Title       string   `json:"title"`
+	State       string   `json:"state"`
+	StateReason string   `json:"state_reason"`
+	User        *ghUser  `json:"user"`
+	Assignees   []ghUser `json:"assignees"`
+	Labels      []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+	Milestone *struct {
+		Title string `json:"title"`
+	} `json:"milestone"`
+	Comments    int    `json:"comments"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+	HTMLURL     string `json:"html_url"`
+	Body        string `json:"body"`
+	PullRequest any    `json:"pull_request"`
+	// RepositoryURL is the repository the issue is in, as the API addresses it
+	// (`…/repos/acme/app`): what tells an issue of this repository from one transferred out of
+	// it, which GitHub answers for by redirecting to where it went.
+	RepositoryURL string `json:"repository_url"`
+}
+
+// elsewhere is why an issue GitHub answered with is not issue n of owner/repo, "" where it is.
+// GitHub redirects a transferred issue's old number to the issue in its new repository, and the
+// client follows; the step was decided on this repository and this number, so an answer about
+// another is refused, saying where it is. A RENAMED repository redirects too, to itself under
+// its new name, and that is no transfer: where the issue's repository is not the one asked for
+// by name, the repository asked for is read, and an issue in the repository it is now called is
+// this repository's. A repository that cannot be read is not taken for a rename.
+func (s *Server) elsewhere(ctx context.Context, tok, owner, repo string, n int, i ghIssue) string {
+	refused := func() string {
+		where := i.HTMLURL
+		if where == "" {
+			where = i.RepositoryURL
+		}
+		return fmt.Sprintf("issue #%d of %s/%s is not there any more: it is now %s", n, owner, repo, where)
+	}
+	in := func(full string) bool {
+		return strings.HasSuffix(strings.ToLower(i.RepositoryURL), "/repos/"+strings.ToLower(full))
+	}
+	switch {
+	case i.Number != 0 && i.Number != n:
+		return refused()
+	case i.RepositoryURL == "" || in(owner+"/"+repo):
+		return ""
+	}
+	var now struct {
+		FullName string `json:"full_name"`
+	}
+	at := fmt.Sprintf("%s/repos/%s/%s", s.Services.GitHubAPI, url.PathEscape(owner), url.PathEscape(repo))
+	if err := githubCall(ctx, s.http(), tok, http.MethodGet, at, nil, &now, readLimit); err != nil || now.FullName == "" || !in(now.FullName) {
+		return refused()
+	}
+	return ""
+}
+
+// tagged is how an issue is labelled and whom it is assigned to, in words, with none said as
+// none.
+func (i ghIssue) tagged() string {
+	var labels, people []string
+	for _, l := range i.Labels {
+		labels = append(labels, l.Name)
+	}
+	for _, u := range i.Assignees {
+		people = append(people, u.Login)
+	}
+	out := "no labels"
+	if len(labels) > 0 {
+		out = "labelled " + strings.Join(labels, ", ")
+	}
+	if len(people) == 0 {
+		return out + "; nobody assigned"
+	}
+	return out + "; assigned to " + strings.Join(people, ", ")
+}
+
+// ListGitHubIssues is the repository's open issues, one line each, newest change first as GitHub
+// orders them. GitHub lists pull requests among a repository's issues, and those are left out:
+// they are github.list-prs's to list. The read stops at its most of the two together, and says so.
+func ListGitHubIssues(ctx context.Context, hc *http.Client, token, api, owner, repo string) (string, error) {
+	target := api + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/issues?state=open&sort=updated&direction=desc"
+	all, cut, err := githubPages[ghIssue](ctx, hc, token, target, prsPerPage, prsMost)
+	if err != nil {
+		return "", fmt.Errorf("listing the open issues of %s/%s: %w", owner, repo, err)
+	}
+	var lines []string
+	for _, i := range all {
+		if i.PullRequest != nil {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("#%d %s — by %s, %s; %d comment(s), updated %s", i.Number, i.Title, login(i.User), i.tagged(), i.Comments, i.UpdatedAt))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s/%s: %d open issue(s), most recently changed first", owner, repo, len(lines))
+	if cut {
+		fmt.Fprintf(&b, "; those among the first %d open issues and pull requests, and more may be open", prsMost)
+	}
+	for _, l := range lines {
+		b.WriteString("\n" + l)
+	}
+	return b.String(), nil
+}
+
+// readGitHubIssue is one issue, already read at the forge, as a task is told of it: its fields,
+// its description, and its comments oldest first, read here, indented and held to a budget as a
+// pull request's are (ReadGitHubPR).
+func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, repo string, i ghIssue) (string, error) {
+	comments, cut, err := githubPages[ghComment](ctx, hc, token, one+"/comments", prsPerPage, prsMost)
+	if err != nil {
+		return "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
+	}
+	var b strings.Builder
+	state := i.State
+	if i.StateReason != "" {
+		state += ", " + i.StateReason
+	}
+	fmt.Fprintf(&b, "#%d %s (%s) %s\n", i.Number, i.Title, state, i.HTMLURL)
+	fmt.Fprintf(&b, "by %s; created %s, updated %s\n%s", login(i.User), i.CreatedAt, i.UpdatedAt, i.tagged())
+	if i.Milestone != nil && i.Milestone.Title != "" {
+		b.WriteString("; milestone " + i.Milestone.Title)
+	}
+	writeDescription(&b, i.Body)
+	writeComments(&b, "on the issue", comments, cut)
+	return b.String(), nil
+}
+
+// onAPullRequest is what each issue verb that names a number says of one that is a pull
+// request's: the verb of the `github` system that does it there.
+var onAPullRequest = map[string]string{
+	OpGitHubIssueUpdate:  "update it with github-update-pr",
+	OpGitHubIssueRead:    "read it with github-read-pr",
+	OpGitHubIssueComment: "comment on it with github-comment-pr",
+	OpGitHubIssueClose:   "close it with github-close-pr",
+}
+
+// githubIssue answers a verb of `github-issue` at the forge with the runner's token for the
+// repository. A verb that names a number reads it first: one that is a pull request is refused,
+// naming the `github` verb that does it there, and one that is nothing is refused as no issue.
 func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, Reply) {
 	t := tk.Workspace.Tree(req.Field("repo"))
 	if t == nil {
 		return before(Reply{Error: fmt.Sprintf("no repository %q in this workspace", req.Field("repo"))})
 	}
 	if _, has := s.Ceilings["github-issue"]; !has {
-		return before(Reply{Refused: "this runner files nothing at GitHub for its tasks: it has no `github-issue` system"})
+		return before(Reply{Refused: "this runner reads and files nothing at GitHub's issues for its tasks: it has no `github-issue` system"})
 	}
 	fields := map[string]string{"repo": t.Repo.Repo.Canonical()}
-	if req.Op != OpGitHubIssueCreate {
-		fields["issue"] = req.Field("issue")
+	if req.Op != OpGitHubIssueCreate && req.Op != OpGitHubIssueList {
+		fields["issue"] = numbered(req.Field("issue"))
 	}
 	return asking(task.NewStep(req.Op, fields), func() Reply {
 		owner, name, err := RepoPath(t.Repo.Remote)
@@ -134,7 +282,14 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 				return Reply{Error: err.Error()}
 			}
 			out = fmt.Sprintf("opened issue #%d at %s/%s: %s", issue.Number, owner, name, issue.HTMLURL)
-		case OpGitHubIssueComment, OpGitHubIssueClose:
+		case OpGitHubIssueList:
+			out, err := ListGitHubIssues(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name)
+			if err != nil {
+				return Reply{Error: err.Error()}
+			}
+			fmt.Fprintf(s.Log, "delivery: %s: %s of %s/%s\n", tk.ID, req.Op, owner, name)
+			return Reply{OK: true, Out: out}
+		default:
 			n, err := strconv.Atoi(req.Field("issue"))
 			if err != nil || n <= 0 {
 				return Reply{Refused: fmt.Sprintf("%q is not an issue number", req.Field("issue"))}
@@ -142,11 +297,7 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 			one := fmt.Sprintf("%s/%d", issues, n)
 			// GitHub keeps a pull request's conversation as an issue's, so the issue routes take a pull
 			// request's number too; asking first is what keeps an issue verb off a pull request.
-			// The field is only asked whether it is there: absent or null is nil, and anything
-			// else is a pull request's. Decoding it is githubCall's, where this package's JSON stops.
-			var is struct {
-				PullRequest any `json:"pull_request"`
-			}
+			var is ghIssue
 			err = githubCall(ctx, s.http(), tok, http.MethodGet, one, nil, &is, readLimit)
 			var st *githubStatus
 			switch {
@@ -155,12 +306,20 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 			case err != nil:
 				return Reply{Error: fmt.Sprintf("reading issue #%d of %s/%s: %v", n, owner, name, err)}
 			case is.PullRequest != nil:
-				if req.Op == OpGitHubIssueComment {
-					return Reply{Refused: fmt.Sprintf("#%d is a pull request: comment on it with github-comment-pr", n)}
-				}
-				return Reply{Refused: fmt.Sprintf("#%d is a pull request, and github-issue does not close one", n)}
+				return Reply{Refused: fmt.Sprintf("#%d is a pull request: %s", n, onAPullRequest[req.Op])}
 			}
-			if req.Op == OpGitHubIssueComment {
+			if why := s.elsewhere(ctx, tok, owner, name, n, is); why != "" {
+				return Reply{Refused: why}
+			}
+			switch req.Op {
+			case OpGitHubIssueRead:
+				out, err := readGitHubIssue(ctx, s.http(), tok, one, owner, name, is)
+				if err != nil {
+					return Reply{Error: err.Error()}
+				}
+				fmt.Fprintf(s.Log, "delivery: %s: %s #%d of %s/%s\n", tk.ID, req.Op, n, owner, name)
+				return Reply{OK: true, Out: out}
+			case OpGitHubIssueComment:
 				var c struct {
 					HTMLURL string `json:"html_url"`
 				}
@@ -168,7 +327,26 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 					return Reply{Error: err.Error()}
 				}
 				out = fmt.Sprintf("commented on issue #%d at %s/%s: %s", n, owner, name, c.HTMLURL)
-			} else {
+			case OpGitHubIssueUpdate:
+				// What the update does not name stays as it is, as a pull request's does.
+				change := map[string]string{}
+				if strings.TrimSpace(req.Field("title")) != "" {
+					change["title"] = req.Field("title")
+				}
+				if strings.TrimSpace(req.Body) != "" {
+					change["body"] = req.Body
+				}
+				if len(change) == 0 {
+					return Reply{Refused: "an update names a title or a body"}
+				}
+				var i struct {
+					HTMLURL string `json:"html_url"`
+				}
+				if err := githubAPI(ctx, s.http(), tok, http.MethodPatch, one, change, &i); err != nil {
+					return Reply{Error: err.Error()}
+				}
+				out = fmt.Sprintf("updated issue #%d at %s/%s: %s", n, owner, name, i.HTMLURL)
+			case OpGitHubIssueClose:
 				var i struct {
 					State   string `json:"state"`
 					HTMLURL string `json:"html_url"`
@@ -177,6 +355,9 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 					return Reply{Error: err.Error()}
 				}
 				out = fmt.Sprintf("closed issue #%d at %s/%s: %s", n, owner, name, i.HTMLURL)
+			default:
+				// A verb of the table with no act here is not performed as another's.
+				return s.bug(tk, "%s names an issue and has no act of its own", req.Op)
 			}
 		}
 		fmt.Fprintf(s.Log, "delivery: %s: %s\n", tk.ID, out)
@@ -184,8 +365,80 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 	})
 }
 
-// linearIssue answers a `linear-issue.create`, `.comment` or `.close` with the runner's Linear
-// credential. A runner without one answers so, naming how it gets one.
+// linearIssueText is one Linear issue as a task is told of it: its fields, its description, and
+// its comments oldest first, indented and held to a budget as GitHub's are (ReadGitHubPR).
+func linearIssueText(i linear.Issue) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s (%s) %s\n", i.Identifier, i.Title, linearState(i), i.URL)
+	fmt.Fprintf(&b, "by %s; created %s, updated %s\n%s", cmp.Or(i.Creator, "(nobody)"), i.CreatedAt, i.UpdatedAt, linearTagged(i))
+	if i.Project != "" {
+		b.WriteString("; project " + i.Project)
+	}
+	if i.Cycle != 0 {
+		fmt.Fprintf(&b, "; cycle %d", i.Cycle)
+	}
+	if i.Parent != "" {
+		b.WriteString("; parent " + i.Parent)
+	}
+	writeDescription(&b, i.Description)
+	var entries []string
+	for _, c := range i.Comments {
+		e := fmt.Sprintf("\n%s %s", c.At, cmp.Or(c.By, "(nobody)"))
+		if strings.TrimSpace(c.Body) != "" {
+			e += ": " + written(c.Body, bodyMost)
+		}
+		entries = append(entries, e)
+	}
+	kept, left := newest(entries, commentsMost)
+	fmt.Fprintf(&b, "\n%d comment(s)", len(i.Comments))
+	if len(i.Comments) > 0 {
+		b.WriteString(", oldest first")
+	}
+	if i.MoreComments {
+		b.WriteString("; these are the newest, and the issue has older ones this read does not hold")
+	}
+	if left > 0 {
+		fmt.Fprintf(&b, "; the %d oldest are left out, to keep this read short", left)
+	}
+	b.WriteString(strings.Join(kept, ""))
+	return b.String()
+}
+
+// linearState is an issue's state as its team names it, with Linear's word for the kind of
+// state where the two differ.
+func linearState(i linear.Issue) string {
+	if i.StateType == "" || strings.EqualFold(i.State, i.StateType) {
+		return i.State
+	}
+	return i.State + ", " + i.StateType
+}
+
+// linearTagged is an issue's priority, its labels and whom it is assigned to, in words.
+func linearTagged(i linear.Issue) string {
+	out := "priority " + cmp.Or(i.Priority, "(none)")
+	if len(i.Labels) == 0 {
+		out += "; no labels"
+	} else {
+		out += "; labelled " + strings.Join(i.Labels, ", ")
+	}
+	if i.Assignee == "" {
+		return out + "; nobody assigned"
+	}
+	return out + "; assigned to " + i.Assignee
+}
+
+// linearFailed is the answer to a call Linear did not perform: a refusal where Linear answered
+// about what was asked for (an issue or a team that is not there, an issue that goes by another
+// name now), which a task plans again on, and an error where the call itself failed.
+func linearFailed(err error) Reply {
+	if linear.IsRefusal(err) {
+		return Reply{Refused: strings.TrimPrefix(err.Error(), "linear: ")}
+	}
+	return Reply{Error: err.Error()}
+}
+
+// linearIssue answers a verb of `linear-issue` with the runner's Linear credential. A runner
+// without one answers so, naming how it gets one.
 func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, Reply) {
 	// The credential is read here, as the request is, and the act is performed with what was read.
 	auth, err := s.Services.LinearAuth.read()
@@ -196,10 +449,10 @@ func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, 
 		return before(Reply{Error: "this runner has no Linear credential (LINEAR_API_KEY), so it cannot act on a Linear issue"})
 	}
 	fields := map[string]string{}
-	if req.Op == OpLinearIssueCreate {
-		fields["team"] = strings.ToUpper(req.Field("team"))
+	if req.Op == OpLinearIssueCreate || req.Op == OpLinearIssueList {
+		fields["team"] = strings.ToUpper(strings.TrimSpace(req.Field("team")))
 	} else {
-		fields["issue"] = strings.ToUpper(req.Field("issue"))
+		fields["issue"] = strings.ToUpper(strings.TrimSpace(req.Field("issue")))
 	}
 	return asking(task.NewStep(req.Op, fields), func() Reply {
 		base, hc := s.Services.LinearAPI, s.http()
@@ -208,19 +461,51 @@ func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, 
 		case OpLinearIssueCreate:
 			created, err := linear.CreateIssue(ctx, auth, base, hc, req.Field("team"), req.Field("title"), req.Body)
 			if err != nil {
-				return Reply{Error: err.Error()}
+				return linearFailed(err)
 			}
 			out = fmt.Sprintf("created %s: %s", created.Identifier, created.URL)
+		case OpLinearIssueList:
+			team := fields["team"]
+			issues, cut, err := linear.ListIssues(ctx, auth, base, hc, team, prsMost)
+			if err != nil {
+				return linearFailed(err)
+			}
+			var b strings.Builder
+			fmt.Fprintf(&b, "%s: %d open issue(s), most recently changed first", team, len(issues))
+			if cut {
+				fmt.Fprintf(&b, "; the first %d, and more may be open", prsMost)
+			}
+			for _, i := range issues {
+				fmt.Fprintf(&b, "\n%s %s — %s, %s; updated %s", i.Identifier, i.Title, linearState(i), linearTagged(i), i.UpdatedAt)
+			}
+			fmt.Fprintf(s.Log, "delivery: %s: %s of %s\n", tk.ID, req.Op, team)
+			return Reply{OK: true, Out: b.String()}
+		case OpLinearIssueRead:
+			i, err := linear.ReadIssue(ctx, auth, base, hc, fields["issue"])
+			if err != nil {
+				return linearFailed(err)
+			}
+			fmt.Fprintf(s.Log, "delivery: %s: %s %s\n", tk.ID, req.Op, i.Identifier)
+			return Reply{OK: true, Out: linearIssueText(i)}
+		case OpLinearIssueUpdate:
+			if strings.TrimSpace(req.Field("title")) == "" && strings.TrimSpace(req.Body) == "" {
+				return Reply{Refused: "an update names a title or a description"}
+			}
+			u, err := linear.UpdateIssue(ctx, auth, base, hc, fields["issue"], req.Field("title"), req.Body)
+			if err != nil {
+				return linearFailed(err)
+			}
+			out = fmt.Sprintf("updated %s: %s", u.Identifier, u.URL)
 		case OpLinearIssueComment:
 			c, err := linear.Comment(ctx, auth, base, hc, req.Field("issue"), req.Body)
 			if err != nil {
-				return Reply{Error: err.Error()}
+				return linearFailed(err)
 			}
 			out = fmt.Sprintf("commented on %s: %s", strings.ToUpper(req.Field("issue")), c.URL)
 		case OpLinearIssueClose:
 			c, err := linear.CloseIssue(ctx, auth, base, hc, req.Field("issue"))
 			if err != nil {
-				return Reply{Error: err.Error()}
+				return linearFailed(err)
 			}
 			out = fmt.Sprintf("closed %s (%s): %s", c.Identifier, c.State, c.URL)
 		}

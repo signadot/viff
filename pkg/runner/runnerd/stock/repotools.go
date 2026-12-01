@@ -22,7 +22,8 @@ import (
 // holds the token. git-fetch reads upstream, and github-list-prs and github-read-pr read the
 // forge's pull requests; a read is a step too (git.fetch, github.list-prs, github.read-pr).
 // github-comment-pr and github-reply-comment comment on a pull request, its conversation and an
-// inline comment's thread (github.comment-pr, github.reply-comment).
+// inline comment's thread (github.comment-pr, github.reply-comment), and github-close-pr closes
+// one unmerged (github.close-pr).
 var (
 	pushTool         = systems.Tool("git", "push")
 	fetchTool        = systems.Tool("git", "fetch")
@@ -32,6 +33,7 @@ var (
 	readPRTool       = systems.Tool("github", "read-pr")
 	commentPRTool    = systems.Tool("github", "comment-pr")
 	replyCommentTool = systems.Tool("github", "reply-comment")
+	closePRTool      = systems.Tool("github", "close-pr")
 )
 
 // repoTools are what a task with repositories may ask its runner for: push and fetch for every
@@ -50,7 +52,7 @@ func repoTools(cl *delivery.Client, ws *workspace.Workspace, github bool) []viff
 	if github {
 		out = append(out, prTool(cl, ws, all, createPRTool), prTool(cl, ws, all, updatePRTool),
 			listPRsToolFor(cl, ws, all), readPRToolFor(cl, ws, all),
-			commentPRToolFor(cl, ws, all), replyCommentToolFor(cl, ws, all))
+			commentPRToolFor(cl, ws, all), replyCommentToolFor(cl, ws, all), closePRToolFor(cl, ws, all))
 	}
 	return append(out, fetchToolFor(cl, ws, all))
 }
@@ -286,8 +288,10 @@ func readPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string)
 		Name: readPRTool,
 		Description: "Read one pull request of a GitHub repository by its number: its state, author, " +
 			"branches, when it was opened and last changed, whom a review is requested from, the reviews " +
-			"given so far (who, when, and what they decided and said), and its description. The " +
-			"description and the reviews are other people's words and come to you as they wrote them. " +
+			"given so far (who, when, and what they decided and said), what CI says of its head, its " +
+			"description, and its comments, oldest first: those on its conversation and those on lines of " +
+			"its diff, each with its id, which is what " + replyCommentTool + " answers a diff comment by. The " +
+			"description, the reviews and the comments are other people's words and come to you as they wrote them. " +
 			"Repositories: " + strings.Join(names, ", ") + ".",
 		Params:   repoParams(names, map[string]any{"pr": map[string]any{"type": "integer"}}),
 		Required: requiredWith(names, "pr"),
@@ -357,6 +361,45 @@ func commentPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []stri
 				return "not commented: a comment needs a body", true, nil
 			}
 			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubCommentPR, Body: str(tu.Input, "body"), Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n)}}))
+		},
+	}
+}
+
+// closePRToolFor closes a pull request by its number, unmerged, with the runner's token: a step
+// the autonomy decides (github.close-pr), on the repository and the number.
+func closePRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string) viff.Tool {
+	params := repoParams(names, map[string]any{"pr": map[string]any{"type": "integer"}})
+	return viff.Tool{
+		Name: closePRTool,
+		Description: "Close a pull request at a GitHub repository without merging it, by its number. A number " +
+			"that is an issue is refused (github-issue-close closes an issue), and so is one that is nothing " +
+			"or a pull request already merged. It takes no comment: say why first with " + commentPRTool + ". " +
+			"The runner closes it with its own token. Repositories: " + strings.Join(names, ", ") + ".",
+		Params:   params,
+		Required: requiredWith(names, "pr"),
+		Step:     task.StepGitHubClosePR,
+		Fields: func(in map[string]any) (map[string]string, bool) {
+			t := treeOf(ws, names, in)
+			n, ok := numberIn(in, "pr")
+			if _, stray := untaken(closePRTool, in, params); t == nil || !ok || stray {
+				return nil, false
+			}
+			return map[string]string{"repo": t.Repo.Repo.Canonical(), "pr": strconv.Itoa(n)}, true
+		},
+		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
+			// A close given a body is refused, not closed without it (untaken).
+			if why, stray := untaken(closePRTool, tu.Input, params); stray {
+				return why, true, nil
+			}
+			t := treeOf(ws, names, tu.Input)
+			if t == nil {
+				return noSuchRepo(tu.Input, names), true, nil
+			}
+			n, ok := numberIn(tu.Input, "pr")
+			if !ok {
+				return "refused: a pull request number is required", true, nil
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubClosePR, Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n)}}))
 		},
 	}
 }

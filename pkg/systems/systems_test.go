@@ -26,9 +26,16 @@ func TestTheDocumentsDescribeTheSystems(t *testing.T) {
 		"github.update-pr":     "repo,head,base,own",
 		"github.comment-pr":    "repo,pr",
 		"github.reply-comment": "repo,pr,comment",
+		"github.close-pr":      "repo,pr",
 		"git-issue.push":       "repo",
 		"github-issue.comment": "repo,issue",
+		"github-issue.update":  "repo,issue",
+		"github-issue.list":    "repo",
+		"github-issue.read":    "repo,issue",
 		"linear-issue.create":  "team",
+		"linear-issue.update":  "issue",
+		"linear-issue.list":    "team",
+		"linear-issue.read":    "issue",
 		"files.write":          "path",
 		"commands.run":         "command",
 		"agent.call-sub-agent": "agent",
@@ -68,7 +75,7 @@ func TestTheDocumentsDescribeTheSystems(t *testing.T) {
 	if ToolName("git", "push") != "git-push" || StepName("git", "push") != "git.push" {
 		t.Error("the names")
 	}
-	if steps := Steps(); steps[0] != "agent.call-sub-agent" || len(steps) != 41 {
+	if steps := Steps(); steps[0] != "agent.call-sub-agent" || len(steps) != 48 {
 		t.Errorf("steps: %v", steps)
 	}
 }

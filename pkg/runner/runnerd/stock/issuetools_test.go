@@ -172,8 +172,8 @@ func TestAnIssueToolsStepNamesItsTracker(t *testing.T) {
 
 	trackers := []runner.Tracker{{Repo: "example/app"}, {Repo: "x/l"}}
 	tools := issueTools(cl, ws, trackers, true, true)
-	if len(tools) != 11 {
-		t.Fatalf("tools offered: %d, want the eleven", len(tools))
+	if len(tools) != 17 {
+		t.Fatalf("tools offered: %d, want the seventeen", len(tools))
 	}
 	type shape struct {
 		step   string
@@ -186,9 +186,15 @@ func TestAnIssueToolsStepNamesItsTracker(t *testing.T) {
 		gitIssuePullTool:       {task.StepGitIssuePull, map[string]string{"repo": "github.com/x/l"}},
 		gitIssuePushTool:       {task.StepGitIssuePush, map[string]string{"repo": "github.com/x/l"}},
 		githubIssueCreateTool:  {task.StepGitHubIssueCreate, map[string]string{"repo": "github.com/example/app"}},
+		githubIssueUpdateTool:  {task.StepGitHubIssueUpdate, map[string]string{"repo": "github.com/example/app", "issue": "7"}},
+		githubIssueListTool:    {task.StepGitHubIssueList, map[string]string{"repo": "github.com/example/app"}},
+		githubIssueReadTool:    {task.StepGitHubIssueRead, map[string]string{"repo": "github.com/example/app", "issue": "7"}},
 		githubIssueCommentTool: {task.StepGitHubIssueComment, map[string]string{"repo": "github.com/example/app", "issue": "7"}},
 		githubIssueCloseTool:   {task.StepGitHubIssueClose, map[string]string{"repo": "github.com/example/app", "issue": "7"}},
 		linearIssueCreateTool:  {task.StepLinearIssueCreate, map[string]string{"team": "ENG"}},
+		linearIssueUpdateTool:  {task.StepLinearIssueUpdate, map[string]string{"issue": "ENG-42"}},
+		linearIssueListTool:    {task.StepLinearIssueList, map[string]string{"team": "ENG"}},
+		linearIssueReadTool:    {task.StepLinearIssueRead, map[string]string{"issue": "ENG-42"}},
 		linearIssueCommentTool: {task.StepLinearIssueComment, map[string]string{"issue": "ENG-42"}},
 		linearIssueCloseTool:   {task.StepLinearIssueClose, map[string]string{"issue": "ENG-42"}},
 	}
@@ -305,6 +311,10 @@ func TestAToolRefusesWhatItDoesNotTake(t *testing.T) {
 	linearClose := linearIssueVerb(cl, linearIssueCloseTool, delivery.OpLinearIssueClose, task.StepLinearIssueClose)
 	update := prTool(nil, ws, names, updatePRTool)
 	commentPR := commentPRToolFor(cl, ws, names)
+	closePR := closePRToolFor(cl, ws, names)
+	githubRead := githubIssueVerb(cl, ws, names, githubIssueReadTool, delivery.OpGitHubIssueRead, task.StepGitHubIssueRead)
+	linearRead := linearIssueVerb(cl, linearIssueReadTool, delivery.OpLinearIssueRead, task.StepLinearIssueRead)
+	linearUpdate := linearIssueVerb(cl, linearIssueUpdateTool, delivery.OpLinearIssueUpdate, task.StepLinearIssueUpdate)
 	for _, c := range []struct {
 		fields func(map[string]any) (map[string]string, bool)
 		do     func(context.Context, task.ToolUse) (string, bool, error)
@@ -316,6 +326,11 @@ func TestAToolRefusesWhatItDoesNotTake(t *testing.T) {
 		{linearClose.Fields, linearClose.Do, linearIssueCloseTool, map[string]any{"issue": "eng-42", "body": "done, see the PR"}, "body"},
 		{update.Fields, update.Do, updatePRTool, map[string]any{"title": "t", "draft": true}, "draft"},
 		{commentPR.Fields, commentPR.Do, commentPRTool, map[string]any{"pr": 71, "body": "b", "comment": 9001}, "comment"},
+		{closePR.Fields, closePR.Do, closePRTool, map[string]any{"pr": 71, "body": "superseded"}, "body"},
+		{githubRead.Fields, githubRead.Do, githubIssueReadTool, map[string]any{"issue": 7, "title": "a new one"}, "title"},
+		{linearRead.Fields, linearRead.Do, linearIssueReadTool, map[string]any{"issue": "eng-42", "description": "a new one"}, "description"},
+		// An update's words are its `description`, as a create's are: a `body` is a comment's.
+		{linearUpdate.Fields, linearUpdate.Do, linearIssueUpdateTool, map[string]any{"issue": "eng-42", "title": "t", "body": "a new one"}, "body"},
 		{slacks[byName[slackReactTool]].Fields, slacks[byName[slackReactTool]].Do, slackReactTool,
 			map[string]any{"channel": "deploys", "message": "17.2", "emoji": "eyes", "text": "and a word"}, "text"},
 		{slacks[byName[slackReadTool]].Fields, slacks[byName[slackReadTool]].Do, slackReadTool,
