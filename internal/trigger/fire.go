@@ -2,7 +2,6 @@ package trigger
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"go.viff.dev/viff/internal/trigger/action"
@@ -10,7 +9,6 @@ import (
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
-	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -190,17 +188,6 @@ func refIDs(refs []entity.Ref) []string {
 		out = append(out, r.String())
 	}
 	return out
-}
-
-// matchText renders a match pattern the way the charter that declared it is written, so
-// the operator can compare the message against their own file rather than translate Go's
-// map formatting back into tony.
-func matchText(m map[string]any) string {
-	b, err := codec.Marshal(m, codec.Tony)
-	if err != nil {
-		return fmt.Sprintf("%v", m)
-	}
-	return strings.Join(strings.Fields(string(b)), " ")
 }
 
 // spawnHooked is Spawn with completion hooks: hooks is the spawning action (its onX fire when

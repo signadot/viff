@@ -195,13 +195,13 @@ func TestASuspendedRuleIsSkippedBeforeItsWatermark(t *testing.T) {
 	stays(t, store, pr1, "triaged", "")
 	stays(t, store, pr1, "stage", "open")
 	stays(t, store, pr2, "stage", "open")
-	seen := eng.edge.highest("review")
+	seen := eng.edge.Highest("review")
 	if seen != 0 {
 		t.Fatalf("review's watermark moved to %d while it was suspended whole", seen)
 	}
 	s, _ := suspend.New("", "review", "*", false)
 	tbl.Lift(s.ID())
-	if first, _ := eng.edge.firstSight("review", store.Rev()); !first {
+	if first, _ := eng.edge.FirstSight("review", store.Rev()); !first {
 		t.Fatal("the head is not a first sight for review once lifted: its replay would be refused")
 	}
 }

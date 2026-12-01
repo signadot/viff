@@ -153,7 +153,7 @@ A rule is one entry of a charter: a name, a [condition](#condition), a list of
 passes, the action fires. An installed rule is data at `mirror.trigger.rule.<name>`, or
 `mirror.trigger.rule."<address>:<name>"` for a rule of a package.
 
-Also written: trigger (the Go type `trigger.Trigger`, and the output of an install).
+Also written: trigger (the Go type `rules.Trigger`, and the output of an install).
 
 See [The charter reference](trigger-model.md#the-rule).
 

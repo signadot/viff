@@ -9,6 +9,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/edge"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
@@ -52,7 +53,7 @@ func TestACommentDoesNotHideAReadFromTheWalks(t *testing.T) {
 				"what it reads", tc.name, len(specs), err)
 		}
 		out := n.DeepCopy()
-		err = refs.AnswerReads(out, conditionEnv(),
+		err = refs.AnswerReads(out, edge.ConditionEnv(),
 			func(*ir.Node, launch.Binding) (entity.Payload, error) { return ir.FromString("aaa111"), nil })
 		if err != nil {
 			t.Errorf("%s: expand: %v", tc.name, err)

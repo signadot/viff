@@ -15,6 +15,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/asking"
 	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/claims"
+	"go.viff.dev/viff/internal/trigger/edge"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -82,7 +83,7 @@ type Engine struct {
 	troubles trouble.Log
 
 	// edge is the condition's half of a firing: the subjects a rule names at a commit (edge.go).
-	edge *evaluator
+	edge *edge.Evaluator
 
 	// causes places the commits this engine wrote in their causal chains: revision → how far
 	// it stands from the external write that started it, and what wrote it. A commit that is
@@ -246,10 +247,10 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Logger: e.logger, Trace: e.tracef}
 	e.claims = &claims.Book{Store: store, Owner: e.idOwner, Ctx: func() context.Context { return e.bgctx },
 		Logger: e.logger, Trace: e.tracef}
-	e.edge = &evaluator{store: store, troubles: &e.troubles, trace: e.tracef, reader: e.reader, holdingRule: e.holdingRule}
+	e.edge = &edge.Evaluator{Store: store, Troubles: &e.troubles, Trace: e.tracef, Reader: e.reader, HoldingRule: e.holdingRule}
 	e.gates = &asking.Asker{Store: store, Resolver: resolver, Troubles: &e.troubles, Logger: e.logger, Trace: e.tracef,
 		Owner: e.idOwner, Scope: func() string { return e.scope }, At: e.At,
-		Selects: e.edge.stillSelects, Settled: e.settled, CheckAnswerers: e.checkGateAnswerers}
+		Selects: e.edge.StillSelects, Settled: e.settled, CheckAnswerers: e.checkGateAnswerers}
 	e.apply = &apply.Applier{Shapes: map[string]string{}, Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Troubles: &e.troubles,
 		Logger: e.logger, Trace: e.tracef,
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: e.park,

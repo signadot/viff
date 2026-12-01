@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/edge"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -729,7 +730,7 @@ func TestOnlyABookkeepingWriteAsksTheCommitBefore(t *testing.T) {
   action:
     patch: {stage: fixing}
 `)
-			kp := ownBookkeepingPattern(trs)
+			kp := edge.OwnBookkeepingPattern(trs)
 			next := func() entity.Commit {
 				t.Helper()
 				select {

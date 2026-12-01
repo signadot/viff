@@ -484,7 +484,7 @@ func (e *Engine) checkLevels(t rules.Trigger) (bool, error) {
 		return false, fmt.Errorf("subject %s is outside stratum %q (%s): a rule acts on what it "+
 			"selects, and a stratum's pattern says which subjects it owns — a rule reaching past "+
 			"it is acting at a level it did not declare",
-			subjectText(t.Condition.Subject), st.Name, matchesText(st.Match))
+			match.SubjectText(t.Condition.Subject), st.Name, matchesText(st.Match))
 	}
 	// A path read inside a DERIVE must resolve at or below this rule's own level. Derive
 	// inertness rests on the levels above being unable to influence what a derive writes, and a
@@ -570,26 +570,10 @@ func (e *Engine) stratumForLocked(target match.Match) *strata.Stratum {
 	return strata.For(all, target)
 }
 
-// subjectText / matchesText / strataText render for error messages only.
-func subjectText(m match.Match) string {
-	if s, ok := m.Address(); ok {
-		return s
-	}
-	// A PATH renders as the address it is, never as the Go map holding it.
-	if segs := m.Segs(); len(segs) > 0 {
-		out := strings.Join(segs, ".")
-		if p := m.Predicate(); p != nil {
-			out += " " + matchText(map[string]any{match.KeyValue: p})
-		}
-		return out
-	}
-	return matchText(map[string]any(m))
-}
-
 func matchesText(ms []match.Match) string {
 	parts := make([]string, 0, len(ms))
 	for _, m := range ms {
-		parts = append(parts, subjectText(m))
+		parts = append(parts, match.SubjectText(m))
 	}
 	return fmt.Sprintf("%v", parts)
 }

@@ -77,7 +77,7 @@ func (e *Engine) checkReserved(t rules.Trigger, as string) error {
 	}
 	under := func(segs []string) bool { return len(segs) > 0 && segs[0] == entity.ViffRoot }
 	if t.WritesSubject() && under(t.Condition.Subject.Segs()) {
-		return fmt.Errorf("subject %s is patched by this rule: %w", subjectText(t.Condition.Subject), writes.ErrReservedWrite)
+		return fmt.Errorf("subject %s is patched by this rule: %w", match.SubjectText(t.Condition.Subject), writes.ErrReservedWrite)
 	}
 	for _, d := range t.Action.AllDerives() {
 		if under(d.Segs()) {
@@ -96,7 +96,7 @@ func (e *Engine) checkConfined(t rules.Trigger) error {
 		return fmt.Errorf("subject %s is outside %s: a charter installed at an address may only "+
 			"write inside it, and this rule patches the subject it selects (a rule that only "+
 			"READS its subject — deriving elsewhere from it — may select anywhere)",
-			subjectText(t.Condition.Subject), e.confine)
+			match.SubjectText(t.Condition.Subject), e.confine)
 	}
 	for _, d := range t.Action.AllDerives() {
 		if !outer.Contains(d.Match()) {
