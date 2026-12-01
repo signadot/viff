@@ -363,7 +363,18 @@ func (g *GitHub) targetItem(ref entity.Ref) (targetedItem, bool) {
 //
 // An item GitHub no longer has is covered and absent, which tombstones it — a deleted or
 // transferred issue, which is exactly what a targeted pass should conclude.
+//
+// A PULL REQUEST CARRIES ITS CHECK STATE HERE AS IN A REPOSITORY PASS, from the same window of
+// runs reduced the same way, at the request that window costs. A write replaces the record, so a
+// pull request written without `checks` would lose it until the next repository pass, and a rule
+// waiting on CI would see it go and come back.
 func (g *GitHub) reflectItem(ctx context.Context, t targetedItem) (viffio.Reflection, error) {
+	return g.reflectItemWith(ctx, t, nil)
+}
+
+// reflectItemWith is reflectItem given the check state per head sha, where its caller has
+// already read the runs; nil has it read them.
+func (g *GitHub) reflectItemWith(ctx context.Context, t targetedItem, checks map[string]string) (viffio.Reflection, error) {
 	rn := viffio.Reflection{Covers: []entity.Pattern{
 		g.cover(t.repo, t.kind, strconv.Itoa(t.number)),
 	}}
@@ -376,6 +387,18 @@ func (g *GitHub) reflectItem(ctx context.Context, t targetedItem) (viffio.Reflec
 			return viffio.Reflection{}, err
 		}
 		payload := pullPayload(t.repo, p)
+		if p.Head != nil {
+			if checks == nil {
+				runs, err := g.api.listRuns(ctx, t.repo, g.runs)
+				if err != nil {
+					return viffio.Reflection{}, err
+				}
+				checks = checksByHeadSHA(runs)
+			}
+			if c, ok := checks[p.Head.SHA]; ok {
+				payload["checks"] = c
+			}
+		}
 		g.withTrees(ctx, t.repo, p, payload)
 		rn.Add(g.ItemRef("pr", t.repo, p.Number), payload)
 		return rn, nil
@@ -540,13 +563,6 @@ func (g *GitHub) reflectRepo(ctx context.Context, repo string) (viffio.Reflectio
 	if err != nil {
 		return viffio.Reflection{}, err
 	}
-	for _, c := range conversation {
-		rn.Add(g.CommentRef(repo, c.number(), c.ID), commentPayload(repo, c, "conversation"))
-	}
-	for _, c := range review {
-		rn.Add(g.CommentRef(repo, c.number(), c.ID), commentPayload(repo, c, "review"))
-	}
-
 	runs, err := g.api.listRuns(ctx, repo, g.runs)
 	if err != nil {
 		return viffio.Reflection{}, err
@@ -576,7 +592,83 @@ func (g *GitHub) reflectRepo(ctx context.Context, repo string) (viffio.Reflectio
 		g.withTrees(ctx, repo, p, payload)
 		rn.Add(g.ItemRef("pr", repo, p.Number), payload)
 	}
+
+	// COMMENTS LAST, EACH AFTER THE ITEM IT IS ON. A reflection is written an entity at a time
+	// in this order, and a rule about a comment reads the item it is on: a comment written
+	// ahead of its pull request fires that rule at a read of nothing, and the pull request
+	// arriving afterwards is no change to the comment, so nothing fires it again
+	// (signadot/viff#23).
+	//
+	// AN ITEM LASTS AS LONG AS ITS COMMENTS DO. A comment in the window whose item no listing
+	// returned has its item read by number and carried: one opened between this pass's
+	// listings, or one closed and past the settled window. That window is the most recently
+	// updated closed items, and GitHub does not count every comment as an update of what it is
+	// on (an edited review comment is none), so the window alone would let a pull request go
+	// while its comments are still arriving. It costs a request per such item per pass.
+	//
+	// A comment GitHub has no item for is left out, and so leaves, being covered and absent.
+	carried := map[int]bool{}
+	for _, e := range rn.Entities {
+		if n, ok := g.itemNumber(repo, e.Ref); ok {
+			carried[n] = true
+		}
+	}
+	for _, half := range []struct {
+		comments []comment
+		kind     string
+	}{{conversation, "conversation"}, {review, "review"}} {
+		for _, c := range half.comments {
+			n := c.number()
+			if _, asked := carried[n]; asked || n <= 0 {
+				continue // n <= 0: a comment that names no item is on none
+			}
+			item, err := g.commentedItem(ctx, repo, n, half.kind, checks)
+			if err != nil {
+				return viffio.Reflection{}, err
+			}
+			rn.Entities = append(rn.Entities, item.Entities...)
+			carried[n] = len(item.Entities) > 0
+		}
+	}
+	for _, c := range conversation {
+		if carried[c.number()] {
+			rn.Add(g.CommentRef(repo, c.number(), c.ID), commentPayload(repo, c, "conversation"))
+		}
+	}
+	for _, c := range review {
+		if carried[c.number()] {
+			rn.Add(g.CommentRef(repo, c.number(), c.ID), commentPayload(repo, c, "review"))
+		}
+	}
 	return rn, nil
+}
+
+// commentedItem answers for the item a comment of a kind is on, read by its number: a review
+// comment is on a pull request; a conversation comment is on an issue or on a pull request, and
+// the issue read says which. No entity where GitHub has no such item. checks is reflectItemWith's.
+func (g *GitHub) commentedItem(ctx context.Context, repo string, number int, commentKind string, checks map[string]string) (viffio.Reflection, error) {
+	kinds := []string{"issue", "pr"}
+	if commentKind == "review" {
+		kinds = []string{"pr"}
+	}
+	for _, kind := range kinds {
+		item, err := g.reflectItemWith(ctx, targetedItem{kind: kind, repo: repo, number: number}, checks)
+		if err != nil || len(item.Entities) > 0 {
+			return item, err
+		}
+	}
+	return viffio.Reflection{}, nil
+}
+
+// itemNumber is the number of the issue or pull request a ref of repo's names, the two kinds a
+// comment is on, which share one numbering.
+func (g *GitHub) itemNumber(repo string, ref entity.Ref) (int, bool) {
+	in, rest, under := g.under(ref)
+	if !under || in != repo || len(rest) != 2 || (rest[0] != "issue" && rest[0] != "pr") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest[1])
+	return n, err == nil && n > 0
 }
 
 // readDiscussions reads both halves, live and settled, or reports why it could not.

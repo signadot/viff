@@ -569,6 +569,20 @@ func TestTheCheckStateLandsOnThePullRequest(t *testing.T) {
 	if c := got()["checks"]; c != "in_progress" {
 		t.Fatalf("while CI runs the PR's checks = %v", c)
 	}
+	// A pass about the pull request alone, or about a comment on it, writes the pull request
+	// too, and a write replaces the record: each carries the check state a repository pass does,
+	// or the field would go until the next one.
+	r.comment(900, 1, "a comment", false, "2026-01-02T00:00:00Z")
+	whole := got()
+	for _, ref := range []entity.Ref{src.ItemRef("pr", "acme/app", 1), src.CommentRef("acme/app", 1, 900)} {
+		one, err := src.Reflect(context.Background(), ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr := payloads(one)[`github.acme.app.pr."1"`]; pr == nil || !entity.Equal(pr.Payload(), whole.Payload()) {
+			t.Fatalf("a pass about %s has the pull request as\n  %v\nand a repository pass as\n  %v", ref, pr, whole)
+		}
+	}
 	// And no check entities were invented to carry any of it.
 	rn, _ := src.Reflect(context.Background(), entity.Ref{})
 	for _, e := range rn.Entities {
@@ -1224,6 +1238,15 @@ func TestATargetedCommentPassAgreesAndCoversOnlyItself(t *testing.T) {
 			}
 		}
 	}
+	// The targeted pass carries the pull request the comment is on, and first: a delivery about
+	// a comment can arrive before any pass has written its pull request (signadot/viff#23).
+	one, err := src.Reflect(context.Background(), src.CommentRef("acme/app", 7, 900))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(one.Entities) != 2 || one.Entities[0].Ref != src.ItemRef("pr", "acme/app", 7) {
+		t.Fatalf("a pass about a comment carries %v, want its pull request and then it", one.Entities)
+	}
 	// A comment that is gone from both listings is covered and absent, which tombstones it.
 	r.comments = nil
 	gone, err := src.Reflect(context.Background(), src.CommentRef("acme/app", 7, 900))
@@ -1285,5 +1308,92 @@ func TestARealCommentBodySurvivesTheWire(t *testing.T) {
 	got := payloads(back)[`github.acme.app.comment."1"."901"`]
 	if got == nil || got["body"] != "a\nb\n" {
 		t.Fatalf("comment body = %q", got["body"])
+	}
+}
+
+// A COMMENT IS WRITTEN AFTER THE ITEM IT IS ON, AND ONLY WHERE THE PASS CARRIES THAT ITEM
+// (signadot/viff#23). A reflection is written an entity at a time, in order, and a rule about a
+// comment reads its pull request: written first, the comment fired that rule at a read of
+// nothing, and the pull request arriving was no change to the comment to fire it again.
+//
+// So a comment's item is carried with it, read by number where no listing returned it, and a
+// comment GitHub has no item for waits, or goes.
+func TestACommentIsWrittenAfterItsItemAndOnlyWithIt(t *testing.T) {
+	f := newFake()
+	r := f.repo("acme/app")
+	r.issue(1, "an issue", "open", "2026-01-01T00:00:00Z")
+	r.pr(2, "a change", "open", "2026-01-01T00:00:00Z", "cafe1234")
+	r.comment(100, 1, "on the issue", false, "2026-01-02T00:00:00Z")
+	r.comment(101, 2, "on the change", false, "2026-01-03T00:00:00Z")
+	r.comment(102, 2, "on a line of it", true, "2026-01-04T00:00:00Z")
+	// On a pull request GitHub does not answer for yet.
+	r.comment(103, 3, "on one just opened", false, "2026-01-05T00:00:00Z")
+
+	store := entitytest.Store(t)
+	src := newSource(t, f, github.Config{Repos: []string{"acme/app"}})
+	rn, err := src.Reflect(context.Background(), entity.Ref{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := map[string]int{}
+	for i, e := range rn.Entities {
+		at[e.Ref.String()] = i
+	}
+	for comment, item := range map[entity.Ref]entity.Ref{
+		src.CommentRef("acme/app", 1, 100): src.ItemRef("issue", "acme/app", 1),
+		src.CommentRef("acme/app", 2, 101): src.ItemRef("pr", "acme/app", 2),
+		src.CommentRef("acme/app", 2, 102): src.ItemRef("pr", "acme/app", 2),
+	} {
+		c, ok := at[comment.String()]
+		if i, has := at[item.String()]; !ok || !has || c < i {
+			t.Errorf("%s is at %d (carried %v) and its item %s at %d: want the item first", comment, c, ok, item, i)
+		}
+	}
+	early := src.CommentRef("acme/app", 3, 103)
+	if _, ok := at[early.String()]; ok {
+		t.Errorf("%s is carried and its pull request is not", early)
+	}
+
+	rf := viffio.NewReflector(src, store, 0)
+	pass := func() {
+		t.Helper()
+		if err := rf.Reconcile(context.Background(), entity.Ref{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass()
+	if _, ok, _ := store.Get(early); ok {
+		t.Fatalf("%s stands and its pull request does not", early)
+	}
+	// The pass that returns the pull request has its comment.
+	r.pr(3, "just opened", "open", "2026-01-05T00:00:00Z", "beef5678")
+	pass()
+	if _, ok, _ := store.Get(early); !ok {
+		t.Fatalf("%s is not there once its pull request is", early)
+	}
+	// An item lasts as long as its comments do: closed and past the settled window, a pull
+	// request with a comment in the comment window is read by its number and stays.
+	r.pr(4, "settled long ago", "closed", "2025-01-01T00:00:00Z", "feed9012")
+	r.pr(5, "settled since", "closed", "2026-01-06T00:00:00Z", "face3456")
+	r.comment(104, 4, "an edit of a review comment, which GitHub counts as no update", true, "2026-01-07T00:00:00Z")
+	narrow := viffio.NewReflector(newSource(t, f, github.Config{Repos: []string{"acme/app"}, Settled: 1}), store, 0)
+	if err := narrow.Reconcile(context.Background(), entity.Ref{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []entity.Ref{src.ItemRef("pr", "acme/app", 4), src.CommentRef("acme/app", 4, 104)} {
+		if _, ok, _ := store.Get(ref); !ok {
+			t.Errorf("%s is not there: a pull request past the settled window with a comment in the window", ref)
+		}
+	}
+	// And a comment leaves with its item, where GitHub no longer has the item.
+	r.remove(2)
+	pass()
+	for _, ref := range []entity.Ref{src.CommentRef("acme/app", 2, 101), src.CommentRef("acme/app", 2, 102)} {
+		if _, ok, _ := store.Get(ref); ok {
+			t.Errorf("%s stands and its pull request has gone", ref)
+		}
+	}
+	if _, ok, _ := store.Get(src.CommentRef("acme/app", 1, 100)); !ok {
+		t.Error("a comment whose issue stands went with another's pull request")
 	}
 }
