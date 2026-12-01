@@ -11,8 +11,8 @@ This page describes a [charter](../glossary.md#charter) as a whole:
 [The charter reference](../trigger-model.md) describes the rules a charter holds, and
 [the tutorial's charters pages](../tutorial/charters.md) write one, step by step.
 
-One example runs through the page: comment-drift, the charter in `.viff/charters/comment-drift/`
-of the viff repository. It has two halves. `drift`, at `repos.viff.drift`, reviews what lands on
+One example runs through the page: comment-drift, the charter in
+[examples/comment-drift/](examples/comment-drift/drift.tony), written for the viff repository. It has two halves. `drift`, at `repos.viff.drift`, reviews what lands on
 `main` and records what it finds. `merge`, at `repos.viff.merge`, turns each branch a review's fix
 delivers into a proposal that somebody decides.
 
@@ -182,8 +182,8 @@ nothing the task was.
 **One file is one charter, and a directory holds several.** Each file says where its charter
 goes with its own `at:`, so the layout of the directory is free.
 
-So `.viff/charters/comment-drift/` holds the two packages, `drift.tony` and `merge.tony`. One
-`viff c -a -d .viff/charters/comment-drift` installs both, or neither.
+So `examples/comment-drift/` holds the two packages, `drift.tony` and `merge.tony`. One
+`viff c -a -d docs/reference/examples/comment-drift` installs both, or neither.
 
 Each package goes in **as one step**. Its declaration, its levels and its rules install
 together or not at all. So a refusal anywhere puts back what stood before it

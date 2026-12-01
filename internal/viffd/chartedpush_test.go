@@ -37,11 +37,11 @@ func TestACharteredPushIsThePushItNames(t *testing.T) {
 		allow []task.Step
 		deny  []task.Step
 	}{
-		{"../../.viff/charters/comment-drift/drift.tony",
+		{"../../docs/reference/examples/comment-drift/drift.tony",
 			[]task.Step{push("refs/heads/viff/auto/x", "false", "false", "new"), push("refs/heads/viff/auto/x", "false", "false", "own")},
 			[]task.Step{push("refs/heads/viff/auto/x", "false", "false", "theirs"), push("refs/heads/viff/auto/x", "true", "false", "own"),
 				push("refs/heads/viff/auto/x", "false", "true", "own"), push("refs/heads/main", "false", "false", "theirs")}},
-		{"../../.viff/charters/comment-drift/merge.tony",
+		{"../../docs/reference/examples/comment-drift/merge.tony",
 			[]task.Step{push("refs/heads/main", "false", "false", "theirs")},
 			[]task.Step{push("refs/heads/main", "true", "false", "theirs"), push("refs/heads/main", "false", "true", "theirs")}},
 	} {

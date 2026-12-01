@@ -1,6 +1,10 @@
 # ISSUE-NEXT: every three hours, every open issue in viff's tracker carries a proposal for its
 # next step.
 #
+# An example: it ran from this repository's `.viff/charters` until Signadot's staging took every
+# charter it runs into one directory of its own, and is kept for docs/reference/schedules.md and
+# the viffd test that installs it.
+#
 # A _proposal_ is one entity per issue, `repos.viff.git-issue.next-proposal.<id>`. It says who acts
 # next and what they do, as the label the issue should carry:
 #

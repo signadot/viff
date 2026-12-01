@@ -1,11 +1,16 @@
-# THE VIFF-DEV DRIVE: the charter staging runs.
+# THE VIFF-DEV DRIVE: the comment-drift review of the viff repository, as an example.
+#
+# It ran from this repository's `.viff/charters` until Signadot's staging took every charter it
+# runs into one directory of its own; what runs there is that copy, at another address. This one
+# is kept as the example docs/reference/charter.md reads through, installed against a real engine
+# by the viffd tests.
 #
 # Two halves, six strata and twelve rules, in one directory because they are one program: the
 # REVIEW (this file) reads what has landed since it last looked, against the tree as it stands
 # now, and remembers what it found; and the MERGE GATE (merge.tony) turns what the review's fixes
 # deliver into a proposal somebody decides. Install it whole —
 #
-#     viff charter -a -d .viff/charters/comment-drift
+#     viff charter -a -d docs/reference/examples/comment-drift
 #
 # — which installs both as one step, and within each the strata first whatever order they
 # appear in, so the ordering is in force before a rule names it.
@@ -13,7 +18,7 @@
 # The two halves keep their own numbering — the review's rules are 1..5, the gate's are 1..3
 # with a 1b and 1c — because the prose in each refers to its own by number.
 #
-# comment-drift-states.md beside the directory reads the whole thing as state machines — which field each
+# states.md beside it reads the whole thing as state machines — which field each
 # rule writes, and which arrows nothing draws — for a reader who wants the shape before the
 # reasons.
 #

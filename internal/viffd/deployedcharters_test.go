@@ -26,7 +26,13 @@ const systemCharter = "../../docs/reference/examples/gate-ask/gate-ask.tony"
 // what is tested: a package may read what the one before it writes.
 var deployOrder = []string{
 	"../../docs/reference/examples/deploy-announce/deploy-announce.tony",
+	// The comment-drift review and its merge gate, as one step: the gate reads the review.
+	"../../docs/reference/examples/comment-drift",
+	issueNextCharter,
 }
+
+// issueNextCharter is the example that proposes a next step for each open issue.
+const issueNextCharter = "../../docs/reference/examples/issue-next/issue-next.tony"
 
 // renderedExamples is the example charter viffd renders itself from its config rather than a
 // deployment copying it (internal/repocharters, TestTheReferenceExampleIsTheRenderedTemplate), so
@@ -41,20 +47,10 @@ var configExamples = []string{
 	"../../docs/reference/examples/tui/viff.tony", // the tui section of viff's config
 }
 
-// repoCharters is the repository's own charters, and repoChartersAt where this test's deployment
-// has the git io install them (a deployment's auth file names its own): the whole
-// directory as one request with a prune, as `viff c -a <address> -d <dir> --prune` sends it.
-const (
-	repoCharters   = "../../.viff/charters"
-	repoChartersAt = "repos.viff"
-)
-
 // EVERY DEPLOYED CHARTER INSTALLS, into one viff instance, in the order a deployment installs them: the
-// examples a deployment copies, then the repository's own charters, which the git io installs at
-// repos.viff when the reconciler asks. A charter in the tree is what a newcomer copies and what
-// a deployment runs, and a check added at install is a check these files have to pass: a file
-// that stops installing is found here and not at the next ship, or at the next change to the
-// charters on main.
+// examples a deployment copies. A charter in the tree is what a newcomer copies and what a
+// deployment runs, and a check added at install is a check these files have to pass: a file
+// that stops installing is found here and not at the next ship.
 func TestEveryDeployedCharterInstalls(t *testing.T) {
 	// Every example .tony in the tree is in the order, or named as viffd's to render, or named as
 	// no charter: one added beside these is installed here too, or says why not, and the examples README's promise that
@@ -135,42 +131,6 @@ func TestEveryDeployedCharterInstalls(t *testing.T) {
 		if strings.Contains(body, "held:") {
 			t.Errorf("%s installed with rules held:\n%s", name, body)
 		}
-	}
-
-	// The repository's charters, as the git io's out half sends them: every file in the
-	// directory in one request, pruning the address, so what stands at repos.viff afterwards is
-	// exactly the tree.
-	files, err := charterFilesUnder(repoCharters)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) == 0 {
-		t.Fatalf("no charters under %s", repoCharters)
-	}
-	var docs []string
-	for _, f := range files {
-		doc, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		docs = append(docs, string(doc))
-	}
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/charter?prune="+repoChartersAt, strings.NewReader(strings.Join(docs, "\n---\n")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "text/tony")
-	resp, err := sendAsTester(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := readBody(t, resp)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("%s did not install at %s: %s: %s", repoCharters, repoChartersAt, resp.Status, body)
-	}
-	if strings.Contains(body, "held:") {
-		t.Errorf("%s installed with rules held:\n%s", repoCharters, body)
 	}
 }
 

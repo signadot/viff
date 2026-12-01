@@ -103,15 +103,18 @@ itself, so it must own the address they install at, or hold `child-owner` above 
 [The deployment guide](../deploy/README.md#the-github-app) creates viff's own App
 from a manifest and puts its keys on a cluster.
 
-## What runs on viff's own repository
+## Three processes, written for viff's own repository
 
-Three processes, in [.viff/charters/](../.viff/charters/):
+They are in [the examples](reference/examples/README.md), to copy into a repository's
+`.viff/charters/`. They ran from viff's own until Signadot's deployment took every charter it
+runs into one directory, which its `repoCharters` names with a `tree`; the addresses below are
+the ones the examples carry.
 
 | Process | When it runs | What you get |
 |---|---|---|
-| [Comment drift](../.viff/charters/comment-drift/drift.tony) | new commits land on main | the Go comments that no longer match the code are fixed, each fix on a branch `viff/auto/<task>` |
-| [The merge gate](../.viff/charters/comment-drift/merge.tony) | there are fixes that still apply to main | one question, "merge these?", for every fix that applies; a yes fast-forwards main |
-| [Issue next](../.viff/charters/issue-next.tony) | every three hours | each open issue gets a proposal for its next step |
+| [Comment drift](reference/examples/comment-drift/drift.tony) | new commits land on main | the Go comments that no longer match the code are fixed, each fix on a branch `viff/auto/<task>` |
+| [The merge gate](reference/examples/comment-drift/merge.tony) | there are fixes that still apply to main | one question, "merge these?", for every fix that applies; a yes fast-forwards main |
+| [Issue next](reference/examples/issue-next/issue-next.tony) | every three hours | each open issue gets a proposal for its next step |
 
 **Comment drift** reviews everything that landed since the last review, against the code as it
 is now. An agent does the review, and fixes each stale comment in place. The runner delivers the

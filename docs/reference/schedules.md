@@ -101,7 +101,7 @@ Take a viff instance that is down from 08:30 to 10:30. It writes the 10:00 hourl
 **A charter declares a schedule of its own** in its `schedules:`, beside its `strata:`. The
 schedule belongs to the installer. Viff writes its ticks with the grant of the installer, and
 removes them with the charter. This is the start of the charter that proposes a next step for
-each issue of the viff repository ([issue-next.tony](../../.viff/charters/issue-next.tony)):
+each issue of the viff repository ([issue-next.tony](examples/issue-next/issue-next.tony)):
 
 ```tony
 at: repos.viff.git-issue

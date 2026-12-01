@@ -1,7 +1,7 @@
 # The drive as state: what moves, and what moves it
 
 Status: description of what runs on staging. This is
-[comment-drift/](comment-drift/drift.tony)
+[comment-drift/](drift.tony)
 read as state machines — nothing here decides anything, and where the two disagree the charter
 is right.
 
