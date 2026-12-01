@@ -271,7 +271,7 @@ func TestReadInAPatchIsUnconstrained(t *testing.T) {
 func TestReadWithNoCauseHasNoCommit(t *testing.T) {
 	eng, _ := newEng(t)
 	oc := firing.Occasion{} // no cause: nothing to be as of
-	_, err := eng.resolveRead(get("git.repo.abc"), nil, oc)
+	_, err := firing.ResolveRead(eng.store, get("git.repo.abc"), nil, oc)
 	if err == nil {
 		t.Fatal("a read resolved with no causing commit")
 	}
@@ -301,7 +301,7 @@ func TestOneSnapshotPerFiring(t *testing.T) {
 		"c": get("git.repo.c"),
 	}.Payload()
 	out, err := refs.ExpandPatch(patch, refs.RefEnv(nil, refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromSubject),
-		eng.readerFor(oc))
+		firing.ReaderFor(eng.store, oc))
 	if err != nil {
 		t.Fatalf("expanding three reads: %v", err)
 	}

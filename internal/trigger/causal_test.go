@@ -169,7 +169,7 @@ func TestChangedInFindsAViffHalfSubjectWithoutADelta(t *testing.T) {
 func TestRefusedWriteRecordsNothing(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	w := eng.caused("claimer", 0)
+	w := eng.writer.Caused("claimer", 0)
 
 	claim := entity.RefAt("run", "claim", "review@demo.pr.1")
 	won, rev, err := w.Write(entity.Write{

@@ -353,7 +353,7 @@ func (e *Engine) recordTaskHookFailure(ref entity.Ref, chain string, err error) 
 	// the subject simply did not advance (git-issue 91jktrr3h12ksa8fgsn0).
 	e.logger.Warn("completion hook failed: the firing wrote nothing",
 		"chain", chain, "task", ref.String(), "err", err.Error())
-	e.modify(ref, func(cur entity.Payload) entity.Payload {
+	e.writer.Modify(ref, func(cur entity.Payload) entity.Payload {
 		p := clonePayload(cur)
 		p["hook"] = entity.Obj{"chain": chain, "status": "failed", "err": err.Error()}
 		return p.Payload()
@@ -387,7 +387,7 @@ func (e *Engine) recordHookTrouble(subj entity.Ref, chain, taskID string, occurr
 	rec := entity.Obj{"chain": chain, "task": taskID, "occurrence": occurrence, "err": err.Error()}
 	patch := entity.Obj{ViffRoot: entity.Obj{CharterKey: entity.Obj{
 		mirror.TriggerOf(chain): entity.Obj{hookTrouble: rec}}}}.Payload()
-	if werr := e.patchEntity(chain, 0, subj, subj, patch); werr != nil {
+	if werr := e.writer.PatchSubject(chain, 0, subj, subj, patch); werr != nil {
 		e.logger.Warn("a completion hook's failure could not be recorded on its subject",
 			"chain", chain, "subject", subj.String(), "err", werr.Error())
 	}
@@ -409,7 +409,7 @@ func (e *Engine) clearHookFailure(subj entity.Ref, chain string) {
 	// back whole through Modify, which drops a field only at the top of the payload, so a removal
 	// three levels down would merge away to nothing. As the rule, like the write it undoes.
 	at := subj.At(ViffRoot, CharterKey, trig, hookTrouble)
-	if _, _, werr := e.caused(chain, 0).Write(entity.Write{At: at}); werr != nil {
+	if _, _, werr := e.writer.Caused(chain, 0).Write(entity.Write{At: at}); werr != nil {
 		e.logger.Warn("a completion hook's old failure could not be cleared from its subject",
 			"chain", chain, "subject", subj.String(), "err", werr.Error())
 	}

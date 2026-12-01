@@ -1,10 +1,9 @@
-package trigger
+package firing
 
 import (
 	"fmt"
 
 	"github.com/signadot/tony-format/go-tony/ir"
-	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -19,11 +18,11 @@ import (
 // A fan-out is where it matters: the members that did NOT change would otherwise be read at
 // whatever the store says now, so a firing about a set would mix one member's state at C with
 // another's at some later commit. That is the inconsistency Store.AsOf exists to remove.
-func (e *Engine) subjectFor(oc firing.Occasion, subj entity.Ref, w refs.SubjectWants) (map[string]any, error) {
+func SubjectFor(base entity.Store, oc Occasion, subj entity.Ref, w refs.SubjectWants) (map[string]any, error) {
 	var value entity.Payload
 	var commit int64
 	if w.Value {
-		v, err := e.subjectValueAt(oc, subj)
+		v, err := SubjectValueAt(base, oc, subj)
 		if err != nil {
 			return nil, err
 		}
@@ -42,7 +41,7 @@ func (e *Engine) subjectFor(oc firing.Occasion, subj entity.Ref, w refs.SubjectW
 
 // subjectValueAt reads the subject's payload at the occasion's commit: the one that caused the
 // firing, and for a completion hook the head, the viff instance as it is when the task ends (applyHook).
-func (e *Engine) subjectValueAt(oc firing.Occasion, subj entity.Ref) (entity.Payload, error) {
+func SubjectValueAt(base entity.Store, oc Occasion, subj entity.Ref) (entity.Payload, error) {
 	// Free when the causing commit changed this subject, which is the ordinary rule about the
 	// entity that changed: the payload at C is already in the commit.
 	for _, ch := range oc.Commit.Changes {
@@ -64,7 +63,7 @@ func (e *Engine) subjectValueAt(oc firing.Occasion, subj entity.Ref) (entity.Pay
 	// costing seconds on a store of any age. It is also the same world the rule's other reads
 	// see, and as the rule's owner rather than as the engine, which is what a reference is
 	// supposed to resolve through.
-	snap, err := oc.Snapshot(e.store)
+	snap, err := oc.Snapshot(base)
 	if err != nil {
 		return nil, fmt.Errorf("%s.%s: reading %s at commit %d: %w",
 			refs.RefSubject, refs.SubjPartValue, subj, oc.Commit.Rev, err)
@@ -94,14 +93,14 @@ func (e *Engine) subjectValueAt(oc firing.Occasion, subj entity.Ref) (entity.Pay
 // than as-of-the-commit, which is the one place this is looser than the model wants; it
 // tightens for free once a firing carries the snapshot it was evaluated against, and doing it
 // here would mean a whole-viff read per subject.
-func (e *Engine) refPayload(ev entity.Event, subj entity.Ref, src refs.RefSource) entity.Payload {
+func RefPayload(base entity.Store, ev entity.Event, subj entity.Ref, src refs.RefSource) entity.Payload {
 	if src == refs.FromCause {
 		return ev.To
 	}
 	if ev.Ref == subj {
 		return ev.To
 	}
-	if ent, ok, err := e.store.Get(subj); err == nil && ok {
+	if ent, ok, err := base.Get(subj); err == nil && ok {
 		return ent.Payload
 	}
 	return nil
@@ -109,12 +108,12 @@ func (e *Engine) refPayload(ev entity.Event, subj entity.Ref, src refs.RefSource
 
 // resolveRead answers one path read at fire time: expand the references in its address, then
 // read from the firing's snapshot.
-func (e *Engine) resolveRead(node *ir.Node, env launch.Binding, oc firing.Occasion) (entity.Payload, error) {
+func ResolveRead(base entity.Store, node *ir.Node, env launch.Binding, oc Occasion) (entity.Payload, error) {
 	spec, err := refs.ReadAddress(node, env)
 	if err != nil {
 		return nil, err
 	}
-	snap, err := oc.Snapshot(e.store)
+	snap, err := oc.Snapshot(base)
 	if err != nil {
 		return nil, fmt.Errorf("!%s %s: %w", spec.Kind, spec.Target(), err)
 	}
@@ -122,8 +121,8 @@ func (e *Engine) resolveRead(node *ir.Node, env launch.Binding, oc firing.Occasi
 }
 
 // readerFor binds a firing's occasion into the reader the expander calls.
-func (e *Engine) readerFor(oc firing.Occasion) refs.ReadFn {
+func ReaderFor(base entity.Store, oc Occasion) refs.ReadFn {
 	return func(node *ir.Node, env launch.Binding) (entity.Payload, error) {
-		return e.resolveRead(node, env, oc)
+		return ResolveRead(base, node, env, oc)
 	}
 }

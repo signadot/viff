@@ -213,7 +213,7 @@ func (e *Engine) settleClaim(claim entity.Entity) bool {
 	subj, err := entity.ParseAddr(entity.Str(claim.Payload, "flow"))
 	if err != nil || chain == "" {
 		// Nothing says what it is a claim of: nothing is owed that can be found.
-		e.write(claim.Ref.At(), nil)
+		e.writer.Write(claim.Ref.At(), nil)
 		return true
 	}
 	if ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj) != id {
@@ -343,7 +343,7 @@ func (e *Engine) settleTask(id string, subj entity.Ref, chain string, since int6
 	if !task.TerminalStatus(status) {
 		end := mirror.Orphaned(mirror.OrphanedNoAccount)
 		if ok {
-			e.write(ref.At(), end.Payload())
+			e.writer.Write(ref.At(), end.Payload())
 		}
 		for k, v := range end {
 			st[k] = v

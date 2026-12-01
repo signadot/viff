@@ -7,13 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	tony "github.com/signadot/tony-format/go-tony"
-	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/claims"
@@ -24,6 +20,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/internal/trigger/trouble"
+	"go.viff.dev/viff/internal/trigger/writes"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -171,6 +168,8 @@ type Engine struct {
 	flow *flow.Registry
 	// claims is the claims this engine takes in the store (claims.go).
 	claims *claims.Book
+	// writer is the writes a rule's firing makes (writer.go).
+	writer *writes.Writer
 
 	// the charter (e.triggers, declared above). Guarded because triggers can be
 	// added/removed at runtime (over the wire) while the loop dispatches.
@@ -249,6 +248,11 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		followRetry: followRetry,
 	}
 	e.causal.Trace = e.tracef
+	e.writer = &writes.Writer{Store: store, Causal: &e.causal,
+		Confine: func() match.Subtree { return e.confine },
+		Holding: e.holding, OwnerOf: e.OwnerOf,
+		Ctx:    func() context.Context { return e.bgctx },
+		Logger: e.logger, Trace: e.tracef}
 	e.claims = &claims.Book{Store: store, Owner: e.idOwner, Ctx: func() context.Context { return e.bgctx },
 		Logger: e.logger, Trace: e.tracef}
 	e.causal.Cap = e.chainCap
@@ -293,6 +297,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.troubles.Logger = l
 	e.causal.Logger = l
 	e.claims.Logger = l
+	e.writer.Logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.
@@ -544,7 +549,7 @@ func (e *Engine) reader(name string) entity.Store {
 	if entity.PolicyOf(e.store) == nil {
 		return e.store
 	}
-	return entity.As(e.store, e.Principal(name))
+	return entity.As(e.store, e.writer.Principal(name))
 }
 
 // visibleTo is a commit as the rule's owner may see it.
@@ -557,65 +562,6 @@ func (e *Engine) visibleTo(t rules.Trigger, c entity.Commit) entity.Commit {
 		ok, err := entity.Holds(r, entity.PrincipalOf(r), entity.Read, ref)
 		return err == nil && ok
 	})
-}
-
-// modify read-modify-writes an entity under compare-and-swap, bounded so a losing writer
-// cannot spin forever. Like write, a failure is logged rather than returned: the engine is
-// reacting, and there is nobody to hand an error to.
-func (e *Engine) modify(ref entity.Ref, fn func(entity.Payload) entity.Payload) {
-	if err := e.modifyErr(ref, fn); err != nil {
-		e.logger.Warn("read-modify-write failed; the reaction did not land", "ref", ref.String(), "err", err)
-	}
-}
-
-// modifyErr is modify with the failure RETURNED. A reaction has nobody to return one to, so
-// modify logs; a request does (an install), and a caller that can refuse the whole operation
-// should not have to read the log to find out that it half-happened.
-func (e *Engine) modifyErr(ref entity.Ref, fn func(entity.Payload) entity.Payload) error {
-	return e.modifyOn(e.store, ref, fn)
-}
-
-// modifyOn is modifyErr through a NAMED store rather than the engine's own — which is how an
-// action's write reaches the store that stamps its causal chain (see caused). The engine's
-// machinery keeps passing e.store and so stays outside every chain, deliberately: a motion
-// ledger, a charter record and a reaped status are bookkeeping about a firing, not the state
-// transition the firing exists to make, and only the latter can wake the rule that closes a loop.
-func (e *Engine) modifyOn(s entity.Store, ref entity.Ref, fn func(entity.Payload) entity.Payload) error {
-	parent := e.bgctx
-	if parent == nil {
-		parent = context.Background() // not started (a direct call in a test)
-	}
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	defer cancel()
-	// READ AS WHOEVER WRITES. A firing's store reads as the engine, which is the system and sees
-	// everything, and writes as the rule; a patch reads the node, changes it and writes the
-	// whole of it back — so read as the system, what it writes back carries every place inside
-	// the node, somebody else's included, and the write is refused for reaching into them: no
-	// rule patches a row that holds another party's place. Read as the rule, the node comes
-	// back without what the rule may not read, and what is written is the rule's.
-	if c, ok := s.(causal.Writes); ok && entity.PolicyOf(c.Store) != nil {
-		s = readsAs{Store: c, reader: entity.As(c.Store, c.Principal)}
-	}
-	return entity.Modify(ctx, s, ref, fn)
-}
-
-// readsAs is a store whose Get is made through another view of it: the firing's store, reading
-// as the rule it writes as.
-type readsAs struct {
-	entity.Store
-	reader entity.Store
-}
-
-func (r readsAs) Get(ref entity.Ref) (entity.Entity, bool, error) { return r.reader.Get(ref) }
-
-// write applies a value at a path. A failed write is LOGGED, at Warn: the engine is
-// reacting, not being called, so there is nobody to return an error to — and a reaction
-// that did not land is exactly the thing an operator must not have to infer from the
-// absence of what should have happened next.
-func (e *Engine) write(at entity.Path, v entity.Payload) {
-	if _, _, err := e.store.Write(entity.Write{At: at, Value: v}); err != nil {
-		e.logger.Warn("write failed; the reaction did not land", "at", at.String(), "err", err)
-	}
 }
 
 // tracef is the engine's running commentary on what it is doing — every dispatch, gate
@@ -632,85 +578,4 @@ func proceedWord(ok bool) string {
 		return "proceed"
 	}
 	return "deny"
-}
-
-// patchEntity applies a tony patch to an entity's payload, atomically.
-//
-// Via Modify (compare-and-swap) so two triggers advancing the same entity cannot lose each
-// other's writes — and now at DEPTH, since a patch merges subtrees where the old field
-// overlay replaced whichever top-level key it touched. The error is captured out of the
-// closure because Modify's fn cannot fail; fn may run more than once under retry, so the last
-// run's verdict is the one that stands.
-//
-// THIS IS THE ACTION'S WRITE, and so the one place a causal chain is carried forward. chain
-// names the firing (its trigger, then any hook or sequence descent) and parent is the revision
-// of the commit that woke it — 0 when nothing this engine wrote did, which is how a chain
-// begins. Every other write the engine makes goes through e.store and stays outside every
-// chain; see modifyOn for why that is the right cut rather than an omission.
-func (e *Engine) patchEntity(chain string, parent int64, subj, ref entity.Ref, patch entity.Payload) error {
-	// THE OTHER BACKSTOP: every charter-authored write passes here, so a firing's write about a
-	// suspended subject is refused even when the firing began before the suspension landed. A
-	// completion hook's writes and a sequence step's are not: they record what a task did, and
-	// recording is not progress — what they wake is itself held.
-	if !recordsCompletion(chain) {
-		if held := e.holding(mirror.TriggerOf(chain), subj); len(held) > 0 {
-			err := fmt.Errorf("%s is suspended (%s)", subj, strings.Join(held, ", "))
-			e.tracef("%s: write to %s refused: %v", chain, ref, err)
-			return err
-		}
-	}
-	return e.patchRecord(chain, parent, ref, patch)
-}
-
-// patchRecord is patchEntity past the suspension: the write of what records, which lands whatever
-// holds the subject. A completion hook's writes and a sequence step's come here through
-// patchEntity; a run's own facts come here directly (publishSeq).
-func (e *Engine) patchRecord(chain string, parent int64, ref entity.Ref, patch entity.Payload) error {
-	// THE CONFINEMENT, at the moment of the write. A static check at install cannot be the
-	// whole answer while a derive's address can be templated, and this is the one place every
-	// charter-authored write passes through — which is what lets it be a promise rather than a
-	// convention each action keeps.
-	if err := e.mayWrite(ref); err != nil {
-		e.logger.Warn("a charter write was refused: it is outside what this charter may write",
-			"chain", chain, "ref", ref.String(), "err", err)
-		return err
-	}
-	// AND VIFF'S OWN HALF, for the same reason at the same moment (reservedWrite).
-	if err := e.reservedWrite(chain, ref); err != nil {
-		e.logger.Warn("a charter write was refused: viff's half is not a rule's to write",
-			"chain", chain, "ref", ref.String(), "err", err)
-		return err
-	}
-	var perr error
-	if err := e.modifyOn(e.caused(chain, parent), ref, func(cur entity.Payload) entity.Payload {
-		// An ABSENT entity is a null document, not a nil one — tony.Patch panics on a nil
-		// doc, and null is what "nothing there yet" means in tony anyway. This is what keeps
-		// a named subject's patch CREATING the entity, as the old `set` did.
-		if cur == nil {
-			cur = ir.Null()
-		}
-		// WHERE THE PATCH WOULD LAND ON A VALUE, refuse instead. A nested object in a patch
-		// merges into an object and REPLACES anything else, so a rule patching a field under a
-		// subject whose field holds an array took the array away and reported success. The
-		// question is asked here because this is where the current payload is in hand — see
-		// entity.PatchLands, and git-issue mbjpdr6sh12ksa5zgsn0.
-		if err := entity.PatchLands(cur, patch); err != nil {
-			perr = err
-			return cur // leave it exactly as it was
-		}
-		out, err := tony.Patch(cur, patch)
-		if err != nil {
-			perr = err
-			return cur // leave it exactly as it was
-		}
-		return out
-	}); err != nil {
-		// The store failing is not the patch failing, and only the second is returned (a firing
-		// stops on a patch it could not resolve). Reported here rather than swallowed, and named
-		// by chain, because a state transition that did not land is the thing an operator would
-		// otherwise have to infer from the absence of whatever it was supposed to wake.
-		e.logger.Warn("patch did not land; the firing's state transition was lost",
-			"chain", chain, "ref", ref.String(), "err", err)
-	}
-	return perr
 }

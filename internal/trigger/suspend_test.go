@@ -252,7 +252,7 @@ func TestASuspendedSubjectRefusesAFiringsWriteAndTakesAHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, chain := range []string{"review", "review.approval.onDenied"} {
-		if err := eng.patchEntity(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err == nil {
+		if err := eng.writer.PatchSubject(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err == nil {
 			t.Fatalf("a write by %s about a suspended subject landed", chain)
 		}
 	}
@@ -260,7 +260,7 @@ func TestASuspendedSubjectRefusesAFiringsWriteAndTakesAHooks(t *testing.T) {
 		t.Fatal("a refused write left the subject written")
 	}
 	for _, chain := range []string{"review.onDone", "review.seq.1"} {
-		if err := eng.patchEntity(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err != nil {
+		if err := eng.writer.PatchSubject(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err != nil {
 			t.Fatalf("%s's write about a suspended subject was refused: %v", chain, err)
 		}
 	}

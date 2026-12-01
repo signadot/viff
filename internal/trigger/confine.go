@@ -3,9 +3,9 @@ package trigger
 import (
 	"fmt"
 
-	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/writes"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -69,41 +69,6 @@ func (e *Engine) Confinement() match.Subtree { return e.confine }
 // without it, which is why `from.at` sits beside it.
 func (e *Engine) At() string { return e.confine.KPath() }
 
-// checkConfined refuses a rule that would write outside this engine's confinement.
-//
-// It asks about WRITES only, and the subject is a write ONLY WHEN THE ACTION PATCHES IT. That
-// distinction is the difference between a useful package and a useless one, and the charter we
-// run is what says so: comment-drift's `head-moved` selects `git.viff.head` and derives into
-// `drift.head` — it reads a source as its subject and writes somewhere else entirely. A rule
-// like that belongs to the `drift` package, and a check that asked only "is the subject inside"
-// would refuse it, leaving packages unable to react to any source — which two charters both
-// reading `git:*` is the ordinary case for, not the exotic one.
-//
-// So: a `derive` target is always checked, since a derive writes one; the subject is checked
-// when the action, one of its completion hooks, a sequence element or the rule's `onDenied`
-// carries a `patch`, since that is what writes the subject.
-//
-// A subject that NAMES one entity is checked the same way a selecting one is — the containment
-// question is about the address, and naming does not make it somebody else's to write.
-// VIFF'S HALF IS WRITTEN BY THE VERBS THAT OWN IT, and a rule's action is not one of them. The
-// api refuses a generic write under `mirror` for that reason (a rule is installed by `charter -a`,
-// a runner by `runner add`, a question answered by `question approve`), and a firing's patch or
-// derive is the same generic write arriving by another door. Left open, it is how a name the
-// system has not used yet is taken: the rows there hold `child-owner` out to everyone, so a
-// person's rule deriving `mirror.schedule.date` before the base charter first does creates it,
-// owns it, and the system then writes into a node that is theirs. A rule READS viff's half
-// freely — a posed question, a tick, a task's mirror are subjects like any other.
-//
-// The system's own rules are the exception, being how the system writes there: the base
-// charter derives the calendar.
-//
-// Asked twice, as the confinement is: checkReserved at install, of what the rule names
-// literally, so its author hears it; and reservedWrite at the write, of the address itself,
-// since a derive's target and a subject's first segment may not be literal.
-var errReservedWrite = fmt.Errorf("%w: what stands under %s is written by the verbs that own it "+
-	"(charter -a, runner add, iod add, resolver add, question approve), not by a rule's patch or "+
-	"derive; a rule may read it, select it as a subject and spawn about it", entity.ErrForbidden, entity.ViffRoot)
-
 // checkReserved refuses, at install, a rule of anybody's but the system's that names an address
 // under `mirror` to write: a subject it patches, or a derive's target.
 func (e *Engine) checkReserved(t rules.Trigger, as string) error {
@@ -112,26 +77,14 @@ func (e *Engine) checkReserved(t rules.Trigger, as string) error {
 	}
 	under := func(segs []string) bool { return len(segs) > 0 && segs[0] == entity.ViffRoot }
 	if t.WritesSubject() && under(t.Condition.Subject.Segs()) {
-		return fmt.Errorf("subject %s is patched by this rule: %w", subjectText(t.Condition.Subject), errReservedWrite)
+		return fmt.Errorf("subject %s is patched by this rule: %w", subjectText(t.Condition.Subject), writes.ErrReservedWrite)
 	}
 	for _, d := range t.Action.AllDerives() {
 		if under(d.Segs()) {
-			return fmt.Errorf("derive into %s: %w", d.Addr(), errReservedWrite)
+			return fmt.Errorf("derive into %s: %w", d.Addr(), writes.ErrReservedWrite)
 		}
 	}
 	return nil
-}
-
-// reservedWrite is the same refusal at the moment of the write, of the address written. Whose
-// the rule is, is its owner record's to say (OwnerOf): one with none is nobody's, and refused.
-func (e *Engine) reservedWrite(chain string, ref entity.Ref) error {
-	if !ref.Reserved() || entity.PolicyOf(e.store) == nil {
-		return nil
-	}
-	if entity.IsSystem(e.OwnerOf(ids.ChainRule(chain))) {
-		return nil
-	}
-	return fmt.Errorf("%s: %w", ref, errReservedWrite)
 }
 
 func (e *Engine) checkConfined(t rules.Trigger) error {
@@ -162,19 +115,3 @@ func (e *Engine) checkConfined(t rules.Trigger) error {
 // Nothing is lost by leaving it open. What a stratum governs is the DIRECTION of a derive
 // (strictly higher), and where a derive may land is checked against the confinement on its own
 // — so a level naming somebody else's slice cannot become a write into it.
-
-// mayWrite is the run-time half: the refusal that makes the confinement a guarantee rather than
-// a check somebody's template can walk past.
-//
-// It is asked on the CHARTER's writes — a patch, a derive — and not on the engine's own, which
-// are about viff's running rather than about the world and live in the reserved half.
-func (e *Engine) mayWrite(ref entity.Ref) error {
-	if !e.confine.Confined() {
-		return nil
-	}
-	if e.confine.Covers(ref) {
-		return nil
-	}
-	return fmt.Errorf("%s is outside %s: this charter may only write inside the address it was "+
-		"installed at", ref, e.confine)
-}

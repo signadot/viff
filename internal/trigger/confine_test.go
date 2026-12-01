@@ -95,14 +95,14 @@ func TestAWriteOutsideTheConfinementIsRefusedAtTheWrite(t *testing.T) {
 	// The direct proof, at the level the guarantee lives: whatever a template resolves to, the
 	// write goes through here.
 	inside := entity.RefAt("drift", "finding", "x")
-	if err := eng.patchEntity("t", 0, inside, inside, entity.Obj{"ok": true}.Payload()); err != nil {
+	if err := eng.writer.PatchSubject("t", 0, inside, inside, entity.Obj{"ok": true}.Payload()); err != nil {
 		t.Fatalf("a write inside the confinement was refused: %v", err)
 	}
 	if _, ok, _ := store.Get(inside); !ok {
 		t.Fatal("the write inside did not land")
 	}
 	outside := entity.RefAt("other", "thing", "x")
-	err := eng.patchEntity("t", 0, outside, outside, entity.Obj{"ok": true}.Payload())
+	err := eng.writer.PatchSubject("t", 0, outside, outside, entity.Obj{"ok": true}.Payload())
 	if err == nil {
 		t.Fatal("a write outside the confinement landed")
 	}
@@ -261,7 +261,7 @@ func TestAConfinementDoesNotReachIntoViffsHalf(t *testing.T) {
 		t.Fatalf("a package at demo installed a rule patching viff.demo.pr, or was refused for "+
 			"something other than its confinement: %v", err)
 	}
-	if err := eng.mayWrite(entity.ViffRef("demo", "pr", "1")); err == nil {
+	if err := eng.writer.MayWrite(entity.ViffRef("demo", "pr", "1")); err == nil {
 		t.Fatal("the run-time check admitted viff.demo.pr.1 for a package at demo")
 	}
 	// The world's demo.pr stays its own.

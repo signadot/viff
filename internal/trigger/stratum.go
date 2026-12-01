@@ -637,7 +637,7 @@ func (e *Engine) deriveContent(payload entity.Payload, chain string, oc firing.O
 	// Against an environment holding ONLY the subject, not the payload that fired the action: a
 	// derive reaches its own subject and nothing else, and that is structural here rather than a
 	// rule enforced only at install.
-	expanded, err := refs.ExpandPatch(payload, launch.Binding{refs.RefSubject: sn}, e.readerFor(oc))
+	expanded, err := refs.ExpandPatch(payload, launch.Binding{refs.RefSubject: sn}, firing.ReaderFor(e.store, oc))
 	if err != nil {
 		return nil, err
 	}
@@ -652,14 +652,14 @@ func (e *Engine) deriveContent(payload entity.Payload, chain string, oc firing.O
 func (e *Engine) deriveSubject(oc firing.Occasion, subj entity.Ref, content entity.Payload) (map[string]any, error) {
 	w := refs.WantsOf(content)
 	w.Commit = false
-	return e.subjectFor(oc, subj, w)
+	return firing.SubjectFor(e.store, oc, subj, w)
 }
 
 // eachContent resolves what ONE element derives: its `value` with `item` and the subject sn
 // evaluated, then the engine's linkage. deriveContent's twin. sn is deriveSubject's for
 // spec.Value, asked once per firing by the caller: it is the same for every element.
 func (e *Engine) eachContent(spec *action.EachSpec, chain string, oc firing.Occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
-	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), e.readerFor(oc))
+	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), firing.ReaderFor(e.store, oc))
 	if err != nil {
 		return nil, err
 	}

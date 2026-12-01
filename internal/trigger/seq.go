@@ -117,7 +117,7 @@ func (e *Engine) clearConclusion(chain string, subj entity.Ref) {
 		if entity.Get(facts, field) == nil {
 			continue
 		}
-		if _, _, err := e.caused(chain, 0).Write(entity.Write{At: subj.At(ViffRoot, CharterKey, trig, field)}); err != nil {
+		if _, _, err := e.writer.Caused(chain, 0).Write(entity.Write{At: subj.At(ViffRoot, CharterKey, trig, field)}); err != nil {
 			e.logger.Warn("a sequence's earlier conclusion could not be cleared from its subject",
 				"chain", chain, "subject", subj.String(), "field", field, "err", err.Error())
 		}
@@ -437,7 +437,7 @@ func (e *Engine) shapeMatches(chain string, subj entity.Ref, want string) bool {
 // place for a chain to end.
 func (e *Engine) publishSeq(chain string, parent int64, subj entity.Ref, fields entity.Obj) {
 	patch := entity.Obj{ViffRoot: entity.Obj{CharterKey: entity.Obj{mirror.TriggerOf(chain): fields}}}.Payload()
-	if err := e.patchRecord(chain, parent, subj, patch); err != nil {
+	if err := e.writer.Patch(chain, parent, subj, patch); err != nil {
 		e.tracef("seq %s: publishing progress on %s failed: %v", chain, subj, err)
 	}
 }

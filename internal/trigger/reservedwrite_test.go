@@ -36,7 +36,7 @@ func TestAPersonsRuleIsRefusedUnderViffAtTheWrite(t *testing.T) {
 		t.Fatalf("the fixture is wrong: alice's rule may not create %s anyway (%v %v)", squat, ok, err)
 	}
 
-	err := eng.patchEntity("hers", 0, squat, squat, entity.Obj{"date": "never"}.Payload())
+	err := eng.writer.PatchSubject("hers", 0, squat, squat, entity.Obj{"date": "never"}.Payload())
 	if !errors.Is(err, entity.ErrForbidden) {
 		t.Fatalf("a person's rule writing %s: %v, want refused", squat, err)
 	}
@@ -44,14 +44,14 @@ func TestAPersonsRuleIsRefusedUnderViffAtTheWrite(t *testing.T) {
 		t.Fatalf("%s stands", squat)
 	}
 	// A hook's write is the rule's write: the chain is the rule's name and what descends from it.
-	if err := eng.patchEntity("hers.onDone", 0, squat, squat, entity.Obj{"date": "never"}.Payload()); !errors.Is(err, entity.ErrForbidden) {
+	if err := eng.writer.PatchSubject("hers.onDone", 0, squat, squat, entity.Obj{"date": "never"}.Payload()); !errors.Is(err, entity.ErrForbidden) {
 		t.Fatalf("a person's rule's hook writing %s: %v, want refused", squat, err)
 	}
 	world := entity.RefAt("demo", "pr", "1")
-	if err := eng.patchEntity("hers", 0, world, world, entity.Obj{"stage": "reviewed"}.Payload()); err != nil {
+	if err := eng.writer.PatchSubject("hers", 0, world, world, entity.Obj{"stage": "reviewed"}.Payload()); err != nil {
 		t.Fatalf("a person's rule writing the world's half: %v", err)
 	}
-	if err := eng.patchEntity("the-systems", 0, squat, squat, entity.Obj{"date": "today"}.Payload()); err != nil {
+	if err := eng.writer.PatchSubject("the-systems", 0, squat, squat, entity.Obj{"date": "today"}.Payload()); err != nil {
 		t.Fatalf("the system's rule writing %s: %v", squat, err)
 	}
 }

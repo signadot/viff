@@ -44,11 +44,11 @@ func TestAFiringWritesAsItsRule(t *testing.T) {
 	eng := New(st, task.AutoResolver{})
 
 	want := entity.Via(charter.RuleRef("", "review"))
-	if got := eng.Principal("review.onDone.onFailed"); got != want {
+	if got := eng.writer.Principal("review.onDone.onFailed"); got != want {
 		t.Fatalf("Principal(review.onDone.onFailed) = %q, want %q", got, want)
 	}
 	pr := entity.RefAt("demo", "pr", "1")
-	if _, _, err := eng.caused("review.onDone", 0).Write(entity.Write{
+	if _, _, err := eng.writer.Caused("review.onDone", 0).Write(entity.Write{
 		At: pr.At(), Value: entity.Obj{"stage": "reviewed"}.Payload(),
 	}); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestAFiringWritesAsItsRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg.Confine(sub)
-	if got, want := pkg.Principal("head-moved"), entity.Via(charter.RuleRef(sub.Stamp(), "head-moved")); got != want {
+	if got, want := pkg.writer.Principal("head-moved"), entity.Via(charter.RuleRef(sub.Stamp(), "head-moved")); got != want {
 		t.Fatalf("a packaged rule's principal = %q, want %q", got, want)
 	}
 }

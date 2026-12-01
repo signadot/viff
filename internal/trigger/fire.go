@@ -136,7 +136,7 @@ func (e *Engine) pose(rule string, g gate.Gate, oc firing.Occasion, subj entity.
 	if g.Pose == "" {
 		return ""
 	}
-	v := e.refPayload(oc.Event, subj, refs.FromSubject)
+	v := firing.RefPayload(e.store, oc.Event, subj, refs.FromSubject)
 	said, err := launch.Expand(g.Pose, refs.BindingFor(v, subj, v))
 	if err != nil {
 		e.tracef("%s: gate %s: its pose did not expand: %v", g.Name, subj, err)
@@ -155,7 +155,7 @@ func (e *Engine) answerersOf(g gate.Gate, oc firing.Occasion, subj entity.Ref) (
 	if _, reads := g.AnswerersPath(); !reads {
 		return g.Answerers, nil
 	}
-	v := readField(e.refPayload(oc.Event, subj, refs.FromSubject), g.AnswerersFrom)
+	v := readField(firing.RefPayload(e.store, oc.Event, subj, refs.FromSubject), g.AnswerersFrom)
 	var named []string
 	switch {
 	case v == nil:
@@ -374,7 +374,7 @@ func (e *Engine) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigge
 			return firing.Verdict{}
 		}
 		answerers[i] = who
-		clock, err := e.deadlineOf(g, e.refPayload(oc.Event, subj, refs.FromSubject))
+		clock, err := e.deadlineOf(g, firing.RefPayload(e.store, oc.Event, subj, refs.FromSubject))
 		if err != nil {
 			e.tracef("%s: gate %s on %s: its deadline could not be settled, so nothing is asked: %v",
 				t.Name, g.Name, subj, err)

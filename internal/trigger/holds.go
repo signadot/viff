@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
@@ -516,19 +515,6 @@ func (e *Engine) Names(s suspend.Suspension) bool {
 // listing marks a rule with.
 func (e *Engine) SuspendedWhole(rule string) []string {
 	return e.holdingRule(rule)
-}
-
-// recordsCompletion reports whether a chain is a completion hook's or a sequence step's: work
-// that records what a task did, whose writes land under a suspension while its launches park.
-func recordsCompletion(chain string) bool {
-	segs := strings.FieldsFunc(chain, func(r rune) bool { return r == '.' || r == '[' || r == ']' })
-	for _, seg := range segs[min(1, len(segs)):] { // past the rule's own name
-		switch seg {
-		case "onDone", "onFailed", "onCancelled", ids.SeqField:
-			return true
-		}
-	}
-	return false
 }
 
 // subjectOf is a live task's subject as an address; zero for a task about none.
