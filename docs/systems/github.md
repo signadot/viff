@@ -106,8 +106,9 @@ people's words, and they come into the task's context as written, each indented 
 line that says whose it is, so none of it reads as a line of the read's own.
 
 A read is held to a size its reader keeps whole. A doer keeps the start of a long tool result
-and drops the rest, so one review or comment is cut at 8 KiB, a description at 32 KiB, and the
-reviews, and the comments of each kind, at 64 KiB together, the oldest left out first. Each cut says it is one,
+and drops the rest, so one review or comment is cut at 8 KiB, a description at 24 KiB, the
+reviews at 24 KiB together and the comments of each kind at 32 KiB together, the oldest left
+out first. Failing and unfinished checks are named up to 50, and the rest counted. Each cut says it is one,
 and how much it left out. A pull request that is not there is refused,
 and the task re-plans on it.
 
