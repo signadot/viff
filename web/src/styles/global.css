@@ -164,3 +164,20 @@ h1,h2,h3,h4 { color: var(--ink); letter-spacing: -.02em; line-height: 1.18; font
 @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .fade-up { animation: fadeUp .5s cubic-bezier(.2,.7,.2,1) both; }
 @media (prefers-reduced-motion: reduce) { .fade-up { animation: none; } }
+
+/* ---------- aliases for the landing styles (src/styles/home.css) ----------
+ * home.css was written against --viff-* names; map them onto the tokens above
+ * so the landing tracks the same palette and themes. */
+:root {
+  --viff-ground: var(--ground);      --viff-ground-2: var(--ground-2);
+  --viff-panel: var(--panel);        --viff-panel-2: var(--panel-2);
+  --viff-panel-3: var(--panel-3);    --viff-line: var(--line);
+  --viff-line-soft: var(--line-soft);--viff-ink: var(--ink);
+  --viff-ink-dim: var(--ink-dim);    --viff-ink-faint: var(--ink-faint);
+  --viff-brand: var(--brand);        --viff-brand-bright: var(--brand-bright);
+  --viff-brand-ghost: var(--brand-ghost);
+  --viff-auto: var(--auto);          --viff-ask: var(--ask);          --viff-park: var(--park);
+  --viff-auto-rgb: var(--auto-rgb);  --viff-ask-rgb: var(--ask-rgb);  --viff-park-rgb: var(--park-rgb);
+  --viff-brand-rgb: var(--brand-rgb);
+  --viff-shadow: var(--shadow);      --viff-shadow-lift: var(--shadow);
+}

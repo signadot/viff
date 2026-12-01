@@ -94,6 +94,9 @@ function rehypePygments() {
 export default defineConfig({
   site: 'https://viff.dev',
   prefetch: { prefetchAll: true },
+  // The landing's charter card and terminal are plain <div>s with white-space:pre,
+  // so keep their literal newlines instead of collapsing them.
+  compressHTML: false,
   markdown: {
     syntaxHighlight: false,
     gfm: true,
