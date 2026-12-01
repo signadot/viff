@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -140,10 +141,10 @@ func TestReapVsFlowControlNoRace(t *testing.T) {
 }
 
 // mustSelect is a selection of a charter and a subject for a test.
-func mustSelect(t *testing.T, charter, subject string) Suspension {
+func mustSelect(t *testing.T, charter, subject string) suspend.Suspension {
 	t.Helper()
-	address, rule := ParseCharterFlag(charter)
-	s, err := NewSuspension(address, rule, subject, false)
+	address, rule := suspend.ParseCharterFlag(charter)
+	s, err := suspend.New(address, rule, subject, false)
 	if err != nil {
 		t.Fatal(err)
 	}

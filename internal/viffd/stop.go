@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -58,7 +58,7 @@ const stopWait = 5 * time.Second
 // the engine: takeDown's last step, and the end of an install that was refused whole at an
 // address that had no charter before it. It waits up to stopWait for the work to have ended.
 func (s *Server) stopPackage(at string) {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return
 	}

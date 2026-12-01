@@ -11,6 +11,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/schedule"
@@ -53,7 +54,7 @@ func (s *Server) pruneTargets(store entity.Store, scope, root string, groups []c
 		return nil, http.StatusBadRequest, errors.New("prune: a scope's charter is its own copy " +
 			"of the viff instance and has no packages under an address; prune in baseline")
 	}
-	confine, err := trigger.ParseAt(root)
+	confine, err := match.ParseAt(root)
 	if err != nil {
 		return nil, http.StatusBadRequest, fmt.Errorf("prune: %w", err)
 	}
@@ -73,7 +74,7 @@ func (s *Server) pruneTargets(store entity.Store, scope, root string, groups []c
 		// sender took for covered.
 		where, under := "baseline", false
 		if g.at != "" {
-			c, err := trigger.ParseAt(g.at)
+			c, err := match.ParseAt(g.at)
 			if err != nil {
 				return nil, http.StatusBadRequest, err
 			}
@@ -132,7 +133,7 @@ func (h *taskCharter) ownPackageAmong(gone []string) string {
 		return ""
 	}
 	for _, at := range gone {
-		if confine, err := trigger.ParseAt(at); err == nil && ids.OwnerOf(h.task) == ids.OwnerAt(confine) {
+		if confine, err := match.ParseAt(at); err == nil && ids.OwnerOf(h.task) == ids.OwnerAt(confine) {
 			return at
 		}
 	}

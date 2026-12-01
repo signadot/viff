@@ -19,6 +19,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -226,7 +227,7 @@ type Engine struct {
 
 	// susp is the scope's suspension table (suspend.go), asked wherever work would make
 	// progress; nil suspends nothing. Set once, before anything is installed.
-	susp *Suspensions
+	susp *suspend.Table
 
 	// shapes fingerprints each installed sequence by its carrier's chain, so a running
 	// sequence can tell that the charter moved under it. Recorded at install (see

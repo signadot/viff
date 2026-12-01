@@ -112,7 +112,7 @@ func (s *Server) checkCharterAt(store entity.Store, scope, at string, docs []*ir
 // checkPackage checks one package of the tree and says what would change in it.
 func (s *Server) checkPackage(store entity.Store, installer string, g charterGroup, hold *taskCharter, runners trigger.Runners) (api.CharterCheckPackage, error) {
 	pkg := api.CharterCheckPackage{At: g.at}
-	confine, err := trigger.ParseAt(g.at)
+	confine, err := match.ParseAt(g.at)
 	if err != nil {
 		return pkg, err
 	}

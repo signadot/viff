@@ -9,8 +9,8 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -77,7 +77,7 @@ func (tx *charterTx) expiry(g *charterGroup) (int, error) {
 	if err := ttlInScope(*g, tx.scope); err != nil {
 		return http.StatusBadRequest, err
 	}
-	confine, err := trigger.ParseAt(g.at)
+	confine, err := match.ParseAt(g.at)
 	if err != nil {
 		return http.StatusBadRequest, err
 	}

@@ -36,6 +36,7 @@ import (
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -224,7 +225,7 @@ type Server struct {
 	// susp is baseline's suspension table, which baseline's engine and every package's ask; a
 	// scope's is beside its engine. suspMu is the one writer's lock: a suspension's record and
 	// its table change under it, in that order (suspend.go).
-	susp   *trigger.Suspensions
+	susp   *suspend.Table
 	suspMu sync.Mutex
 }
 
@@ -258,7 +259,7 @@ type scopeEngine struct {
 	// scope lock — see scopeEngine (the method).
 	restore sync.Once
 	// susp is the scope's suspension table; nil for a package's engine, which asks baseline's.
-	susp *trigger.Suspensions
+	susp *suspend.Table
 }
 
 // Option is a deployment's say in how the server is assembled. Variadic because what a
@@ -317,7 +318,7 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 	// Baseline's suspensions. A server that has not begun its restore has none to restore, so
 	// the table starts empty and loaded; Start unloads it before anything else and its first
 	// phase reads it back, and until then it holds everything this engine would start.
-	susp := trigger.NewSuspensions()
+	susp := suspend.NewTable()
 	susp.Load(nil)
 	eng.SetSuspensions(susp)
 	s := &Server{Store: store, Reg: reg, Eng: eng, susp: susp, clock: wallClock{},
@@ -1232,7 +1233,7 @@ func (s *Server) scopeEngine(scope string) *trigger.Engine {
 		eng.SetScope(scope) // before anything is installed: it is stamped on what this engine writes
 		// The scope's own suspensions, which hold the scope's work and nobody else's, loaded
 		// below with the charter and before it arms anything.
-		susp := trigger.NewSuspensions()
+		susp := suspend.NewTable()
 		eng.SetSuspensions(susp)
 		if s.tripPaceSet { // same throttle policy as the baseline it overlays (see SetTripPace)
 			eng.SetTripPace(s.tripPace)
@@ -3265,7 +3266,7 @@ func (s *Server) engForRequest(r *http.Request) (*trigger.Engine, error) {
 	if at == "" {
 		return s.engFor(r.URL.Query().Get("scope")), nil
 	}
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}

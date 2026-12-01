@@ -202,7 +202,7 @@ func Cycle(pkgs map[string][]match.Subtree) string {
 	sort.Strings(names)
 	at := map[string]match.Subtree{}
 	for _, n := range names {
-		st, err := ParseAt(n)
+		st, err := match.ParseAt(n)
 		if err != nil {
 			continue // a record nobody can parse is not an edge; the restore reports it
 		}

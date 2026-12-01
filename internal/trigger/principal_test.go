@@ -59,7 +59,7 @@ func TestAFiringWritesAsItsRule(t *testing.T) {
 
 	// A packaged rule is spelled with its package, the way its record is.
 	pkg := New(st, task.AutoResolver{})
-	sub, err := ParseAt("drift")
+	sub, err := match.ParseAt("drift")
 	if err != nil {
 		t.Fatal(err)
 	}

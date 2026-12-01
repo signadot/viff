@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/internal/trigger"
@@ -89,11 +90,11 @@ func TestASuspensionIsOneRecordPerThingItCovers(t *testing.T) {
 		t.Fatalf("suspensions = %+v, want three records", listed)
 	}
 	pr := `*:*@demo.pr."1"`
-	rec, ok, err := srv.Store.Get(trigger.SuspensionRef(pr))
+	rec, ok, err := srv.Store.Get(suspend.Ref(pr))
 	if err != nil || !ok {
 		t.Fatalf("no record for %s (ok=%v err=%v)", pr, ok, err)
 	}
-	sus, err := trigger.SuspensionOf(rec.Payload)
+	sus, err := suspend.Of(rec.Payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestASuspensionIsOneRecordPerThingItCovers(t *testing.T) {
 func TestASystemResumeLiftsOnlyTheSystemsHold(t *testing.T) {
 	srv, ts := startedServer(t)
 	const throttle = "system:throttle"
-	sus, err := trigger.NewSuspension("", "loop", "*", false)
+	sus, err := suspend.New("", "loop", "*", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,14 +133,14 @@ func TestASystemResumeLiftsOnlyTheSystemsHold(t *testing.T) {
 	if got := rest.Holders(); len(got) != 1 || got[0] != "user:alice@example.com" {
 		t.Fatalf("after the system's release it is held by %v, want alice alone", got)
 	}
-	if _, ok, _ := srv.Store.Get(trigger.SuspensionRef(sus.ID())); !ok {
+	if _, ok, _ := srv.Store.Get(suspend.Ref(sus.ID())); !ok {
 		t.Fatal("the system's release deleted a record a person still holds")
 	}
 	code, got, msg := suspendAs(t, ts, "resume", "bob@example.com", "", api.FlowSelect{Charter: ":loop", Subject: "*"})
 	if code != http.StatusOK || got.ID != sus.ID() {
 		t.Fatalf("bob's resume = %d %+v %s, want the suspension lifted", code, got, msg)
 	}
-	if _, ok, _ := srv.Store.Get(trigger.SuspensionRef(sus.ID())); ok {
+	if _, ok, _ := srv.Store.Get(suspend.Ref(sus.ID())); ok {
 		t.Fatal("a person's resume left the record standing")
 	}
 	if len(suspensionsIn(t, ts, "")) != 0 {
@@ -180,10 +181,10 @@ func TestASuspensionBelongsToItsScope(t *testing.T) {
 	code, _, msg = suspendAs(t, ts, "suspend", "", "me", api.FlowSelect{Charter: "viff-dev.drift", Subject: "*", Why: "not mine"})
 	refusesNaming(code, msg, "baseline's", "without --scope", "suspend --scope me of a package")
 
-	if _, ok, _ := srv.Store.Scope("me").Get(trigger.SuspensionRef(`*:*@demo.pr."1"`)); !ok {
+	if _, ok, _ := srv.Store.Scope("me").Get(suspend.Ref(`*:*@demo.pr."1"`)); !ok {
 		t.Fatal("the scope's record is not in the scope")
 	}
-	if _, ok, _ := srv.Store.Get(trigger.SuspensionRef(`*:*@demo.pr."1"`)); ok {
+	if _, ok, _ := srv.Store.Get(suspend.Ref(`*:*@demo.pr."1"`)); ok {
 		t.Fatal("the scope's record leaked into baseline")
 	}
 }

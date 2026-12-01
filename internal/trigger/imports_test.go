@@ -11,7 +11,7 @@ import (
 // the shapes that are not loops still install.
 func TestAnImportCycleIsFound(t *testing.T) {
 	st := func(s string) match.Subtree {
-		out, err := ParseAt(s)
+		out, err := match.ParseAt(s)
 		if err != nil {
 			t.Fatalf("ParseAt(%q): %v", s, err)
 		}

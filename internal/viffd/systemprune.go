@@ -6,8 +6,8 @@ import (
 	"os"
 	"sort"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -145,7 +145,7 @@ func (s *Server) systemChartersNamed() (map[string]bool, bool) {
 			if g.at == "" {
 				continue
 			}
-			c, err := trigger.ParseAt(g.at)
+			c, err := match.ParseAt(g.at)
 			if err != nil {
 				return nil, false
 			}

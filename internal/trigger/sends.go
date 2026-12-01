@@ -52,7 +52,7 @@ func SendsFromNode(node *ir.Node, at string) ([]Send, error) {
 		return nil, fmt.Errorf("sends: a list of `{from, to}` (`sends: [{from: out.slack, to: "+
 			"slack.Signadot.out}]`), not %v", field.Type)
 	}
-	pkg, err := ParseAt(at)
+	pkg, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}

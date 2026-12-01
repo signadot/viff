@@ -56,7 +56,7 @@ import (
 // at the address or under it, which the handler reports as a 404 — a question about a place, and
 // "nothing is there" is worth saying rather than answering with an empty document.
 func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
-	want, err := trigger.ParseAt(at)
+	want, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}
@@ -1539,7 +1539,7 @@ func (s *Server) engineAt(r *http.Request, at string) (*trigger.Engine, error) {
 	if at == "" {
 		return s.engFor(r.URL.Query().Get("scope")), nil
 	}
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}

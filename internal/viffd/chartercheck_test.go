@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -125,7 +124,7 @@ func TestTheCharterCheckSaysWhatAnInstallWouldDo(t *testing.T) {
 
 func mustAt(t *testing.T, at string) match.Subtree {
 	t.Helper()
-	st, err := trigger.ParseAt(at)
+	st, err := match.ParseAt(at)
 	if err != nil {
 		t.Fatal(err)
 	}

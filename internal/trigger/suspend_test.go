@@ -14,6 +14,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -24,18 +25,18 @@ import (
 
 // suspending is an engine over store with a loaded table of its own and the given suspensions in
 // it, each held by holder.
-func suspending(t *testing.T, store entity.Store, holder string, shapes ...[3]string) (*Engine, *Suspensions) {
+func suspending(t *testing.T, store entity.Store, holder string, shapes ...[3]string) (*Engine, *suspend.Table) {
 	t.Helper()
 	eng := New(store, task.NewRegistry())
-	tbl := NewSuspensions()
+	tbl := suspend.NewTable()
 	tbl.Load(nil)
 	eng.SetSuspensions(tbl)
 	for _, sh := range shapes {
-		s, err := NewSuspension(sh[0], sh[1], sh[2], false)
+		s, err := suspend.New(sh[0], sh[1], sh[2], false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.Held = map[string]Holder{holder: {Why: "testing"}}
+		s.Held = map[string]suspend.Holder{holder: {Why: "testing"}}
 		tbl.Put(s)
 	}
 	return eng, tbl
@@ -66,9 +67,9 @@ func stays(t *testing.T, s entity.Store, ref entity.Ref, field, want string) {
 // part: an empty subject is refused rather than read as every one. A subject is a path, so work
 // about no subject stands under none, `*` included.
 func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
-	sus := func(charter, rule, subject string, recursive bool) Suspension {
+	sus := func(charter, rule, subject string, recursive bool) suspend.Suspension {
 		t.Helper()
-		s, err := NewSuspension(charter, rule, subject, recursive)
+		s, err := suspend.New(charter, rule, subject, recursive)
 		if err != nil {
 			t.Fatalf("NewSuspension(%q, %q, %q, %v): %v", charter, rule, subject, recursive, err)
 		}
@@ -126,7 +127,7 @@ func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
 	if drift.CoversCharter([]string{"viff-dev"}, "claim") || sus("viff-dev.drift", "", "*", false).CoversCharter([]string{"viff-dev", "drift", "x"}, "claim") {
 		t.Error("a charter covers what stands above it, or a charter not recursive covers what is beneath it")
 	}
-	back, err := SuspensionOf(drift.Payload())
+	back, err := suspend.Of(drift.Payload())
 	if err != nil || back.ID() != drift.ID() {
 		t.Errorf("the record read back as %s (%v), want %s", back.ID(), err, drift.ID())
 	}
@@ -139,7 +140,7 @@ func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
 
 	// A row's charter, printed as --charter, reads back as the suspension it came from.
 	for _, flag := range []string{"viff-dev.drift", "viff-dev.drift:claim", ":review", ":", "*", "*:review"} {
-		address, rule := ParseCharterFlag(flag)
+		address, rule := suspend.ParseCharterFlag(flag)
 		if got := sus(address, rule, "*", false).CharterFlag(); got != flag {
 			t.Errorf("--charter %s reads back as %s", flag, got)
 		}
@@ -163,7 +164,7 @@ func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
 		{"*", "demo.pr.1[0]", false},            // an element of a payload is not a subject
 		{"*", "demo.pr.1 {stage: open}", false}, // nor is a predicate over one
 	} {
-		if s, err := NewSuspension(bad.charter, "", bad.subject, bad.recursive); err == nil {
+		if s, err := suspend.New(bad.charter, "", bad.subject, bad.recursive); err == nil {
 			t.Errorf("NewSuspension(%q, %q, recursive %v) accepted as %s", bad.charter, bad.subject, bad.recursive, s.ID())
 		}
 	}
@@ -202,7 +203,7 @@ func TestASuspendedRuleIsSkippedBeforeItsWatermark(t *testing.T) {
 	if seen != 0 {
 		t.Fatalf("review's watermark moved to %d while it was suspended whole", seen)
 	}
-	s, _ := NewSuspension("", "review", "*", false)
+	s, _ := suspend.New("", "review", "*", false)
 	tbl.Lift(s.ID())
 	if first, _ := eng.firstSight("review", store.Rev()); !first {
 		t.Fatal("the head is not a first sight for review once lifted: its replay would be refused")
@@ -335,8 +336,8 @@ func TestOnlyTheSystemSuspendsTheSystemsRule(t *testing.T) {
 	if held := eng.holding("review", pr2); len(held) != 0 {
 		t.Fatalf("bob's suspension holds the system's rule: %v", held)
 	}
-	s, _ := NewSuspension("*", "", "demo.pr.2", false)
-	s.Held = map[string]Holder{"user:bob@example.com": {Why: "mine"}, "system:throttle": {Why: "the system's"}}
+	s, _ := suspend.New("*", "", "demo.pr.2", false)
+	s.Held = map[string]suspend.Holder{"user:bob@example.com": {Why: "mine"}, "system:throttle": {Why: "the system's"}}
 	tbl.Put(s)
 	if held := eng.holding("review", pr2); len(held) != 1 {
 		t.Fatalf("the system's suspension does not hold the system's rule: %v", held)
@@ -480,8 +481,8 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 	pick := sp.wait(t, "pick@demo.pr.2")
 
 	for _, subj := range []string{"demo.pr.1", "demo.pr.2"} {
-		s, _ := NewSuspension("*", "", subj, false)
-		s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+		s, _ := suspend.New("*", "", subj, false)
+		s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 		tbl.Put(s)
 	}
 	review.finish()
@@ -503,7 +504,7 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		t.Fatalf("a hook under a suspension posed a selection: %+v", p)
 	}
 
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
 	tbl.Lift(s.ID())
 	sp.wait(t, "review.onDone@demo.pr.1")
 	if n := eng.Parked(); n != 1 {
@@ -561,8 +562,8 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	sp.wait(t, "review@demo.pr.1")
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
-	s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 	tbl.Put(s)
 	// Ended on its record, which is what ends a task for the engine. By hand: these tasks have
 	// no mirror, whose own writes during the lift would move the head the lift arms at.
@@ -630,8 +631,8 @@ func TestAPoseIsWithdrawnByEitherAndAskedAgainAfterOne(t *testing.T) {
 	}
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	asked := waitPending(1)[0]
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
-	s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 
 	tbl.Put(s)
 	waitPending(0)
@@ -690,7 +691,7 @@ func TestALiftActsOnTheWorldAsItStands(t *testing.T) {
 	stays(t, store, prRef("1"), "stage", "open")
 
 	for _, rule := range []string{"review", "start"} {
-		s, _ := NewSuspension("", rule, "*", false)
+		s, _ := suspend.New("", rule, "*", false)
 		tbl.Lift(s.ID())
 	}
 	waitStage(t, store, prRef("1"), "reviewed")
@@ -754,7 +755,7 @@ func TestARulePatchesARowThatHoldsSomebodyElsesPlace(t *testing.T) {
 
 // parking is a deploy run under way in an engine with a suspension table: its first element's
 // task running, about demo.pr.1.
-func parking(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *Suspensions, entity.Store, *spawned, *heldHandle) {
+func parking(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *suspend.Table, entity.Store, *spawned, *heldHandle) {
 	t.Helper()
 	store := entitytest.Store(t)
 	eng, tbl, sp, _ := deploying(t, store, deploy(), spawn)
@@ -764,7 +765,7 @@ func parking(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *Suspensions,
 
 // deploying is an engine with a suspension table holding shapes, a rule and a spawner, observing
 // a store: one viff instance over it. The func it answers ends it.
-func deploying(t *testing.T, store entity.Store, rule rules.Trigger, spawn func(*spawned) Spawner, shapes ...[3]string) (*Engine, *Suspensions, *spawned, func()) {
+func deploying(t *testing.T, store entity.Store, rule rules.Trigger, spawn func(*spawned) Spawner, shapes ...[3]string) (*Engine, *suspend.Table, *spawned, func()) {
 	t.Helper()
 	eng, tbl := suspending(t, store, "user:tester", shapes...)
 	sp := &spawned{by: map[string]*heldHandle{}, store: store}
@@ -783,13 +784,13 @@ func deploying(t *testing.T, store entity.Store, rule rules.Trigger, spawn func(
 	return eng, tbl, sp, cancel
 }
 
-func suspendPR1(t *testing.T, tbl *Suspensions) Suspension {
+func suspendPR1(t *testing.T, tbl *suspend.Table) suspend.Suspension {
 	t.Helper()
-	s, err := NewSuspension("*", "", "demo.pr.1", false)
+	s, err := suspend.New("*", "", "demo.pr.1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 	tbl.Put(s)
 	return s
 }
@@ -909,7 +910,7 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 		t.Fatal("the parked element's task started about a suspended subject")
 	}
 
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
 	nextTbl.Lift(s.ID())
 	ship := sp.wait(t, elementID(next, 2))
 	if spec := <-specs; spec.Prompt != "ship after done" {

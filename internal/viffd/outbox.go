@@ -10,6 +10,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -45,7 +46,7 @@ func ioFor(r entity.Reader, place string) (viffio.Entity, bool) {
 // the record says what is declared, and each outbox is held out to the io that reads it — and no
 // longer to one whose entry went.
 func (s *Server) setPackageSends(store entity.Store, installer, at string, sends, was []trigger.Send) error {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return err
 	}
@@ -229,7 +230,7 @@ func relativeSends(sends []trigger.Send, at string) []trigger.Send {
 	out := make([]trigger.Send, len(sends))
 	for i, send := range sends {
 		out[i] = send
-		if confine, err := trigger.ParseAt(at); err == nil {
+		if confine, err := match.ParseAt(at); err == nil {
 			out[i].From = strings.TrimPrefix(send.From, confine.Stamp()+".")
 		}
 	}

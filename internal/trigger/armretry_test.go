@@ -11,6 +11,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -207,11 +208,11 @@ func TestReadyFollowsARuleThroughALift(t *testing.T) {
 	}
 	waitArmingSays(t, eng, "review", "in line at the store")
 	ready := eng.Ready("review")
-	s, err := NewSuspension("", "review", "*", false)
+	s, err := suspend.New("", "review", "*", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Held = map[string]Holder{"user:tester": {Why: "testing"}}
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "testing"}}
 	tbl.Put(s)
 	tbl.Lift(s.ID())
 	waitArmingSays(t, eng, "review", "in line at the store")

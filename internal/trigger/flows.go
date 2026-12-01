@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -598,7 +599,7 @@ func (fp flowTask) live() LiveTask {
 // SelectFlow is the live tasks a selection names, sorted by id, signalling none of them. A
 // selection is spelled as a suspension is — a charter, a rule of it, a subject — so what a
 // listing shows is exactly what a suspension in the same words would hold now.
-func (e *Engine) SelectFlow(sel Suspension) []LiveTask {
+func (e *Engine) SelectFlow(sel suspend.Suspension) []LiveTask {
 	at := e.atSegs()
 	var out []LiveTask
 	for _, fp := range e.liveTasks() {

@@ -87,7 +87,7 @@ func TestDocCharartersInstall(t *testing.T) {
 			// held to it rather than passing on an engine that has neither.
 			if pkg.at != "" || len(pkg.reads) > 0 {
 				packaged++
-				at, err := ParseAt(pkg.at)
+				at, err := match.ParseAt(pkg.at)
 				if err != nil {
 					t.Errorf("%s:%d: `at: %s` is not an address a package installs at:\n  %v",
 						filepath.Base(path), blk.line, pkg.at, err)
