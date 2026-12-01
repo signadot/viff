@@ -1,12 +1,13 @@
 ---
-import { nav } from '../data/nav';
+import { activeTab } from '../data/nav';
 import Icon from './Icon.astro';
 const current = Astro.url.pathname.replace(/\/$/, '');
 const isActive = (slug: string) => current === `/${slug}`;
+const sections = activeTab(Astro.url.pathname).sections; // only the active tab's sections
 ---
 <aside class="sidebar">
   <nav class="side-nav">
-    {nav.map((section) => (
+    {sections.map((section) => (
       <div class="side-section">
         <p class="side-title">{section.title}</p>
         <ul>
