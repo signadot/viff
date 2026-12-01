@@ -1,7 +1,6 @@
 package trigger
 
 import (
-	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -32,8 +31,8 @@ import (
 func (e *Engine) Close() {
 	e.flow.Shut()
 
-	for _, l := range e.lot.takeParked() {
-		e.lot.forgetParked(e.lot.parkedID(l))
+	for _, l := range e.lot.Take() {
+		e.lot.Forget(e.lot.ID(l))
 		// What the launch held is given back as a task of it ending cancelled would: the
 		// claim a hooked spawn took, and the run of a sequence it was an element of.
 		if l.Action.Hooked() {
@@ -65,19 +64,10 @@ func (e *Engine) Reopen() {
 func (e *Engine) Stop(why string) []flow.Running {
 	live := e.flow.Halt(why)
 
-	for _, l := range e.lot.takeParked() {
-		e.lot.forgetParked(e.lot.parkedID(l))
+	for _, l := range e.lot.Take() {
+		e.lot.Forget(e.lot.ID(l))
 	}
 	return live
-}
-
-// takeParked takes every launch a suspension parked.
-func (lt *lot) takeParked() []apply.Parked {
-	lt.mu.Lock()
-	defer lt.mu.Unlock()
-	parked := lt.parked
-	lt.parked = nil
-	return parked
 }
 
 // Closing reports whether the engine's charter is being taken down (Close).

@@ -14,6 +14,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/parking"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
@@ -749,9 +750,9 @@ func TestARulePatchesARowThatHoldsSomebodyElsesPlace(t *testing.T) {
 	}
 }
 
-// parking is a deploy run under way in an engine with a suspension table: its first element's
+// parkingEngine is a deploy run under way in an engine with a suspension table: its first element's
 // task running, about demo.pr.1.
-func parking(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *suspend.Table, entity.Store, *spawned, *heldHandle) {
+func parkingEngine(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *suspend.Table, entity.Store, *spawned, *heldHandle) {
 	t.Helper()
 	store := entitytest.Store(t)
 	eng, tbl, sp, _ := deploying(t, store, deploy(), spawn)
@@ -807,7 +808,7 @@ func waitFacts(t *testing.T, store entity.Store, what string, ok func(map[string
 // that would start a task is parked, and the run holds there, its claim standing and its onDone
 // not run. The lift starts the task, and its end finishes the run.
 func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
-	eng, tbl, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
+	eng, tbl, store, sp, build := parkingEngine(t, func(sp *spawned) Spawner { return sp.spawn })
 	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	s := suspendPR1(t, tbl)
 	build.finish()
@@ -835,7 +836,7 @@ func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
 // its run on: the run ends there, saying why, and lets go of the subject.
 func TestAParkedElementThatDoesNotStartEndsItsRun(t *testing.T) {
 	var eng *Engine
-	eng, tbl, store, _, build := parking(t, func(sp *spawned) Spawner {
+	eng, tbl, store, _, build := parkingEngine(t, func(sp *spawned) Spawner {
 		return func(id string, spec launch.Spec) task.Handle {
 			if eng != nil && id == elementID(eng, 2) {
 				return nil
@@ -850,7 +851,7 @@ func TestAParkedElementThatDoesNotStartEndsItsRun(t *testing.T) {
 	waitFacts(t, store, "its third element parked", func(map[string]any) bool { return eng.Parked() == 1 })
 	tbl.Lift(s.ID())
 	waitFacts(t, store, "ended", func(f map[string]any) bool { return f[apply.SeqEnded] == apply.SeqEndedError })
-	if f := charterFacts(t, store); f[apply.SeqReason] != errNotStarted.Error() {
+	if f := charterFacts(t, store); f[apply.SeqReason] != parking.ErrNotStarted.Error() {
 		t.Fatalf("run facts = %v, want the reason its element did not start", f)
 	}
 	waitUntilGone(t, store, runID)
@@ -884,7 +885,7 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 	build.finish()
 	// Parked and recorded: the launch is listed a moment ahead of its record (park).
 	waitFacts(t, store, "its third element parked", func(map[string]any) bool {
-		recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parkedKind))
+		recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind))
 		return eng.Parked() == 1 && err == nil && len(entity.Fields(recs)) == 1
 	})
 	stop() // viff goes down
@@ -915,7 +916,7 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 	ship.finish()
 	waitStage(t, store, prRef("1"), "shipped")
 	waitUntilGone(t, store, runID)
-	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
+	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
 		t.Fatalf("the launch's record stands after it started: %v (err %v)", recs, err)
 	}
 }
@@ -936,9 +937,9 @@ func TestAShutEngineStartsNoParkedLaunch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	eng.ObserveScoped(ctx)
-	eng.lot.park(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Binding: launch.Binding{}})
+	eng.lot.Park(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Binding: launch.Binding{}})
 
-	eng.lot.releaseLaunches() // what a lift does, with nothing holding the launch
+	eng.lot.Release() // what a lift does, with nothing holding the launch
 	if n := eng.Parked(); n != 1 || sp.get(elementID(eng, 2)) != nil {
 		t.Fatalf("a shut engine took up its parked launch: %d parked, started = %v", n, sp.get(elementID(eng, 2)) != nil)
 	}
@@ -957,7 +958,7 @@ func TestAParkedRecordWhoseTaskStartedIsRemoved(t *testing.T) {
 	rule := deploy()
 	first, _, _, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	id := elementID(first, 2)
-	first.lot.recordParked(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Occurrence: 7, Binding: launch.Binding{}})
+	first.lot.RecordParked(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Occurrence: 7, Binding: launch.Binding{}})
 	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done), "occurrence": 7}.Payload())
 	stop()
 
@@ -965,7 +966,7 @@ func TestAParkedRecordWhoseTaskStartedIsRemoved(t *testing.T) {
 	if n := next.Parked(); n != 0 || sp.get(id) != nil {
 		t.Fatalf("a launch whose task started was parked again: %d parked, started = %v", n, sp.get(id) != nil)
 	}
-	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
+	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
 		t.Fatalf("the record of a launch whose task started stands: %v (err %v)", recs, err)
 	}
 }

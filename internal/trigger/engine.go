@@ -20,6 +20,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/hook"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/parking"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/internal/trigger/suspend"
@@ -138,7 +139,7 @@ type Engine struct {
 	startedOnce sync.Once
 
 	// lot holds the launches a suspension stopped (parked.go).
-	lot *lot
+	lot *parking.Lot
 
 	// gates puts a rule's gates to their answerers (asking.go).
 	gates *asking.Asker
@@ -245,16 +246,16 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Selects: e.edge.StillSelects, Settled: e.settled, CheckAnswerers: e.checkGateAnswerers}
 	e.apply = &apply.Applier{Shapes: map[string]string{}, Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Troubles: &e.troubles,
 		Logger: e.logger, Trace: e.tracef,
-		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: func(l apply.Parked) { e.lot.park(l) },
+		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: func(l apply.Parked) { e.lot.Park(l) },
 		Spawn:       func(id string, spec launch.Spec) task.Handle { return e.spawn(id, spec) },
 		StartHooked: e.startHooked}
-	e.lot = &lot{store: store, flow: e.flow, apply: e.apply, claims: e.claims, logger: e.logger, trace: e.tracef,
-		owner: e.idOwner, rule: e.Rule, settled: e.settled, isOpen: e.isOpen}
+	e.lot = &parking.Lot{Store: store, Flow: e.flow, Apply: e.apply, Claims: e.claims, Logger: e.logger, Trace: e.tracef,
+		Owner: e.idOwner, Rule: e.Rule, Settled: e.settled, IsOpen: e.isOpen}
 	e.pay = &hook.Payer{Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Apply: e.apply,
 		Logger: e.logger, Trace: e.tracef,
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Reconsider: e.reconsider,
-		ParkedAt: func(c string, s entity.Ref) bool { return e.lot.parkedAt(c, s) },
-		ParkedIn: func(c string, s entity.Ref) bool { return e.lot.parkedIn(c, s) }}
+		ParkedAt: func(c string, s entity.Ref) bool { return e.lot.At(c, s) },
+		ParkedIn: func(c string, s entity.Ref) bool { return e.lot.In(c, s) }}
 	e.tasks = &flow.Tracker{Flow: e.flow, Store: store, Pay: e.pay.Pay, Settled: e.settled, RecordHold: e.recordHold,
 		IsOpen: e.isOpen, AwaitOpen: e.awaitOpen, Ctx: func() context.Context { return e.bgctx }}
 	e.causal.Cap = e.chainCap
@@ -305,7 +306,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.apply.Logger = l
 	e.gates.Logger = l
 	e.pay.Logger = l
-	e.lot.logger = l
+	e.lot.Logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.

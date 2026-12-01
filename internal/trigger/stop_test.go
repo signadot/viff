@@ -11,6 +11,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/parking"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -109,7 +110,7 @@ func TestStopWaitsForAFiringInProgress(t *testing.T) {
 // A STOPPED ENGINE'S PARKED LAUNCHES ARE DROPPED, and their records with them: a lift starts
 // nothing, and the next engine at the address finds no launch to park again.
 func TestAStoppedEngineDropsItsParkedLaunches(t *testing.T) {
-	eng, tbl, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
+	eng, tbl, store, sp, build := parkingEngine(t, func(sp *spawned) Spawner { return sp.spawn })
 	s := suspendPR1(t, tbl)
 	build.finish()
 	waitFacts(t, store, "its second element parked", func(map[string]any) bool { return eng.Parked() == 1 })
@@ -120,7 +121,7 @@ func TestAStoppedEngineDropsItsParkedLaunches(t *testing.T) {
 	if n := eng.Parked(); n != 0 {
 		t.Fatalf("%d launches parked in a stopped engine", n)
 	}
-	if recs, err := store.(entity.Scratch).ScratchRead(entity.ViffRef(mirror.System, parkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
+	if recs, err := store.(entity.Scratch).ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
 		t.Fatalf("a stopped engine's parked launch is still recorded: %v (err %v)", recs, err)
 	}
 	tbl.Lift(s.ID())
@@ -219,7 +220,7 @@ func TestAClosedEnginesHookThatWouldLaunchIsRefusedWhole(t *testing.T) {
 // A SEQUENCE ENDS WHERE ITS ELEMENT ENDS IN A CLOSED ENGINE: cancelled, with nothing started and
 // its claim off, though the element ended done.
 func TestAClosedEngineEndsASequenceWhereItsElementEnds(t *testing.T) {
-	eng, _, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
+	eng, _, store, sp, build := parkingEngine(t, func(sp *spawned) Spawner { return sp.spawn })
 	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	eng.Close()
 	build.finish()
@@ -234,7 +235,7 @@ func TestAClosedEngineEndsASequenceWhereItsElementEnds(t *testing.T) {
 // CLOSING DROPS A PARKED LAUNCH AND ENDS ITS RUN, cancelled: the launch's record is removed, the
 // run's claim comes off, and a lift starts nothing.
 func TestClosingDropsAParkedLaunchAndEndsItsRun(t *testing.T) {
-	eng, tbl, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
+	eng, tbl, store, sp, build := parkingEngine(t, func(sp *spawned) Spawner { return sp.spawn })
 	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	s := suspendPR1(t, tbl)
 	build.finish()
@@ -247,7 +248,7 @@ func TestClosingDropsAParkedLaunchAndEndsItsRun(t *testing.T) {
 	if f := charterFacts(t, store); f[apply.SeqEnded] != string(task.Cancelled) || claimStands(t, store, runID) {
 		t.Fatalf("the run whose launch was dropped: facts %v, claim stands %v", f, claimStands(t, store, runID))
 	}
-	if recs, err := store.(entity.Scratch).ScratchRead(entity.ViffRef(mirror.System, parkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
+	if recs, err := store.(entity.Scratch).ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
 		t.Fatalf("the dropped launch is still recorded: %v (err %v)", recs, err)
 	}
 	tbl.Lift(s.ID())

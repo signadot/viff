@@ -1,14 +1,11 @@
 package trigger
 
 import (
-	"errors"
 	"slices"
 	"sort"
 
-	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/flow"
-	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
@@ -27,7 +24,7 @@ func (e *Engine) SetSuspensions(t *suspend.Table) {
 
 func (e *Engine) SuspensionsLoaded() {
 	e.releaseTasks()
-	e.lot.releaseLaunches()
+	e.lot.Release()
 	e.gates.SignalLift()
 	e.reArm(func(string) bool { return true })
 }
@@ -39,7 +36,7 @@ func (e *Engine) Suspended() {
 
 func (e *Engine) Lifting() {
 	e.releaseTasks()
-	e.lot.releaseLaunches()
+	e.lot.Release()
 	e.gates.SignalLift()
 }
 
@@ -203,93 +200,6 @@ func (e *Engine) releaseTasks() {
 	}
 }
 
-// park holds a launch, and records it (recordParked).
-func (lt *lot) park(l apply.Parked) {
-	lt.mu.Lock()
-	lt.parked = append(lt.parked, l)
-	lt.mu.Unlock()
-	lt.recordParked(l)
-}
-
-// parkedIn reports whether an element of the sequence at chain has its launch parked about subj:
-// the run is in flight there, and the task the lift starts carries it on.
-func (lt *lot) parkedIn(chain string, subj entity.Ref) bool {
-	lt.mu.Lock()
-	defer lt.mu.Unlock()
-	for _, l := range lt.parked {
-		if c, _, ok := ids.SeqIndexOf(l.Chain); ok && c == chain && l.Subject == subj {
-			return true
-		}
-	}
-	return false
-}
-
-// Parked is how many launches this engine is holding.
-func (lt *lot) Parked() int {
-	lt.mu.Lock()
-	defer lt.mu.Unlock()
-	return len(lt.parked)
-}
-
-// releaseLaunches starts, in the order they were parked, every launch nothing holds now, and keeps
-// the rest.
-func (lt *lot) releaseLaunches() {
-	// A SHUT ENGINE STARTS NOTHING. Until it is open its parked launches stand where a settle
-	// finds them (parkedAt, parkedIn), and a lift that comes meanwhile is caught up with as the
-	// engine opens (open): a launch taken up here would be neither parked nor live while it
-	// starts, and the claim waiting on it would be settled as a task that was lost.
-	if !lt.isOpen() {
-		return
-	}
-	if !lt.flow.Begin() {
-		return // the engine was stopped, and its parked launches dropped (Stop)
-	}
-	defer lt.flow.Begun()
-	lt.mu.Lock()
-	all := lt.parked
-	lt.parked = nil
-	lt.mu.Unlock()
-	var kept []apply.Parked
-	for _, l := range all {
-		if len(lt.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
-			kept = append(kept, l)
-			continue
-		}
-		h, err := lt.apply.Launch(l.Action, l.Chain, l.Subject, l.Binding, l.Occurrence, l.Passed, l.Within)
-		if h == nil && err == nil && len(lt.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
-			// A suspension landed between the check above and the start, which refuses under
-			// one (startHooked): the launch is held again, and not one that started nothing.
-			kept = append(kept, l)
-			continue
-		}
-		lt.forgetParked(lt.parkedID(l))
-		if err != nil {
-			lt.logger.Warn("a parked launch did not start", "chain", l.Chain, "subject", l.Subject.String(), "err", err)
-		}
-		// The claim a hooked spawn took rode with the parked launch (applyOne); a launch that
-		// started nothing leaves no task to release it.
-		if l.Action.Hooked() && h == nil {
-			lt.claims.Release(l.Chain, l.Subject)
-		}
-		// And a sequence's element that started nothing leaves no task to carry its run on: the
-		// run ends here, with the reason, as one whose element failed off a completion does
-		// (failResumed).
-		if carrier, _, ok := ids.SeqIndexOf(l.Chain); ok && h == nil {
-			if err == nil {
-				err = errNotStarted
-			}
-			lt.apply.RecordHookTrouble(l.Subject, l.Chain, "", l.Occurrence, err)
-			lt.apply.PublishSeq(carrier, 0, l.Subject, entity.Obj{apply.SeqEnded: apply.SeqEndedError, apply.SeqReason: err.Error()})
-			lt.claims.Release(carrier, l.Subject)
-		}
-	}
-	if len(kept) > 0 {
-		lt.mu.Lock()
-		lt.parked = append(kept, lt.parked...)
-		lt.mu.Unlock()
-	}
-}
-
 // reArm arms again every installed rule covers names, so each replays the world as it stands:
 // a subtree watch opened again replays its opening state as a commit, and a root-loop engine
 // evaluates the rule at the head.
@@ -372,7 +282,7 @@ func (e *Engine) Holds(id string) (tasks, questions, launches int) {
 			questions++
 		}
 	}
-	parked := e.lot.all()
+	parked := e.lot.All()
 	for _, l := range parked {
 		if slices.Contains(e.settled(mirror.TriggerOf(l.Chain), l.Subject), id) {
 			launches++
@@ -408,8 +318,5 @@ func (e *Engine) SuspendedWhole(rule string) []string {
 	return e.holdingRule(rule)
 }
 
-// errNotStarted is why a run ends whose parked element the lift could not start.
-var errNotStarted = errors.New("the launch a suspension held started no task when it lifted")
-
 // Parked is how many launches this engine is holding.
-func (e *Engine) Parked() int { return e.lot.Parked() }
+func (e *Engine) Parked() int { return e.lot.Len() }
