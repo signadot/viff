@@ -1,8 +1,5 @@
 package trigger
 
-// Whether a rule's subject predicate picks an entity out of the viff instance as it stands: asked of a
-// gate's subject before its firing is resumed, and of a firing about to happen.
-
 // Knows reports whether this engine's charter carries a rule by this name. It is knowsTrigger
 // under a name another package can say, for the callers that ask an engine about a rule it
 // may not hold: viffd, over the engines it runs.

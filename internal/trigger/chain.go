@@ -3,7 +3,7 @@ package trigger
 // A CHAIN is the kpath of an action inside its trigger — `review`, `review.onDone`,
 // `review.seq[2].onFailed`. It is the join key the whole model hangs off: it names a spawned
 // task (the id is `<chain>@<subject>`), it is published on the task entity, and it is a
-// LOOKUP KEY back into the charter, which is what navigate below makes good on.
+// LOOKUP KEY back into the charter, which is what rules.Navigate makes good on.
 //
 // It has two renderings, and the reason is not aesthetics:
 //

@@ -80,28 +80,22 @@ type Engine struct {
 
 	mu    sync.Mutex
 	fired int // entities acted on, for the trace and for tests; see countFire
-	// troubles is what went wrong at each rule's firings, the latest of each kind (trouble.go).
+	// troubles is what went wrong at each rule's firings, the latest of each kind (internal/trigger/trouble/trouble.go).
 	troubles trouble.Log
 
 	// edge is the condition's half of a firing: the subjects a rule names at a commit (edge.go).
 	edge *edge.Evaluator
 
-	// causes places the commits this engine wrote in their causal chains: revision → how far
-	// it stands from the external write that started it, and what wrote it. A commit that is
-	// not here was caused by somebody else, which is the answer for a person, a task, a
-	// mirror, a peer, and a restart alike. Written by a firing's store (see causal.go), read
-	// per commit on the dispatch path — so it is guarded on its own rather than behind the
-	// loop, which firings do not run on.
 	// confine is the subtree this engine's charter may write in — zero for a baseline engine,
 	// which may write anywhere. See confine.go.
 	confine match.Subtree
 	// reads is what this engine's charter declares it READS outside its confinement. Empty on
 	// a package means it reads only inside its own address; meaningless on baseline, which is
-	// unconfined. See reads.go.
+	// unconfined. See readscheck.go.
 	reads []match.Subtree
 	// readsMu guards reads: a host sets it while the charter's follower is vetting against it.
 	readsMu sync.Mutex
-	// causal is the chain of causes behind each write, and the throttle that reads it (causal.go).
+	// causal is the chain of causes behind each write, and the throttle that reads it (internal/trigger/causal/causal.go).
 	causal causal.Tracker
 	// tripPace is D: how long a tripped firing waits before proceeding. 0 refuses it outright.
 	// Set once at startup (SetTripPace) and read on the firing path.
@@ -122,7 +116,7 @@ type Engine struct {
 	// from in front of people while the firing keeps its place and waits to ask it again.
 	inflight firing.Flights
 
-	// pay pays what a rule's firing owes on a task's end (settle.go, flows.go).
+	// pay pays what a rule's firing owes on a task's end (internal/trigger/hook/payer.go).
 	pay *hook.Payer
 	// tasks registers live tasks and takes their ends (flows.go).
 	tasks *flow.Tracker
@@ -139,12 +133,12 @@ type Engine struct {
 	started     chan struct{}
 	startedOnce sync.Once
 
-	// lot holds the launches a suspension stopped (parked.go).
+	// lot holds the launches a suspension stopped (internal/trigger/parking/lot.go).
 	lot *parking.Lot
-	// tree is what this engine answers about its tasks for a flow tree (flowtree.go).
+	// tree is what this engine answers about its tasks for a flow tree (internal/trigger/flowtree/view.go).
 	tree *flowtree.View
 
-	// gates puts a rule's gates to their answerers (asking.go).
+	// gates puts a rule's gates to their answerers (internal/trigger/asking/asking.go).
 	gates *asking.Asker
 
 	// Control plane — steering, serviced with strict priority over observation
@@ -158,9 +152,9 @@ type Engine struct {
 
 	// flow is the live tasks and the account of the engine's own work (flows.go).
 	flow *flow.Registry
-	// claims is the claims this engine takes in the store (claims.go).
+	// claims is the claims this engine takes in the store (internal/trigger/claims/claims.go).
 	claims *claims.Book
-	// writer is the writes a rule's firing makes (writer.go).
+	// writer is the writes a rule's firing makes (internal/trigger/writes/writer.go).
 	writer *writes.Writer
 
 	// the charter (e.triggers, declared above). Guarded because triggers can be
@@ -199,11 +193,11 @@ type Engine struct {
 	reconciling atomic.Bool
 	every       time.Duration
 
-	// susp is the scope's suspension table (suspend.go), asked wherever work would make
+	// susp is the scope's suspension table (internal/trigger/suspend/suspend.go), asked wherever work would make
 	// progress; nil suspends nothing. Set once, before anything is installed.
 	susp *suspend.Table
 
-	// apply applies a rule's action (trigger.go, seq.go).
+	// apply applies a rule's action (internal/trigger/apply/apply.go, apply/seq.go).
 	apply *apply.Applier
 
 	// following is the engine's watch over its own records, from which the charter is derived
