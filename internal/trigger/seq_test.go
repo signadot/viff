@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -47,7 +48,7 @@ func seqFacts(t *testing.T, store entity.Store, ref entity.Ref, trig string) ent
 	if !ok {
 		return nil
 	}
-	return entity.Get(entity.Get(entity.Get(e.Payload, ViffRoot), CharterKey), trig)
+	return entity.Get(entity.Get(entity.Get(e.Payload, apply.ViffRoot), apply.CharterKey), trig)
 }
 
 // The elements run IN ORDER, one task at a time, each id naming its position in the
@@ -124,19 +125,19 @@ func TestSeqPublishesProgress(t *testing.T) {
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 
 	waitFor(t, store, prRef("1"), func(p entity.Payload) bool {
-		f := entity.Get(entity.Get(entity.Get(p, ViffRoot), CharterKey), "review")
-		d := entity.Get(f, seqDone)
+		f := entity.Get(entity.Get(entity.Get(p, apply.ViffRoot), apply.CharterKey), "review")
+		d := entity.Get(f, apply.SeqDone)
 		return d != nil && d.Bool
 	}, "viff.review.done latched")
 
 	f := seqFacts(t, store, prRef("1"), "review")
-	if got := entity.Get(f, seqSteps); got == nil || got.Int64 == nil || *got.Int64 != 2 {
+	if got := entity.Get(f, apply.SeqSteps); got == nil || got.Int64 == nil || *got.Int64 != 2 {
 		t.Errorf("steps = %v; want 2 (len(seq), known at install)", got)
 	}
-	if got := entity.Get(f, seqStep); got == nil || got.Int64 == nil || *got.Int64 != 2 {
+	if got := entity.Get(f, apply.SeqStep); got == nil || got.Int64 == nil || *got.Int64 != 2 {
 		t.Errorf("step = %v; want 2", got)
 	}
-	if entity.Str(f, seqShape) == "" {
+	if entity.Str(f, apply.SeqShape) == "" {
 		t.Error("no shape hash published; a charter edit under a running sequence would go unnoticed")
 	}
 	// the author's own fields are untouched — the reserved root is a sibling, not a takeover
@@ -279,20 +280,20 @@ func TestSeqDoneIsARepeatPolicy(t *testing.T) {
 	if err := eng.AddTrigger(tr); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
-	shape := seqShapeHash(tr.Action.Seq)
+	shape := apply.SeqShapeHash(tr.Action.Seq)
 
-	if eng.apply.seqConcluded("review", ref, shape) {
+	if eng.apply.SeqConcluded("review", ref, shape) {
 		t.Error("an untouched subject reads as already done")
 	}
 	if err := eng.writer.PatchSubject("review", 0, ref, ref, entity.Obj{
-		ViffRoot: entity.Obj{CharterKey: entity.Obj{"review": entity.Obj{seqStep: 2, seqDone: true, seqShape: shape}}},
+		apply.ViffRoot: entity.Obj{apply.CharterKey: entity.Obj{"review": entity.Obj{apply.SeqStep: 2, apply.SeqDone: true, apply.SeqShape: shape}}},
 	}.Payload()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if !eng.apply.seqConcluded("review", ref, shape) {
+	if !eng.apply.SeqConcluded("review", ref, shape) {
 		t.Error("a completed sequence does not read as done")
 	}
-	if eng.apply.seqConcluded("review", ref, "a-different-shape") {
+	if eng.apply.SeqConcluded("review", ref, "a-different-shape") {
 		t.Error("a completed run still settles a DIFFERENT sequence; an edit should free it")
 	}
 }
@@ -340,8 +341,8 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 			"restart would free it", claim)
 	}
 	// And the conclusion is a FACT, which is what stops the re-run now.
-	if got := entity.Str(seqFacts(t, store, ref, "review"), seqEnded); got != string(task.Failed) {
-		t.Errorf("@sys.charter.review.%s = %q, want %q", seqEnded, got, task.Failed)
+	if got := entity.Str(seqFacts(t, store, ref, "review"), apply.SeqEnded); got != string(task.Failed) {
+		t.Errorf("@sys.charter.review.%s = %q, want %q", apply.SeqEnded, got, task.Failed)
 	}
 
 	// Stir the subject: it still matches, the claim is free, and it must still not re-run.
@@ -353,7 +354,7 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	}
 	// Editing the sequence is the one thing that frees it — the same escape hatch a completed
 	// run has, and the only one that does not involve restarting anything.
-	if eng.apply.seqConcluded("review", ref, "a-different-shape") {
+	if eng.apply.SeqConcluded("review", ref, "a-different-shape") {
 		t.Error("a stopped run still settles a DIFFERENT sequence")
 	}
 }
@@ -376,9 +377,9 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 
 	waitFor(t, store, prRef("1"), func(p entity.Payload) bool {
-		v := entity.Get(entity.Get(p, ViffRoot), CharterKey)
+		v := entity.Get(entity.Get(p, apply.ViffRoot), apply.CharterKey)
 		for _, n := range []string{"alpha", "beta"} {
-			d := entity.Get(entity.Get(v, n), seqDone)
+			d := entity.Get(entity.Get(v, n), apply.SeqDone)
 			if d == nil || !d.Bool {
 				return false
 			}

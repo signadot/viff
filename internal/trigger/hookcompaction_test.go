@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -212,8 +213,8 @@ func TestASequenceStepPastTheCutoffReadsTheSubject(t *testing.T) {
 	deadline := time.After(5 * time.Second)
 	for {
 		e, _, _ := store.Get(prRef("1"))
-		facts := entity.Get(entity.Get(entity.Get(e.Payload, ViffRoot), CharterKey), "fix")
-		if d := entity.Get(facts, seqDone); d != nil && d.Bool {
+		facts := entity.Get(entity.Get(entity.Get(e.Payload, apply.ViffRoot), apply.CharterKey), "fix")
+		if d := entity.Get(facts, apply.SeqDone); d != nil && d.Bool {
 			break
 		}
 		select {
@@ -435,7 +436,7 @@ func TestANestedHookTaskEndingDoesNotTakeTheRulesRefusal(t *testing.T) {
 	deadline := time.After(5 * time.Second)
 	for {
 		e, _, _ := store.Get(prRef("1"))
-		rec := entity.Get(entity.Get(entity.Get(entity.Get(e.Payload, ViffRoot), CharterKey), "fix"), hookTrouble)
+		rec := entity.Get(entity.Get(entity.Get(entity.Get(e.Payload, apply.ViffRoot), apply.CharterKey), "fix"), apply.HookTrouble)
 		if entity.Str(rec, "chain") == "fix.onDone.onDone" {
 			break
 		}
@@ -491,7 +492,7 @@ func TestAFailedHookIsOnItsSubjectUntilTheNextCleanOne(t *testing.T) {
 
 	trouble := func() entity.Payload {
 		e, _, _ := store.Get(prRef("1"))
-		return entity.Get(entity.Get(entity.Get(entity.Get(e.Payload, ViffRoot), CharterKey), "fix"), hookTrouble)
+		return entity.Get(entity.Get(entity.Get(entity.Get(e.Payload, apply.ViffRoot), apply.CharterKey), "fix"), apply.HookTrouble)
 	}
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	deadline := time.After(5 * time.Second)
@@ -576,10 +577,10 @@ func TestASequenceStepThatFailsOffACompletionEndsAndSaysWhy(t *testing.T) {
 
 	facts := func() entity.Payload {
 		e, _, _ := store.Get(prRef("1"))
-		return entity.Get(entity.Get(entity.Get(e.Payload, ViffRoot), CharterKey), "fix")
+		return entity.Get(entity.Get(entity.Get(e.Payload, apply.ViffRoot), apply.CharterKey), "fix")
 	}
 	deadline := time.After(5 * time.Second)
-	for entity.Str(facts(), seqEnded) == "" {
+	for entity.Str(facts(), apply.SeqEnded) == "" {
 		select {
 		case <-deadline:
 			e, _, _ := store.Get(prRef("1"))
@@ -588,14 +589,14 @@ func TestASequenceStepThatFailsOffACompletionEndsAndSaysWhy(t *testing.T) {
 		}
 	}
 	f := facts()
-	if got := entity.Str(f, seqEnded); got != seqEndedError {
-		t.Errorf("ended = %q, want %q", got, seqEndedError)
+	if got := entity.Str(f, apply.SeqEnded); got != apply.SeqEndedError {
+		t.Errorf("ended = %q, want %q", got, apply.SeqEndedError)
 	}
-	if r := entity.Str(f, seqReason); !strings.Contains(r, "verdict") {
+	if r := entity.Str(f, apply.SeqReason); !strings.Contains(r, "verdict") {
 		t.Errorf("reason = %q, want the reference that failed", r)
 	}
 	id := ids.SpawnID("", ids.ChainID("fix.seq[0]"), prRef("1"))
-	rec := entity.Get(f, hookTrouble)
+	rec := entity.Get(f, apply.HookTrouble)
 	if c := entity.Str(rec, "chain"); c != "fix.seq[1]" {
 		t.Errorf("the subject's hook record names chain %q, want fix.seq[1]: %v", c, entity.ToObj(rec))
 	}
@@ -682,7 +683,7 @@ func failedHookDoesNotRefire(t *testing.T, path string, at entity.Ref) {
 	deadline := time.After(5 * time.Second)
 	for {
 		e, _, _ := store.Get(at)
-		if entity.Get(entity.Get(entity.Get(entity.Get(e.Payload, ViffRoot), CharterKey), "fix"), hookTrouble) != nil {
+		if entity.Get(entity.Get(entity.Get(entity.Get(e.Payload, apply.ViffRoot), apply.CharterKey), "fix"), apply.HookTrouble) != nil {
 			break
 		}
 		select {
@@ -744,12 +745,12 @@ func TestOnlyABookkeepingWriteAsksTheCommitBefore(t *testing.T) {
 				t.Errorf("a write of the subject's stage (rev %d) reaches the rule's own bookkeeping", c.Rev)
 			}
 			entitytest.Set(t, store, tc.at, entity.Obj{"stage": "open",
-				ViffRoot: entity.Obj{CharterKey: entity.Obj{"fix": entity.Obj{hookTrouble: entity.Obj{"err": "lost"}}}}}.Payload())
+				apply.ViffRoot: entity.Obj{apply.CharterKey: entity.Obj{"fix": entity.Obj{apply.HookTrouble: entity.Obj{"err": "lost"}}}}}.Payload())
 			if c := next(); c.Net() || !c.Touches(kp) {
 				t.Errorf("a write of the rule's own record (rev %d, net %v) does not reach its bookkeeping", c.Rev, c.Net())
 			}
 			entitytest.Set(t, store, tc.at, entity.Obj{"stage": "closed",
-				ViffRoot: entity.Obj{CharterKey: entity.Obj{"fix": entity.Obj{hookTrouble: entity.Obj{"err": "lost"}}}}}.Payload())
+				apply.ViffRoot: entity.Obj{apply.CharterKey: entity.Obj{"fix": entity.Obj{apply.HookTrouble: entity.Obj{"err": "lost"}}}}}.Payload())
 			// The cost as stated: a subject is written whole, so while the record stands every write
 			// of the subject names it, and pays the read at the commit before.
 			if c := next(); !c.Touches(kp) {

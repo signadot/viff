@@ -1,15 +1,10 @@
 package trigger
 
 import (
-	"errors"
-
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/pkg/task"
 )
-
-// ErrClosing is why a launch, or a change to the charter, is refused in an engine whose charter
-// is being taken down (Close).
-var ErrClosing = errors.New("the charter package is being uninstalled")
 
 // TAKING A CHARTER DOWN is two steps, the host's to drive.
 //
@@ -38,13 +33,13 @@ func (e *Engine) Close() {
 	e.flow.Shut()
 
 	for _, l := range e.takeParked() {
-		e.forgetParked(l.id(e))
+		e.forgetParked(e.parkedID(l))
 		// What the launch held is given back as a task of it ending cancelled would: the
 		// claim a hooked spawn took, and the run of a sequence it was an element of.
-		if l.a.Hooked() {
-			e.claims.Release(l.chain, l.subj)
+		if l.Action.Hooked() {
+			e.claims.Release(l.Chain, l.Subject)
 		}
-		e.apply.stopSeq(l.chain, l.subj, task.Cancelled)
+		e.apply.StopSeq(l.Chain, l.Subject, task.Cancelled)
 	}
 }
 
@@ -71,13 +66,13 @@ func (e *Engine) Stop(why string) []flow.Running {
 	live := e.flow.Halt(why)
 
 	for _, l := range e.takeParked() {
-		e.forgetParked(l.id(e))
+		e.forgetParked(e.parkedID(l))
 	}
 	return live
 }
 
 // takeParked takes every launch a suspension parked.
-func (e *Engine) takeParked() []parkedLaunch {
+func (e *Engine) takeParked() []apply.Parked {
 	e.parkMu.Lock()
 	defer e.parkMu.Unlock()
 	parked := e.parked

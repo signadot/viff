@@ -301,7 +301,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 		// writes or spawns under is where a reader can go and find the words. What fails in
 		// it is kept on the rule by apply, per subject.
 		chain := t.Name + "." + rules.DeniedField
-		if err := e.apply.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
+		if err := e.apply.Apply(*act, chain, oc, subjects, refs.FromSubject); err != nil {
 			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.Denied[firing.DeniedPartGate], err)
 		}
 		return // some gate denied — no budget consumed
@@ -319,7 +319,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 	// What fails in it is kept on the rule by apply, per subject (trouble.go): the firing has no
 	// task to write a failure on, and its author is who can mend it.
 	oc.Passed = append(oc.Passed, v.Passed...)
-	_ = e.apply.applyAction(t.Action, t.Name, oc, subjects, refs.FromSubject)
+	_ = e.apply.Apply(t.Action, t.Name, oc, subjects, refs.FromSubject)
 }
 
 // askGates puts the rule's gates to their answerers about subj and waits for all of them. An auto
@@ -569,29 +569,6 @@ func (e *Engine) untilMoot(ctx context.Context, t rules.Trigger, subj entity.Ref
 		}
 	}()
 	return wctx, stop
-}
-
-// clonePayload reads p back as a mutable object builder (nil, or a non-object payload →
-// empty), so a Modify can extend the current value without mutating the store's copy. The
-// caller converts once, with .Payload(), when it returns.
-//
-// Field by field as NODES, not through entity.ToObj: a map[string]any has nowhere to put a
-// tag, so reading a payload back through Go values silently rewrites what it carries — a
-// stored rule losing `!glob "hotfix-*"` down to the string, and its
-// `tmp: !delete null` down to a null, which the write would then apply as a tombstone. A
-// record that holds a document has to survive being extended by one field. Each node is
-// cloned because the builder's result is parented into a fresh document, and the copy it came
-// from belongs to the store.
-//
-// What is built from one of these is data on its way back in. Through Modify that is taken
-// care of (it escapes what it writes); a builder written STRAIGHT back has to say so itself,
-// with entity.AsData — closedMotion is the one that does.
-func clonePayload(p entity.Payload) entity.Obj {
-	out := entity.Obj{}
-	for k, v := range entity.Fields(p) {
-		out[k] = v.Clone()
-	}
-	return out
 }
 
 // refIDs renders a witness as its entity ref strings (audit trail on the motion).

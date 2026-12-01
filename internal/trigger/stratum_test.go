@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
@@ -490,7 +491,7 @@ func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 	}
 	// The linkage: the engine's, not the charter's, and it is how the higher stratum knows
 	// WHICH issue this derivation is about.
-	from := entity.Get(entity.Get(entity.Get(derived.Payload, entity.ReservedRoot), entity.MetaKey), deriveFromField)
+	from := entity.Get(entity.Get(entity.Get(derived.Payload, entity.ReservedRoot), entity.MetaKey), apply.DeriveFromField)
 	if got := entity.ToObj(from)["subject"]; got != `gh.issue."1"` {
 		t.Fatalf("the derived entity does not record its subject: %+v", entity.ToObj(from))
 	}

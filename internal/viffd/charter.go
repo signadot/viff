@@ -14,6 +14,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -430,7 +431,7 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if eng.Closing() {
-		charterError(w, trigger.ErrClosing.Error(), http.StatusTooManyRequests)
+		charterError(w, apply.ErrClosing.Error(), http.StatusTooManyRequests)
 		return
 	}
 	who := entity.PrincipalOf(s.scopedStore(r))
@@ -1505,7 +1506,7 @@ func (s *Server) deleteCharterAt(w http.ResponseWriter, r *http.Request, at stri
 		return
 	}
 	if eng.Closing() {
-		charterError(w, at+": "+trigger.ErrClosing.Error(), http.StatusTooManyRequests)
+		charterError(w, at+": "+apply.ErrClosing.Error(), http.StatusTooManyRequests)
 		return
 	}
 	who := entity.PrincipalOf(s.scopedStore(r)) // see deleteCharterItem: the engine refuses for them
@@ -1615,7 +1616,7 @@ func charterCode(err error) int {
 	// The package is being uninstalled, or the one that was here is still being stopped, and
 	// the same request is taken once it is: the refusals here that asking again mends, and the
 	// status an iod asks again on.
-	if errors.Is(err, trigger.ErrClosing) || errors.Is(err, errStopping) {
+	if errors.Is(err, apply.ErrClosing) || errors.Is(err, errStopping) {
 		return http.StatusTooManyRequests
 	}
 	if errors.Is(err, trigger.ErrCharter) || errors.Is(err, errCharterBusy) {

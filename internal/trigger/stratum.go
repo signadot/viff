@@ -30,19 +30,13 @@ import (
 	"sort"
 	"strings"
 
-	tony "github.com/signadot/tony-format/go-tony"
-	"github.com/signadot/tony-format/go-tony/ir"
-
-	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
-	"go.viff.dev/viff/internal/trigger/firing"
-	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/launch"
 )
 
 // Strata returns the installed strata, ordered by level. A copy, so a caller cannot mutate the
@@ -114,7 +108,7 @@ func (e *Engine) InstallStratum(s strata.Stratum) error {
 // one the records say. The follow finds the record saying what the ordering already does.
 func (e *Engine) InstallStratumAs(ctx context.Context, as string, s strata.Stratum) error {
 	if e.flow.IsClosing() {
-		return ErrClosing
+		return apply.ErrClosing
 	}
 	old, ok := e.stratum(s.Name)
 	if !ok {
@@ -574,171 +568,6 @@ func (e *Engine) stratumFor(target match.Match) *strata.Stratum {
 func (e *Engine) stratumForLocked(target match.Match) *strata.Stratum {
 	all := append([]strata.Stratum(nil), e.strata...)
 	return strata.For(all, target)
-}
-
-// eachElements resolves a fan-out's `over` and yields the elements to derive from.
-//
-// `over` must name a LIST. That is narrower than it could be — a kpath can select across
-// structure — and the narrowness is the point: a fan-out over something that is not a list
-// would derive it as a single element whose `key` cannot resolve, and a fan-out that quietly
-// derives one entity is the failure this whole construct exists to stop being possible. A
-// charter that wants a nested answer flattened says so in its answer contract, where the shape is
-// already declared, or in the expression: `.[data.groups | flatten()]`.
-func (ap *applier) eachElements(spec *action.EachSpec, env launch.Binding) ([]entity.Payload, error) {
-	over, _ := action.WholeExpr(spec.Over) // install-checked
-	node, err := launch.ExpandValue(over, env)
-	if err != nil {
-		return nil, fmt.Errorf("!each over %s: %w", over, err)
-	}
-	if node.Type != ir.ArrayType {
-		return nil, fmt.Errorf("!each over %s is %s, and a fan-out walks a LIST: ask for one in "+
-			"the answer contract (`findings: !irtype []`) rather than deriving from a shape "+
-			"nobody declared", over, node.Type)
-	}
-	return node.Values, nil
-}
-
-// eachEnvFor builds the environment ONE element resolves against: the subject, and `item`.
-//
-// The firing's own payload is deliberately not in it. Install already refuses a `value` that
-// reads anything else, and this is the same rule said structurally — a derive reaches its
-// subject and its element, and a reader of this function does not have to trust a check
-// somewhere else to know that.
-func eachEnvFor(subject map[string]any, item entity.Payload) launch.Binding {
-	return launch.Binding{refs.RefSubject: subject, action.RefItem: refs.AnyOf(item)}
-}
-
-// eachSegs addresses one derived element: (rule, subject, key), one segment per part.
-//
-// THE KEY IS A SEGMENT, so it needs neither flattening nor a hash. Both were an ID's: the keys
-// this construct invites are exactly the ones a flattening would rewrite — `source/github.Reflect`
-// carries a slash, Go's own spelling of a method carries more — and two DISTINCT keys that
-// flattened alike shared one entity, which is a fan-out silently losing a member, invisible
-// because the ledger simply reads short. Nothing flattens now, so nothing can collide.
-func eachSegs(chain string, ref entity.Ref, key string) []string {
-	return append(ids.DeriveSegs(chain, ref), key)
-}
-
-// deriveFromField is where the engine records what a derived entity is about, under the reserved
-// root: @sys.meta.derivedFrom = {rule, subject}.
-//
-// Engine-owned, on the exact precedent a spawn sets — "the subject is the engine's to set, not
-// the charter's" — and for the same reason: a derivation is about exactly one subject, and which
-// one is the Condition's answer, not something the charter should be trusted to interpolate.
-const deriveFromField = "derivedFrom"
-
-// deriveContent resolves what a derive writes: its expressions evaluated against `subject` alone,
-// then the engine's linkage merged in.
-func (ap *applier) deriveContent(payload entity.Payload, chain string, oc firing.Occasion, subj entity.Ref, projection bool) (entity.Payload, error) {
-	sn, err := ap.deriveSubject(oc, subj, payload)
-	if err != nil {
-		return nil, err
-	}
-	// Against an environment holding ONLY the subject, not the payload that fired the action: a
-	// derive reaches its own subject and nothing else, and that is structural here rather than a
-	// rule enforced only at install.
-	expanded, err := refs.ExpandPatch(payload, launch.Binding{refs.RefSubject: sn}, firing.ReaderFor(ap.store, oc))
-	if err != nil {
-		return nil, err
-	}
-	return deriveLinkage(expanded, chain, subj, projection)
-}
-
-// deriveSubject is the subject a derive's content reads: the parts its expressions ask for
-// (wantsOf), with `commit` cleared whatever they asked for. Install refuses subject.commit in a
-// derive, and clearing it here means the expression cannot resolve either: two ends saying the
-// same thing, so relaxing one alone cannot open the other. A derive that wrote something new on
-// every lap would wake the level above, which wakes the rule again.
-func (ap *applier) deriveSubject(oc firing.Occasion, subj entity.Ref, content entity.Payload) (map[string]any, error) {
-	w := refs.WantsOf(content)
-	w.Commit = false
-	return firing.SubjectFor(ap.store, oc, subj, w)
-}
-
-// eachContent resolves what ONE element derives: its `value` with `item` and the subject sn
-// evaluated, then the engine's linkage. deriveContent's twin. sn is deriveSubject's for
-// spec.Value, asked once per firing by the caller: it is the same for every element.
-func (ap *applier) eachContent(spec *action.EachSpec, chain string, oc firing.Occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
-	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), firing.ReaderFor(ap.store, oc))
-	if err != nil {
-		return nil, err
-	}
-	return deriveLinkage(expanded, chain, subj, false)
-}
-
-// eachKey resolves one element's address suffix.
-//
-// An empty key FAILS THE FIRING, and this is the residual's open question answered: derive the
-// others and record the refusal, or refuse the lot. Refuse. A fan-out that drops a member
-// produces a ledger that is quietly short, and short is the one failure a reader cannot see —
-// where a refused firing is loud, is about the whole answer, and leaves the previous state
-// standing to be re-derived when the answer is fixed.
-func eachKey(spec *action.EachSpec, env launch.Binding, at int) (string, error) {
-	which, spelling := spec.Key, "key"
-	if spec.ID != nil {
-		which, spelling = spec.ID, "id"
-	}
-	s, err := keyText(which, env)
-	if err != nil {
-		return "", fmt.Errorf("!each %s on element %d: %w", spelling, at, err)
-	}
-	return s, nil
-}
-
-// keyText resolves a key expression — a fan-out element's, or a single derive's — to the text
-// that goes in the address.
-//
-// An EMPTY key is a failure rather than a blank segment, in both spellings and for one reason:
-// an address that silently collapses to the unkeyed one is the fan-out deriving a single entity,
-// or the keyed derive re-asking a question it has already had answered. Both are the failure the
-// key was written to prevent, and neither is visible in what stands afterwards. A NULL key is
-// an empty one, and not the segment `null`: two elements that both lack the field would
-// otherwise share an entity. A composite is not a name at all.
-func keyText(key entity.Payload, env launch.Binding) (string, error) {
-	if lit := action.LiteralKey(key); lit != "" {
-		return lit, nil // an author-named id: the same address for every subject
-	}
-	x, _ := action.WholeExpr(key) // install-checked
-	n, err := launch.ExpandValue(x, env)
-	if err != nil {
-		return "", fmt.Errorf("key %s: %w", x, err)
-	}
-	s, ok := match.ScalarText(n)
-	if !ok {
-		return "", fmt.Errorf("key %s is %s, which is not a name: an address segment is the "+
-			"text of a scalar", x, ir.Uncomment(n).Type)
-	}
-	if s == "" {
-		return "", fmt.Errorf("key %s is empty: an address read from a value only tells two "+
-			"of them apart while every one of them carries it", x)
-	}
-	return s, nil
-}
-
-// deriveLinkage merges the engine's record of what this derivation is about into the content the
-// charter wrote.
-//
-// A PROJECTION — a derive with a literal `id`, one entity for every subject — records the rule
-// and not the subject. The entity is about whichever subject fired last, and naming it would
-// make every firing new bytes: `mirror.schedule.date` would commit at every hourly tick rather
-// than once a day, which is the whole point of a fact standing at its own address.
-func deriveLinkage(payload entity.Payload, chain string, subj entity.Ref, projection bool) (entity.Payload, error) {
-	from := entity.Obj{"rule": ids.ChainKPath(chain)}
-	if !projection {
-		from["subject"] = subj.String()
-	}
-	link := entity.Obj{
-		entity.ReservedRoot: entity.Obj{
-			entity.MetaKey: entity.Obj{
-				deriveFromField: from,
-			},
-		},
-	}.Payload()
-	out, err := tony.Patch(payload.DeepCopy(), link)
-	if err != nil {
-		return nil, fmt.Errorf("recording what the derivation is about: %w", err)
-	}
-	return out, nil
 }
 
 // subjectText / matchesText / strataText render for error messages only.

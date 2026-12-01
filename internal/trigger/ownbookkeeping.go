@@ -4,6 +4,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
 
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -89,7 +90,7 @@ func ownBookkeepingPattern(t rules.Trigger) *kpath.KPath {
 			add(&kpath.KPath{Field: &lit})
 		}
 	}
-	for _, name := range []string{ViffRoot, CharterKey, t.Name} {
+	for _, name := range []string{apply.ViffRoot, apply.CharterKey, t.Name} {
 		name := name
 		add(&kpath.KPath{Field: &name})
 	}
@@ -100,7 +101,7 @@ func ownBookkeepingPattern(t rules.Trigger) *kpath.KPath {
 // @sys.charter.<rule> beneath an entity. An object holding nothing but what is left out is the
 // same as no object: removing a rule's record can leave its empty parents behind, or not.
 func sameBesides(a, b *ir.Node, path []string, rule string) bool {
-	if n := len(path); n > 3 && path[n-3] == ViffRoot && path[n-2] == CharterKey && path[n-1] == rule {
+	if n := len(path); n > 3 && path[n-3] == apply.ViffRoot && path[n-2] == apply.CharterKey && path[n-1] == rule {
 		return true
 	}
 	objectOrNone := func(n *ir.Node) bool { return n == nil || (n.Type == ir.ObjectType && n.Tag == "") }

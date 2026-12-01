@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/gate"
@@ -153,10 +154,10 @@ func TestAClosedEngineLaunchesNothingAndTakesItsTasksEnds(t *testing.T) {
 	}
 	other := reviewing()
 	other.Name = "again"
-	if err := eng.AddTrigger(other); !errors.Is(err, ErrClosing) {
+	if err := eng.AddTrigger(other); !errors.Is(err, apply.ErrClosing) {
 		t.Fatalf("adding a rule to a closed engine = %v, want ErrClosing", err)
 	}
-	if removed, err := eng.RemoveTriggerAs(t.Context(), "", "review"); removed || !errors.Is(err, ErrClosing) {
+	if removed, err := eng.RemoveTriggerAs(t.Context(), "", "review"); removed || !errors.Is(err, apply.ErrClosing) {
 		t.Fatalf("removing the rule of a closed engine = %v, %v, want ErrClosing: its task's end runs its hook", removed, err)
 	}
 	if _, stands := eng.Rule("review"); !stands {
@@ -207,7 +208,7 @@ func TestAClosedEnginesHookThatWouldLaunchIsRefusedWhole(t *testing.T) {
 	}
 	// And nothing is said of it as a failure: the subject outlives the charter.
 	subj, _, _ := store.Get(prRef("1"))
-	if said := entity.Get(entity.Get(entity.Get(entity.Get(subj.Payload, ViffRoot), CharterKey), "review"), hookTrouble); said != nil {
+	if said := entity.Get(entity.Get(entity.Get(entity.Get(subj.Payload, apply.ViffRoot), apply.CharterKey), "review"), apply.HookTrouble); said != nil {
 		t.Fatalf("a hook refused by the closing was recorded on its subject as a failure: %v", said)
 	}
 	if rec, _, _ := store.Get(mirror.Ref(id)); entity.Get(rec.Payload, "hook") != nil {
@@ -222,7 +223,7 @@ func TestAClosedEngineEndsASequenceWhereItsElementEnds(t *testing.T) {
 	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	eng.Close()
 	build.finish()
-	waitFacts(t, store, "the run to end cancelled", func(f map[string]any) bool { return f[seqEnded] == string(task.Cancelled) })
+	waitFacts(t, store, "the run to end cancelled", func(f map[string]any) bool { return f[apply.SeqEnded] == string(task.Cancelled) })
 	waitUntilGone(t, store, runID)
 	waitFacts(t, store, "the engine to be done", func(map[string]any) bool { return !eng.Busy() })
 	if got := subjectNow(t, store); got["built"] != nil || sp.get(elementID(eng, 2)) != nil {
@@ -243,7 +244,7 @@ func TestClosingDropsAParkedLaunchAndEndsItsRun(t *testing.T) {
 	if n := eng.Parked(); n != 0 || eng.Busy() {
 		t.Fatalf("a closed engine: %d launches parked, busy = %v", n, eng.Busy())
 	}
-	if f := charterFacts(t, store); f[seqEnded] != string(task.Cancelled) || claimStands(t, store, runID) {
+	if f := charterFacts(t, store); f[apply.SeqEnded] != string(task.Cancelled) || claimStands(t, store, runID) {
 		t.Fatalf("the run whose launch was dropped: facts %v, claim stands %v", f, claimStands(t, store, runID))
 	}
 	if recs, err := store.(entity.Scratch).ScratchRead(entity.ViffRef(mirror.System, parkedKind)); err != nil || len(entity.Fields(recs)) != 0 {

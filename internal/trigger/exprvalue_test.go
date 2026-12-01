@@ -100,7 +100,7 @@ func TestEachKeyComposesAndRefusesNull(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
-		_, err = eng.apply.applyOne(tr.Action, "fan", oc, subj, refs.FromSubject)
+		_, err = eng.apply.ApplyOne(tr.Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 
@@ -265,7 +265,7 @@ func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
-	_, err := eng.apply.applyOne(tr.Action, "absent", oc, subj, refs.FromSubject)
+	_, err := eng.apply.ApplyOne(tr.Action, "absent", oc, subj, refs.FromSubject)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("firing = %v, want it refused for the absent field", err)
 	}

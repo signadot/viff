@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
@@ -273,7 +274,7 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
-		_, err = eng.apply.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
+		_, err = eng.apply.ApplyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 	// AT THE DEPTH A FAN-OUT LANDS: the target `drift.finding`, the rule that derived, the
@@ -396,7 +397,7 @@ func TestEachRefusesAnElementWithNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
-	_, err = eng.apply.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
+	_, err = eng.apply.ApplyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 	if err == nil {
 		t.Fatal("the firing succeeded; an element with no key must fail it")
 	}
@@ -422,7 +423,7 @@ func TestEachSegsSeparatesKeysThatWouldFlattenAlike(t *testing.T) {
 		"a b",
 		"a_b",
 	} {
-		at := entity.RefAt(eachSegs("fan", subj, key)...).String()
+		at := entity.RefAt(apply.EachSegs("fan", subj, key)...).String()
 		if prev, dup := seen[at]; dup {
 			t.Errorf("keys %q and %q share the address %q", prev, key, at)
 		}
@@ -430,7 +431,7 @@ func TestEachSegsSeparatesKeysThatWouldFlattenAlike(t *testing.T) {
 	}
 	// And the key is carried WHOLE: the address of a derivation says what it is about, where a
 	// flattened id could only carry a lossy trace of it.
-	segs := eachSegs("fan", subj, "source/github.Reflect")
+	segs := apply.EachSegs("fan", subj, "source/github.Reflect")
 	if got := segs[len(segs)-1]; got != "source/github.Reflect" {
 		t.Errorf("the key segment = %q, want it verbatim", got)
 	}
@@ -496,7 +497,7 @@ func TestEachOverATaskAnswer(t *testing.T) {
 	}
 	subj := entity.RefAt("git", "commit", "viff/abc")
 	hook := trigs[0].Action.OnDone
-	if _, err := eng.apply.applyOne(*hook, "review.onDone", firing.Occasion{Event: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
+	if _, err := eng.apply.ApplyOne(*hook, "review.onDone", firing.Occasion{Event: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
 		t.Fatalf("the hook failed: %v", err)
 	}
 
@@ -590,7 +591,7 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: head}}
-	if _, err := eng.apply.applyOne(trigs[0].Action, "gather", oc, subj, refs.FromSubject); err != nil {
+	if _, err := eng.apply.ApplyOne(trigs[0].Action, "gather", oc, subj, refs.FromSubject); err != nil {
 		t.Fatalf("gather failed: %v", err)
 	}
 

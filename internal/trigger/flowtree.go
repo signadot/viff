@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -554,15 +555,15 @@ func (e *Engine) seqProgressFor(subject, trigger string) seqProgress {
 	if !ok {
 		return seqProgress{}
 	}
-	p := entity.Get(entity.Get(entity.Get(ent.Payload, ViffRoot), CharterKey), trigger)
+	p := entity.Get(entity.Get(entity.Get(ent.Payload, apply.ViffRoot), apply.CharterKey), trigger)
 	if p == nil {
 		return seqProgress{}
 	}
 	out := seqProgress{has: true}
-	if s := entity.Get(p, seqStep); s != nil && s.Int64 != nil {
+	if s := entity.Get(p, apply.SeqStep); s != nil && s.Int64 != nil {
 		out.step = int(*s.Int64)
 	}
-	if d := entity.Get(p, seqDone); d != nil {
+	if d := entity.Get(p, apply.SeqDone); d != nil {
 		out.done = d.Bool
 	}
 	return out

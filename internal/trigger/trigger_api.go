@@ -9,6 +9,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/advise"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -48,7 +49,7 @@ func (e *Engine) InstallTrigger(t rules.Trigger) error {
 // file re-applied with a mistake in it is refused and leaves what stood standing.
 func (e *Engine) InstallTriggerAs(ctx context.Context, as string, t rules.Trigger) error {
 	if e.flow.IsClosing() {
-		return ErrClosing
+		return apply.ErrClosing
 	}
 	// REPLACING A RULE IS ITS OWNER'S ACT, asked before anything is touched: the record is
 	// written through the engine's own store, which is the system's, so a check made only by
@@ -196,7 +197,7 @@ func (e *Engine) RemoveTrigger(name string) bool {
 // refuses one after it.
 func (e *Engine) RemoveTriggerAs(ctx context.Context, principal, name string) (bool, error) {
 	if !e.flow.Begin() {
-		return false, ErrClosing
+		return false, apply.ErrClosing
 	}
 	defer e.flow.Begun()
 	return e.removeTrigger(ctx, principal, name)
@@ -441,7 +442,7 @@ func (e *Engine) admit(t rules.Trigger, hold *cause) {
 	e.trigMu.Unlock()
 	// The shapes of its sequences are a constant of the charter, recorded for every rule placed
 	// — a held one arms later, by the reconciler, and fires with them — and forgotten with it.
-	e.apply.recordShapes(t)
+	e.apply.RecordShapes(t)
 	switch {
 	case hold == nil:
 		if e.subtree {
@@ -486,7 +487,7 @@ func (e *Engine) unplaceLocked(name string) bool {
 	}
 	e.pending = slices.DeleteFunc(slices.Clone(e.pending), func(h held) bool { return named(h.Trigger) })
 	if armed || pending {
-		e.apply.forgetShapes(name)
+		e.apply.ForgetShapes(name)
 	}
 	return armed || pending
 }
@@ -574,16 +575,6 @@ func (e *Engine) idOwner() string {
 	}
 	return ids.Owner(e.scope, at)
 }
-
-// namedSegs is where an author-NAMED derive writes: the key alone, with none of the
-// (rule, subject) composition eachSegs puts in front of it, so the address is one a charter can
-// spell.
-//
-// VERBATIM, with no sanitising and no hash. Those were an ID's, and this is a SEGMENT: a
-// segment holds whatever it holds — a slash, a `#`, a dot — because nothing splits it, and the
-// quoting is the rendering's problem rather than identity's. That is the whole of what a derived
-// address being a path buys, said once.
-func namedSegs(key string) []string { return []string{key} }
 
 // checkAnswerers refuses a gate whose question nobody could settle, at install rather than at
 // the first firing: a threshold above the number of answerers named, when every one of them

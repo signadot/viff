@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/condition"
@@ -816,7 +817,7 @@ func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
 	s := suspendPR1(t, tbl)
 	build.finish()
 	waitField(t, store, prRef("1"), "built", "yes")
-	waitFacts(t, store, "step 2", func(f map[string]any) bool { return f[seqStep] == int64(2) })
+	waitFacts(t, store, "step 2", func(f map[string]any) bool { return f[apply.SeqStep] == int64(2) })
 	stays(t, store, prRef("1"), "stage", "open")
 	if sp.get(elementID(eng, 2)) != nil {
 		t.Fatal("an element's task started about a suspended subject")
@@ -824,14 +825,14 @@ func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
 	if n := eng.Parked(); n != 1 {
 		t.Fatalf("%d launches parked, want the third element's", n)
 	}
-	if f := charterFacts(t, store); f[seqDone] != nil || !claimStands(t, store, runID) {
+	if f := charterFacts(t, store); f[apply.SeqDone] != nil || !claimStands(t, store, runID) {
 		t.Fatalf("the run did not wait at its parked element: facts %v, claim stands %v", f, claimStands(t, store, runID))
 	}
 
 	tbl.Lift(s.ID())
 	sp.wait(t, elementID(eng, 2)).finish()
 	waitStage(t, store, prRef("1"), "shipped")
-	waitFacts(t, store, "done", func(f map[string]any) bool { return f[seqDone] == true && f[seqStep] == int64(3) })
+	waitFacts(t, store, "done", func(f map[string]any) bool { return f[apply.SeqDone] == true && f[apply.SeqStep] == int64(3) })
 	waitUntilGone(t, store, runID)
 }
 
@@ -853,8 +854,8 @@ func TestAParkedElementThatDoesNotStartEndsItsRun(t *testing.T) {
 	// Parked, and not only at step 2: the step is written before its next element is tried.
 	waitFacts(t, store, "its third element parked", func(map[string]any) bool { return eng.Parked() == 1 })
 	tbl.Lift(s.ID())
-	waitFacts(t, store, "ended", func(f map[string]any) bool { return f[seqEnded] == seqEndedError })
-	if f := charterFacts(t, store); f[seqReason] != errNotStarted.Error() {
+	waitFacts(t, store, "ended", func(f map[string]any) bool { return f[apply.SeqEnded] == apply.SeqEndedError })
+	if f := charterFacts(t, store); f[apply.SeqReason] != errNotStarted.Error() {
 		t.Fatalf("run facts = %v, want the reason its element did not start", f)
 	}
 	waitUntilGone(t, store, runID)
@@ -903,7 +904,7 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 	// Once the engine has looked its parked launches over, which it does as it opens and takes
 	// them off its list to do (releaseLaunches).
 	waitFacts(t, store, "the third element's launch parked after the restart", func(map[string]any) bool { return next.Parked() == 1 })
-	if f := charterFacts(t, store); f[seqEnded] != nil || f[seqDone] != nil || !claimStands(t, store, runID) {
+	if f := charterFacts(t, store); f[apply.SeqEnded] != nil || f[apply.SeqDone] != nil || !claimStands(t, store, runID) {
 		t.Fatalf("the run did not wait across the restart: facts %v, claim stands %v", f, claimStands(t, store, runID))
 	}
 	if sp.get(elementID(next, 2)) != nil {
@@ -940,7 +941,7 @@ func TestAShutEngineStartsNoParkedLaunch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	eng.ObserveScoped(ctx)
-	eng.park(parkedLaunch{a: rule.Action.Seq[2], chain: ids.SeqChain("deploy", 2), subj: prRef("1"), binding: launch.Binding{}})
+	eng.park(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Binding: launch.Binding{}})
 
 	eng.releaseLaunches() // what a lift does, with nothing holding the launch
 	if n := eng.Parked(); n != 1 || sp.get(elementID(eng, 2)) != nil {
@@ -961,7 +962,7 @@ func TestAParkedRecordWhoseTaskStartedIsRemoved(t *testing.T) {
 	rule := deploy()
 	first, _, _, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	id := elementID(first, 2)
-	first.recordParked(parkedLaunch{a: rule.Action.Seq[2], chain: ids.SeqChain("deploy", 2), subj: prRef("1"), occurrence: 7, binding: launch.Binding{}})
+	first.recordParked(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Occurrence: 7, Binding: launch.Binding{}})
 	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done), "occurrence": 7}.Payload())
 	stop()
 

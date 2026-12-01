@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -109,7 +110,7 @@ func (s *Server) lockedAt(scope, at string) error {
 	if s.uninstalls["at:"+confine.Stamp()] == nil {
 		return nil
 	}
-	return fmt.Errorf("%s: %w", confine.Stamp(), trigger.ErrClosing)
+	return fmt.Errorf("%s: %w", confine.Stamp(), apply.ErrClosing)
 }
 
 // stopAndTakeDown is one uninstall, start to end.

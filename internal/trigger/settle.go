@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/claims"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
@@ -267,25 +268,25 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	}
 	// Where the run has got to is the subject's to say, and a subject unread says nothing: the
 	// claim stands, to be settled again (settleLeft).
-	facts, err := e.apply.readSeqFacts(chain, subj)
+	facts, err := e.apply.ReadSeqFacts(chain, subj)
 	if err != nil {
 		e.logger.Warn("a run's claim could not be settled: its subject could not be read", "chain", chain, "subject", subj.String(), "err", err)
 		e.unsettled(err)
 		return false
 	}
-	if got := entity.Str(facts, seqShape); got != "" && got != e.apply.shapeOf(chain) {
+	if got := entity.Str(facts, apply.SeqShape); got != "" && got != e.apply.ShapeOf(chain) {
 		e.tracef("settle %s: the sequence changed while it was running; its claim on %s is released", chain, subj)
 		e.claims.Release(chain, subj)
 		return true
 	}
-	if d := entity.Get(facts, seqDone); entity.Str(facts, seqEnded) != "" || d != nil && d.Bool {
+	if d := entity.Get(facts, apply.SeqDone); entity.Str(facts, apply.SeqEnded) != "" || d != nil && d.Bool {
 		// The run's conclusion is on record, written after everything it owed but its claim: a
 		// stop ahead of the release (stopSeq), with the off-ramp's hook its element's own
 		// claim's to pay, and `done` after the sequence's onDone (finishSeq).
 		e.claims.Release(chain, subj)
 		return true
 	}
-	step, _ := stepIn(facts)
+	step, _ := apply.StepIn(facts)
 	last := len(carrier.Seq) - 1
 	if step > last {
 		// Every element completed: the sequence's own onDone, about what a finish is about: the
@@ -304,13 +305,13 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 			}
 			break
 		}
-		e.apply.finishSeq(chain, *carrier, e.hookOccasion(rule, ev), subj, refs.FromCause)
+		e.apply.FinishSeq(chain, *carrier, e.hookOccasion(rule, ev), subj, refs.FromCause)
 		return true
 	}
 	el, elChain := carrier.Seq[step], ids.SeqChain(chain, step)
 	if el.Spawn == nil {
-		e.apply.recordHookTrouble(subj, elChain, "", 0, errRestarted)
-		e.apply.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: errRestarted.Error()})
+		e.apply.RecordHookTrouble(subj, elChain, "", 0, errRestarted)
+		e.apply.PublishSeq(chain, 0, subj, entity.Obj{apply.SeqEnded: apply.SeqEndedError, apply.SeqReason: errRestarted.Error()})
 		e.claims.Release(chain, subj)
 		return true
 	}

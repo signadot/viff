@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
@@ -16,7 +16,6 @@ import (
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -295,19 +294,8 @@ func (e *Engine) releaseTasks() {
 	}
 }
 
-// parkedLaunch is launchSpawn's arguments, held until the work they are about is released.
-type parkedLaunch struct {
-	a          action.Action
-	chain      string
-	subj       entity.Ref
-	binding    launch.Binding
-	occurrence int64
-	passed     []launch.Passed
-	within     [][]string // the firing's narrowing (launch); none on one read back from its record
-}
-
 // park holds a launch, and records it (recordParked).
-func (e *Engine) park(l parkedLaunch) {
+func (e *Engine) park(l apply.Parked) {
 	e.parkMu.Lock()
 	e.parked = append(e.parked, l)
 	e.parkMu.Unlock()
@@ -320,7 +308,7 @@ func (e *Engine) parkedIn(chain string, subj entity.Ref) bool {
 	e.parkMu.Lock()
 	defer e.parkMu.Unlock()
 	for _, l := range e.parked {
-		if c, _, ok := ids.SeqIndexOf(l.chain); ok && c == chain && l.subj == subj {
+		if c, _, ok := ids.SeqIndexOf(l.Chain); ok && c == chain && l.Subject == subj {
 			return true
 		}
 	}
@@ -352,38 +340,38 @@ func (e *Engine) releaseLaunches() {
 	all := e.parked
 	e.parked = nil
 	e.parkMu.Unlock()
-	var kept []parkedLaunch
+	var kept []apply.Parked
 	for _, l := range all {
-		if len(e.settled(mirror.TriggerOf(l.chain), l.subj)) > 0 {
+		if len(e.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
 			kept = append(kept, l)
 			continue
 		}
-		h, err := e.apply.launch(l.a, l.chain, l.subj, l.binding, l.occurrence, l.passed, l.within)
-		if h == nil && err == nil && len(e.settled(mirror.TriggerOf(l.chain), l.subj)) > 0 {
+		h, err := e.apply.Launch(l.Action, l.Chain, l.Subject, l.Binding, l.Occurrence, l.Passed, l.Within)
+		if h == nil && err == nil && len(e.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
 			// A suspension landed between the check above and the start, which refuses under
 			// one (startHooked): the launch is held again, and not one that started nothing.
 			kept = append(kept, l)
 			continue
 		}
-		e.forgetParked(l.id(e))
+		e.forgetParked(e.parkedID(l))
 		if err != nil {
-			e.logger.Warn("a parked launch did not start", "chain", l.chain, "subject", l.subj.String(), "err", err)
+			e.logger.Warn("a parked launch did not start", "chain", l.Chain, "subject", l.Subject.String(), "err", err)
 		}
 		// The claim a hooked spawn took rode with the parked launch (applyOne); a launch that
 		// started nothing leaves no task to release it.
-		if l.a.Hooked() && h == nil {
-			e.claims.Release(l.chain, l.subj)
+		if l.Action.Hooked() && h == nil {
+			e.claims.Release(l.Chain, l.Subject)
 		}
 		// And a sequence's element that started nothing leaves no task to carry its run on: the
 		// run ends here, with the reason, as one whose element failed off a completion does
 		// (failResumed).
-		if carrier, _, ok := ids.SeqIndexOf(l.chain); ok && h == nil {
+		if carrier, _, ok := ids.SeqIndexOf(l.Chain); ok && h == nil {
 			if err == nil {
 				err = errNotStarted
 			}
-			e.apply.recordHookTrouble(l.subj, l.chain, "", l.occurrence, err)
-			e.apply.publishSeq(carrier, 0, l.subj, entity.Obj{seqEnded: seqEndedError, seqReason: err.Error()})
-			e.claims.Release(carrier, l.subj)
+			e.apply.RecordHookTrouble(l.Subject, l.Chain, "", l.Occurrence, err)
+			e.apply.PublishSeq(carrier, 0, l.Subject, entity.Obj{apply.SeqEnded: apply.SeqEndedError, apply.SeqReason: err.Error()})
+			e.claims.Release(carrier, l.Subject)
 		}
 	}
 	if len(kept) > 0 {
@@ -480,10 +468,10 @@ func (e *Engine) Holds(id string) (tasks, questions, launches int) {
 		}
 	}
 	e.parkMu.Lock()
-	parked := append([]parkedLaunch(nil), e.parked...)
+	parked := append([]apply.Parked(nil), e.parked...)
 	e.parkMu.Unlock()
 	for _, l := range parked {
-		if slices.Contains(e.settled(mirror.TriggerOf(l.chain), l.subj), id) {
+		if slices.Contains(e.settled(mirror.TriggerOf(l.Chain), l.Subject), id) {
 			launches++
 		}
 	}
