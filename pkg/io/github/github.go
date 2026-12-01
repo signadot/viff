@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.viff.dev/viff/pkg/entity"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -599,14 +600,23 @@ func (g *GitHub) reflectRepo(ctx context.Context, repo string) (viffio.Reflectio
 	// arriving afterwards is no change to the comment, so nothing fires it again
 	// (signadot/viff#23).
 	//
-	// AN ITEM LASTS AS LONG AS ITS COMMENTS DO. A comment in the window whose item no listing
-	// returned has its item read by number and carried: one opened between this pass's
-	// listings, or one closed and past the settled window. That window is the most recently
-	// updated closed items, and GitHub does not count every comment as an update of what it is
-	// on (an edited review comment is none), so the window alone would let a pull request go
-	// while its comments are still arriving. It costs a request per such item per pass.
+	// AN ITEM LASTS AS LONG AS ITS COMMENTS ARE STILL ARRIVING. A comment whose item no listing
+	// returned has its item read by number and carried, where the comment is no older than the
+	// settled window reaches (stillArriving): on an item opened between this pass's listings,
+	// or on one closed and past the settled window. That window is the most recently updated
+	// closed items, and GitHub does not count every comment as an update of what it is on (an
+	// edited review comment is none), so the window alone would let a pull request go while its
+	// comments are still arriving. It costs a request per such item per pass, and there are few.
 	//
-	// A comment GitHub has no item for is left out, and so leaves, being covered and absent.
+	// A COMMENT OLDER THAN THE SETTLED WINDOW REACHES, ON AN ITEM PAST IT, IS LEFT OUT, and so
+	// leaves with its item. The comment window is a count and the settled window is another,
+	// and in a quiet repository the comments reach years further back than the items do: most
+	// of them are on items long settled. Reading each of those by number is a request per item
+	// per pass for good, a pass of several repositories then outlasts the time a reflect is
+	// given, and nothing of GitHub is reflected at all.
+	//
+	// A comment GitHub has no item for is left out too, and so leaves, being covered and absent.
+	reach := settledReach(g.settled, closedIssues, closedPulls)
 	carried := map[int]bool{}
 	for _, e := range rn.Entities {
 		if n, ok := g.itemNumber(repo, e.Ref); ok {
@@ -621,6 +631,11 @@ func (g *GitHub) reflectRepo(ctx context.Context, repo string) (viffio.Reflectio
 			n := c.number()
 			if _, asked := carried[n]; asked || n <= 0 {
 				continue // n <= 0: a comment that names no item is on none
+			}
+			if !reach.stillArriving(c, half.kind) {
+				// Not asked, and not marked: a later comment on the same item, newer than
+				// the reach, still has it read.
+				continue
 			}
 			item, err := g.commentedItem(ctx, repo, n, half.kind, checks)
 			if err != nil {
@@ -641,6 +656,65 @@ func (g *GitHub) reflectRepo(ctx context.Context, repo string) (viffio.Reflectio
 		}
 	}
 	return rn, nil
+}
+
+// reach is how far back a pass's settled windows go: the time the oldest closed item of each
+// listing was last updated, or the zero time for a listing that returned every closed item
+// there is.
+type reach struct{ issues, pulls time.Time }
+
+// settledReach reads the reach of a pass's two settled listings. A listing shorter than the
+// window is the whole closed set, and reaches back without limit.
+func settledReach(window int, closedIssues []issue, closedPulls []pull) reach {
+	var r reach
+	oldest := func(at *time.Time, updated string) {
+		if t, err := time.Parse(time.RFC3339, updated); err == nil && (at.IsZero() || t.Before(*at)) {
+			*at = t
+		}
+	}
+	if len(closedIssues) >= window {
+		for _, i := range closedIssues {
+			oldest(&r.issues, i.UpdatedAt)
+		}
+	}
+	if len(closedPulls) >= window {
+		for _, p := range closedPulls {
+			oldest(&r.pulls, p.UpdatedAt)
+		}
+	}
+	return r
+}
+
+// stillArriving is whether a comment, on an item no listing returned, is recent enough that the
+// item is read by number: no older than the settled window of the item's kind reaches.
+//
+// An item no listing returned is one of three things. It was opened while the pass was reading,
+// or GitHub no longer has it, and either way its comment is as new as anything in the pass. Or it
+// is closed and was last updated before the reach of its kind's listing: then a comment older
+// than that reach is an old comment on a settled item, and a newer one is a comment GitHub did
+// not count as an update of the item.
+//
+// A review comment is on a pull request. A conversation comment is on an issue or a pull
+// request, and its listing does not say which: where one kind's listing returned every closed
+// item, the item is of the other kind, and otherwise the comment is measured against whichever
+// of the two reaches further back. A comment whose time cannot be read is taken as new.
+func (r reach) stillArriving(c comment, kind string) bool {
+	at, err := time.Parse(time.RFC3339, c.UpdatedAt)
+	if err != nil {
+		return true
+	}
+	limit := r.pulls
+	if kind != "review" {
+		switch {
+		case r.pulls.IsZero():
+			limit = r.issues
+		case r.issues.IsZero():
+			limit = r.pulls
+		case r.issues.Before(r.pulls):
+			limit = r.issues
+		}
+	}
+	return !at.Before(limit)
 }
 
 // commentedItem answers for the item a comment of a kind is on, read by its number: a review
