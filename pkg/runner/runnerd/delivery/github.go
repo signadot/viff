@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.viff.dev/viff/pkg/task"
 )
@@ -18,8 +19,8 @@ import (
 // GitHub's pull requests: how a runner whose forge is GitHub carries out the github.create-pr and
 // github.update-pr steps, the one forge write it makes that is not a ref, and the github.list-prs
 // and github.read-pr steps, which read the forge's pull requests for a task that holds no
-// credential. Another forge's proposals (GitLab's merge requests) would be a second
-// implementation beside this one.
+// credential, and the github.close-pr step, which closes one unmerged. Another forge's proposals
+// (GitLab's merge requests) would be a second implementation beside this one.
 //
 // A proposal exists for a repository whose default branch nothing may push to: a protected branch takes
 // a merge only through a pull request somebody approves, so "merge this into main" has no act to
@@ -210,13 +211,14 @@ const (
 	OpGitHubReadPR  = "github.read-pr"
 )
 
-// How the reads page: a listing item carries both repositories whole, so a page of 50 with
-// bodies stays well inside readLimit, and most is where a read stops and says so rather than
+// How the reads page: a listing item carries both repositories whole, and an issue or a comment a
+// body of up to 65536 characters, so readLimit holds a page of 50 whose every body is as long as
+// GitHub lets one be, in four-byte characters. most is where a read stops and says so rather than
 // walking a repository of thousands of open pull requests for one task.
 const (
 	prsPerPage = 50
 	prsMost    = 500
-	readLimit  = 4 << 20
+	readLimit  = 16 << 20
 )
 
 // ghUser and the rest are what the reads decode of GitHub's answers: what the task is told, no
@@ -343,8 +345,13 @@ func login(u *ghUser) string {
 	return u.Login
 }
 
-// ReadGitHubPR is one pull request: its fields, whom it waits on, its reviews oldest first, and
-// its description last, since that is the part its author wrote and the longest.
+// ReadGitHubPR is one pull request: its fields, whom it waits on, its reviews oldest first, what
+// CI says of its head, its description, and its comments in the order they were made, those on
+// its conversation and those on lines of its diff. Each comment carries its id, which is what
+// github.reply-comment answers by. What other people wrote is indented under the line that says
+// whose it is, so nothing in a description or a comment passes for a line of the read's own, and
+// is held to a budget (clip, newest), so a long thread does not push the rest out of a result
+// its reader cuts short.
 func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int) (string, error) {
 	one := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", api, url.PathEscape(owner), url.PathEscape(repo), n)
 	var p ghPR
@@ -369,23 +376,147 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		fmt.Fprintf(&b, ", %s <- %s", p.Base.Ref, p.Head.Ref)
 	}
 	fmt.Fprintf(&b, "; created %s, updated %s\n%s\n", p.CreatedAt, p.UpdatedAt, waitingOn(p))
+	// The reviews are held to the budget a kind of comment is, the oldest left out first: they
+	// are written before the description, which a long run of them would push out of the read.
+	var entries []string
+	for _, r := range reviews {
+		e := fmt.Sprintf("\n%s %s %s", r.SubmittedAt, login(r.User), r.State)
+		if body := strings.TrimSpace(r.Body); body != "" {
+			e += ": " + written(body, bodyMost)
+		}
+		entries = append(entries, e)
+	}
+	kept, left := newest(entries, commentsMost)
 	fmt.Fprintf(&b, "%d review(s), oldest first", len(reviews))
 	if cut {
 		fmt.Fprintf(&b, "; the first %d, and there may be more", prsMost)
 	}
-	for _, r := range reviews {
-		fmt.Fprintf(&b, "\n%s %s %s", r.SubmittedAt, login(r.User), r.State)
-		if body := strings.TrimSpace(r.Body); body != "" {
-			b.WriteString(": " + strings.ReplaceAll(body, "\n", "\n    "))
-		}
+	if left > 0 {
+		fmt.Fprintf(&b, "; the %d oldest are left out, to keep this read short", left)
 	}
+	b.WriteString(strings.Join(kept, ""))
 	if p.Head != nil && p.Head.SHA != "" {
 		b.WriteString(prChecks(ctx, hc, token, api, owner, repo, p.Head.SHA))
 	}
-	if body := strings.TrimSpace(p.Body); body != "" {
-		b.WriteString("\nThe description, as its author wrote it:\n" + body)
+	writeDescription(&b, p.Body)
+	at := fmt.Sprintf("%s/repos/%s/%s", api, url.PathEscape(owner), url.PathEscape(repo))
+	conversation, cut, err := githubPages[ghComment](ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), prsPerPage, prsMost)
+	if err != nil {
+		return "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
+	writeComments(&b, "on the conversation", conversation, cut)
+	inline, cut, err := githubPages[ghComment](ctx, hc, token, one+"/comments", prsPerPage, prsMost)
+	if err != nil {
+		return "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+	}
+	writeComments(&b, "on the diff", inline, cut)
 	return b.String(), nil
+}
+
+// How much of other people's words one read carries. A doer keeps the head of a long tool result
+// and drops the rest (the viff agent at 256 KiB), so a read stays well under that whatever the
+// thread holds: one body is cut at bodyMost, a description at descriptionMost, and the comments of
+// one kind are held to commentsMost together, the oldest left out first. Each cut says it is one.
+const (
+	bodyMost        = 8 << 10
+	descriptionMost = 32 << 10
+	commentsMost    = 64 << 10
+)
+
+// clip is s cut to most bytes, at a character's edge, saying how much was cut.
+func clip(s string, most int) string {
+	if len(s) <= most {
+		return s
+	}
+	n := most
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return fmt.Sprintf("%s…(cut here: %d more bytes)", s[:n], len(s)-n)
+}
+
+// written is what somebody wrote, as a read carries it beside the line that says whose it is: cut
+// at most, and every line after its first indented, so no line of it starts where the read's own
+// lines do.
+func written(body string, most int) string {
+	return strings.ReplaceAll(clip(strings.TrimSpace(body), most), "\n", "\n    ")
+}
+
+// writeDescription is a description, where there is one, under a line that says it is one.
+func writeDescription(b *strings.Builder, body string) {
+	if strings.TrimSpace(body) != "" {
+		b.WriteString("\nThe description, as its author wrote it:\n    " + written(body, descriptionMost))
+	}
+}
+
+// newest is the last of entries that fit in budget bytes together, and how many before them
+// were left out. The last one is kept whatever its size: each is cut to bodyMost already.
+func newest(entries []string, budget int) (kept []string, left int) {
+	from := len(entries)
+	for from > 0 && (from == len(entries) || budget >= len(entries[from-1])) {
+		from--
+		budget -= len(entries[from])
+	}
+	return entries[from:], from
+}
+
+// ghComment is a comment as the reads decode it: one on a conversation, an issue's or a pull
+// request's, or one on a line of a pull request's diff, which also says where it is and, on a
+// reply, the comment whose thread it is in.
+type ghComment struct {
+	ID        int64   `json:"id"`
+	User      *ghUser `json:"user"`
+	CreatedAt string  `json:"created_at"`
+	Body      string  `json:"body"`
+	Path      string  `json:"path"`
+	Line      int     `json:"line"`
+	// OriginalLine is the line the comment was made on, which GitHub keeps when the code under
+	// it has changed since and the comment has no line any more (an outdated comment).
+	OriginalLine int   `json:"original_line"`
+	InReplyTo    int64 `json:"in_reply_to_id"`
+}
+
+// writeComments is a read's comments, oldest first as GitHub lists them: how many there are of
+// which kind, then each on a line of its own, its body under it where the body has more lines.
+// A comment on the diff names its file and line, and the comment it replies to; an outdated one,
+// whose code has changed under it, has no line, and names the line it was made on. None is said
+// as none, so a read with no comments is not read as one that left them out. Past the read's
+// budget the oldest are left out, and the count line says how many.
+func writeComments(b *strings.Builder, where string, cs []ghComment, cut bool) {
+	var entries []string
+	for _, c := range cs {
+		var e strings.Builder
+		fmt.Fprintf(&e, "\n%s %s (comment %d", c.CreatedAt, login(c.User), c.ID)
+		if c.Path != "" {
+			e.WriteString(", on " + c.Path)
+			switch {
+			case c.Line > 0:
+				fmt.Fprintf(&e, ":%d", c.Line)
+			case c.OriginalLine > 0:
+				fmt.Fprintf(&e, ", outdated: line %d when it was made", c.OriginalLine)
+			}
+		}
+		if c.InReplyTo != 0 {
+			fmt.Fprintf(&e, ", in reply to %d", c.InReplyTo)
+		}
+		e.WriteString(")")
+		if strings.TrimSpace(c.Body) != "" {
+			e.WriteString(": " + written(c.Body, bodyMost))
+		}
+		entries = append(entries, e.String())
+	}
+	kept, left := newest(entries, commentsMost)
+	fmt.Fprintf(b, "\n%d comment(s) %s", len(cs), where)
+	if len(cs) > 0 {
+		b.WriteString(", oldest first")
+	}
+	if cut {
+		fmt.Fprintf(b, "; the first %d, and there may be more", prsMost)
+	}
+	if left > 0 {
+		fmt.Fprintf(b, "; the %d oldest are left out, to keep this read short", left)
+	}
+	b.WriteString(strings.Join(kept, ""))
 }
 
 // prChecks is what CI says of a pull request's head: its check runs and its commit statuses,
@@ -489,7 +620,7 @@ func (s *Server) githubRead(ctx context.Context, tk Task, req Request) (asked, R
 	}
 	fields := map[string]string{"repo": t.Repo.Repo.Canonical()}
 	if req.Op == OpGitHubReadPR {
-		fields["pr"] = req.Field("pr")
+		fields["pr"] = numbered(req.Field("pr"))
 	}
 	return asking(task.NewStep(req.Op, fields), func() Reply {
 		owner, name, err := RepoPath(t.Repo.Remote)
@@ -528,9 +659,13 @@ func (s *Server) githubRead(ctx context.Context, tk Task, req Request) (asked, R
 // number is first, so a comment meant for a pull request lands on one and says so, and an issue
 // is left to github-issue. Each step carries the pull request's number, and a reply the comment's
 // id as the task gave it, so a row or a ceiling pins a task to one pull request.
+//
+// github.close-pr closes a pull request by its number, as a comment names one, and is asked and
+// answered the same way.
 const (
 	OpGitHubCommentPR    = "github.comment-pr"
 	OpGitHubReplyComment = "github.reply-comment"
+	OpGitHubClosePR      = "github.close-pr"
 )
 
 // prComment is what the replies decode of a review comment: the thread it is in, and the pull
@@ -542,14 +677,10 @@ type prComment struct {
 	HTMLURL        string `json:"html_url"`
 }
 
-// CommentGitHubPR comments on pull request n's conversation. A number that is not a pull request
-// is a refusal naming what it is: an issue, which github-issue-comment comments on, or nothing.
-// A closed or merged pull request takes a comment, as GitHub lets it.
-func CommentGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int, body string) (out, refused string, err error) {
-	at := fmt.Sprintf("%s/repos/%s/%s", api, url.PathEscape(owner), url.PathEscape(repo))
-	var p struct {
-		Number int `json:"number"`
-	}
+// pullRequestAt reads pull request n, for an act on it. A number that is not a pull request is a
+// refusal naming what it is: an issue, which the issue tool named acts on (`comment on it with
+// github-issue-comment`), or nothing.
+func pullRequestAt(ctx context.Context, hc *http.Client, token, at, owner, repo string, n int, issues string) (p ghPR, refused string, err error) {
 	err = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/pulls/%d", at, n), nil, &p, readLimit)
 	var st *githubStatus
 	if errors.As(err, &st) && st.Code == http.StatusNotFound {
@@ -559,14 +690,25 @@ func CommentGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, re
 		ierr := githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/issues/%d", at, n), nil, &issue, readLimit)
 		switch {
 		case ierr == nil:
-			return "", fmt.Sprintf("#%d is an issue: comment on it with github-issue-comment", n), nil
+			return p, fmt.Sprintf("#%d is an issue: %s", n, issues), nil
 		case errors.As(ierr, &st) && st.Code == http.StatusNotFound:
-			return "", fmt.Sprintf("there is no pull request #%d at %s/%s", n, owner, repo), nil
+			return p, fmt.Sprintf("there is no pull request #%d at %s/%s", n, owner, repo), nil
 		}
-		return "", "", fmt.Errorf("reading #%d of %s/%s: %w", n, owner, repo, ierr)
+		return p, "", fmt.Errorf("reading #%d of %s/%s: %w", n, owner, repo, ierr)
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
+		return p, "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
+	}
+	return p, "", nil
+}
+
+// CommentGitHubPR comments on pull request n's conversation. A number that is not a pull request
+// is a refusal naming what it is: an issue, which github-issue-comment comments on, or nothing.
+// A closed or merged pull request takes a comment, as GitHub lets it.
+func CommentGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int, body string) (out, refused string, err error) {
+	at := fmt.Sprintf("%s/repos/%s/%s", api, url.PathEscape(owner), url.PathEscape(repo))
+	if _, refused, err := pullRequestAt(ctx, hc, token, at, owner, repo, n, "comment on it with github-issue-comment"); err != nil || refused != "" {
+		return "", refused, err
 	}
 	var c struct {
 		HTMLURL string `json:"html_url"`
@@ -575,6 +717,30 @@ func CommentGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, re
 		return "", "", fmt.Errorf("commenting on pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
 	return fmt.Sprintf("commented on pull request #%d at %s/%s: %s", n, owner, repo, c.HTMLURL), "", nil
+}
+
+// CloseGitHubPR closes pull request n without merging it. A number that is not a pull request is
+// a refusal naming what it is: an issue, which github-issue-close closes, or nothing. A merged
+// pull request is refused, since what was merged is not undone by a close; one already closed is
+// left as it is, and the answer says so.
+func CloseGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int) (out, refused string, err error) {
+	at := fmt.Sprintf("%s/repos/%s/%s", api, url.PathEscape(owner), url.PathEscape(repo))
+	p, refused, err := pullRequestAt(ctx, hc, token, at, owner, repo, n, "close it with github-issue-close")
+	switch {
+	case err != nil || refused != "":
+		return "", refused, err
+	case p.Merged:
+		return "", fmt.Sprintf("pull request #%d is merged, and a close does not undo a merge", n), nil
+	case p.State == "closed":
+		return fmt.Sprintf("pull request #%d at %s/%s was closed already: %s", n, owner, repo, p.HTMLURL), "", nil
+	}
+	var made struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if err := githubAPI(ctx, hc, token, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", at, n), map[string]string{"state": "closed"}, &made); err != nil {
+		return "", "", fmt.Errorf("closing pull request #%d of %s/%s: %w", n, owner, repo, err)
+	}
+	return fmt.Sprintf("closed pull request #%d at %s/%s, unmerged: %s", n, owner, repo, made.HTMLURL), "", nil
 }
 
 // ReplyGitHubComment replies in the thread of review comment id, on pull request n. GitHub
@@ -623,6 +789,16 @@ func ReplyGitHubComment(ctx context.Context, hc *http.Client, token, api, owner,
 	return fmt.Sprintf("replied in the thread of %s on pull request #%d at %s/%s: %s", thread, n, owner, repo, made.HTMLURL), "", nil
 }
 
+// numbered is a pull request's or an issue's number as a step carries it: the one spelling of
+// the number the act is performed on, so `071` and `+71` are decided as 71, the number they act
+// on. What is not a number is carried as given, and the act refuses it.
+func numbered(field string) string {
+	if n, err := strconv.Atoi(field); err == nil && n > 0 {
+		return strconv.Itoa(n)
+	}
+	return field
+}
+
 // prOfURL is the number a pull request's API url ends in (`…/pulls/71`), 0 for none.
 func prOfURL(u string) int {
 	i := strings.LastIndex(u, "/pulls/")
@@ -633,19 +809,20 @@ func prOfURL(u string) int {
 	return n
 }
 
-// githubComment answers a `github.comment-pr` or a `github.reply-comment`: the step decided by the
-// launch's autonomy and the runner's ceiling, on the pull request and the comment as the task
-// named them, then the comment with this runner's token. What the number or the id turns out to
-// be at the forge is a refusal to re-plan on, where a forge that fails is an error.
+// githubComment answers a `github.comment-pr`, a `github.reply-comment` or a `github.close-pr`: the
+// step decided by the launch's autonomy and the runner's ceiling, on the pull request and the
+// comment as the task named them, then the comment or the close with this runner's token. What
+// the number or the id turns out to be at the forge is a refusal to re-plan on, where a forge
+// that fails is an error.
 func (s *Server) githubComment(ctx context.Context, tk Task, req Request) (asked, Reply) {
 	t := tk.Workspace.Tree(req.Field("repo"))
 	if t == nil {
 		return before(Reply{Error: fmt.Sprintf("no repository %q in this workspace", req.Field("repo"))})
 	}
 	if _, has := s.Ceilings["github"]; !has {
-		return before(Reply{Refused: "this runner comments nothing at GitHub for its tasks: it has no `github` system"})
+		return before(Reply{Refused: "this runner writes nothing at GitHub for its tasks: it has no `github` system"})
 	}
-	fields := map[string]string{"repo": t.Repo.Repo.Canonical(), "pr": req.Field("pr")}
+	fields := map[string]string{"repo": t.Repo.Repo.Canonical(), "pr": numbered(req.Field("pr"))}
 	if req.Op == OpGitHubReplyComment {
 		fields["comment"] = req.Field("comment")
 	}
@@ -664,7 +841,7 @@ func (s *Server) githubComment(ctx context.Context, tk Task, req Request) (asked
 				return Reply{Refused: fmt.Sprintf("%q is not a comment id", req.Field("comment"))}
 			}
 		}
-		if strings.TrimSpace(req.Body) == "" {
+		if req.Op != OpGitHubClosePR && strings.TrimSpace(req.Body) == "" {
 			return Reply{Refused: "a comment needs a body"}
 		}
 		tok, err := tk.Credential(t.Repo)
@@ -672,9 +849,12 @@ func (s *Server) githubComment(ctx context.Context, tk Task, req Request) (asked
 			return Reply{Error: err.Error()}
 		}
 		var out, refused string
-		if req.Op == OpGitHubCommentPR {
+		switch req.Op {
+		case OpGitHubCommentPR:
 			out, refused, err = CommentGitHubPR(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n, req.Body)
-		} else {
+		case OpGitHubClosePR:
+			out, refused, err = CloseGitHubPR(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n)
+		default:
 			out, refused, err = ReplyGitHubComment(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n, id, req.Body)
 		}
 		switch {

@@ -116,9 +116,12 @@ func (a *api) query(ctx context.Context, q string, vars map[string]any, out any)
 		}
 		err := fmt.Errorf("linear: %s", strings.Join(msgs, "; "))
 		// A REFUSAL, where Linear says the error is the request's (`userError`); one it does not
-		// say that of is asked again, as before.
+		// say that of is asked again, as before. It is a Refusal by type too, in Linear's own
+		// words, so a caller that asked for a task tells the task what Linear said of its
+		// request: `issue(id:)` fails for an issue that is not there or cannot be seen, where
+		// this client once took it to answer null.
 		if refused {
-			return viffio.Permanent(err)
+			return viffio.Permanent(&Refusal{why: err.Error()})
 		}
 		return err
 	}

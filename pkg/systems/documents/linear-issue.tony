@@ -5,6 +5,18 @@ verbs:
   description: "Create an issue in a team, named by its key, with a title and description."
   fields:
   - {name: team, form: upper, description: "the team's key (ENG)"}
+- name: update
+  description: "Change an issue, by its identifier: its title or description. What the update does not name stays as it is."
+  fields:
+  - {name: issue, form: upper, description: "the issue's identifier (ENG-42)"}
+- name: list
+  description: "Read a team's open issues, those in no completed or canceled state: each one's identifier, title, state, priority, assignee, labels, and when it last changed. A read: nothing at Linear changes."
+  fields:
+  - {name: team, form: upper, description: "the team's key (ENG)"}
+- name: read
+  description: "Read one issue by its identifier: its fields, its description and its comments. What its author and commenters wrote comes into the task as they wrote it."
+  fields:
+  - {name: issue, form: upper, description: "the issue's identifier (ENG-42)"}
 - name: comment
   description: "Comment on an issue, by its identifier."
   fields:

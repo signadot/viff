@@ -143,21 +143,30 @@ var (
 	// carries the pull request, so a row pins a task to one.
 	StepGitHubCommentPR    = systems.Step("github", "comment-pr", "repo", "pr")
 	StepGitHubReplyComment = systems.Step("github", "reply-comment", "repo", "pr", "comment")
-	StepFilesWrite         = systems.Step("files", "write", "path")
-	StepCommandsRun        = systems.Step("commands", "run", "command")
-	StepAgentCallSubAgent  = systems.Step("agent", "call-sub-agent", "agent")
+	// A close of a pull request, by its number as a comment is: not a merge.
+	StepGitHubClosePR     = systems.Step("github", "close-pr", "repo", "pr")
+	StepFilesWrite        = systems.Step("files", "write", "path")
+	StepCommandsRun       = systems.Step("commands", "run", "command")
+	StepAgentCallSubAgent = systems.Step("agent", "call-sub-agent", "agent")
 	// The trackers' steps. A repository's own tracker (git-issue) is written in the checkout, as
 	// commits are, and leaves when pushed; GitHub's issues and a Linear team are remote. Each verb
-	// of each is a step.
+	// of each is a step, a read among them, since what a tracker holds is not the task's until it
+	// is read.
 	StepGitIssueCreate     = systems.Step("git-issue", "create", "repo")
 	StepGitIssueComment    = systems.Step("git-issue", "comment", "repo", "issue")
 	StepGitIssueClose      = systems.Step("git-issue", "close", "repo", "issue")
 	StepGitIssuePull       = systems.Step("git-issue", "pull", "repo")
 	StepGitIssuePush       = systems.Step("git-issue", "push", "repo")
 	StepGitHubIssueCreate  = systems.Step("github-issue", "create", "repo")
+	StepGitHubIssueUpdate  = systems.Step("github-issue", "update", "repo", "issue")
+	StepGitHubIssueList    = systems.Step("github-issue", "list", "repo")
+	StepGitHubIssueRead    = systems.Step("github-issue", "read", "repo", "issue")
 	StepGitHubIssueComment = systems.Step("github-issue", "comment", "repo", "issue")
 	StepGitHubIssueClose   = systems.Step("github-issue", "close", "repo", "issue")
 	StepLinearIssueCreate  = systems.Step("linear-issue", "create", "team")
+	StepLinearIssueUpdate  = systems.Step("linear-issue", "update", "issue")
+	StepLinearIssueList    = systems.Step("linear-issue", "list", "team")
+	StepLinearIssueRead    = systems.Step("linear-issue", "read", "issue")
 	StepLinearIssueComment = systems.Step("linear-issue", "comment", "issue")
 	StepLinearIssueClose   = systems.Step("linear-issue", "close", "issue")
 	// Slack's: each a call a runner makes with its bot token, a read among them, since what a

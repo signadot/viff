@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-
-	viffio "go.viff.dev/viff/pkg/io"
 )
 
 // Filing, commenting on and closing an issue, for a runner's `linear-issue-*` tools: the Linear
@@ -46,7 +44,7 @@ func CreateIssue(ctx context.Context, auth, base string, hc *http.Client, teamKe
 		return Created{}, err
 	}
 	if len(teams.Teams.Nodes) == 0 {
-		return Created{}, fmt.Errorf("linear: no team %s this credential can see", teamKey)
+		return Created{}, noTeam(teamKey)
 	}
 	var r struct {
 		IssueCreate *struct {
@@ -80,7 +78,8 @@ type Commented struct {
 }
 
 // Comment says something on an issue a person names (`ENG-42`), as the credential auth. An
-// issue the credential cannot see is refused by name.
+// issue the credential cannot see is refused by name, and so is one that goes by another name
+// now (sameIssue).
 func Comment(ctx context.Context, auth, base string, hc *http.Client, identifier, body string) (Commented, error) {
 	a := newAPI(auth, base, hc)
 	identifier = strings.TrimSpace(identifier)
@@ -90,7 +89,9 @@ func Comment(ctx context.Context, auth, base string, hc *http.Client, identifier
 	if strings.TrimSpace(body) == "" {
 		return Commented{}, fmt.Errorf("linear: a comment needs a body")
 	}
-	id, err := a.issueID(ctx, identifier)
+	// By the name the comment was decided on, where the out half's own comment is on whatever
+	// its input names (api.issueID).
+	id, err := a.named(ctx, identifier)
 	if err != nil {
 		return Commented{}, err
 	}
@@ -110,7 +111,8 @@ type Closed struct {
 
 // CloseIssue moves an issue a person names (`ENG-42`) to its team's first state of type
 // `completed` — Linear has no close, only states, and "completed" is the type its workflows
-// mark done with — as the credential auth. A team with no such state is refused by name.
+// mark done with — as the credential auth. A team with no such state is refused by name, and so
+// is an issue that goes by another name now (sameIssue).
 func CloseIssue(ctx context.Context, auth, base string, hc *http.Client, identifier string) (Closed, error) {
 	a := newAPI(auth, base, hc)
 	identifier = strings.TrimSpace(identifier)
@@ -119,8 +121,9 @@ func CloseIssue(ctx context.Context, auth, base string, hc *http.Client, identif
 	}
 	var found struct {
 		Issue *struct {
-			ID   string `json:"id"`
-			Team struct {
+			ID         string `json:"id"`
+			Identifier string `json:"identifier"`
+			Team       struct {
 				Key    string `json:"key"`
 				States struct {
 					Nodes []struct {
@@ -132,12 +135,15 @@ func CloseIssue(ctx context.Context, auth, base string, hc *http.Client, identif
 			} `json:"team"`
 		} `json:"issue"`
 	}
-	const q = `query($id: String!) { issue(id: $id) { id team { key states(first: 50) { nodes { id name type } } } } }`
+	const q = `query($id: String!) { issue(id: $id) { id identifier team { key states(first: 50) { nodes { id name type } } } } }`
 	if err := a.query(ctx, q, map[string]any{"id": identifier}, &found); err != nil {
 		return Closed{}, err
 	}
 	if found.Issue == nil || found.Issue.ID == "" {
-		return Closed{}, viffio.Permanent(fmt.Errorf("linear: no issue %s this credential can see", identifier))
+		return Closed{}, noIssue(identifier)
+	}
+	if err := sameIssue(identifier, found.Issue.Identifier); err != nil {
+		return Closed{}, err
 	}
 	var stateID, stateName string
 	for _, s := range found.Issue.Team.States.Nodes {

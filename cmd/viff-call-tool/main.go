@@ -1,8 +1,8 @@
 // Command viff-call-tool calls one tool of the task whose workspace it runs in: `question-ask`,
 // `git-push`, `git-fetch`, `github-create-pr`, `github-update-pr`, `github-list-prs`,
-// `github-read-pr`, `github-comment-pr`, `github-reply-comment`, and whatever the task's runner
-// offers. It is the shell's way to what the viff agent and codex have as tools of their own, for
-// a coding agent or a script the environment runs as a program.
+// `github-read-pr`, `github-comment-pr`, `github-reply-comment`, `github-close-pr`, and whatever
+// the task's runner offers. It is the shell's way to what the viff agent and codex have as tools
+// of their own, for a coding agent or a script the environment runs as a program.
 //
 //	viff-call-tool                                 the tools on offer here, with their arguments
 //	viff-call-tool <tool> -help                    one tool's arguments

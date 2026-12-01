@@ -42,13 +42,20 @@ var wellFormed = map[string]Request{
 
 	OpGitHubCommentPR:    {Body: "looks right", Fields: map[string]string{"repo": "svc", "pr": "7"}},
 	OpGitHubReplyComment: {Body: "done", Fields: map[string]string{"repo": "svc", "pr": "7", "comment": "4242"}},
+	OpGitHubClosePR:      {Fields: map[string]string{"repo": "svc", "pr": "7"}},
 
 	OpGitIssuePull:       {Fields: map[string]string{"repo": "svc"}},
 	OpGitIssuePush:       {Fields: map[string]string{"repo": "svc"}},
 	OpGitHubIssueCreate:  {Fields: map[string]string{"repo": "svc", "title": "the roof leaks"}},
+	OpGitHubIssueUpdate:  {Body: "when it rains", Fields: map[string]string{"repo": "svc", "issue": "7", "title": "the roof leaks"}},
+	OpGitHubIssueList:    {Fields: map[string]string{"repo": "svc"}},
+	OpGitHubIssueRead:    {Fields: map[string]string{"repo": "svc", "issue": "7"}},
 	OpGitHubIssueComment: {Body: "still", Fields: map[string]string{"repo": "svc", "issue": "7"}},
 	OpGitHubIssueClose:   {Fields: map[string]string{"repo": "svc", "issue": "7"}},
 	OpLinearIssueCreate:  {Fields: map[string]string{"team": "eng", "title": "the roof leaks"}},
+	OpLinearIssueUpdate:  {Body: "when it rains", Fields: map[string]string{"issue": "eng-7", "title": "the roof leaks"}},
+	OpLinearIssueList:    {Fields: map[string]string{"team": "eng"}},
+	OpLinearIssueRead:    {Fields: map[string]string{"issue": "eng-7"}},
 	OpLinearIssueComment: {Body: "still", Fields: map[string]string{"issue": "eng-7"}},
 	OpLinearIssueClose:   {Fields: map[string]string{"issue": "eng-7"}},
 
