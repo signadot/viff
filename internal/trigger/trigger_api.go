@@ -61,7 +61,7 @@ func (e *Engine) InstallTriggerAs(ctx context.Context, as string, t rules.Trigge
 	if err != nil {
 		return err
 	}
-	_, had := e.Rule(t.Name)
+	_, had := e.rule(t.Name)
 	// WRITTEN OVER, NOT DELETED AND WRITTEN. A rule's spec is stored raw, so a write replaces
 	// it whole, and deleting the record first would take its owner record with it — the grants
 	// on it, and whose the rule is: the replacement would be recorded as whoever replaced it
@@ -123,7 +123,7 @@ func (e *Engine) passed(ctx context.Context, name string) {
 // author left above it moved — is a commit it says nothing of. The record holds the words, a
 // restart reads them, and the engine's copy follows here.
 func (e *Engine) reworded(t rules.Trigger) {
-	if cur, ok := e.Rule(t.Name); ok && match.SameValue(cur.Detached(), t.Detached()) && !match.SameText(cur.Detached(), t.Detached()) {
+	if cur, ok := e.rule(t.Name); ok && match.SameValue(cur.Detached(), t.Detached()) && !match.SameText(cur.Detached(), t.Detached()) {
 		e.reword(t)
 	}
 }
@@ -167,7 +167,7 @@ func (e *Engine) MayRemoveTrigger(principal, name string) error {
 	if principal == "" || entity.IsSystem(principal) {
 		return nil
 	}
-	if _, ok := e.Rule(name); !ok {
+	if _, ok := e.rule(name); !ok {
 		return nil
 	}
 	return entity.Check(e.store, principal, entity.OwnerLevel, charter.RuleRef(e.confine.Stamp(), name), "removing it")
@@ -208,7 +208,7 @@ func (e *Engine) removeTrigger(ctx context.Context, principal, name string) (boo
 	if err := e.MayRemoveTrigger(principal, name); err != nil {
 		return false, err
 	}
-	_, stood := e.Rule(name)
+	_, stood := e.rule(name)
 	rev, err := e.forget(name)
 	if err != nil {
 		return false, err
@@ -493,12 +493,14 @@ func (e *Engine) unplaceLocked(name string) bool {
 }
 
 // Trigger returns one installed trigger by name.
+//
+// It is a detached copy, as every rule the engine hands out is: the caller may encode it.
 func (e *Engine) Trigger(name string) (rules.Trigger, bool) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	for _, t := range e.triggers {
 		if t.Name == name {
-			return t, true
+			return t.Detached(), true
 		}
 	}
 	return rules.Trigger{}, false
@@ -510,7 +512,19 @@ func (e *Engine) Trigger(name string) (rules.Trigger, bool) {
 // INSTALLER asks — what stands under this name, so that an install which has to be undone can put
 // it back — and there "it is not running" and "it is not there" are different answers: a pending
 // rule is written down, occupies its name, and arms the moment its cause clears.
+//
+// It is a detached copy, as every rule the engine hands out is: the caller may encode it.
 func (e *Engine) Rule(name string) (rules.Trigger, bool) {
+	t, ok := e.rule(name)
+	if !ok {
+		return rules.Trigger{}, false
+	}
+	return t.Detached(), true
+}
+
+// rule is Rule for the engine's own parts: the rule as it is installed, which many firings
+// read at once. It is not to be encoded (rules.Trigger.Detached).
+func (e *Engine) rule(name string) (rules.Trigger, bool) {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	for _, set := range [][]rules.Trigger{e.triggers, e.pendingTriggers()} {
@@ -563,7 +577,9 @@ func (e *Engine) Triggers() []rules.Trigger {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
 	out := make([]rules.Trigger, len(e.triggers))
-	copy(out, e.triggers)
+	for i, t := range e.triggers {
+		out[i] = t.Detached() // handed out, so the caller may encode it
+	}
 	return out
 }
 

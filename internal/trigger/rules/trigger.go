@@ -209,7 +209,8 @@ func (t Trigger) OutsideReads() []match.Subtree {
 	for _, st := range t.Reads() {
 		add(st)
 	}
-	if doc, err := t.ToTonyIR(); err == nil {
+	d := t.Detached() // encoded below, and t may be installed (Detached)
+	if doc, err := d.ToTonyIR(); err == nil {
 		specs, err := refs.ReadTargets(doc)
 		if err == nil {
 			for _, sp := range specs {

@@ -342,7 +342,7 @@ func (e *Engine) placeRecord(rec charter.Record) {
 		return
 	}
 	// Compared as documents, so of detached copies: old is installed, and firing (Detached).
-	if old, stands := e.Rule(t.Name); stands && match.SameValue(old.Detached(), t.Detached()) {
+	if old, stands := e.rule(t.Name); stands && match.SameValue(old.Detached(), t.Detached()) {
 		if !match.SameText(old.Detached(), t.Detached()) {
 			e.reword(t)
 		}

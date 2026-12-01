@@ -99,6 +99,8 @@ type Engine struct {
 	// a package means it reads only inside its own address; meaningless on baseline, which is
 	// unconfined. See reads.go.
 	reads []match.Subtree
+	// readsMu guards reads: a host sets it while the charter's follower is vetting against it.
+	readsMu sync.Mutex
 	// causal is the chain of causes behind each write, and the throttle that reads it (causal.go).
 	causal causal.Tracker
 	// tripPace is D: how long a tripped firing waits before proceeding. 0 refuses it outright.
@@ -247,14 +249,14 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Selects: e.edge.StillSelects, Settled: e.settled, CheckAnswerers: e.checkGateAnswerers}
 	e.apply = &apply.Applier{Shapes: map[string]string{}, Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Troubles: &e.troubles,
 		Logger: e.logger, Trace: e.tracef,
-		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: func(l apply.Parked) { e.lot.Park(l) },
+		Owner: e.idOwner, Rule: e.rule, Reader: e.reader, Settled: e.settled, Park: func(l apply.Parked) { e.lot.Park(l) },
 		Spawn:       func(id string, spec launch.Spec) task.Handle { return e.spawn(id, spec) },
 		StartHooked: e.startHooked}
 	e.lot = &parking.Lot{Store: store, Flow: e.flow, Apply: e.apply, Claims: e.claims, Logger: e.logger, Trace: e.tracef,
-		Owner: e.idOwner, Rule: e.Rule, Settled: e.settled, IsOpen: e.isOpen}
+		Owner: e.idOwner, Rule: e.rule, Settled: e.settled, IsOpen: e.isOpen}
 	e.pay = &hook.Payer{Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Apply: e.apply,
 		Logger: e.logger, Trace: e.tracef,
-		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Reconsider: e.reconsider,
+		Owner: e.idOwner, Rule: e.rule, Reader: e.reader, Reconsider: e.reconsider,
 		ParkedAt: func(c string, s entity.Ref) bool { return e.lot.At(c, s) },
 		ParkedIn: func(c string, s entity.Ref) bool { return e.lot.In(c, s) }}
 	e.tasks = &flow.Tracker{Flow: e.flow, Store: store, Pay: e.pay.Pay, Settled: e.settled, RecordHold: e.recordHold,

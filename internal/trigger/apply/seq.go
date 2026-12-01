@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -120,6 +121,7 @@ func collectShapes(chain string, a *action.Action, into map[string]string) {
 func SeqShapeHash(seq []action.Action) string {
 	h := fnv.New32a()
 	for i, el := range seq {
+		el = match.Detached(el) // an element of an installed rule, encoded here (match.Detached)
 		n, err := el.ToTonyIR()
 		if err != nil {
 			// Unrenderable is its own fingerprint: it must not collide with a real shape.

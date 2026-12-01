@@ -103,7 +103,8 @@ var ErrCharter = errors.New("the charter could not be written")
 // is on a request path (`viff c -a`), and the record is the rule, so a trigger that did not
 // persist is one the engine never runs. The installer hears that at install time.
 func (e *Engine) persist(t rules.Trigger, as string, take bool) (int64, error) {
-	doc, err := t.ToTonyIR()
+	d := t.Detached() // t is, or is about to be, the engine's own (rules.Trigger.Detached)
+	doc, err := d.ToTonyIR()
 	if err != nil {
 		return 0, fmt.Errorf("trigger %q: encoding it for the charter: %w", t.Name, err)
 	}

@@ -330,7 +330,11 @@ func (e *Engine) Arming() []Pending {
 func (e *Engine) Held() []rules.Trigger {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
-	return e.pendingTriggers()
+	out := e.pendingTriggers()
+	for i, t := range out {
+		out[i] = t.Detached() // handed out, so the caller may encode it
+	}
+	return out
 }
 
 // pendingTriggers is the pending rules without their causes, for the walks over the charter

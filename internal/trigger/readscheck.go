@@ -14,14 +14,20 @@ import (
 // smaller list; it does not itself check what is already installed against the new set —
 // checkReads does that, at install.
 func (e *Engine) SetReads(in []match.Subtree) {
+	e.readsMu.Lock()
 	e.reads = append([]match.Subtree(nil), in...)
+	e.readsMu.Unlock()
 	// A rule held for reading what was not declared yet is armed by the next pass; and a
 	// narrowing is RecheckReads's to refuse, not this.
 	e.kick()
 }
 
 // Imports is what this engine declares it reads beyond its own address.
-func (e *Engine) Reads() []match.Subtree { return append([]match.Subtree(nil), e.reads...) }
+func (e *Engine) Reads() []match.Subtree {
+	e.readsMu.Lock()
+	defer e.readsMu.Unlock()
+	return append([]match.Subtree(nil), e.reads...)
+}
 
 // readable is everything this engine may read: its own address, and what it declares it reads.
 //
@@ -30,7 +36,7 @@ func (e *Engine) Reads() []match.Subtree { return append([]match.Subtree(nil), e
 // charter carry a line that says nothing.
 func (e *Engine) readable() match.Matches {
 	out := match.Matches{e.confine.Match()}
-	for _, im := range e.reads {
+	for _, im := range e.Reads() {
 		out = append(out, im.Match())
 	}
 	return out
@@ -52,7 +58,7 @@ func (e *Engine) checkReads(t rules.Trigger) error {
 		return fmt.Errorf("rule %q reads %s, which %s does not declare: a charter installed at an "+
 			"address reads inside it and what it declares, so that the graph over packages can be "+
 			"checked for a cycle. Add it: `reads: [%s]`%s",
-			t.Name, st.ReadText(), e.confine, st.Stamp(), match.ReadsHint(e.reads))
+			t.Name, st.ReadText(), e.confine, st.Stamp(), match.ReadsHint(e.Reads()))
 	}
 	return nil
 }
