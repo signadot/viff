@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
@@ -20,9 +21,7 @@ func TestAScopedEngineReapsFromTheTaskRecord(t *testing.T) {
 	<-eng.Opened() // an end is taken once the engine is open
 
 	const id = "run-reaped"
-	eng.liveMu.Lock()
-	eng.live[id] = flowTask{id: id, subject: "demo.pr.1"}
-	eng.liveMu.Unlock()
+	eng.flow.Put(flow.Task{ID: id, Subject: "demo.pr.1"})
 
 	if _, _, err := store.Write(entity.Write{
 		At: mirror.Ref(id).At(), Value: entity.Obj{"status": string(task.Done)}.Payload(),
@@ -31,9 +30,7 @@ func TestAScopedEngineReapsFromTheTaskRecord(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		eng.liveMu.Lock()
-		_, live := eng.live[id]
-		eng.liveMu.Unlock()
+		_, live := eng.flow.Get(id)
 		if !live {
 			return
 		}

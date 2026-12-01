@@ -245,9 +245,7 @@ func (e *Engine) working(t rules.Trigger, subj entity.Ref) bool {
 		return false // nothing it starts could still be running
 	}
 	id := ids.SpawnID(e.idOwner(), ids.ChainID(t.Name), subj)
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	_, live := e.live[id]
+	_, live := e.flow.Get(id)
 	return live
 }
 

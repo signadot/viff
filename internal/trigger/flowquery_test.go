@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
@@ -58,7 +59,7 @@ func spawnFP(t *testing.T, eng *Engine, id, subject string) *task.Task {
 	t.Helper()
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask(id, sup, blockForever{}, noExec{})
-	eng.track(flowTask{id: id, subject: subject, h: p})
+	eng.track(flow.Task{ID: id, Subject: subject, Handle: p})
 	return p
 }
 
@@ -112,11 +113,7 @@ func TestSelectionReachesSets(t *testing.T) {
 	spawnFP(t, eng, "p1", `demo.pr."1"`)
 	spawnFP(t, eng, "p2", `demo.pr."2"`)
 	spawnFP(t, eng, "p3", `demo.issue."9"`)
-	eng.liveMu.Lock()
-	fp := eng.live["p1"]
-	fp.chain = "review"
-	eng.live["p1"] = fp
-	eng.liveMu.Unlock()
+	eng.flow.SetHold("p1", func(fp *flow.Task) { fp.Chain = "review" })
 
 	for _, c := range []struct {
 		charter, subject string

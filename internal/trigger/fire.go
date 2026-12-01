@@ -10,6 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -242,17 +243,17 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 	// refuses a second task under a live id — but together they stop a firing for work
 	// already under way from posing a question and spending budget before being told so.
 	// And again here, because a paced firing waits out the throttle before it arrives.
-	if !e.begin() {
+	if !e.flow.Begin() {
 		return // the engine is closing, or was stopped
 	}
-	defer e.work.Done()
+	defer e.flow.Begun()
 	// A firing waits on its gates only while the engine is not closing (Close): its own context,
 	// which ends with the firing. What it starts as it ends outlives it, and runs under the
 	// context the firing was given (endFlight).
 	given := ctx
 	ctx, cancel := context.WithCancel(given)
 	defer cancel()
-	defer context.AfterFunc(e.closeContext(), cancel)()
+	defer context.AfterFunc(e.flow.CloseContext(), cancel)()
 	if held := e.holding(t.Name, subj); len(held) > 0 {
 		e.tracef("%s: %s is suspended (%s); not firing", t.Name, subj, strings.Join(held, ", "))
 		return
@@ -625,13 +626,10 @@ func (e *Engine) startHooked(id string, spec launch.Spec, hooks *action.Action, 
 	// the same subject must not start a second task. A runner answers a launch of a live id
 	// with the task that has it, and starts none; the engine, which owns the live registry,
 	// says so first, with the handle it tracks and nothing sent.
-	e.liveMu.Lock()
-	if fp, running := e.live[id]; running {
-		e.liveMu.Unlock()
-		e.tracef("task %s already live (subject %s); not respawning", id, fp.subject)
-		return fp.h
+	if fp, running := e.flow.Get(id); running {
+		e.tracef("task %s already live (subject %s); not respawning", id, fp.Subject)
+		return fp.Handle
 	}
-	e.liveMu.Unlock()
 	// ONCE-EVER ABOUT A TICK. A trigger fires on what already matches when it opens, so a
 	// restart or a re-install re-fires the tick standing under its schedule, and the dedupe
 	// above ends with the task. A tick's address never recurs — the schedule and the instant it
@@ -648,7 +646,11 @@ func (e *Engine) startHooked(id string, spec launch.Spec, hooks *action.Action, 
 	e.tracef("spawn task %s (doer=%s): %s", id, spec.Who(), spec.Prompt)
 	h := start(id, spec)
 	if h != nil && spec.Subject != "" {
-		e.track(flowTask{id: id, subject: spec.Subject, h: h, hooks: hooks, within: within, chain: chain, occurrence: spec.Occurrence})
+		var owed any
+		if hooks != nil {
+			owed = &obligation{hooks: hooks, within: within}
+		}
+		e.track(flow.Task{ID: id, Subject: spec.Subject, Handle: h, Owed: owed, Chain: chain, Occurrence: spec.Occurrence})
 	}
 	return h
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/systems"
@@ -121,11 +122,9 @@ func TestReapVsFlowControlNoRace(t *testing.T) {
 	go func() { // repopulate then reap a member
 		defer wg.Done()
 		for range 3000 {
-			eng.liveMu.Lock()
 			for _, id := range []string{"a", "b", "c"} {
-				eng.live[id] = flowTask{id: id, subject: subj, h: mkTask(id)}
+				eng.flow.Put(flow.Task{ID: id, Subject: subj, Handle: mkTask(id)})
 			}
-			eng.liveMu.Unlock()
 			eng.reap(terminal)
 		}
 	}()

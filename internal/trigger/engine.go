@@ -16,6 +16,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/causal"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
@@ -165,29 +166,8 @@ type Engine struct {
 	paused  bool
 	cursor  int64 // highest processed store revision (the catch-up cursor)
 
-	// Live tasks, keyed by task id. A FLOW IS NOT STORED HERE: it is a QUERY over
-	// these tasks' subjects (see matchFlow), so "the tasks of demo:pr:1" and "…of
-	// every demo:pr" are the same operation at two settings — relational steering falls out
-	// of the selector rather than needing a second index. Keying by id also makes reap a
-	// delete and spawn-dedupe a lookup. Guarded independently of the loop.
-	liveMu sync.Mutex
-	live   map[string]flowTask
-	// closing says the engine's charter is being taken down (Close): nothing is launched, and
-	// the ends of the tasks that are running are still taken. halted says the engine was stopped
-	// (Stop): nothing of its own begins. work counts what may launch and is in progress (begin),
-	// hooks the ends being taken (beginHook), and ends the tasks retired whose end is not taken
-	// yet. closeCtx ends when the engine closes: a firing waits under it. All guarded by liveMu,
-	// which work and hooks are added to under.
-	closing  bool
-	halted   bool
-	work     sync.WaitGroup
-	hooks    sync.WaitGroup
-	ends     int
-	closeCtx context.Context
-	closeNow context.CancelFunc
-	// dropped is why this engine's live work was cancelled whole (CancelLive), "" until it is:
-	// a task tracked after that is cancelled as it arrives rather than run with nothing to own it.
-	dropped string
+	// flow is the live tasks and the account of the engine's own work (flows.go).
+	flow *flow.Registry
 
 	// the charter (e.triggers, declared above). Guarded because triggers can be
 	// added/removed at runtime (over the wire) while the loop dispatches.
@@ -254,7 +234,7 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		causal:   causal.Tracker{Logger: slog.Default()},
 		control:  make(chan func(), 64),
 		stopped:  make(chan struct{}),
-		live:     map[string]flowTask{},
+		flow:     flow.NewRegistry(),
 		tripPace: causal.DefaultTripPace,
 		shapes:   map[string]string{},
 		watches:  map[string]*ruleWatches{},

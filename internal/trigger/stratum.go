@@ -112,7 +112,7 @@ func (e *Engine) InstallStratum(s strata.Stratum) error {
 // memory, with the record written last so that a level the engine would not accept is not
 // one the records say. The follow finds the record saying what the ordering already does.
 func (e *Engine) InstallStratumAs(ctx context.Context, as string, s strata.Stratum) error {
-	if e.isClosing() {
+	if e.flow.IsClosing() {
 		return ErrClosing
 	}
 	old, ok := e.stratum(s.Name)

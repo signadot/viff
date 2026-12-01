@@ -303,11 +303,11 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 	// The run's next steps are work that may launch, counted until they have run: a close waits
 	// for them, and a run whose element ends once its charter is being taken down ends here,
 	// cancelled, and starts nothing.
-	if !e.begin() {
+	if !e.flow.Begin() {
 		e.stopSeq(chain, subj, task.Cancelled)
 		return true
 	}
-	defer e.work.Done()
+	defer e.flow.Begun()
 	oc.begun = true
 	t, ok := e.Rule(mirror.TriggerOf(chain))
 	if !ok {

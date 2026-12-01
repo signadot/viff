@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -17,62 +18,26 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// flowTask is one LIVE task: its id (for reap, by its record's ref), the subject it is
-// about, and its governing handle (the control target — a *Task locally, a remote handle
-// behind a runner URL later). The engine holds handles, not concrete tasks.
-type flowTask struct {
-	id      string
-	subject string // the resolved subject this task is about — a flow is a query over these
-	h       task.Handle
-	// hooks is the spawning action, carried so the engine can fire its completion hook (onX)
-	// when THIS task reaches a terminal status — scoped to this task, not every task
-	// about the subject. nil for a task not spawned here: one adopted with a chain has its
-	// action looked up by it when it ends (hooksOf), and one with none has no action.
+// obligation is what a firing owes on the end of a task it spawned: the completion hooks of the
+// spawning action, scoped to this task and not to every task about the subject.
+type obligation struct {
+	// hooks is the spawning action, whose onDone/onFailed/onCancelled the task's end runs.
 	hooks *action.Action
 	// within is what the hooks read by (occasion.within): the narrowing of the firing that
 	// spawned the task, worked out from the rule that fired, so that a hook reads what its own
-	// rule reads whatever has replaced that rule since. Only with hooks; nil reads whole.
+	// rule reads whatever has replaced that rule since. nil reads whole.
 	within [][]string
-	// chain is this spawn's position in its trigger's action tree, as a KPATH: the trigger
-	// name at the top, then review.onDone, review.onDone.onFailed, … So it is not a private
-	// naming scheme but the address of the spawning Action inside the charter — which is
-	// what makes a hook's spawn id distinct and deterministic, and what a reader (or, later,
-	// a resume) can navigate back to the action that owns it.
-	chain string
-	// occurrence is the commit that caused the firing this task belongs to (launch.Spec's
-	// Occurrence), 0 where none did. It names the firing a run was about, on the record and in a
-	// hook's trouble (recordHookTrouble). The engine's own copy says which run a record at the
-	// task's id is about (reapEnded), and stands in for a record that does not say, because
-	// nothing mirrored one before the hook ran — a launch the engine refused, whose task never
-	// reached a runner.
-	occurrence int64
-	// WHOSE HOLD it is at its boundary, since a pause is one bool in the runtime and two parties
-	// take it: an operator's `flow suspend --task` (operator), and the suspensions that paused it
-	// (suspended). A lift resumes only what nothing else holds, and `flow resume --task` does not
-	// resume what a suspension holds. See heldBy.
-	operator  bool
-	suspended []string
 }
 
-// heldBy is who holds the task, the operator first: empty when nothing does.
-func (fp flowTask) heldBy() []string {
-	var out []string
-	if fp.operator {
-		out = append(out, HeldByOperator)
-	}
-	return append(out, fp.suspended...)
+// owedOn is the obligation a task carries, nil when it carries none.
+func owedOn(fp flow.Task) *obligation {
+	o, _ := fp.Owed.(*obligation)
+	return o
 }
-
-// HeldByOperator is how a task's `heldBy` names an operator's `flow suspend --task`.
-const HeldByOperator = "operator"
 
 func (e *Engine) Spawn(id string, spec launch.Spec) task.Handle {
 	return e.spawnHooked(id, spec, nil, "")
 }
-
-// engineActor is the name the engine acts under on a task's handle: who paused, resumed or
-// cancelled it, for the record. The engine is viff's own, so it is the system's.
-const engineActor = "system:trigger"
 
 // track registers a live task. Its record ends it: reap retires it and runs its completion hook
 // when the record reaches a terminal status, and nothing else does. A task a suspension covers
@@ -86,31 +51,24 @@ const engineActor = "system:trigger"
 //
 // It answers false for a task tracked after the engine's work was dropped (Stop, CancelLive),
 // which is cancelled and is not the engine's.
-func (e *Engine) track(fp flowTask) bool {
-	if why, never := task.NeverStarted(fp.h); never {
-		e.liveMu.Lock()
-		dropped := e.dropped != ""
-		e.liveMu.Unlock()
-		if !dropped { // dropped work runs no hooks (CancelLive)
-			e.owe()
+func (e *Engine) track(fp flow.Task) bool {
+	if why, never := task.NeverStarted(fp.Handle); never {
+		if !e.flow.IsDropped() { // dropped work runs no hooks (CancelLive)
+			e.flow.Owe()
 			go e.applyHook(fp, task.Failed, e.neverStarted(fp, why))
 		}
 		return true
 	}
-	held := e.settled(mirror.TriggerOf(fp.chain), subjectOf(fp.subject))
-	fp.suspended = held
-	e.liveMu.Lock()
-	if why := e.dropped; why != "" {
+	held := e.settled(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
+	fp.Suspended = held
+	if why, ok := e.flow.Add(fp); !ok {
 		// A firing that was already past its gate when the work was dropped: what it started
 		// has no program left to belong to.
-		e.liveMu.Unlock()
-		fp.h.Cancel(why, engineActor)
+		fp.Handle.Cancel(why, flow.Actor)
 		return false
 	}
-	e.live[fp.id] = fp
-	e.liveMu.Unlock()
 	if len(held) > 0 {
-		fp.h.Pause(engineActor)
+		fp.Handle.Pause(flow.Actor)
 		e.recordHold(fp)
 	}
 	go e.reapEnded(fp)
@@ -129,13 +87,13 @@ func (e *Engine) track(fp flowTask) bool {
 // write did not land leaves the earlier run's record to be taken for this one's.
 //
 // A read the store did not answer is asked again, for as long as the engine runs.
-func (e *Engine) reapEnded(fp flowTask) {
+func (e *Engine) reapEnded(fp flow.Task) {
 	// Once the engine is open, and no sooner: this is the read that takes an end reap let pass
 	// while it was not.
 	if !e.awaitOpen() {
 		return
 	}
-	ref := mirror.Ref(fp.id)
+	ref := mirror.Ref(fp.ID)
 	var ent entity.Entity
 	for wait := 250 * time.Millisecond; ; wait = min(2*wait, 8*time.Second) {
 		got, ok, err := e.store.Get(ref)
@@ -163,10 +121,10 @@ func (e *Engine) reapEnded(fp flowTask) {
 	if !task.TerminalStatus(status) {
 		return
 	}
-	if fp.occurrence != 0 && mirror.OccurrenceOf(ent.Payload) != fp.occurrence {
+	if fp.Occurrence != 0 && mirror.OccurrenceOf(ent.Payload) != fp.Occurrence {
 		return
 	}
-	if got, ok := e.retireHandle(fp.id, fp.h); ok {
+	if got, ok := e.flow.RetireHandle(fp.ID, fp.Handle); ok {
 		e.applyHook(got, task.Status(status), entity.Event{Ref: ref, To: ent.Payload})
 	}
 }
@@ -194,7 +152,7 @@ func (e *Engine) AdoptChain(subject, id, chain string, h task.Handle) bool {
 	if h == nil || subject == "" {
 		return false
 	}
-	return e.track(flowTask{id: id, subject: subject, h: h, chain: chain})
+	return e.track(flow.Task{ID: id, Subject: subject, Handle: h, Chain: chain})
 }
 
 // hooksOf is the action whose completion hooks a task's end runs: the one its firing spawned it
@@ -202,58 +160,24 @@ func (e *Engine) AdoptChain(subject, id, chain string, h task.Handle) bool {
 // end is settled with no task at all (Settle) — the action its chain addresses in the charter as
 // it stands. A rule removed while its task ran, or a charter edited so the chain no longer
 // resolves, leaves no action to run, which is the correct outcome and not an error.
-func (e *Engine) hooksOf(fp flowTask) *action.Action {
-	if fp.hooks != nil || fp.chain == "" {
-		return fp.hooks
+func (e *Engine) hooksOf(fp flow.Task) *action.Action {
+	if o := owedOn(fp); o != nil {
+		return o.hooks
 	}
-	t, ok := e.Rule(mirror.TriggerOf(fp.chain)) // armed or pending: the task ran, whatever its rule waits on
-	if !ok {
-		e.tracef("task %s: rule %s is gone; no hook runs", fp.id, mirror.TriggerOf(fp.chain))
+	if fp.Chain == "" {
 		return nil
 	}
-	act, ok := rules.Navigate(t, fp.chain)
+	t, ok := e.Rule(mirror.TriggerOf(fp.Chain)) // armed or pending: the task ran, whatever its rule waits on
 	if !ok {
-		e.tracef("task %s: chain %s no longer resolves; no hook runs", fp.id, fp.chain)
+		e.tracef("task %s: rule %s is gone; no hook runs", fp.ID, mirror.TriggerOf(fp.Chain))
+		return nil
+	}
+	act, ok := rules.Navigate(t, fp.Chain)
+	if !ok {
+		e.tracef("task %s: chain %s no longer resolves; no hook runs", fp.ID, fp.Chain)
 		return nil
 	}
 	return act
-}
-
-// retire atomically removes a live task by id, returning its flowTask. Whoever retires it
-// (reap, or reapEnded for a record terminal before the task was tracked) is the one that
-// applies its completion hook — the once-guard for it.
-//
-// ONLY FOR THE RUN THE RECORD IS ABOUT. occurrence is the firing the terminal record names
-// (mirror.OccurrenceOf), and a task tracked with one is taken only by a record naming the same:
-// an id names the work, so the run before left its terminal record at this address, and its
-// event can reach reap after the next run took the id — a refused launch's mirror writing
-// `failed` after track has already paid its hook and released the claim, or a terminal replayed
-// from the watch's opening state after the engine opened and fired again. Checked here, under
-// liveMu, and not before: a check made before the lock would let the entry change under it.
-// A task tracked with none (adopted, or a firing no commit caused) has only its id to go by.
-func (e *Engine) retire(id string, occurrence int64) (flowTask, bool) {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	fp, ok := e.live[id]
-	if !ok || (fp.occurrence != 0 && fp.occurrence != occurrence) {
-		return flowTask{}, false
-	}
-	delete(e.live, id)
-	e.ends++ // owed from here, until applyHook has taken it (Busy)
-	return fp, true
-}
-
-// retireHandle is retire scoped to a specific handle: it removes the entry only if the tracked
-// handle still matches, and not a successor that took the id.
-func (e *Engine) retireHandle(id string, h task.Handle) (flowTask, bool) {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	if fp, ok := e.live[id]; ok && fp.h == h {
-		delete(e.live, id)
-		e.ends++ // as retire
-		return fp, true
-	}
-	return flowTask{}, false
 }
 
 // hookOccasion is the occasion a hook of rule runs at: the head, about ev (applyHook). Its reads
@@ -273,12 +197,12 @@ func (e *Engine) hookOccasion(rule string, ev entity.Event) occasion {
 // exactly that task: the hook (a full Action) runs about the task's own subject. The chain
 // name descends by status, so a hook's own spawn gets a distinct deterministic id. ev carries the
 // completed task:instance payload, so the hook's expressions can read status, flow and result.
-func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
-	if !e.beginHook() {
+func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
+	if !e.flow.BeginHook() {
 		return // the engine was stopped: its host takes what the task held (Stop)
 	}
-	defer e.hookDone()
-	subject, serr := entity.ParseAddr(fp.subject)
+	defer e.flow.HookDone()
+	subject, serr := entity.ParseAddr(fp.Subject)
 	// WHAT COMMIT THIS READS AT: the head, the viff instance as it is when the task ends.
 	//
 	// A hook is woken by a task finishing rather than by a write, so it has no cause of its
@@ -312,7 +236,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 	// whose chain this is, and a hook that reads twice must read one world (see occasion.snap).
 	// A rule that has since been removed narrows to nothing and reads whole, which is the same
 	// answer it gave before there was a narrowing to work out.
-	hookOf := mirror.TriggerOf(fp.chain)
+	hookOf := mirror.TriggerOf(fp.Chain)
 	oc := e.hookOccasion(hookOf, ev)
 	// THE SUBJECT IS RELEASED ONCE THE HOOK HAS RUN, however it ran: the claim the spawn took on
 	// it (applyOne) comes off on every path out of here, and the rule may fire about the subject
@@ -328,9 +252,9 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 	// and this release — the hook's own write is one, when its commit is dispatched before the
 	// release lands — is one evaluation at the head now (reconsider). For the rule's own action
 	// only: a hook's hooked spawn is held at its own chain, which no firing is refused for.
-	if serr == nil && fp.chain != "" {
+	if serr == nil && fp.Chain != "" {
 		defer func() {
-			if e.released(fp.chain, subject, fp.chain == hookOf) {
+			if e.released(fp.Chain, subject, fp.Chain == hookOf) {
 				e.reconsider(hookOf, subject)
 			}
 		}()
@@ -340,7 +264,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 	// on `done` — any other terminal status is an off-ramp, and takes the hook path below so
 	// the element's own onFailed/onCancelled can run and the sequence stops there (fail-stop).
 	if status == task.Done && serr == nil {
-		if e.resumeSeq(fp.chain, subject, oc) {
+		if e.resumeSeq(fp.Chain, subject, oc) {
 			return
 		}
 	}
@@ -349,7 +273,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 	// element carries a hook for it — a failure nobody wrote an `onFailed` for is still a
 	// failure, and the run behind it is still over.
 	if status != task.Done && serr == nil {
-		e.stopSeq(fp.chain, subject, status)
+		e.stopSeq(fp.Chain, subject, status)
 	}
 	act := e.hooksOf(fp)
 	if act == nil {
@@ -375,11 +299,11 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 	// segment and so quotes a multi-segment chain: Join("review.onDone", "onFailed") is
 	// `"review.onDone".onFailed`, a valid kpath naming one field with a dotted name — and
 	// a quote is not legal unescaped in a URL path. A field segment appends with '.'.
-	chain := fp.chain + "." + seg
-	if fp.hooks != nil {
+	chain := fp.Chain + "." + seg
+	if o := owedOn(fp); o != nil {
 		// The firing's action, and so the firing's reads (flowTask.within). A sequence's next
 		// element above is the rule's as it stands, and reads by it.
-		oc.within = fp.within
+		oc.within = o.within
 	}
 	err := e.applyAction(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
 	if errors.Is(err, ErrClosing) {
@@ -389,7 +313,7 @@ func (e *Engine) applyHook(fp flowTask, status task.Status, ev entity.Event) {
 		return
 	}
 	if err != nil {
-		e.recordHookFailure(mirror.Ref(fp.id), subj, chain, mirror.OccurrenceOf(ev.To), err)
+		e.recordHookFailure(mirror.Ref(fp.ID), subj, chain, mirror.OccurrenceOf(ev.To), err)
 		return
 	}
 	e.clearHookFailure(subj, chain)
@@ -494,8 +418,8 @@ func (e *Engine) clearHookFailure(subj entity.Ref, chain string) {
 // facts the engine holds itself, over whatever record stands at the task's id. A refused launch
 // may have no record, or one its mirror has not written yet, and a hook must bind `status`,
 // `err`, `flow` and `chain` either way.
-func (e *Engine) neverStarted(fp flowTask, why string) entity.Event {
-	ref := mirror.Ref(fp.id)
+func (e *Engine) neverStarted(fp flow.Task, why string) entity.Event {
+	ref := mirror.Ref(fp.ID)
 	st := entity.Obj{}
 	if ent, ok, _ := e.store.Get(ref); ok {
 		if o := entity.ToObj(ent.Payload); o != nil {
@@ -507,65 +431,31 @@ func (e *Engine) neverStarted(fp flowTask, why string) entity.Event {
 	if why != "" {
 		st["err"] = why
 	}
-	if fp.subject != "" {
-		st["flow"] = fp.subject
+	if fp.Subject != "" {
+		st["flow"] = fp.Subject
 	}
-	if fp.chain != "" {
-		st["chain"] = fp.chain
+	if fp.Chain != "" {
+		st["chain"] = fp.Chain
 	}
 	// And the commit the firing was about, where the record does not say it: applyHook names the
 	// firing by it, and a launch the engine refused fails before anything has mirrored its task.
-	if _, ok := st["occurrence"]; !ok && fp.occurrence != 0 {
-		st["occurrence"] = fp.occurrence
+	if _, ok := st["occurrence"]; !ok && fp.Occurrence != 0 {
+		st["occurrence"] = fp.Occurrence
 	}
 	return entity.Event{Ref: ref, To: st.Payload()}
-}
-
-// SubjectOf returns the subject a live task is about, or "" if the engine does not know
-// it — a task spawned directly by `task run` genuinely has none, and one that has
-// already been reaped is no longer live. A flow is a query over these subjects, so this is
-// that query at its narrowest setting: one task.
-func (e *Engine) SubjectOf(id string) string {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	return e.live[id].subject
-}
-
-// Flows lists the distinct subjects with in-flight tasks — a QUERY over the live
-// registry, not a maintained index. Terminal tasks are reaped, so a subject drops off
-// once its work finishes; the handles behind it are this engine's live tasks (control
-// targets), not a durable membership view.
-func (e *Engine) Flows() []string {
-	e.liveMu.Lock()
-	seen := make(map[string]bool, len(e.live))
-	for _, fp := range e.live {
-		seen[fp.subject] = true
-	}
-	e.liveMu.Unlock()
-	out := make([]string, 0, len(seen))
-	for s := range seen {
-		out = append(out, s)
-	}
-	sort.Strings(out) // deterministic for a CLI listing
-	return out
 }
 
 // matchFlow selects the live tasks a subject-Match addresses. This IS the flow
 // primitive: a flow is not a stored key but the answer to "which live tasks are about
 // entities matching this". A payload predicate (`value`) is applied by reading the subject
 // entity.
-func (e *Engine) matchFlow(m match.Match) []flowTask {
-	e.liveMu.Lock()
-	all := make([]flowTask, 0, len(e.live))
-	for _, fp := range e.live {
-		all = append(all, fp)
-	}
-	e.liveMu.Unlock()
+func (e *Engine) matchFlow(m match.Match) []flow.Task {
+	all := e.flow.Tasks()
 
 	hasPredicate := m.HasPredicate()
-	out := make([]flowTask, 0, len(all))
+	out := make([]flow.Task, 0, len(all))
 	for _, fp := range all {
-		ref, err := entity.ParseAddr(fp.subject)
+		ref, err := entity.ParseAddr(fp.Subject)
 		if err != nil || !m.MatchRef(ref) {
 			continue
 		}
@@ -579,45 +469,24 @@ func (e *Engine) matchFlow(m match.Match) []flowTask {
 		}
 		out = append(out, fp)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
-}
-
-// LiveTask is one live task as a flow listing reads it: its id, the rule of this engine that
-// spawned it ("" for a task run by hand), the subject it is about, and who holds it.
-type LiveTask struct {
-	ID      string
-	Rule    string
-	Subject string
-	HeldBy  []string
-}
-
-func (fp flowTask) live() LiveTask {
-	return LiveTask{ID: fp.id, Rule: mirror.TriggerOf(fp.chain), Subject: fp.subject, HeldBy: fp.heldBy()}
 }
 
 // SelectFlow is the live tasks a selection names, sorted by id, signalling none of them. A
 // selection is spelled as a suspension is — a charter, a rule of it, a subject — so what a
 // listing shows is exactly what a suspension in the same words would hold now.
-func (e *Engine) SelectFlow(sel suspend.Suspension) []LiveTask {
+func (e *Engine) SelectFlow(sel suspend.Suspension) []flow.LiveTask {
 	at := e.atSegs()
-	var out []LiveTask
-	for _, fp := range e.liveTasks() {
-		lt := fp.live()
-		if sel.CoversCharter(at, lt.Rule) && sel.CoversSubject(subjectOf(fp.subject)) {
+	var out []flow.LiveTask
+	for _, fp := range e.flow.Tasks() {
+		lt := fp.Listing()
+		if sel.CoversCharter(at, lt.Rule) && sel.CoversSubject(subjectOf(fp.Subject)) {
 			out = append(out, lt)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
-}
-
-// Live is one live task by id, when this engine tracks it.
-func (e *Engine) Live(id string) (LiveTask, bool) {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	fp, ok := e.live[id]
-	return fp.live(), ok
 }
 
 // HoldTask takes or lifts an operator's hold on one live task — an ad-hoc stop of that run,
@@ -627,81 +496,42 @@ func (e *Engine) Live(id string) (LiveTask, bool) {
 // holds it too, when the operator's hold is lifted and the task stays held; the route refuses that
 // case before it gets here (TaskSuspended). Out-of-band control, honored at the boundary. False
 // when the task is not live here.
-func (e *Engine) HoldTask(id string, hold bool) (LiveTask, bool) {
+func (e *Engine) HoldTask(id string, hold bool) (flow.LiveTask, bool) {
 	var held []string
 	if !hold {
 		fp, ok := e.Live(id)
 		if !ok {
-			return LiveTask{}, false
+			return flow.LiveTask{}, false
 		}
 		held = e.settled(fp.Rule, subjectOf(fp.Subject))
 	}
-	fp, ok := e.setHold(id, func(fp *flowTask) {
-		fp.operator = hold
+	fp, ok := e.flow.SetHold(id, func(fp *flow.Task) {
+		fp.Operator = hold
 		if !hold {
-			fp.suspended = held
+			fp.Suspended = held
 		}
 	})
 	if !ok {
-		return LiveTask{}, false
+		return flow.LiveTask{}, false
 	}
 	switch {
 	case hold:
-		fp.h.Pause(engineActor)
+		fp.Handle.Pause(flow.Actor)
 	case len(held) == 0:
-		fp.h.Resume(engineActor)
+		fp.Handle.Resume(flow.Actor)
 	}
 	e.recordHold(fp)
-	return fp.live(), true
-}
-
-// Handle is the handle one live task is controlled through, when this engine tracks it.
-func (e *Engine) Handle(id string) (task.Handle, bool) {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	fp, ok := e.live[id]
-	return fp.h, ok
-}
-
-// CancelLive cancels every live task this engine tracks, and every one tracked after it, for
-// the owner of an engine whose program is going away with the store it runs over — a scope
-// being deleted. It answers the ids it cancelled.
-//
-// NO COMPLETION HOOK RUNS for them. Each is forgotten before its handle is cancelled, so the
-// reaper that would apply its onCancelled finds nothing to retire: a hook is part of the program
-// being deleted, and one run now would write into, or spawn work into, a scope that is gone.
-func (e *Engine) CancelLive(reason string) []string {
-	e.liveMu.Lock()
-	live := e.live
-	e.live = map[string]flowTask{}
-	e.dropped = reason
-	e.liveMu.Unlock()
-	ids := make([]string, 0, len(live))
-	for id, fp := range live {
-		fp.h.Cancel(reason, engineActor)
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
+	return fp.Listing(), true
 }
 
 // TaskSuspended is what suspends one live task by id: what resuming it is refused naming, since
 // resuming it would run covered work.
 func (e *Engine) TaskSuspended(id string) []string {
-	e.liveMu.Lock()
-	fp, ok := e.live[id]
-	e.liveMu.Unlock()
+	fp, ok := e.flow.Get(id)
 	if !ok {
 		return nil
 	}
-	return e.holding(mirror.TriggerOf(fp.chain), subjectOf(fp.subject))
-}
-
-// HeldBy is who holds a live task, empty when nothing does or the task is not live here.
-func (e *Engine) HeldBy(id string) []string {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	return e.live[id].heldBy()
+	return e.holding(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
 }
 
 // reap retires a task when its reflected entity reaches a terminal status, so
@@ -721,7 +551,7 @@ func (e *Engine) reap(ev entity.Event) {
 	}
 	// Retired here, in the order the records ended; the hook runs beside the loop, since a hook
 	// can launch a task and one task's launch should not hold up another task's end.
-	if fp, ok := e.retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
+	if fp, ok := e.flow.Retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
 		go e.applyHook(fp, task.Status(status), ev)
 	}
 }
@@ -747,3 +577,31 @@ func (e *Engine) reapLoop(ctx context.Context, ch <-chan entity.Commit, unsub fu
 		}
 	}
 }
+
+// SubjectOf returns the subject a live task is about, or "" if the engine does not know it.
+func (e *Engine) SubjectOf(id string) string { return e.flow.SubjectOf(id) }
+
+// Flows lists the distinct subjects with in-flight tasks.
+func (e *Engine) Flows() []string { return e.flow.Flows() }
+
+// Live is one live task by id, when this engine tracks it.
+func (e *Engine) Live(id string) (flow.LiveTask, bool) { return e.flow.Live(id) }
+
+// Handle is the handle one live task is controlled through, when this engine tracks it.
+func (e *Engine) Handle(id string) (task.Handle, bool) { return e.flow.Handle(id) }
+
+// HeldBy is who holds a live task, empty when nothing does or the task is not live here.
+func (e *Engine) HeldBy(id string) []string { return e.flow.HeldBy(id) }
+
+// CancelLive cancels every live task this engine tracks, and every one tracked after it. No
+// completion hook runs for them. It answers the ids it cancelled.
+func (e *Engine) CancelLive(reason string) []string { return e.flow.CancelLive(reason) }
+
+// Busy says whether a task is live or an end is owed.
+func (e *Engine) Busy() bool { return e.flow.Busy() }
+
+// Running is the live tasks, by id.
+func (e *Engine) Running() []flow.Running { return e.flow.Running() }
+
+// Stopped says whether the engine was stopped (Stop).
+func (e *Engine) Stopped() bool { return e.flow.Stopped() }

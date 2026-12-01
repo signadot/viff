@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/api"
@@ -131,7 +132,7 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 }
 
 // taskRow is a live task as a row: named by its id, and by the charter and rule that spawned it.
-func taskRow(eng *trigger.Engine, lt trigger.LiveTask) api.FlowRow {
+func taskRow(eng *trigger.Engine, lt flow.LiveTask) api.FlowRow {
 	row := api.FlowRow{Kind: api.FlowRowTask, Task: lt.ID, Subject: lt.Subject, HeldBy: lt.HeldBy}
 	if lt.Rule != "" {
 		row.Charter = eng.At() + ids.AtSep + lt.Rule

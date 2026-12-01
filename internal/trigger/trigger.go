@@ -167,10 +167,10 @@ func (e *Engine) applyAction(a action.Action, chain string, oc occasion, subject
 	// under and counted until this returns, so a close waits for a launch that began (Close),
 	// and for the steps of a sequence that run off it here.
 	if (a.Spawn != nil || len(a.Seq) > 0) && !oc.begun {
-		if !e.begin() {
+		if !e.flow.Begin() {
 			return ErrClosing
 		}
-		defer e.work.Done()
+		defer e.flow.Begun()
 		oc.begun = true
 	}
 	var first error

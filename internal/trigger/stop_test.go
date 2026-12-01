@@ -7,6 +7,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -86,7 +87,7 @@ func TestStopWaitsForAFiringInProgress(t *testing.T) {
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	<-starting
 
-	stopped := make(chan []Running, 1)
+	stopped := make(chan []flow.Running, 1)
 	go func() { stopped <- eng.Stop("the charter was taken down") }()
 	select {
 	case got := <-stopped:

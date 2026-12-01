@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -112,11 +113,11 @@ func (e *Engine) open(ctx context.Context) {
 		}
 	}
 	// The launches left parked first: a claim waiting on one is in flight, and not a debt.
-	if !e.begin() {
+	if !e.flow.Begin() {
 		return // the engine was stopped before it opened
 	}
 	settled := e.restoreParked(ctx) && e.settleLeft(ctx)
-	e.work.Done()
+	e.flow.Begun()
 	if !settled {
 		return
 	}
@@ -244,8 +245,8 @@ func (e *Engine) settleClaim(claim entity.Entity) bool {
 func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	// A task of the run that is live carries it on when it ends: the element an earlier settle
 	// advanced the run to.
-	for _, fp := range e.liveTasks() {
-		if c, _, ok := ids.SeqIndexOf(fp.chain); ok && c == chain && fp.subject == subj.String() {
+	for _, fp := range e.flow.Tasks() {
+		if c, _, ok := ids.SeqIndexOf(fp.Chain); ok && c == chain && fp.Subject == subj.String() {
 			return false
 		}
 	}
@@ -354,8 +355,8 @@ func (e *Engine) settleTask(id string, subj entity.Ref, chain string, since int6
 		}
 		status = string(task.Failed)
 	}
-	e.owe()
-	e.applyHook(flowTask{id: id, subject: subj.String(), chain: chain}, task.Status(status), entity.Event{Ref: ref, To: st.Payload()})
+	e.flow.Owe()
+	e.applyHook(flow.Task{ID: id, Subject: subj.String(), Chain: chain}, task.Status(status), entity.Event{Ref: ref, To: st.Payload()})
 	return true
 }
 

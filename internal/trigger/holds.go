@@ -11,6 +11,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/suspend"
@@ -235,26 +236,12 @@ func (e *Engine) resumeClock(id string) {
 	}
 }
 
-// setHold changes a live task's hold under the registry lock and hands back the task as it now
-// stands; false when the task is no longer live.
-func (e *Engine) setHold(id string, fn func(*flowTask)) (flowTask, bool) {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	fp, ok := e.live[id]
-	if !ok {
-		return flowTask{}, false
-	}
-	fn(&fp)
-	e.live[id] = fp
-	return fp, true
-}
-
 // recordHold writes who holds a task onto its record, and removes it when nothing does. Only onto
 // a record that exists: a task this engine adopted with no record gets none invented for it.
-func (e *Engine) recordHold(fp flowTask) {
-	ref := mirror.Ref(fp.id)
+func (e *Engine) recordHold(fp flow.Task) {
+	ref := mirror.Ref(fp.ID)
 	var v entity.Payload
-	if by := fp.heldBy(); len(by) > 0 {
+	if by := fp.HeldBy(); len(by) > 0 {
 		v = entity.Val(by)
 	}
 	_, _, _ = e.store.Write(entity.Write{
@@ -269,21 +256,21 @@ func (e *Engine) recordHold(fp flowTask) {
 // is not paused again, but a suspension that also covers it is named on it, so its record and a
 // listing count what each suspension holds.
 func (e *Engine) holdTasks() {
-	for _, fp := range e.liveTasks() {
-		held := e.settled(mirror.TriggerOf(fp.chain), subjectOf(fp.subject))
-		if len(held) == 0 || slices.Equal(held, fp.suspended) {
+	for _, fp := range e.flow.Tasks() {
+		held := e.settled(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
+		if len(held) == 0 || slices.Equal(held, fp.Suspended) {
 			continue
 		}
 		var was bool
-		fp, ok := e.setHold(fp.id, func(fp *flowTask) {
-			was = fp.operator || len(fp.suspended) > 0
-			fp.suspended = held
+		fp, ok := e.flow.SetHold(fp.ID, func(fp *flow.Task) {
+			was = fp.Operator || len(fp.Suspended) > 0
+			fp.Suspended = held
 		})
 		if !ok {
 			continue
 		}
 		if !was {
-			fp.h.Pause(engineActor)
+			fp.Handle.Pause(flow.Actor)
 		}
 		e.recordHold(fp)
 	}
@@ -292,31 +279,20 @@ func (e *Engine) holdTasks() {
 // releaseTasks resumes every live task a suspension held that none holds now, unless an operator
 // holds it too: a lift resumes only what the suspension paused.
 func (e *Engine) releaseTasks() {
-	for _, fp := range e.liveTasks() {
-		if len(fp.suspended) == 0 {
+	for _, fp := range e.flow.Tasks() {
+		if len(fp.Suspended) == 0 {
 			continue
 		}
-		held := e.settled(mirror.TriggerOf(fp.chain), subjectOf(fp.subject))
-		fp, ok := e.setHold(fp.id, func(fp *flowTask) { fp.suspended = held })
+		held := e.settled(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
+		fp, ok := e.flow.SetHold(fp.ID, func(fp *flow.Task) { fp.Suspended = held })
 		if !ok || len(held) > 0 {
 			continue
 		}
-		if !fp.operator {
-			fp.h.Resume(engineActor)
+		if !fp.Operator {
+			fp.Handle.Resume(flow.Actor)
 		}
 		e.recordHold(fp)
 	}
-}
-
-// liveTasks is every live task, copied out of the registry.
-func (e *Engine) liveTasks() []flowTask {
-	e.liveMu.Lock()
-	defer e.liveMu.Unlock()
-	out := make([]flowTask, 0, len(e.live))
-	for _, fp := range e.live {
-		out = append(out, fp)
-	}
-	return out
 }
 
 // parkedLaunch is launchSpawn's arguments, held until the work they are about is released.
@@ -368,10 +344,10 @@ func (e *Engine) releaseLaunches() {
 	if !e.isOpen() {
 		return
 	}
-	if !e.begin() {
+	if !e.flow.Begin() {
 		return // the engine was stopped, and its parked launches dropped (Stop)
 	}
-	defer e.work.Done()
+	defer e.flow.Begun()
 	e.parkMu.Lock()
 	all := e.parked
 	e.parked = nil
@@ -476,10 +452,10 @@ func (e *Engine) disarm(name, why string) {
 // HeldNow is everything this engine holds under suspensions now, each piece once however many
 // suspensions cover it: the live tasks a suspension holds, and how many questions are withdrawn
 // and launches parked.
-func (e *Engine) HeldNow() (tasks []LiveTask, questions, launches int) {
-	for _, fp := range e.liveTasks() {
-		if len(fp.suspended) > 0 {
-			tasks = append(tasks, fp.live())
+func (e *Engine) HeldNow() (tasks []flow.LiveTask, questions, launches int) {
+	for _, fp := range e.flow.Tasks() {
+		if len(fp.Suspended) > 0 {
+			tasks = append(tasks, fp.Listing())
 		}
 	}
 	for _, f := range e.flights() {
@@ -495,8 +471,8 @@ func (e *Engine) HeldNow() (tasks []LiveTask, questions, launches int) {
 // Holds is what this engine holds for one suspension now: live tasks it paused, questions it has
 // withdrawn, and launches parked that it covers.
 func (e *Engine) Holds(id string) (tasks, questions, launches int) {
-	for _, fp := range e.liveTasks() {
-		if slices.Contains(fp.suspended, id) {
+	for _, fp := range e.flow.Tasks() {
+		if slices.Contains(fp.Suspended, id) {
 			tasks++
 		}
 	}

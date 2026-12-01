@@ -3,6 +3,7 @@ package trigger
 import (
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
@@ -33,7 +34,7 @@ func TestReapLeavesTheRunThatTookTheID(t *testing.T) {
 			eng := New(entitytest.Store(t), task.AutoResolver{})
 			sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 			h := task.NewTask(id, sup, blockForever{}, noExec{})
-			eng.track(flowTask{id: id, subject: subj, h: h, occurrence: run2})
+			eng.track(flow.Task{ID: id, Subject: subj, Handle: h, Occurrence: run2})
 
 			eng.reap(entity.Event{Ref: mirror.Ref(id), Op: entity.Set, To: c.record.Payload()})
 
@@ -47,9 +48,7 @@ func TestReapLeavesTheRunThatTookTheID(t *testing.T) {
 			if !live || got != h {
 				t.Fatalf("a terminal record of another run retired the live task (live=%v)", live)
 			}
-			eng.liveMu.Lock()
-			ends := eng.ends
-			eng.liveMu.Unlock()
+			ends := eng.flow.EndsOwed()
 			if ends != 0 {
 				t.Fatalf("an end is owed (%d) for a task that did not end: a hook would run", ends)
 			}

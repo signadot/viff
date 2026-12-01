@@ -173,8 +173,8 @@ func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree 
 	live := map[string]bool{}
 	for _, eng := range engines {
 		for _, fp := range eng.matchFlow(m) {
-			at(subjectKey(fp.subject))
-			live[subjectKey(fp.subject)] = true
+			at(subjectKey(fp.Subject))
+			live[subjectKey(fp.Subject)] = true
 		}
 	}
 	// A subject with no work is shown when something would hold it, unless only active trees

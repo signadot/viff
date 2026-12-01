@@ -46,7 +46,7 @@ func (e *Engine) InstallTrigger(t rules.Trigger) error {
 // follows from it. Every check a rule faces is made first, with the old one still standing: a
 // file re-applied with a mistake in it is refused and leaves what stood standing.
 func (e *Engine) InstallTriggerAs(ctx context.Context, as string, t rules.Trigger) error {
-	if e.isClosing() {
+	if e.flow.IsClosing() {
 		return ErrClosing
 	}
 	// REPLACING A RULE IS ITS OWNER'S ACT, asked before anything is touched: the record is
@@ -194,10 +194,10 @@ func (e *Engine) RemoveTrigger(name string) bool {
 // end with no hook to run. Asked as work (begin), so a Close waits for a removal under way and
 // refuses one after it.
 func (e *Engine) RemoveTriggerAs(ctx context.Context, principal, name string) (bool, error) {
-	if !e.begin() {
+	if !e.flow.Begin() {
 		return false, ErrClosing
 	}
-	defer e.work.Done()
+	defer e.flow.Begun()
 	return e.removeTrigger(ctx, principal, name)
 }
 

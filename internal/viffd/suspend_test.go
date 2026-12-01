@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
@@ -512,7 +513,7 @@ func TestATaskKnowsWhoseHoldItIs(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("suspend = %d %s", code, msg)
 	}
-	if got := heldBy("first"); len(got) != 2 || got[0] != trigger.HeldByOperator || got[1] != held.ID {
+	if got := heldBy("first"); len(got) != 2 || got[0] != flow.HeldByOperator || got[1] != held.ID {
 		t.Fatalf("the paused task under a suspension is held by %v, want the operator and %s", got, held.ID)
 	}
 	code, msg = runVerb(t, ts, "resume", "first")
@@ -528,7 +529,7 @@ func TestATaskKnowsWhoseHoldItIs(t *testing.T) {
 	if code, _, msg := suspendAs(t, ts, "resume", "", "", lift); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
-	if got := heldBy("first"); len(got) != 1 || got[0] != trigger.HeldByOperator || first.count("resume") != 0 {
+	if got := heldBy("first"); len(got) != 1 || got[0] != flow.HeldByOperator || first.count("resume") != 0 {
 		t.Fatalf("after the lift the task is held by %v and resumed %d times, want the operator's hold standing",
 			got, first.count("resume"))
 	}
@@ -556,7 +557,7 @@ func TestATaskKnowsWhoseHoldItIs(t *testing.T) {
 	if code, _, msg := suspendAs(t, ts, "resume", "", "", lift); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
-	if got := heldBy("second"); len(got) != 1 || got[0] != trigger.HeldByOperator || second.count("resume") != 0 {
+	if got := heldBy("second"); len(got) != 1 || got[0] != flow.HeldByOperator || second.count("resume") != 0 {
 		t.Fatalf("after the lift the task is held by %v and resumed %d times, want the operator's hold standing",
 			got, second.count("resume"))
 	}
@@ -649,7 +650,7 @@ func TestAPackagesFlowIsShownByItsEngine(t *testing.T) {
 	if code, msg := runVerb(t, ts, "suspend", live); code != http.StatusOK {
 		t.Fatalf("flow suspend --task = %d %s", code, msg)
 	}
-	if got := tree("notes.seen.head").HeldBy; len(got) != 1 || got[0] != trigger.HeldByOperator {
+	if got := tree("notes.seen.head").HeldBy; len(got) != 1 || got[0] != flow.HeldByOperator {
 		t.Fatalf("flow show of the package's held task says heldBy %v, want the operator", got)
 	}
 	code, held, msg := suspendAs(t, ts, "suspend", tester, "", api.FlowSelect{Charter: "notes:note-the-head", Why: "reading it"})
