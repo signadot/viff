@@ -19,10 +19,13 @@ const fullTitle = title ? `${title} · viff` : 'viff — delivery work that runs
   <link rel="stylesheet" href="/pygments.css" />
   <ClientRouter />
   <script is:inline>
+    // Mark that JS is on (the landing hides its reveal sections until then) and
+    // apply the saved / preferred theme before first paint to avoid a flash.
     (function () {
+      document.documentElement.classList.add('js');
       try {
-        var t = localStorage.getItem('viff-theme');
-        if (t) document.documentElement.setAttribute('data-theme', t);
+        var saved = localStorage.getItem('viff-theme');
+        if (saved) document.documentElement.setAttribute('data-theme', saved);
         else if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.setAttribute('data-theme', 'light');
       } catch (e) {}
     })();

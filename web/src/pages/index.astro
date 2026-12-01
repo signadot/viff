@@ -2,133 +2,210 @@
 import Base from '../layouts/Base.astro';
 import Navbar from '../components/Navbar.astro';
 import systems from '../../../docs/_data/systems.json';
-
-const gates = [
-  { k: 'auto', c: 'auto', d: 'The action runs. No one is asked — work moves at machine speed where you trust it to.' },
-  { k: 'ask', c: 'ask', d: 'A person or an agent approves first. The question reaches them wherever they are — CLI, Slack, a pull request.' },
-  { k: 'park', c: 'park', d: 'The action is held. Nothing fires, nothing is lost — it waits in the open until you release it.' },
-];
+import '../styles/home.css';
 ---
 <Base>
   <Navbar />
-  <main class="home">
-    <section class="hero">
-      <div class="hero-inner fade-up">
-        <span class="eyebrow">open-source delivery runtime</span>
-        <h1>Delivery work that <span class="grad">runs itself</span><br />— as far as you let it.</h1>
-        <p class="lede">Viff watches GitHub, Slack, Linear and your repos. When something changes, it runs the agents and scripts you set up — on its own, or pausing to ask a person first.</p>
-        <div class="cta-row">
-          <a class="btn primary" href="/tutorial"><span class="p">$</span> viff up</a>
-          <a class="btn ghost" href="/concepts">How it works →</a>
+
+  <!-- backdrop layers: aurora atmosphere, animated signal mesh, masked grid -->
+  <div class="viff-atmos" aria-hidden="true"></div>
+  <canvas id="viff-mesh" aria-hidden="true"></canvas>
+  <div class="viff-veil" aria-hidden="true"></div>
+
+  <div class="viff-home">
+
+    <!-- HERO -->
+    <header class="hero">
+      <div class="wrap hero-grid">
+        <div class="reveal">
+          <span class="status-pill"><span class="live"></span> reacting · 2 gates open · 1 awaiting dana</span>
+          <h1>Delivery work that <span class="grad">runs itself</span> — as far as you let it.</h1>
+          <p class="lede">Viff is an open-source runtime that watches GitHub, Slack, Linear and your repos. When something changes, it runs the agents and scripts you set up — on its own, or pausing to ask a person first.</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="/tutorial"><span class="prompt">$</span> viff up</a>
+            <a class="btn btn-ghost" href="#loop">See how it works &rarr;</a>
+          </div>
+          <div class="hero-trust"><span>no orchestrator</span><span>every action named</span><span>open source</span></div>
         </div>
-        <div class="trust">
-          <span><b>{systems.counts.systems}</b> systems a task can reach</span>
-          <span><b>{systems.counts.verbs}</b> verbs</span>
-          <span>no orchestrator</span>
-          <span>every action named</span>
+
+        <div class="glass feed reveal" aria-label="A live feed of reactions as viff runs.">
+          <div class="feed-head"><span class="dot"></span> live reactions <span class="spacer">viff watch</span></div>
+          <div class="feed-body" id="viff-feed"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- WHAT VIFF DOES — a concrete worked example -->
+    <section id="example">
+      <div class="wrap">
+        <div class="reveal">
+          <div class="kicker"><span class="no">01</span><span class="eyebrow">What viff does</span></div>
+          <div class="section-head"><h2>You write the rules. Viff runs them — and stops to ask when it matters.</h2>
+            <p>Say your team keeps <span class="mono-accent">acme/app</span> on GitHub. You want failing checks fixed automatically, and merges to <span class="mono-accent">main</span> to wait for a person. You write that once; viff does it every time.</p></div>
+        </div>
+        <div class="example-grid">
+          <div class="charter glass reveal">
+            <div class="feed-head"><span class="dot" style="background:var(--viff-brand);box-shadow:0 0 8px rgba(var(--viff-brand-rgb),.8)"></span> charter — your rules <span class="spacer">acme/app</span></div>
+            <div class="charter-body"><span class="cmt"># when a pull request's checks fail</span>
+<span class="kw">when</span>  pr.checks <span class="op">=</span> failed
+  <span class="arr">→</span> run agent <span class="str">"make the checks pass"</span>   <span class="gc auto">auto</span>
+
+<span class="cmt"># when they pass, merge — but ask first</span>
+<span class="kw">when</span>  pr.checks <span class="op">=</span> passed
+  <span class="arr">→</span> merge into <span class="str">main</span>                 <span class="gc ask">ask · dana</span></div>
+          </div>
+
+          <div class="flow reveal">
+            <div class="flow-step trigger">
+              <h5>Checks fail on a pull request</h5>
+              <p><span class="path">github.acme.app.pr.42</span> — viff sees the change the moment GitHub reports it.</p>
+            </div>
+            <div class="flow-step auto">
+              <h5>Viff starts a coding agent <span class="chip auto">auto</span></h5>
+              <p>No one is asked. The agent checks out the branch, makes the checks pass, and pushes a fix — under its own name, where you can watch it.</p>
+            </div>
+            <div class="flow-step trigger">
+              <h5>Checks pass</h5>
+              <p>The agent's push is a change too, so GitHub re-runs the checks and viff reacts again.</p>
+            </div>
+            <div class="flow-step ask">
+              <h5>Viff asks Dana to approve <span class="chip ask">ask</span></h5>
+              <p>The merge waits. The question reaches Dana wherever she is — CLI, Slack, or the pull request — and nothing happens until she answers.</p>
+            </div>
+            <div class="flow-step done">
+              <h5>Dana says yes → merged to <span class="mono-accent">main</span></h5>
+              <p>Every step is recorded: who wrote the rule, what the agent did, who approved. One shared instance for the whole team.</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="band">
+    <!-- GATES -->
+    <section id="gates" class="gates">
       <div class="wrap">
-        <p class="kicker">Every reaction passes a gate</p>
-        <h2>You set how far the work goes on its own.</h2>
-        <div class="gates">
-          {gates.map((g) => (
-            <div class={`gate g-${g.c}`}>
-              <div class="signal"><b></b></div>
-              <h3>{g.k}</h3>
-              <p>{g.d}</p>
+        <div class="reveal">
+          <div class="kicker"><span class="no">02</span><span class="eyebrow">Every reaction passes a gate</span></div>
+          <div class="section-head"><h2>You set how far the work goes on its own.</h2>
+            <p>Each action a rule can take carries a gate. Its mode is the one dial between full autonomy and a full stop — set per action, changed any time.</p></div>
+        </div>
+        <div class="gate-grid">
+          <div class="gate g-auto reveal"><div class="signal"><b></b></div><h3>auto</h3><p class="what">The action runs. No one is asked — work moves at machine speed where you trust it to.</p><div class="meta"><span>mode: auto</span><span>&rarr; runs</span></div></div>
+          <div class="gate g-ask reveal"><div class="signal"><b></b></div><h3>ask</h3><p class="what">A person or an agent must approve first. The question reaches them wherever they are — CLI, Slack, a pull request.</p><div class="meta"><span>mode: ask</span><span>&rarr; awaits answer</span></div></div>
+          <div class="gate g-park reveal"><div class="signal"><b></b></div><h3>park</h3><p class="what">The action is held. Nothing fires, nothing is lost — it waits in the open until you release or retire it.</p><div class="meta"><span>mode: park</span><span>&rarr; held</span></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- QUICK START -->
+    <section id="start">
+      <div class="wrap split">
+        <div class="reveal">
+          <div class="kicker"><span class="no">03</span><span class="eyebrow">Quick start</span></div>
+          <div class="section-head"><h2>One process. Engine, task runtime and store.</h2>
+            <p><span class="mono-accent">viff up</span> starts everything — durable from the first run, no configuration to begin. Then seed a demo and watch a gate open.</p></div>
+          <div class="hero-cta" style="margin-top:26px"><a class="btn btn-ghost" href="/tutorial">Read the tutorial &rarr;</a></div>
+        </div>
+        <div class="glass reveal" style="overflow:hidden">
+          <div class="feed-head"><span class="dot" style="background:var(--viff-ask);box-shadow:0 0 8px rgba(var(--viff-ask-rgb),.8)"></span> bash — your machine</div>
+          <div class="code-panel"><span class="cmt"># build it — Go 1.27+</span>
+<span class="p">$</span> go build -o viff ./cmd/viff
+<span class="p">$</span> export <span class="fl">VIFF_ADDR</span>=localhost:9797
+
+<span class="cmt"># engine + task runtime + store, in one process</span>
+<span class="p">$</span> viff up
+<span class="ok">✓</span> store durable · runner ready · listening :9797
+
+<span class="cmt"># in another terminal: a charter, entities, a waiting gate</span>
+<span class="p">$</span> ./scripts/seed-demo.sh
+<span class="ok">●</span> 1 reaction fired · <span class="ok">1 gate waiting for you</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- NO ORCHESTRATOR -->
+    <section id="loop">
+      <div class="wrap split">
+        <div class="reveal">
+          <div class="kicker"><span class="no">04</span><span class="eyebrow">No orchestrator</span></div>
+          <div class="section-head"><h2>No plan to go stale.</h2>
+            <p>Viff works with things it doesn't own — a repository, a chat workspace, a person's time. It observes them and requests changes, but it can't stop them changing. So it keeps no plan. It reacts to what it last observed, through a shared store.</p></div>
+          <div class="feat-list">
+            <div class="feat"><span class="k">01</span><div><h4>Data changes</h4><p>Anyone may observe the store. A kinded path addresses every node; every commit has a revision.</p></div></div>
+            <div class="feat"><span class="k">02</span><div><h4>Rules match</h4><p>A rule fires when all its conditions hold. An action is data, not code — a new rule acts on what already stands.</p></div></div>
+            <div class="feat"><span class="k">03</span><div><h4>Actions write data</h4><p>The loop closes through the store, not a scheduler. Ask <span class="mono-accent">viff flow show</span> and the flow is derived, never stored.</p></div></div>
+          </div>
+        </div>
+        <div class="loop-card glass reveal">
+          <span class="tag">the reactive loop</span>
+          <svg class="loop-svg" viewBox="0 0 420 420" role="img" aria-hidden="true">
+            <path class="loop-path" d="M210 92 L328 210 L210 328 L92 210 Z"/>
+            <path class="loop-flow" d="M210 92 L328 210 L210 328 L92 210 Z"/>
+            <circle class="store-core" cx="210" cy="210" r="30"/>
+            <circle class="store-ring" cx="210" cy="210" r="44"/>
+            <text class="store-label" x="210" y="206" text-anchor="middle">the</text>
+            <text class="store-label" x="210" y="220" text-anchor="middle">store</text>
+            <g><rect class="node-box" x="156" y="56" width="108" height="46" rx="12"/><text class="node-label" x="210" y="78" text-anchor="middle">data</text><text class="node-sub" x="210" y="92" text-anchor="middle">changes</text></g>
+            <g><rect class="node-box" x="296" y="187" width="108" height="46" rx="12"/><text class="node-label" x="350" y="209" text-anchor="middle">trigger</text><text class="node-sub" x="350" y="223" text-anchor="middle">matches</text></g>
+            <g><rect class="node-box" x="156" y="318" width="108" height="50" rx="12"/><text class="node-label" x="210" y="338" text-anchor="middle">gate</text><circle class="gate-dot-a" cx="190" cy="353" r="4.5"/><circle class="gate-dot-k" cx="210" cy="353" r="4.5"/><circle class="gate-dot-p" cx="230" cy="353" r="4.5"/></g>
+            <g><rect class="node-box" x="16" y="187" width="108" height="46" rx="12"/><text class="node-label" x="70" y="209" text-anchor="middle">action</text><text class="node-sub" x="70" y="223" text-anchor="middle">fires</text></g>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- SYSTEMS -->
+    <section id="systems">
+      <div class="wrap">
+        <div class="reveal">
+          <div class="kicker"><span class="no">05</span><span class="eyebrow">Systems</span></div>
+          <div class="section-head"><h2>Viff watches the systems your work already lives in.</h2>
+            <p><strong>{systems.counts.systems} systems</strong> a task can reach, <strong>{systems.counts.verbs} verbs</strong> in all. This list is generated from viff's own system documents, so it never drifts from what the runtime honours — and you can add another with one function.</p></div>
+        </div>
+        <div class="sys-sheet reveal" role="table" aria-label="Every system a task can reach and the verbs it may call">
+          {systems.systems.map((s: any) => (
+            <div class="sys-row" role="row">
+              <span class="sys-sys" role="cell"><span class="dot"></span>{s.name}</span>
+              <span class="sys-verbs" role="cell">{s.verbs.map((v: any) => <span class="verb">{v.name}</span>)}</span>
             </div>
           ))}
         </div>
+        <p class="sys-foot reveal">Generated at build time from <code>pkg/systems</code> — the same documents viff serves at <code>mirror.systems.&lt;name&gt;</code>.</p>
       </div>
     </section>
 
-    <section class="wrap sys-sec">
-      <p class="kicker">Systems</p>
-      <h2>It speaks the tools your work already lives in.</h2>
-      <p class="sub">{systems.counts.systems} systems, {systems.counts.verbs} verbs — generated from viff's own source, never hand-listed.</p>
-      <div class="chips">
-        {systems.systems.map((s: any) => <a class="chip" href="/systems">{s.name}</a>)}
-      </div>
-      <a class="more" href="/systems">The full datasheet →</a>
-    </section>
-
-    <section class="wrap cta-final">
-      <div class="cta-card">
-        <h2>Bring your agents under rules you write.</h2>
-        <p>No configuration to start. Build it, run it, and watch the first gate open.</p>
-        <div class="cta-row center">
-          <a class="btn primary" href="/tutorial"><span class="p">$</span> viff up</a>
-          <a class="btn ghost" href="/concepts">Basic concepts →</a>
+    <!-- GOVERNANCE -->
+    <section>
+      <div class="wrap">
+        <div class="reveal">
+          <div class="kicker"><span class="no">06</span><span class="eyebrow">Shared, not personal</span></div>
+          <div class="section-head"><h2>One instance for the team. Every decision on the record.</h2></div>
+        </div>
+        <div class="gov">
+          <div class="reveal"><h4>Acts under a name</h4><p>A write, a task, an answer — each says who. People, agents and runners alike.</p></div>
+          <div class="reveal"><h4>Observable</h4><p>A task one person starts is visible to everyone who may read it, as data in the store.</p></div>
+          <div class="reveal"><h4>Steerable</h4><p>Whoever holds control steers the work while it runs — stop it without ending it.</p></div>
+          <div class="reveal"><h4>Recorded</h4><p>A kept record of every decision, so an answer is never a mystery later.</p></div>
         </div>
       </div>
     </section>
-  </main>
+
+    <!-- FINAL CTA -->
+    <section>
+      <div class="wrap">
+        <div class="cta-final reveal">
+          <span class="eyebrow" style="justify-content:center">Start in one command</span>
+          <h2 style="margin-top:16px">Bring your agents under rules you write.</h2>
+          <p>No configuration to start. Toward a viff instance on your own machine, the CLI acts as you — build it, run it, and watch the first gate open.</p>
+          <div class="cta-row"><a class="btn btn-primary" href="/tutorial"><span class="prompt">$</span> viff up</a><a class="btn btn-ghost" href="/concepts">Basic concepts &rarr;</a></div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // reveal-on-scroll, the live reaction feed, and the ambient signal mesh.
+    import '../scripts/home.ts';
+  </script>
 </Base>
-
-<style>
-  .home { overflow: hidden; }
-  .wrap { width: min(1080px, 92vw); margin-inline: auto; }
-  .eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--brand); }
-  .kicker { font-family: var(--font-mono); font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--brand); margin: 0 0 10px; }
-
-  .hero { position: relative; padding: 96px 0 80px; }
-  .hero::before {
-    content: ""; position: absolute; inset: 0; z-index: -1;
-    background:
-      radial-gradient(50% 50% at 70% 0%, rgba(var(--brand-rgb), .14), transparent 60%),
-      radial-gradient(40% 40% at 10% 20%, rgba(var(--auto-rgb), .06), transparent 60%);
-    -webkit-mask-image: radial-gradient(130% 90% at 50% 0%, #000, transparent 75%);
-    mask-image: radial-gradient(130% 90% at 50% 0%, #000, transparent 75%);
-  }
-  .hero-inner { width: min(1080px, 92vw); margin-inline: auto; text-align: center; }
-  h1 { font-size: clamp(36px, 6.2vw, 64px); font-weight: 680; margin: 18px 0 0; line-height: 1.06; letter-spacing: -.03em; }
-  .grad { background: linear-gradient(100deg, var(--brand-bright), var(--brand) 45%, var(--auto) 130%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-  .lede { margin: 22px auto 0; max-width: 56ch; font-size: clamp(16px, 2vw, 19px); color: var(--ink-dim); }
-  .cta-row { display: flex; gap: 13px; margin-top: 32px; flex-wrap: wrap; }
-  .cta-row.center { justify-content: center; }
-  .hero-inner .cta-row { justify-content: center; }
-  .btn { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 14px; font-weight: 500; padding: 12px 20px; border-radius: 11px; border: 1px solid transparent; transition: transform .14s, box-shadow .16s, border-color .16s; }
-  .btn:hover { text-decoration: none; transform: translateY(-2px); }
-  .btn.primary { color: #04131b; background: linear-gradient(180deg, var(--brand-bright), var(--brand)); box-shadow: 0 10px 28px -10px rgba(var(--brand-rgb), .8); }
-  .btn.primary .p { opacity: .5; }
-  .btn.ghost { color: var(--ink); background: var(--panel); border-color: var(--line); }
-  .btn.ghost:hover { border-color: var(--brand); }
-  /* a quiet spec line — hairline dividers, no bullet markers */
-  .trust { margin-top: 32px; display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: 6px; font-family: var(--font-mono); font-size: 12.5px; letter-spacing: .02em; color: var(--ink-faint); }
-  .trust span { padding: 2px 18px; border-left: 1px solid var(--line); line-height: 1.2; }
-  .trust span:first-child { border-left: 0; padding-left: 0; }
-  .trust b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-
-  .band { background: linear-gradient(var(--ground-2), transparent); border-block: 1px solid var(--line-soft); padding: 66px 0; margin-top: 20px; }
-  h2 { font-size: clamp(24px, 3.4vw, 34px); font-weight: 660; letter-spacing: -.02em; }
-  .sub { color: var(--ink-dim); margin: 12px 0 0; }
-  .gates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 34px; }
-  .gate { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 24px; overflow: hidden; transition: transform .16s, border-color .16s, box-shadow .16s; }
-  .gate::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, transparent, var(--g), transparent); }
-  .gate:hover { transform: translateY(-4px); border-color: rgba(var(--g-rgb), .5); box-shadow: 0 26px 50px -30px rgba(var(--g-rgb), .4); }
-  .signal { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: rgba(var(--g-rgb), .12); border: 1px solid rgba(var(--g-rgb), .3); margin-bottom: 16px; }
-  .signal b { width: 13px; height: 13px; border-radius: 50%; background: var(--g); box-shadow: 0 0 12px rgba(var(--g-rgb), .9); }
-  .gate h3 { font-family: var(--font-mono); font-size: 16px; color: var(--g); margin: 0; }
-  .gate p { margin: 10px 0 0; color: var(--ink-dim); font-size: 14.5px; }
-  .g-auto { --g: var(--auto); --g-rgb: var(--auto-rgb); }
-  .g-ask { --g: var(--ask); --g-rgb: var(--ask-rgb); }
-  .g-park { --g: var(--park); --g-rgb: var(--park-rgb); }
-
-  .sys-sec { padding: 70px 0 10px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 26px; }
-  .chip { font-family: var(--font-mono); font-size: 13px; color: var(--ink); padding: 7px 13px; border: 1px solid var(--line); border-radius: 100px; background: var(--panel); transition: all .14s; }
-  .chip:hover { border-color: var(--brand); color: var(--brand); text-decoration: none; transform: translateY(-2px); }
-  .more { display: inline-block; margin-top: 22px; font-family: var(--font-mono); font-size: 13.5px; }
-
-  .cta-final { padding: 70px 0 90px; }
-  .cta-card { position: relative; text-align: center; border: 1px solid var(--line); border-radius: 24px; padding: 60px 30px; overflow: hidden; background: var(--panel); }
-  .cta-card::before { content: ""; position: absolute; inset: 0; background: radial-gradient(70% 130% at 50% -10%, rgba(var(--brand-rgb), .18), transparent 60%); }
-  .cta-card > * { position: relative; }
-  .cta-card p { color: var(--ink-dim); margin: 14px 0 0; }
-
-  @media (max-width: 760px) { .gates { grid-template-columns: 1fr; } }
-</style>
