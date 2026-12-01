@@ -273,7 +273,7 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 			t.Fatal(err)
 		}
 		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
-		_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
+		_, err = eng.apply.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 	// AT THE DEPTH A FAN-OUT LANDS: the target `drift.finding`, the rule that derived, the
@@ -396,7 +396,7 @@ func TestEachRefusesAnElementWithNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
-	_, err = eng.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
+	_, err = eng.apply.applyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 	if err == nil {
 		t.Fatal("the firing succeeded; an element with no key must fail it")
 	}
@@ -496,7 +496,7 @@ func TestEachOverATaskAnswer(t *testing.T) {
 	}
 	subj := entity.RefAt("git", "commit", "viff/abc")
 	hook := trigs[0].Action.OnDone
-	if _, err := eng.applyOne(*hook, "review.onDone", firing.Occasion{Event: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
+	if _, err := eng.apply.applyOne(*hook, "review.onDone", firing.Occasion{Event: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
 		t.Fatalf("the hook failed: %v", err)
 	}
 
@@ -590,7 +590,7 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: head}}
-	if _, err := eng.applyOne(trigs[0].Action, "gather", oc, subj, refs.FromSubject); err != nil {
+	if _, err := eng.apply.applyOne(trigs[0].Action, "gather", oc, subj, refs.FromSubject); err != nil {
 		t.Fatalf("gather failed: %v", err)
 	}
 

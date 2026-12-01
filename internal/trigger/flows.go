@@ -265,7 +265,7 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 	// on `done` — any other terminal status is an off-ramp, and takes the hook path below so
 	// the element's own onFailed/onCancelled can run and the sequence stops there (fail-stop).
 	if status == task.Done && serr == nil {
-		if e.resumeSeq(fp.Chain, subject, oc) {
+		if e.apply.resumeSeq(fp.Chain, subject, oc) {
 			return
 		}
 	}
@@ -274,7 +274,7 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 	// element carries a hook for it — a failure nobody wrote an `onFailed` for is still a
 	// failure, and the run behind it is still over.
 	if status != task.Done && serr == nil {
-		e.stopSeq(fp.Chain, subject, status)
+		e.apply.stopSeq(fp.Chain, subject, status)
 	}
 	act := e.hooksOf(fp)
 	if act == nil {
@@ -306,7 +306,7 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 		// element above is the rule's as it stands, and reads by it.
 		oc.Within = o.within
 	}
-	err := e.applyAction(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
+	err := e.apply.applyAction(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
 	if errors.Is(err, ErrClosing) {
 		// Refused whole, as its charter is being taken down: no fault of the hook's, and nothing
 		// is written about it on a subject that outlives the charter.
@@ -314,10 +314,10 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 		return
 	}
 	if err != nil {
-		e.recordHookFailure(mirror.Ref(fp.ID), subj, chain, mirror.OccurrenceOf(ev.To), err)
+		e.apply.recordHookFailure(mirror.Ref(fp.ID), subj, chain, mirror.OccurrenceOf(ev.To), err)
 		return
 	}
-	e.clearHookFailure(subj, chain)
+	e.apply.clearHookFailure(subj, chain)
 }
 
 // recordHookFailure persists a completion hook's failure onto the task whose completion
@@ -340,20 +340,20 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 //
 // `hook` is one reserved name on an entity the engine and the mirror already co-own, the way
 // `viff` is one reserved root on a subject. status is the mirror's field and is left alone.
-func (e *Engine) recordHookFailure(ref, subj entity.Ref, chain string, occurrence int64, err error) {
-	e.recordHookTrouble(subj, chain, ref.Name(), occurrence, err)
-	e.recordTaskHookFailure(ref, chain, err)
+func (ap *applier) recordHookFailure(ref, subj entity.Ref, chain string, occurrence int64, err error) {
+	ap.recordHookTrouble(subj, chain, ref.Name(), occurrence, err)
+	ap.recordTaskHookFailure(ref, chain, err)
 }
 
 // recordTaskHookFailure is the task's half of recordHookFailure.
-func (e *Engine) recordTaskHookFailure(ref entity.Ref, chain string, err error) {
+func (ap *applier) recordTaskHookFailure(ref entity.Ref, chain string, err error) {
 	// AND SAID OUT LOUD. It was traced, which is off by default — so the paragraph above,
 	// about this being the failure an operator most needs to see, was true of the RECORD and
 	// not of the log. An operator who does not already suspect a hook has nothing to go on:
 	// the subject simply did not advance (git-issue 91jktrr3h12ksa8fgsn0).
-	e.logger.Warn("completion hook failed: the firing wrote nothing",
+	ap.logger.Warn("completion hook failed: the firing wrote nothing",
 		"chain", chain, "task", ref.String(), "err", err.Error())
-	e.writer.Modify(ref, func(cur entity.Payload) entity.Payload {
+	ap.writer.Modify(ref, func(cur entity.Payload) entity.Payload {
 		p := clonePayload(cur)
 		p["hook"] = entity.Obj{"chain": chain, "status": "failed", "err": err.Error()}
 		return p.Payload()
@@ -383,12 +383,12 @@ const hookTrouble = "hook"
 // Written as the hook's own writes are (patchEntity), so it is the rule's to write where the
 // hook's patch would have been, and it is no progress: a completion's write is not held by a
 // suspension, and begins no causal chain. task is "" where no task's completion ran the hook.
-func (e *Engine) recordHookTrouble(subj entity.Ref, chain, taskID string, occurrence int64, err error) {
+func (ap *applier) recordHookTrouble(subj entity.Ref, chain, taskID string, occurrence int64, err error) {
 	rec := entity.Obj{"chain": chain, "task": taskID, "occurrence": occurrence, "err": err.Error()}
 	patch := entity.Obj{ViffRoot: entity.Obj{CharterKey: entity.Obj{
 		mirror.TriggerOf(chain): entity.Obj{hookTrouble: rec}}}}.Payload()
-	if werr := e.writer.PatchSubject(chain, 0, subj, subj, patch); werr != nil {
-		e.logger.Warn("a completion hook's failure could not be recorded on its subject",
+	if werr := ap.writer.PatchSubject(chain, 0, subj, subj, patch); werr != nil {
+		ap.logger.Warn("a completion hook's failure could not be recorded on its subject",
 			"chain", chain, "subject", subj.String(), "err", werr.Error())
 	}
 }
@@ -396,9 +396,9 @@ func (e *Engine) recordHookTrouble(subj entity.Ref, chain, taskID string, occurr
 // clearHookFailure removes the rule's hook trouble from the subject once a hook of the same rule
 // about it has run cleanly: what it said is no longer why the subject stands where it does. It
 // writes only where there is something to remove, so a clean hook costs one read.
-func (e *Engine) clearHookFailure(subj entity.Ref, chain string) {
+func (ap *applier) clearHookFailure(subj entity.Ref, chain string) {
 	trig := mirror.TriggerOf(chain)
-	ent, ok, err := e.reader(trig).Get(subj)
+	ent, ok, err := ap.reader(trig).Get(subj)
 	if err != nil || !ok {
 		return
 	}
@@ -409,8 +409,8 @@ func (e *Engine) clearHookFailure(subj entity.Ref, chain string) {
 	// back whole through Modify, which drops a field only at the top of the payload, so a removal
 	// three levels down would merge away to nothing. As the rule, like the write it undoes.
 	at := subj.At(ViffRoot, CharterKey, trig, hookTrouble)
-	if _, _, werr := e.writer.Caused(chain, 0).Write(entity.Write{At: at}); werr != nil {
-		e.logger.Warn("a completion hook's old failure could not be cleared from its subject",
+	if _, _, werr := ap.writer.Caused(chain, 0).Write(entity.Write{At: at}); werr != nil {
+		ap.logger.Warn("a completion hook's old failure could not be cleared from its subject",
 			"chain", chain, "subject", subj.String(), "err", werr.Error())
 	}
 }

@@ -584,7 +584,7 @@ func (e *Engine) stratumForLocked(target match.Match) *strata.Stratum {
 // derives one entity is the failure this whole construct exists to stop being possible. A
 // charter that wants a nested answer flattened says so in its answer contract, where the shape is
 // already declared, or in the expression: `.[data.groups | flatten()]`.
-func (e *Engine) eachElements(spec *action.EachSpec, env launch.Binding) ([]entity.Payload, error) {
+func (ap *applier) eachElements(spec *action.EachSpec, env launch.Binding) ([]entity.Payload, error) {
 	over, _ := action.WholeExpr(spec.Over) // install-checked
 	node, err := launch.ExpandValue(over, env)
 	if err != nil {
@@ -629,15 +629,15 @@ const deriveFromField = "derivedFrom"
 
 // deriveContent resolves what a derive writes: its expressions evaluated against `subject` alone,
 // then the engine's linkage merged in.
-func (e *Engine) deriveContent(payload entity.Payload, chain string, oc firing.Occasion, subj entity.Ref, projection bool) (entity.Payload, error) {
-	sn, err := e.deriveSubject(oc, subj, payload)
+func (ap *applier) deriveContent(payload entity.Payload, chain string, oc firing.Occasion, subj entity.Ref, projection bool) (entity.Payload, error) {
+	sn, err := ap.deriveSubject(oc, subj, payload)
 	if err != nil {
 		return nil, err
 	}
 	// Against an environment holding ONLY the subject, not the payload that fired the action: a
 	// derive reaches its own subject and nothing else, and that is structural here rather than a
 	// rule enforced only at install.
-	expanded, err := refs.ExpandPatch(payload, launch.Binding{refs.RefSubject: sn}, firing.ReaderFor(e.store, oc))
+	expanded, err := refs.ExpandPatch(payload, launch.Binding{refs.RefSubject: sn}, firing.ReaderFor(ap.store, oc))
 	if err != nil {
 		return nil, err
 	}
@@ -649,17 +649,17 @@ func (e *Engine) deriveContent(payload entity.Payload, chain string, oc firing.O
 // derive, and clearing it here means the expression cannot resolve either: two ends saying the
 // same thing, so relaxing one alone cannot open the other. A derive that wrote something new on
 // every lap would wake the level above, which wakes the rule again.
-func (e *Engine) deriveSubject(oc firing.Occasion, subj entity.Ref, content entity.Payload) (map[string]any, error) {
+func (ap *applier) deriveSubject(oc firing.Occasion, subj entity.Ref, content entity.Payload) (map[string]any, error) {
 	w := refs.WantsOf(content)
 	w.Commit = false
-	return firing.SubjectFor(e.store, oc, subj, w)
+	return firing.SubjectFor(ap.store, oc, subj, w)
 }
 
 // eachContent resolves what ONE element derives: its `value` with `item` and the subject sn
 // evaluated, then the engine's linkage. deriveContent's twin. sn is deriveSubject's for
 // spec.Value, asked once per firing by the caller: it is the same for every element.
-func (e *Engine) eachContent(spec *action.EachSpec, chain string, oc firing.Occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
-	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), firing.ReaderFor(e.store, oc))
+func (ap *applier) eachContent(spec *action.EachSpec, chain string, oc firing.Occasion, subj entity.Ref, sn map[string]any, item entity.Payload) (entity.Payload, error) {
+	expanded, err := refs.ExpandPatch(spec.Value, eachEnvFor(sn, item), firing.ReaderFor(ap.store, oc))
 	if err != nil {
 		return nil, err
 	}

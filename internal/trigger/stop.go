@@ -44,7 +44,7 @@ func (e *Engine) Close() {
 		if l.a.Hooked() {
 			e.claims.Release(l.chain, l.subj)
 		}
-		e.stopSeq(l.chain, l.subj, task.Cancelled)
+		e.apply.stopSeq(l.chain, l.subj, task.Cancelled)
 	}
 }
 

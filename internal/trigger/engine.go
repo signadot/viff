@@ -211,11 +211,8 @@ type Engine struct {
 	// progress; nil suspends nothing. Set once, before anything is installed.
 	susp *suspend.Table
 
-	// shapes fingerprints each installed sequence by its carrier's chain, so a running
-	// sequence can tell that the charter moved under it. Recorded at install (see
-	// recordShapes) because hashing an action mutates its nodes.
-	shapeMu sync.Mutex
-	shapes  map[string]string
+	// apply applies a rule's action (trigger.go, seq.go).
+	apply *applier
 
 	// following is the engine's watch over its own records, from which the charter is derived
 	// (follow.go); nil before the engine starts. badRecords is the revision each record that
@@ -238,7 +235,6 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		stopped:  make(chan struct{}),
 		flow:     flow.NewRegistry(),
 		tripPace: causal.DefaultTripPace,
-		shapes:   map[string]string{},
 		watches:  map[string]*ruleWatches{},
 		kicks:    make(chan struct{}, 1),
 		every:    reconcileEvery,
@@ -255,6 +251,11 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Logger: e.logger, Trace: e.tracef}
 	e.claims = &claims.Book{Store: store, Owner: e.idOwner, Ctx: func() context.Context { return e.bgctx },
 		Logger: e.logger, Trace: e.tracef}
+	e.apply = &applier{shapes: map[string]string{}, store: store, writer: e.writer, claims: e.claims, flow: e.flow, troubles: &e.troubles,
+		logger: e.logger, trace: e.tracef,
+		owner: e.idOwner, rule: e.Rule, reader: e.reader, settled: e.settled, park: e.park,
+		spawn:       func(id string, spec launch.Spec) task.Handle { return e.spawn(id, spec) },
+		startHooked: e.startHooked}
 	e.causal.Cap = e.chainCap
 	return e
 }
@@ -298,6 +299,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.causal.Logger = l
 	e.claims.Logger = l
 	e.writer.Logger = l
+	e.apply.logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.

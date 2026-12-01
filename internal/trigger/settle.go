@@ -267,13 +267,13 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	}
 	// Where the run has got to is the subject's to say, and a subject unread says nothing: the
 	// claim stands, to be settled again (settleLeft).
-	facts, err := e.readSeqFacts(chain, subj)
+	facts, err := e.apply.readSeqFacts(chain, subj)
 	if err != nil {
 		e.logger.Warn("a run's claim could not be settled: its subject could not be read", "chain", chain, "subject", subj.String(), "err", err)
 		e.unsettled(err)
 		return false
 	}
-	if got := entity.Str(facts, seqShape); got != "" && got != e.shapeOf(chain) {
+	if got := entity.Str(facts, seqShape); got != "" && got != e.apply.shapeOf(chain) {
 		e.tracef("settle %s: the sequence changed while it was running; its claim on %s is released", chain, subj)
 		e.claims.Release(chain, subj)
 		return true
@@ -304,13 +304,13 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 			}
 			break
 		}
-		e.finishSeq(chain, *carrier, e.hookOccasion(rule, ev), subj, refs.FromCause)
+		e.apply.finishSeq(chain, *carrier, e.hookOccasion(rule, ev), subj, refs.FromCause)
 		return true
 	}
 	el, elChain := carrier.Seq[step], ids.SeqChain(chain, step)
 	if el.Spawn == nil {
-		e.recordHookTrouble(subj, elChain, "", 0, errRestarted)
-		e.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: errRestarted.Error()})
+		e.apply.recordHookTrouble(subj, elChain, "", 0, errRestarted)
+		e.apply.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: errRestarted.Error()})
 		e.claims.Release(chain, subj)
 		return true
 	}

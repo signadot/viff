@@ -441,7 +441,7 @@ func (e *Engine) admit(t rules.Trigger, hold *cause) {
 	e.trigMu.Unlock()
 	// The shapes of its sequences are a constant of the charter, recorded for every rule placed
 	// — a held one arms later, by the reconciler, and fires with them — and forgotten with it.
-	e.recordShapes(t)
+	e.apply.recordShapes(t)
 	switch {
 	case hold == nil:
 		if e.subtree {
@@ -486,7 +486,7 @@ func (e *Engine) unplaceLocked(name string) bool {
 	}
 	e.pending = slices.DeleteFunc(slices.Clone(e.pending), func(h held) bool { return named(h.Trigger) })
 	if armed || pending {
-		e.forgetShapes(name)
+		e.apply.forgetShapes(name)
 	}
 	return armed || pending
 }

@@ -358,7 +358,7 @@ func (e *Engine) releaseLaunches() {
 			kept = append(kept, l)
 			continue
 		}
-		h, err := e.launch(l.a, l.chain, l.subj, l.binding, l.occurrence, l.passed, l.within)
+		h, err := e.apply.launch(l.a, l.chain, l.subj, l.binding, l.occurrence, l.passed, l.within)
 		if h == nil && err == nil && len(e.settled(mirror.TriggerOf(l.chain), l.subj)) > 0 {
 			// A suspension landed between the check above and the start, which refuses under
 			// one (startHooked): the launch is held again, and not one that started nothing.
@@ -381,8 +381,8 @@ func (e *Engine) releaseLaunches() {
 			if err == nil {
 				err = errNotStarted
 			}
-			e.recordHookTrouble(l.subj, l.chain, "", l.occurrence, err)
-			e.publishSeq(carrier, 0, l.subj, entity.Obj{seqEnded: seqEndedError, seqReason: err.Error()})
+			e.apply.recordHookTrouble(l.subj, l.chain, "", l.occurrence, err)
+			e.apply.publishSeq(carrier, 0, l.subj, entity.Obj{seqEnded: seqEndedError, seqReason: err.Error()})
 			e.claims.Release(carrier, l.subj)
 		}
 	}

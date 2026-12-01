@@ -150,7 +150,7 @@ func run(t *testing.T, step int) (*Engine, entity.Store, *spawned, entity.Entity
 	t.Helper()
 	eng, store, sp := settleWorld(t, deploy(), "deploying")
 	claim, id := claimAt(t, eng, store, "deploy", false, 0)
-	eng.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqStep: step, seqSteps: 3, seqShape: eng.shapeOf("deploy")})
+	eng.apply.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqStep: step, seqSteps: 3, seqShape: eng.apply.shapeOf("deploy")})
 	return eng, store, sp, claim, id
 }
 
@@ -241,7 +241,7 @@ func TestSettlingARunClaim(t *testing.T) {
 		// What a run leaves whose onDone ran, and what a firing leaves that claimed a run
 		// already concluded and went no further.
 		eng, store, _, claim, id := run(t, 3)
-		eng.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqDone: true})
+		eng.apply.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqDone: true})
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 2)), entity.Obj{"status": string(task.Done)}.Payload())
 		eng.settleClaim(claim)
 		if got := subjectNow(t, store); got["stage"] != "deploying" {
@@ -378,7 +378,7 @@ func TestAnElementsClaimSettledFirstDoesNotKeepItsRunsClaim(t *testing.T) {
 // releases the claim and runs no hook again.
 func TestSettlingARunThatEndedReleasesItsClaim(t *testing.T) {
 	eng, store, _, claim, id := run(t, 0)
-	eng.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqEnded: string(task.Cancelled)})
+	eng.apply.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqEnded: string(task.Cancelled)})
 	if !eng.settleClaim(claim) || claimStands(t, store, id) {
 		t.Fatal("the claim of an ended run was not released")
 	}
@@ -539,13 +539,13 @@ func TestARunAtANewShapeIsCarriedOnPastTheConclusionOfTheOneBefore(t *testing.T)
 	eng, _, sp, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "closed"}.Payload())
 	// What a run that finished under an earlier shape of the sequence left.
-	eng.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqStep: 2, seqSteps: 2, seqShape: "0ld5hape", seqDone: true})
+	eng.apply.publishSeq("deploy", 0, prRef("1"), entity.Obj{seqStep: 2, seqSteps: 2, seqShape: "0ld5hape", seqDone: true})
 	now := subjectNow(t, store)
 	now["stage"] = "open"
 	entitytest.Set(t, store, prRef("1"), entity.Obj(now).Payload())
 	build := sp.wait(t, elementID(eng, 0))
 	waitFacts(t, store, "step 0 at the new shape", func(f map[string]any) bool {
-		return f[seqStep] == int64(0) && f[seqShape] == eng.shapeOf("deploy")
+		return f[seqStep] == int64(0) && f[seqShape] == eng.apply.shapeOf("deploy")
 	})
 	waitFacts(t, store, "the element's task tracked", func(map[string]any) bool { _, live := eng.Live(elementID(eng, 0)); return live })
 	stop() // viff goes down

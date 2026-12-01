@@ -75,7 +75,7 @@ const (
 const seqEndedError = "error"
 
 // startSeq begins carrier's sequence about subj, unless one is already running for it.
-func (e *Engine) startSeq(chain string, carrier action.Action, oc firing.Occasion, subj entity.Ref, src refs.RefSource) {
+func (ap *applier) startSeq(chain string, carrier action.Action, oc firing.Occasion, subj entity.Ref, src refs.RefSource) {
 	// CLAIM FIRST, then decide — not the other way round, and not because it reads better.
 	// Checking `done` before claiming leaves a window: a firing reads "not done", the run
 	// already in progress finishes and RELEASES, and the reader then wins a free claim and
@@ -84,41 +84,41 @@ func (e *Engine) startSeq(chain string, carrier action.Action, oc firing.Occasio
 	//
 	// The rule it teaches: every predicate guarding a decision must be evaluated UNDER the
 	// exclusive thing, or the exclusion guards nothing.
-	if !e.claims.Take(chain, subj, entity.Obj{"occurrence": oc.Commit.Rev}) {
-		e.tracef("seq %s: another run holds the claim for %s", chain, subj)
+	if !ap.claims.Take(chain, subj, entity.Obj{"occurrence": oc.Commit.Rev}) {
+		ap.trace("seq %s: another run holds the claim for %s", chain, subj)
 		return
 	}
 	// From here the decision is exclusive. `done` is a POLICY about repeating; the claim is a
 	// MECHANISM for exclusion. They answer different questions, and fusing them is what forced
 	// the autonomy to be maximally strict back when the mechanism could not be trusted.
-	shape := e.shapeOf(chain)
-	if e.seqConcluded(chain, subj, shape) {
-		e.tracef("seq %s: already ran to a conclusion for %s at this shape; not re-running", chain, subj)
-		e.claims.Release(chain, subj)
+	shape := ap.shapeOf(chain)
+	if ap.seqConcluded(chain, subj, shape) {
+		ap.trace("seq %s: already ran to a conclusion for %s at this shape; not re-running", chain, subj)
+		ap.claims.Release(chain, subj)
 		return
 	}
-	e.clearConclusion(chain, subj)
-	e.publishSeq(chain, oc.Parent, subj, entity.Obj{
+	ap.clearConclusion(chain, subj)
+	ap.publishSeq(chain, oc.Parent, subj, entity.Obj{
 		seqStep:  0,
 		seqSteps: len(carrier.Seq),
 		seqShape: shape,
 	})
-	e.advanceSeq(chain, carrier, 0, oc, subj, src, false)
+	ap.advanceSeq(chain, carrier, 0, oc, subj, src, false)
 }
 
 // clearConclusion removes what a run before left on the subject of how it concluded. A run
 // starts with none: what a run at an earlier shape left says nothing of this one, and read as
 // this one's it is a run that has concluded (settleRun). Each is removed at its path, where it
 // stands (clearHookFailure says why), so a subject that never ran the sequence is not written.
-func (e *Engine) clearConclusion(chain string, subj entity.Ref) {
-	facts := e.seqFacts(chain, subj)
+func (ap *applier) clearConclusion(chain string, subj entity.Ref) {
+	facts := ap.seqFacts(chain, subj)
 	trig := mirror.TriggerOf(chain)
 	for _, field := range []string{seqDone, seqEnded, seqReason} {
 		if entity.Get(facts, field) == nil {
 			continue
 		}
-		if _, _, err := e.writer.Caused(chain, 0).Write(entity.Write{At: subj.At(ViffRoot, CharterKey, trig, field)}); err != nil {
-			e.logger.Warn("a sequence's earlier conclusion could not be cleared from its subject",
+		if _, _, err := ap.writer.Caused(chain, 0).Write(entity.Write{At: subj.At(ViffRoot, CharterKey, trig, field)}); err != nil {
+			ap.logger.Warn("a sequence's earlier conclusion could not be cleared from its subject",
 				"chain", chain, "subject", subj.String(), "field", field, "err", err.Error())
 		}
 	}
@@ -135,31 +135,31 @@ func (e *Engine) clearConclusion(chain string, subj entity.Ref) {
 // resumed says the elements run off a task's completion (resumeSeq) rather than off a firing
 // (startSeq). There an element is a completion hook in all but name — it reads the task's facts,
 // and the viff instance as it is when the task ended — and a failure is one too: see failResumed.
-func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc firing.Occasion, subj entity.Ref, src refs.RefSource, resumed bool) {
+func (ap *applier) advanceSeq(chain string, carrier action.Action, i int, oc firing.Occasion, subj entity.Ref, src refs.RefSource, resumed bool) {
 	for ; i < len(carrier.Seq); i++ {
 		el := carrier.Seq[i]
 		elChain := ids.SeqChain(chain, i)
-		h, err := e.applyOne(el, elChain, oc, subj, src)
+		h, err := ap.applyOne(el, elChain, oc, subj, src)
 		if errors.Is(err, errHeld) {
 			// The element's own hooked spawn is held — a task of it is still ending about this
 			// subject, its onFailed not yet run — which is no failure of the element and no element
 			// that ran: this run releases, and the next commit tries again.
-			e.tracef("seq %s: element %d is held (%v); sequence stops", chain, i, err)
-			e.claims.Release(chain, subj)
+			ap.trace("seq %s: element %d is held (%v); sequence stops", chain, i, err)
+			ap.claims.Release(chain, subj)
 			return
 		}
 		if errors.Is(err, errParked) {
 			// A suspension holds what the element would start. Its writes have landed and its
 			// launch waits for the lift, so the element is in flight as one whose task is running
 			// is: the run keeps its claim, and the task the lift starts resumes it when it ends.
-			e.tracef("seq %s: element %d is parked; the sequence waits for the lift", chain, i)
+			ap.trace("seq %s: element %d is parked; the sequence waits for the lift", chain, i)
 			if resumed {
-				e.clearHookFailure(subj, elChain)
+				ap.clearHookFailure(subj, elChain)
 			}
 			return
 		}
 		if err != nil && resumed {
-			e.failResumed(chain, elChain, oc, subj, err)
+			ap.failResumed(chain, elChain, oc, subj, err)
 			return
 		}
 		if err != nil {
@@ -172,19 +172,19 @@ func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc firin
 			// are the transient ones — a reference that did not resolve at this commit, a store
 			// that was unavailable. Recording it would make a moment permanent. So this releases
 			// and lets the next commit try again, which costs an evaluation and no task.
-			e.tracef("seq %s: element %d failed (%v); sequence stops", chain, i, err)
-			e.claims.Release(chain, subj)
+			ap.trace("seq %s: element %d failed (%v); sequence stops", chain, i, err)
+			ap.claims.Release(chain, subj)
 			return
 		}
 		if resumed {
-			e.clearHookFailure(subj, elChain)
+			ap.clearHookFailure(subj, elChain)
 		}
 		if h != nil {
 			return // in flight; its completion resumes us
 		}
-		e.publishSeq(chain, oc.Parent, subj, entity.Obj{seqStep: i + 1})
+		ap.publishSeq(chain, oc.Parent, subj, entity.Obj{seqStep: i + 1})
 	}
-	e.finishSeq(chain, carrier, oc, subj, src)
+	ap.finishSeq(chain, carrier, oc, subj, src)
 }
 
 // failResumed ends a sequence whose element, resumed off a task's completion, failed.
@@ -202,15 +202,15 @@ func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc firin
 // alive. Ended, it is concluded at this shape like any off-ramp (seqConcluded).
 //
 // The record goes down before the claim comes back, for the reason stopSeq gives.
-func (e *Engine) failResumed(chain, elChain string, oc firing.Occasion, subj entity.Ref, err error) {
-	e.tracef("seq %s: element %s failed off a completion (%v); sequence ends", chain, elChain, err)
+func (ap *applier) failResumed(chain, elChain string, oc firing.Occasion, subj entity.Ref, err error) {
+	ap.trace("seq %s: element %s failed off a completion (%v); sequence ends", chain, elChain, err)
 	if mirror.IsTask(oc.Event.Ref) {
-		e.recordHookFailure(oc.Event.Ref, subj, elChain, occurrenceOf(oc), err)
+		ap.recordHookFailure(oc.Event.Ref, subj, elChain, occurrenceOf(oc), err)
 	} else {
-		e.recordHookTrouble(subj, elChain, "", occurrenceOf(oc), err)
+		ap.recordHookTrouble(subj, elChain, "", occurrenceOf(oc), err)
 	}
-	e.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: err.Error()})
-	e.claims.Release(chain, subj)
+	ap.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: err.Error()})
+	ap.claims.Release(chain, subj)
 }
 
 // occurrenceOf is the firing a hook's or a resumed element's trouble is about: the commit the
@@ -236,24 +236,24 @@ func occurrenceOf(oc firing.Occasion) int64 {
 // and no `done` is a run whose onDone is owed, and `done` is a run that owes nothing but its
 // claim. That second is also what a firing leaves that claimed a run already concluded and went
 // no further (startSeq), and the two are settled alike.
-func (e *Engine) finishSeq(chain string, carrier action.Action, oc firing.Occasion, subj entity.Ref, src refs.RefSource) {
-	defer e.claims.Release(chain, subj)
-	defer e.publishSeq(chain, oc.Parent, subj, entity.Obj{seqStep: len(carrier.Seq), seqDone: true})
+func (ap *applier) finishSeq(chain string, carrier action.Action, oc firing.Occasion, subj entity.Ref, src refs.RefSource) {
+	defer ap.claims.Release(chain, subj)
+	defer ap.publishSeq(chain, oc.Parent, subj, entity.Obj{seqStep: len(carrier.Seq), seqDone: true})
 	if carrier.OnDone != nil {
 		hook := chain + "." + "onDone"
-		if err := e.applyAction(*carrier.OnDone, hook, oc, []entity.Ref{subj}, src); err != nil {
+		if err := ap.applyAction(*carrier.OnDone, hook, oc, []entity.Ref{subj}, src); err != nil {
 			// Record it against the task whose completion got us here. A sequence can also
 			// finish without one — every element being a bare patch completes immediately — and
 			// then ev is the original triggering change, whose ref is the subject rather than a
 			// task. There is no task to hang it on in that case, so only the subject says.
 			if mirror.IsTask(oc.Event.Ref) {
-				e.recordHookFailure(oc.Event.Ref, subj, hook, occurrenceOf(oc), err)
+				ap.recordHookFailure(oc.Event.Ref, subj, hook, occurrenceOf(oc), err)
 			} else {
-				e.recordHookTrouble(subj, hook, "", occurrenceOf(oc), err)
+				ap.recordHookTrouble(subj, hook, "", occurrenceOf(oc), err)
 			}
 			return
 		}
-		e.clearHookFailure(subj, hook)
+		ap.clearHookFailure(subj, hook)
 	}
 }
 
@@ -272,25 +272,25 @@ func (e *Engine) finishSeq(chain string, carrier action.Action, oc firing.Occasi
 //
 // `step` is not touched: advanceSeq advances it only when an element COMPLETES, so it already
 // names the last one that did, and the element that failed is `step`+1.
-func (e *Engine) stopSeq(chain string, subj entity.Ref, status task.Status) {
+func (ap *applier) stopSeq(chain string, subj entity.Ref, status task.Status) {
 	carrier, idx, ok := ids.SeqIndexOf(chain)
 	if !ok {
 		return
 	}
 	// Only while `step` has not passed the element, as an advance is (resumeSeq): an end run a
 	// second time is not the run's to stop.
-	if step, ok := e.seqStep(carrier, subj); ok && step > idx {
+	if step, ok := ap.seqStep(carrier, subj); ok && step > idx {
 		return
 	}
 	// No causing commit — an off-ramp is downstream of a task finishing, which is where a
 	// causal chain ends (causal.go), the same parent resumeSeq publishes progress under.
-	e.publishSeq(carrier, 0, subj, entity.Obj{seqEnded: string(status)})
-	e.claims.Release(carrier, subj)
+	ap.publishSeq(carrier, 0, subj, entity.Obj{seqEnded: string(status)})
+	ap.claims.Release(carrier, subj)
 }
 
 // resumeSeq continues the sequence a just-completed element belonged to. Returns false if the
 // chain does not address a sequence element, in which case the ordinary hook path applies.
-func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc firing.Occasion) bool {
+func (ap *applier) resumeSeq(chain string, subj entity.Ref, oc firing.Occasion) bool {
 	// oc is the completion's occasion, built by applyHook: the finished task's event for its
 	// references, and the head for reads at a revision — the viff instance as it is now that the task
 	// has ended, so an element sees what the elements before it wrote. A resumed element begins
@@ -302,31 +302,31 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc firing.Occasion) bo
 	// The run's next steps are work that may launch, counted until they have run: a close waits
 	// for them, and a run whose element ends once its charter is being taken down ends here,
 	// cancelled, and starts nothing.
-	if !e.flow.Begin() {
-		e.stopSeq(chain, subj, task.Cancelled)
+	if !ap.flow.Begin() {
+		ap.stopSeq(chain, subj, task.Cancelled)
 		return true
 	}
-	defer e.flow.Begun()
+	defer ap.flow.Begun()
 	oc.Begun = true
-	t, ok := e.Rule(mirror.TriggerOf(chain))
+	t, ok := ap.rule(mirror.TriggerOf(chain))
 	if !ok {
-		e.tracef("seq %s: trigger gone; sequence cannot continue", chain)
-		e.claims.Release(carrierChain, subj)
+		ap.trace("seq %s: trigger gone; sequence cannot continue", chain)
+		ap.claims.Release(carrierChain, subj)
 		return true // it WAS a sequence element; there is just nothing left to advance into
 	}
 	carrier, ok := rules.Navigate(t, carrierChain)
 	if !ok {
-		e.tracef("seq %s: carrier %s no longer resolves; sequence stops", chain, carrierChain)
-		e.claims.Release(carrierChain, subj)
+		ap.trace("seq %s: carrier %s no longer resolves; sequence stops", chain, carrierChain)
+		ap.claims.Release(carrierChain, subj)
 		return true
 	}
 	// The charter may have moved under a running sequence — an inserted element shifts every
 	// index below it, so the successor at seq[idx+1] would be a DIFFERENT action than the one
 	// this sequence started under. The shape hash is what notices.
-	if want := e.shapeOf(carrierChain); !e.shapeMatches(carrierChain, subj, want) {
-		e.tracef("seq %s: the trigger's sequence changed while it was running; stopping rather "+
+	if want := ap.shapeOf(carrierChain); !ap.shapeMatches(carrierChain, subj, want) {
+		ap.trace("seq %s: the trigger's sequence changed while it was running; stopping rather "+
 			"than running whatever now sits at element %d", carrierChain, idx+1)
-		e.claims.Release(carrierChain, subj)
+		ap.claims.Release(carrierChain, subj)
 		return true
 	}
 	// AN ELEMENT'S END ADVANCES THE RUN ONLY WHILE `step` HAS NOT PASSED THAT ELEMENT. An end can
@@ -335,20 +335,20 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc firing.Occasion) bo
 	// again (settleClaim). Advancing again would run the next element beside its own live task.
 	// So the second end does nothing here, and the element's claim is released by the caller.
 	// A `step` that was not written (publishSeq) leaves the run to advance as it would have.
-	if step, ok := e.seqStep(carrierChain, subj); ok && step > idx {
+	if step, ok := ap.seqStep(carrierChain, subj); ok && step > idx {
 		return true
 	}
-	e.publishSeq(carrierChain, oc.Parent, subj, entity.Obj{seqStep: idx + 1})
+	ap.publishSeq(carrierChain, oc.Parent, subj, entity.Obj{seqStep: idx + 1})
 	// A resumed sequence is downstream of the task that just completed, so its elements
 	// read that task's facts — result and the rest — exactly as a hook does.
-	e.advanceSeq(carrierChain, *carrier, idx+1, oc, subj, refs.FromCause, true)
+	ap.advanceSeq(carrierChain, *carrier, idx+1, oc, subj, refs.FromCause, true)
 	return true
 }
 
 // seqStep is how many elements of the run at chain have completed about subj, as the subject
 // says it; ok is false where the subject says nothing.
-func (e *Engine) seqStep(chain string, subj entity.Ref) (int, bool) {
-	return stepIn(e.seqFacts(chain, subj))
+func (ap *applier) seqStep(chain string, subj entity.Ref) (int, bool) {
+	return stepIn(ap.seqFacts(chain, subj))
 }
 
 func stepIn(facts entity.Payload) (int, bool) {
@@ -377,8 +377,8 @@ func stepIn(facts entity.Payload) (int, bool) {
 // Scoped to the shape, so editing the sequence frees it — the same signal that stops a live
 // sequence walking into a charter that moved under it, and the one escape hatch a stopped run
 // has that does not depend on restarting anything.
-func (e *Engine) seqConcluded(chain string, subj entity.Ref, shape string) bool {
-	p := e.seqFacts(chain, subj)
+func (ap *applier) seqConcluded(chain string, subj entity.Ref, shape string) bool {
+	p := ap.seqFacts(chain, subj)
 	if p == nil {
 		return false
 	}
@@ -393,12 +393,12 @@ func (e *Engine) seqConcluded(chain string, subj entity.Ref, shape string) bool 
 }
 
 // seqFacts reads viff.<trigger-of-chain> off the subject, or nil.
-func (e *Engine) seqFacts(chain string, subj entity.Ref) entity.Payload {
-	facts, err := e.readSeqFacts(chain, subj)
+func (ap *applier) seqFacts(chain string, subj entity.Ref) entity.Payload {
+	facts, err := ap.readSeqFacts(chain, subj)
 	if err != nil {
 		// SAID, not folded into "no facts". These facts decide where a sequence has got to, so
 		// a read that did not happen looks exactly like a step that has not run.
-		e.logger.Warn("a sequence's facts could not be read; it will be judged as though the "+
+		ap.logger.Warn("a sequence's facts could not be read; it will be judged as though the "+
 			"subject carries none", "chain", chain, "subject", subj.String(), "err", err)
 		return nil
 	}
@@ -406,8 +406,8 @@ func (e *Engine) seqFacts(chain string, subj entity.Ref) entity.Payload {
 }
 
 // readSeqFacts is seqFacts for a caller that tells no facts from facts unread.
-func (e *Engine) readSeqFacts(chain string, subj entity.Ref) (entity.Payload, error) {
-	ent, ok, err := e.reader(mirror.TriggerOf(chain)).Get(subj)
+func (ap *applier) readSeqFacts(chain string, subj entity.Ref) (entity.Payload, error) {
+	ent, ok, err := ap.reader(mirror.TriggerOf(chain)).Get(subj)
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -416,8 +416,8 @@ func (e *Engine) readSeqFacts(chain string, subj entity.Ref) (entity.Payload, er
 
 // shapeMatches reports whether the sequence a subject is partway through is still the one the
 // charter declares.
-func (e *Engine) shapeMatches(chain string, subj entity.Ref, want string) bool {
-	p := e.seqFacts(chain, subj)
+func (ap *applier) shapeMatches(chain string, subj entity.Ref, want string) bool {
+	p := ap.seqFacts(chain, subj)
 	if p == nil {
 		return true // nothing recorded: nothing to contradict
 	}
@@ -435,10 +435,10 @@ func (e *Engine) shapeMatches(chain string, subj entity.Ref, want string) bool {
 // can, and a hop it did not count would be a hop the throttle cannot see. parent is 0 wherever
 // the sequence resumed off a task completing, which is the world coming back and the right
 // place for a chain to end.
-func (e *Engine) publishSeq(chain string, parent int64, subj entity.Ref, fields entity.Obj) {
+func (ap *applier) publishSeq(chain string, parent int64, subj entity.Ref, fields entity.Obj) {
 	patch := entity.Obj{ViffRoot: entity.Obj{CharterKey: entity.Obj{mirror.TriggerOf(chain): fields}}}.Payload()
-	if err := e.writer.Patch(chain, parent, subj, patch); err != nil {
-		e.tracef("seq %s: publishing progress on %s failed: %v", chain, subj, err)
+	if err := ap.writer.Patch(chain, parent, subj, patch); err != nil {
+		ap.trace("seq %s: publishing progress on %s failed: %v", chain, subj, err)
 	}
 }
 
@@ -451,35 +451,35 @@ func (e *Engine) publishSeq(chain string, parent int64, subj entity.Ref, fields 
 // them. Hashing an installed trigger from the completion path therefore mutates nodes another
 // goroutine may be reading, which the race detector duly caught. At install the trigger is not
 // yet live and nothing else holds it.
-func (e *Engine) recordShapes(t rules.Trigger) {
+func (ap *applier) recordShapes(t rules.Trigger) {
 	shapes := map[string]string{}
 	collectShapes(t.Name, &t.Action, shapes)
 	if len(shapes) == 0 {
 		return
 	}
-	e.shapeMu.Lock()
+	ap.shapeMu.Lock()
 	for k, v := range shapes {
-		e.shapes[k] = v
+		ap.shapes[k] = v
 	}
-	e.shapeMu.Unlock()
+	ap.shapeMu.Unlock()
 }
 
 // forgetShapes drops a removed trigger's fingerprints.
-func (e *Engine) forgetShapes(name string) {
-	e.shapeMu.Lock()
-	for k := range e.shapes {
+func (ap *applier) forgetShapes(name string) {
+	ap.shapeMu.Lock()
+	for k := range ap.shapes {
 		if mirror.TriggerOf(k) == name {
-			delete(e.shapes, k)
+			delete(ap.shapes, k)
 		}
 	}
-	e.shapeMu.Unlock()
+	ap.shapeMu.Unlock()
 }
 
 // shapeOf returns the fingerprint recorded for a sequence carrier, or "" if it holds none.
-func (e *Engine) shapeOf(chain string) string {
-	e.shapeMu.Lock()
-	defer e.shapeMu.Unlock()
-	return e.shapes[chain]
+func (ap *applier) shapeOf(chain string) string {
+	ap.shapeMu.Lock()
+	defer ap.shapeMu.Unlock()
+	return ap.shapes[chain]
 }
 
 // collectShapes walks an action tree, recording a hash at every chain that carries a sequence.

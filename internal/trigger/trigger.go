@@ -17,18 +17,58 @@ package trigger
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/claims"
 	"go.viff.dev/viff/internal/trigger/firing"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/trouble"
+	"go.viff.dev/viff/internal/trigger/writes"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
 )
+
+// applier applies a rule's action about a subject: its patch, its derives, its spawn and the
+// sequence it may carry. It is where the claim is taken BEFORE the firing writes (applyOne),
+// which is the order everything about a firing's end leans on.
+//
+// What it holds itself is the fingerprints of the installed sequences (shapes). The rest it is
+// given: the store and the components that write to it, and of the engine only what the fields
+// below name — how a task is started, where a launch waits out a suspension, who holds a
+// subject, and the rule a chain belongs to.
+type applier struct {
+	store    entity.Store
+	writer   *writes.Writer
+	claims   *claims.Book
+	flow     *flow.Registry
+	troubles *trouble.Log
+	logger   *slog.Logger
+	trace    func(format string, a ...any)
+
+	// shapes fingerprints each installed sequence by its carrier's chain, so a running
+	// sequence can tell that the charter changed under it (recordShapes).
+	shapeMu sync.Mutex
+	shapes  map[string]string
+
+	owner   func() string                                 // the engine's id owner
+	rule    func(name string) (rules.Trigger, bool)       // the rule armed or pending
+	reader  func(rule string) entity.Store                // the store as the rule reads it
+	settled func(rule string, subj entity.Ref) []string   // the suspensions holding a subject's work
+	park    func(l parkedLaunch)                          // keep a launch until a suspension lifts
+	spawn   func(id string, spec launch.Spec) task.Handle // the engine's spawner
+	// startHooked starts a task through start and has its end run hooks.
+	startHooked func(id string, spec launch.Spec, hooks *action.Action, chain string, within [][]string,
+		start func(id string, spec launch.Spec) task.Handle) task.Handle
+}
 
 // readField is the value at a dotted field path in v, nil where anything along it is missing.
 func readField(v entity.Payload, path string) entity.Payload {
@@ -48,21 +88,21 @@ func readField(v entity.Payload, path string) entity.Payload {
 // one member's bad reference must not stop the others — but the error is reported rather
 // than only traced, so a caller that has somewhere to record it (a completion hook, which
 // knows the task it belongs to) can persist it instead of dropping it into the log.
-func (e *Engine) applyAction(a action.Action, chain string, oc firing.Occasion, subjects []entity.Ref, src refs.RefSource) error {
+func (ap *applier) applyAction(a action.Action, chain string, oc firing.Occasion, subjects []entity.Ref, src refs.RefSource) error {
 	// AN ACTION THAT WOULD LAUNCH IS REFUSED WHOLE WHILE ITS CHARTER IS BEING TAKEN DOWN, its
 	// write with its launch: a hook's as a firing's. Asked under the lock the closing is set
 	// under and counted until this returns, so a close waits for a launch that began (Close),
 	// and for the steps of a sequence that run off it here.
 	if (a.Spawn != nil || len(a.Seq) > 0) && !oc.Begun {
-		if !e.flow.Begin() {
+		if !ap.flow.Begin() {
 			return ErrClosing
 		}
-		defer e.flow.Begun()
+		defer ap.flow.Begun()
 		oc.Begun = true
 	}
 	var first error
 	for _, subj := range subjects {
-		h, err := e.applyOne(a, chain, oc, subj, src)
+		h, err := ap.applyOne(a, chain, oc, subj, src)
 		if errors.Is(err, errHeld) {
 			continue // held, not failed: the hold's end owes the subject its evaluation (reconsider)
 		}
@@ -75,7 +115,7 @@ func (e *Engine) applyAction(a action.Action, chain string, oc firing.Occasion, 
 			}
 			// Kept on the rule, for its author: this is the one place every action passes
 			// through, a rule's own and a hook's and a gate's onDenied alike.
-			e.troubles.Failed(chain, subj, err)
+			ap.troubles.Failed(chain, subj, err)
 			continue // this subject does not advance
 		}
 		// A sequence starts once the carrier's own write has landed. It cannot also have
@@ -86,7 +126,7 @@ func (e *Engine) applyAction(a action.Action, chain string, oc firing.Occasion, 
 			steps := oc
 			steps.Passed = nil
 			steps.Denied = nil // as passed: the first step would have it and the rest would not
-			e.startSeq(chain, a, steps, subj, src)
+			ap.startSeq(chain, a, steps, subj, src)
 		}
 	}
 	return first
@@ -96,7 +136,7 @@ func (e *Engine) applyAction(a action.Action, chain string, oc firing.Occasion, 
 // spawned task (nil when the action starts none) and the write's error, which is what lets
 // a sequence tell "this element is running" from "this element is already finished" — the
 // distinction advanceSeq turns on.
-func (e *Engine) applyOne(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+func (ap *applier) applyOne(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
 	// A HOOKED SPAWN HOLDS ITS SUBJECT. An action whose spawn carries a completion hook takes a
 	// claim on (action, subject) before it writes anything, and the rule does not fire about
 	// the subject again until the hook has run: applyHook releases the claim on every path out,
@@ -110,16 +150,16 @@ func (e *Engine) applyOne(a action.Action, chain string, oc firing.Occasion, sub
 	// pays what it is owed where no task is left to (Settle). fireOne asks the
 	// same question before the gates (heldForHook); this is the answer that cannot be raced.
 	hooked := a.Hooked()
-	if hooked && !e.claims.Take(chain, subj, entity.Obj{mirror.ClaimOfField: mirror.ClaimOfSpawn, "occurrence": oc.Commit.Rev}) {
-		e.tracef("trigger %s: a task of this action holds %s until its hook has run; not firing", chain, subj)
+	if hooked && !ap.claims.Take(chain, subj, entity.Obj{mirror.ClaimOfField: mirror.ClaimOfSpawn, "occurrence": oc.Commit.Rev}) {
+		ap.trace("trigger %s: a task of this action holds %s until its hook has run; not firing", chain, subj)
 		return nil, errHeld
 	}
-	h, err := e.applyClaimed(a, chain, oc, subj, src)
+	h, err := ap.applyClaimed(a, chain, oc, subj, src)
 	// A claim outlives this call only on a task that will end: one started, or parked for a
 	// suspension to lift (launchSpawn), which starts then. Anything else — a reference that did
 	// not resolve, a write refused, no spawner — leaves no task to release it.
 	if hooked && h == nil && !errors.Is(err, errParked) {
-		e.claims.Release(chain, subj)
+		ap.claims.Release(chain, subj)
 	}
 	return h, err
 }
@@ -136,10 +176,10 @@ var errParked = errors.New("a suspension holds the launch until it lifts")
 var errHeld = errors.New("a task of this action holds the subject until its hook has run")
 
 // applyClaimed is applyOne past the claim: the write, then the spawn.
-func (e *Engine) applyClaimed(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+func (ap *applier) applyClaimed(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
 	// What expressions read by name: the cause's payload for a hook, the subject's own otherwise.
 	// Resolved once, so a patch and a spawn in one action cannot disagree about what `x` means.
-	root := firing.RefPayload(e.store, oc.Event, subj, src)
+	root := firing.RefPayload(ap.store, oc.Event, subj, src)
 
 	// EVERYTHING IS RESOLVED BEFORE ANYTHING IS WRITTEN. The patch is what takes the subject
 	// out of the rule's selection, so a patch that lands ahead of a derive that then fails is
@@ -161,18 +201,18 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc firing.Occasion,
 		// dropped: the store distinguishes an absent key from a null one, so omitting it would
 		// launder "the task never said" into "the task said nothing", which a match reads as a
 		// different fact. `?.` and `??` are how a charter says what absence means.
-		sn, err := firing.SubjectFor(e.store, oc, subj, refs.WantsOf(a.Patch))
+		sn, err := firing.SubjectFor(ap.store, oc, subj, refs.WantsOf(a.Patch))
 		if err != nil {
-			e.tracef("trigger %s: %v; not spawning", chain, err)
+			ap.trace("trigger %s: %v; not spawning", chain, err)
 			return nil, err
 		}
-		patch, err = refs.ExpandPatch(a.Patch, oc.BindDenied(refs.RefEnv(root, sn, src)), firing.ReaderFor(e.store, oc))
+		patch, err = refs.ExpandPatch(a.Patch, oc.BindDenied(refs.RefEnv(root, sn, src)), firing.ReaderFor(ap.store, oc))
 		if err != nil {
-			e.tracef("trigger %s: patch on %s could not be resolved (%v); not spawning", chain, subj, err)
+			ap.trace("trigger %s: patch on %s could not be resolved (%v); not spawning", chain, subj, err)
 			return nil, err
 		}
 	}
-	derived, err := e.resolveDerives(a, chain, oc, subj, root, src)
+	derived, err := ap.resolveDerives(a, chain, oc, subj, root, src)
 	if err != nil {
 		return nil, err
 	}
@@ -183,11 +223,11 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc firing.Occasion,
 		// no engine-caused cause — a completion hook, whose event comes off a task finishing —
 		// and 0 is exactly right there: the world came back, so the chain starts again. See
 		// causal.go.
-		if err := e.writer.PatchSubject(chain, oc.Parent, subj, subj, patch); err != nil {
+		if err := ap.writer.PatchSubject(chain, oc.Parent, subj, subj, patch); err != nil {
 			// Fail the firing rather than continuing into the spawn: a task started about
 			// a state the trigger FAILED to establish is worse than no task at all, and it
 			// would be the harder failure to read afterwards.
-			e.tracef("trigger %s: patch on %s failed (%v); not spawning", chain, subj, err)
+			ap.trace("trigger %s: patch on %s failed (%v); not spawning", chain, subj, err)
 			return nil, err
 		}
 	}
@@ -200,24 +240,24 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc firing.Occasion,
 		// level. Losing it would not loosen the throttle's bound — a chain never returns to a
 		// stratum it has left, so a per-segment count still trips — but it would truncate the
 		// report, which names the rules that looped by walking back parents (causal.go).
-		if err := e.writer.PatchSubject(chain, oc.Parent, subj, d.ref, d.payload); err != nil {
-			e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.ref, err)
+		if err := ap.writer.PatchSubject(chain, oc.Parent, subj, d.ref, d.payload); err != nil {
+			ap.trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.ref, err)
 			return nil, err
 		}
 	}
 	if a.Spawn == nil {
 		return nil, nil
 	}
-	value, err := e.spawnSubjectValue(chain, oc, subj, root, src)
+	value, err := ap.spawnSubjectValue(chain, oc, subj, root, src)
 	if err != nil {
-		e.tracef("trigger %s: %v; not spawning", chain, err)
+		ap.trace("trigger %s: %v; not spawning", chain, err)
 		return nil, err
 	}
 	b := oc.BindDenied(refs.BindingFor(root, subj, value))
 	if src == refs.FromCause {
 		refs.TaskFacts(b)
 	}
-	return e.launchSpawn(a, chain, subj, b, oc.Commit.Rev, oc.Passed, oc.Within)
+	return ap.launchSpawn(a, chain, subj, b, oc.Commit.Rev, oc.Passed, oc.Within)
 }
 
 // spawnSubjectValue is what `subject.value` is in a spawn's expressions: the subject's payload,
@@ -233,17 +273,17 @@ func (e *Engine) applyClaimed(a action.Action, chain string, oc firing.Occasion,
 // A firing with no commit has nothing to read the subject at, so its subject has no value, and an
 // expression reading one is refused as any absent path is. A read that fails fails the firing,
 // as the hook's patch does.
-func (e *Engine) spawnSubjectValue(chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload,
+func (ap *applier) spawnSubjectValue(chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload,
 	src refs.RefSource) (entity.Payload, error) {
 	if src != refs.FromCause {
 		return root, nil
 	}
 	if oc.Commit.Rev == 0 {
-		e.tracef("trigger %s: no causing commit to read %s at; the spawn's %s has no %s",
+		ap.trace("trigger %s: no causing commit to read %s at; the spawn's %s has no %s",
 			chain, subj, refs.RefSubject, refs.SubjPartValue)
 		return nil, nil
 	}
-	return firing.SubjectValueAt(e.store, oc, subj)
+	return firing.SubjectValueAt(ap.store, oc, subj)
 }
 
 // derivedWrite is one entity an action derives, resolved: where it goes and what it holds.
@@ -259,7 +299,7 @@ type derivedWrite struct {
 // resolved against a root holding nothing else. What the engine adds beyond that is the
 // linkage — which subject this derivation is about — on the precedent the spawn sets for its
 // own subject.
-func (e *Engine) resolveDerives(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
+func (ap *applier) resolveDerives(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
 	var out []derivedWrite
 	for _, d := range a.Derives() {
 		// A FAN-OUT: one derived entity per element of `over`, addressed by `key`.
@@ -272,27 +312,27 @@ func (e *Engine) resolveDerives(a action.Action, chain string, oc firing.Occasio
 			// The subject parts `over` and `key` reach for: `over: .[subject.value.findings]` is
 			// the trigger-side spelling and it costs a read at the causing commit, which is
 			// exactly what wantsOf exists to ask for rather than always paying.
-			sn, err := firing.SubjectFor(e.store, oc, subj, refs.WantsOf(d.Each.Over).Or(refs.WantsOf(d.Each.Key)))
+			sn, err := firing.SubjectFor(ap.store, oc, subj, refs.WantsOf(d.Each.Over).Or(refs.WantsOf(d.Each.Key)))
 			if err != nil {
-				e.tracef("trigger %s: %v; not spawning", chain, err)
+				ap.trace("trigger %s: %v; not spawning", chain, err)
 				return nil, err
 			}
-			elems, err := e.eachElements(d.Each, refs.RefEnv(root, sn, src))
+			elems, err := ap.eachElements(d.Each, refs.RefEnv(root, sn, src))
 			if err != nil {
-				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
+				ap.trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 				return nil, err
 			}
 			// What each element's `value` reads of the subject is one question, asked once here
 			// rather than once per element: the answer is the same for all of them.
-			valueSubj, err := e.deriveSubject(oc, subj, d.Each.Value)
+			valueSubj, err := ap.deriveSubject(oc, subj, d.Each.Value)
 			if err != nil {
-				e.tracef("trigger %s: %v; not spawning", chain, err)
+				ap.trace("trigger %s: %v; not spawning", chain, err)
 				return nil, err
 			}
 			for i, item := range elems {
 				key, err := eachKey(d.Each, eachEnvFor(sn, item), i)
 				if err != nil {
-					e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
+					ap.trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 					return nil, err
 				}
 				segs := eachSegs(ids.ChainID(chain), subj, key)
@@ -300,9 +340,9 @@ func (e *Engine) resolveDerives(a action.Action, chain string, oc firing.Occasio
 					segs = namedSegs(key) // author-named: the place plus the value, see deriveTarget.ID
 				}
 				ref := d.RefFor(segs...)
-				payload, err := e.eachContent(d.Each, chain, oc, subj, valueSubj, item)
+				payload, err := ap.eachContent(d.Each, chain, oc, subj, valueSubj, item)
 				if err != nil {
-					e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
+					ap.trace("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
 					return nil, err
 				}
 				out = append(out, derivedWrite{ref: ref, payload: payload})
@@ -314,14 +354,14 @@ func (e *Engine) resolveDerives(a action.Action, chain string, oc firing.Occasio
 			// A KEYED derive: one entity per value, addressed the way a fan-out's elements are.
 			// The key is read from the same environment the content is, so
 			// `key: .[subject.value.sha]` says "one of these per tip".
-			sn, err := firing.SubjectFor(e.store, oc, subj, refs.WantsOf(d.Key))
+			sn, err := firing.SubjectFor(ap.store, oc, subj, refs.WantsOf(d.Key))
 			if err != nil {
-				e.tracef("trigger %s: %v; not spawning", chain, err)
+				ap.trace("trigger %s: %v; not spawning", chain, err)
 				return nil, err
 			}
 			key, err := keyText(d.Key, launch.Binding{refs.RefSubject: sn})
 			if err != nil {
-				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
+				ap.trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 				return nil, err
 			}
 			segs = eachSegs(ids.ChainID(chain), subj, key)
@@ -329,22 +369,22 @@ func (e *Engine) resolveDerives(a action.Action, chain string, oc firing.Occasio
 		if d.ID != nil {
 			// AN AUTHOR-NAMED derive: the same key, addressed by itself. See deriveTarget.ID
 			// for what the composition bought and who pays for it now.
-			sn, err := firing.SubjectFor(e.store, oc, subj, refs.WantsOf(d.ID))
+			sn, err := firing.SubjectFor(ap.store, oc, subj, refs.WantsOf(d.ID))
 			if err != nil {
-				e.tracef("trigger %s: %v; not spawning", chain, err)
+				ap.trace("trigger %s: %v; not spawning", chain, err)
 				return nil, err
 			}
 			key, err := keyText(d.ID, launch.Binding{refs.RefSubject: sn})
 			if err != nil {
-				e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
+				ap.trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.Addr(), err)
 				return nil, err
 			}
 			segs = namedSegs(key)
 		}
 		ref := d.RefFor(segs...)
-		payload, err := e.deriveContent(d.Payload, chain, oc, subj, action.LiteralKey(d.ID) != "")
+		payload, err := ap.deriveContent(d.Payload, chain, oc, subj, action.LiteralKey(d.ID) != "")
 		if err != nil {
-			e.tracef("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
+			ap.trace("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
 			return nil, err
 		}
 		out = append(out, derivedWrite{ref: ref, payload: payload})
@@ -360,16 +400,16 @@ func (e *Engine) resolveDerives(a action.Action, chain string, oc firing.Occasio
 // subject's own otherwise, and the subject; occurrence is the store
 // revision this run is about, 0 when nothing caused it; passed is the gates the firing passed,
 // nil for a launch no firing's gates admitted.
-func (e *Engine) launchSpawn(a action.Action, chain string, subj entity.Ref, b launch.Binding,
+func (ap *applier) launchSpawn(a action.Action, chain string, subj entity.Ref, b launch.Binding,
 	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
 	// A SUSPENDED SUBJECT STARTS NOTHING. A hook's writes and derives have landed by now —
 	// recording is not progress — and what it would start is parked here. The lift starts it.
-	if held := e.settled(mirror.TriggerOf(chain), subj); len(held) > 0 {
-		e.park(parkedLaunch{a: a, chain: chain, subj: subj, binding: b, occurrence: occurrence, passed: passed, within: within})
-		e.tracef("%s: %s is suspended (%s); its launch is parked", chain, subj, strings.Join(held, ", "))
+	if held := ap.settled(mirror.TriggerOf(chain), subj); len(held) > 0 {
+		ap.park(parkedLaunch{a: a, chain: chain, subj: subj, binding: b, occurrence: occurrence, passed: passed, within: within})
+		ap.trace("%s: %s is suspended (%s); its launch is parked", chain, subj, strings.Join(held, ", "))
 		return nil, errParked
 	}
-	return e.launch(a, chain, subj, b, occurrence, passed, within)
+	return ap.launch(a, chain, subj, b, occurrence, passed, within)
 }
 
 // ownerSettle is how long a firing spawning `as: subject` waits for the subject's owner record to
@@ -378,7 +418,7 @@ const ownerSettle = 250 * time.Millisecond
 
 // launch is launchSpawn past the suspension: what a parked launch re-enters when it is released.
 // within is the firing's narrowing (occasion.within), which the task's hooks read by.
-func (e *Engine) launch(a action.Action, chain string, subj entity.Ref, b launch.Binding,
+func (ap *applier) launch(a action.Action, chain string, subj entity.Ref, b launch.Binding,
 	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
 	spec, refused := a.Spawn.Bind(b)
 	// What the firing's gates settled, the engine's to say and nobody else's: it is what a
@@ -396,7 +436,7 @@ func (e *Engine) launch(a action.Action, chain string, subj entity.Ref, b launch
 	if spec.As == launch.AsSubject {
 		// SETTLED, because this firing may be hearing the write that made the subject before the
 		// record saying who made it has landed (entity.SettledOwnerOf).
-		owner, err := entity.SettledOwnerOf(e.store, subj, ownerSettle)
+		owner, err := entity.SettledOwnerOf(ap.store, subj, ownerSettle)
 		if err != nil {
 			return nil, fmt.Errorf("spawn as the owner of %s: whose it is could not be read: %w", subj, err)
 		}
@@ -424,7 +464,7 @@ func (e *Engine) launch(a action.Action, chain string, subj entity.Ref, b launch
 	// fire when it reaches a terminal status. chain is this action's kpath, so a hook's own
 	// spawn — or a sequence's next element — gets a distinct, deterministic id.
 	hooks := a
-	id := ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj)
+	id := ids.SpawnID(ap.owner(), ids.ChainID(chain), subj)
 	// AN EXPRESSION THAT WILL NOT EXPAND REFUSES THE LAUNCH, as an absent reference refuses a
 	// patch: a `$[subject.value.handoff.summary]` put after the handoff was cleared, a
 	// `$[data.summary]` on a result without one, a `$[now()]`. Bind left it as written, and a
@@ -444,15 +484,15 @@ func (e *Engine) launch(a action.Action, chain string, subj entity.Ref, b launch
 	// so the hooks run either way.
 	if refused != nil {
 		err := fmt.Errorf("spawn refused: %w", refused)
-		e.tracef("trigger %s: %v; the task fails without starting", chain, err)
-		e.troubles.Failed(chain, subj, err)
+		ap.trace("trigger %s: %v; the task fails without starting", chain, err)
+		ap.troubles.Failed(chain, subj, err)
 		spec.Refusal = err.Error()
-		return e.startHooked(id, spec, &hooks, chain, within, func(id string, spec launch.Spec) task.Handle {
-			if h := e.spawn(id, spec); h != nil {
+		return ap.startHooked(id, spec, &hooks, chain, within, func(id string, spec launch.Spec) task.Handle {
+			if h := ap.spawn(id, spec); h != nil {
 				return h
 			}
 			return task.FailedHandle(spec.Refusal)
 		}), nil
 	}
-	return e.startHooked(id, spec, &hooks, chain, within, e.spawn), nil
+	return ap.startHooked(id, spec, &hooks, chain, within, ap.spawn), nil
 }

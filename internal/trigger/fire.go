@@ -301,7 +301,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 		// writes or spawns under is where a reader can go and find the words. What fails in
 		// it is kept on the rule by apply, per subject.
 		chain := t.Name + "." + rules.DeniedField
-		if err := e.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
+		if err := e.apply.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
 			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.Denied[firing.DeniedPartGate], err)
 		}
 		return // some gate denied — no budget consumed
@@ -319,7 +319,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 	// What fails in it is kept on the rule by apply, per subject (trouble.go): the firing has no
 	// task to write a failure on, and its author is who can mend it.
 	oc.Passed = append(oc.Passed, v.Passed...)
-	_ = e.applyAction(t.Action, t.Name, oc, subjects, refs.FromSubject)
+	_ = e.apply.applyAction(t.Action, t.Name, oc, subjects, refs.FromSubject)
 }
 
 // askGates puts the rule's gates to their answerers about subj and waits for all of them. An auto

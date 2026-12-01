@@ -281,7 +281,7 @@ func TestSeqDoneIsARepeatPolicy(t *testing.T) {
 	}
 	shape := seqShapeHash(tr.Action.Seq)
 
-	if eng.seqConcluded("review", ref, shape) {
+	if eng.apply.seqConcluded("review", ref, shape) {
 		t.Error("an untouched subject reads as already done")
 	}
 	if err := eng.writer.PatchSubject("review", 0, ref, ref, entity.Obj{
@@ -289,10 +289,10 @@ func TestSeqDoneIsARepeatPolicy(t *testing.T) {
 	}.Payload()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if !eng.seqConcluded("review", ref, shape) {
+	if !eng.apply.seqConcluded("review", ref, shape) {
 		t.Error("a completed sequence does not read as done")
 	}
-	if eng.seqConcluded("review", ref, "a-different-shape") {
+	if eng.apply.seqConcluded("review", ref, "a-different-shape") {
 		t.Error("a completed run still settles a DIFFERENT sequence; an edit should free it")
 	}
 }
@@ -353,7 +353,7 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	}
 	// Editing the sequence is the one thing that frees it — the same escape hatch a completed
 	// run has, and the only one that does not involve restarting anything.
-	if eng.seqConcluded("review", ref, "a-different-shape") {
+	if eng.apply.seqConcluded("review", ref, "a-different-shape") {
 		t.Error("a stopped run still settles a DIFFERENT sequence")
 	}
 }

@@ -163,7 +163,7 @@ func TestFlowTreeSeqCarrierHooks(t *testing.T) {
 	// And the sequence says it is done once that hook has run (finishSeq), which is what the
 	// carrier's status is read from.
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if d := entity.Get(eng.seqFacts("build", prRef("1")), seqDone); d != nil && d.Bool {
+		if d := entity.Get(eng.apply.seqFacts("build", prRef("1")), seqDone); d != nil && d.Bool {
 			break
 		}
 		if time.Now().After(deadline) {
