@@ -84,7 +84,7 @@ func (e *Engine) open(ctx context.Context) {
 	if !e.flow.Begin() {
 		return // the engine was stopped before it opened
 	}
-	settled := e.restoreParked(ctx) && e.pay.Settle(ctx)
+	settled := e.lot.restoreParked(ctx) && e.pay.Settle(ctx)
 	e.flow.Begun()
 	if !settled {
 		return
@@ -92,7 +92,7 @@ func (e *Engine) open(ctx context.Context) {
 	close(e.opened)
 	// An end that was let pass is taken now, by the read each tracked task waits to make
 	// (reapEnded), and a pass arms the rules. A launch left parked that nothing holds now starts.
-	e.releaseLaunches()
+	e.lot.releaseLaunches()
 	e.kick()
 }
 

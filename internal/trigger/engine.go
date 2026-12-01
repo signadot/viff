@@ -137,11 +137,8 @@ type Engine struct {
 	started     chan struct{}
 	startedOnce sync.Once
 
-	// parked is the launches a suspension stopped at launchSpawn, in the order they arrived —
-	// a hook's or a sequence step's spawn about suspended work — each started when nothing
-	// holds it. Each is recorded, and the next viff parks it again (parked.go). Guarded by parkMu.
-	parkMu sync.Mutex
-	parked []apply.Parked
+	// lot holds the launches a suspension stopped (parked.go).
+	lot *lot
 
 	// gates puts a rule's gates to their answerers (asking.go).
 	gates *asking.Asker
@@ -248,13 +245,16 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Selects: e.edge.StillSelects, Settled: e.settled, CheckAnswerers: e.checkGateAnswerers}
 	e.apply = &apply.Applier{Shapes: map[string]string{}, Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Troubles: &e.troubles,
 		Logger: e.logger, Trace: e.tracef,
-		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: e.park,
+		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: func(l apply.Parked) { e.lot.park(l) },
 		Spawn:       func(id string, spec launch.Spec) task.Handle { return e.spawn(id, spec) },
 		StartHooked: e.startHooked}
+	e.lot = &lot{store: store, flow: e.flow, apply: e.apply, claims: e.claims, logger: e.logger, trace: e.tracef,
+		owner: e.idOwner, rule: e.Rule, settled: e.settled, isOpen: e.isOpen}
 	e.pay = &hook.Payer{Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Apply: e.apply,
 		Logger: e.logger, Trace: e.tracef,
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Reconsider: e.reconsider,
-		ParkedAt: e.parkedAt, ParkedIn: e.parkedIn}
+		ParkedAt: func(c string, s entity.Ref) bool { return e.lot.parkedAt(c, s) },
+		ParkedIn: func(c string, s entity.Ref) bool { return e.lot.parkedIn(c, s) }}
 	e.tasks = &flow.Tracker{Flow: e.flow, Store: store, Pay: e.pay.Pay, Settled: e.settled, RecordHold: e.recordHold,
 		IsOpen: e.isOpen, AwaitOpen: e.awaitOpen, Ctx: func() context.Context { return e.bgctx }}
 	e.causal.Cap = e.chainCap
@@ -305,6 +305,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.apply.Logger = l
 	e.gates.Logger = l
 	e.pay.Logger = l
+	e.lot.logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.

@@ -485,7 +485,7 @@ func TestASequenceIsDoneOnceItsOnDoneHasRun(t *testing.T) {
 // for the task the lift starts.
 func TestSettleLeavesARunWaitingAtAParkedElement(t *testing.T) {
 	eng, store, _, claim, id := run(t, 2)
-	eng.park(apply.Parked{Action: deploy().Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1")})
+	eng.lot.park(apply.Parked{Action: deploy().Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1")})
 	if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 		t.Fatal("Settle paid the claim of a run waiting at a parked element")
 	}
@@ -507,7 +507,7 @@ func TestSettleLeavesAClaimWaitingOnAParkedLaunch(t *testing.T) {
 	}
 	eng, store, _ := settleWorld(t, rule, "reviewing")
 	claim, id := claimAt(t, eng, store, "review", true, 0)
-	eng.park(apply.Parked{Action: rule.Action, Chain: "review", Subject: prRef("1")})
+	eng.lot.park(apply.Parked{Action: rule.Action, Chain: "review", Subject: prRef("1")})
 	if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 		t.Fatal("Settle paid the claim of a launch a suspension holds")
 	}

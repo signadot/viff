@@ -936,9 +936,9 @@ func TestAShutEngineStartsNoParkedLaunch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	eng.ObserveScoped(ctx)
-	eng.park(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Binding: launch.Binding{}})
+	eng.lot.park(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Binding: launch.Binding{}})
 
-	eng.releaseLaunches() // what a lift does, with nothing holding the launch
+	eng.lot.releaseLaunches() // what a lift does, with nothing holding the launch
 	if n := eng.Parked(); n != 1 || sp.get(elementID(eng, 2)) != nil {
 		t.Fatalf("a shut engine took up its parked launch: %d parked, started = %v", n, sp.get(elementID(eng, 2)) != nil)
 	}
@@ -957,7 +957,7 @@ func TestAParkedRecordWhoseTaskStartedIsRemoved(t *testing.T) {
 	rule := deploy()
 	first, _, _, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	id := elementID(first, 2)
-	first.recordParked(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Occurrence: 7, Binding: launch.Binding{}})
+	first.lot.recordParked(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Occurrence: 7, Binding: launch.Binding{}})
 	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done), "occurrence": 7}.Payload())
 	stop()
 

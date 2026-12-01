@@ -32,8 +32,8 @@ import (
 func (e *Engine) Close() {
 	e.flow.Shut()
 
-	for _, l := range e.takeParked() {
-		e.forgetParked(e.parkedID(l))
+	for _, l := range e.lot.takeParked() {
+		e.lot.forgetParked(e.lot.parkedID(l))
 		// What the launch held is given back as a task of it ending cancelled would: the
 		// claim a hooked spawn took, and the run of a sequence it was an element of.
 		if l.Action.Hooked() {
@@ -65,18 +65,18 @@ func (e *Engine) Reopen() {
 func (e *Engine) Stop(why string) []flow.Running {
 	live := e.flow.Halt(why)
 
-	for _, l := range e.takeParked() {
-		e.forgetParked(e.parkedID(l))
+	for _, l := range e.lot.takeParked() {
+		e.lot.forgetParked(e.lot.parkedID(l))
 	}
 	return live
 }
 
 // takeParked takes every launch a suspension parked.
-func (e *Engine) takeParked() []apply.Parked {
-	e.parkMu.Lock()
-	defer e.parkMu.Unlock()
-	parked := e.parked
-	e.parked = nil
+func (lt *lot) takeParked() []apply.Parked {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	parked := lt.parked
+	lt.parked = nil
 	return parked
 }
 

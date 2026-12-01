@@ -27,7 +27,7 @@ func (e *Engine) SetSuspensions(t *suspend.Table) {
 
 func (e *Engine) SuspensionsLoaded() {
 	e.releaseTasks()
-	e.releaseLaunches()
+	e.lot.releaseLaunches()
 	e.gates.SignalLift()
 	e.reArm(func(string) bool { return true })
 }
@@ -39,7 +39,7 @@ func (e *Engine) Suspended() {
 
 func (e *Engine) Lifting() {
 	e.releaseTasks()
-	e.releaseLaunches()
+	e.lot.releaseLaunches()
 	e.gates.SignalLift()
 }
 
@@ -204,19 +204,19 @@ func (e *Engine) releaseTasks() {
 }
 
 // park holds a launch, and records it (recordParked).
-func (e *Engine) park(l apply.Parked) {
-	e.parkMu.Lock()
-	e.parked = append(e.parked, l)
-	e.parkMu.Unlock()
-	e.recordParked(l)
+func (lt *lot) park(l apply.Parked) {
+	lt.mu.Lock()
+	lt.parked = append(lt.parked, l)
+	lt.mu.Unlock()
+	lt.recordParked(l)
 }
 
 // parkedIn reports whether an element of the sequence at chain has its launch parked about subj:
 // the run is in flight there, and the task the lift starts carries it on.
-func (e *Engine) parkedIn(chain string, subj entity.Ref) bool {
-	e.parkMu.Lock()
-	defer e.parkMu.Unlock()
-	for _, l := range e.parked {
+func (lt *lot) parkedIn(chain string, subj entity.Ref) bool {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	for _, l := range lt.parked {
 		if c, _, ok := ids.SeqIndexOf(l.Chain); ok && c == chain && l.Subject == subj {
 			return true
 		}
@@ -225,51 +225,51 @@ func (e *Engine) parkedIn(chain string, subj entity.Ref) bool {
 }
 
 // Parked is how many launches this engine is holding.
-func (e *Engine) Parked() int {
-	e.parkMu.Lock()
-	defer e.parkMu.Unlock()
-	return len(e.parked)
+func (lt *lot) Parked() int {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	return len(lt.parked)
 }
 
 // releaseLaunches starts, in the order they were parked, every launch nothing holds now, and keeps
 // the rest.
-func (e *Engine) releaseLaunches() {
+func (lt *lot) releaseLaunches() {
 	// A SHUT ENGINE STARTS NOTHING. Until it is open its parked launches stand where a settle
 	// finds them (parkedAt, parkedIn), and a lift that comes meanwhile is caught up with as the
 	// engine opens (open): a launch taken up here would be neither parked nor live while it
 	// starts, and the claim waiting on it would be settled as a task that was lost.
-	if !e.isOpen() {
+	if !lt.isOpen() {
 		return
 	}
-	if !e.flow.Begin() {
+	if !lt.flow.Begin() {
 		return // the engine was stopped, and its parked launches dropped (Stop)
 	}
-	defer e.flow.Begun()
-	e.parkMu.Lock()
-	all := e.parked
-	e.parked = nil
-	e.parkMu.Unlock()
+	defer lt.flow.Begun()
+	lt.mu.Lock()
+	all := lt.parked
+	lt.parked = nil
+	lt.mu.Unlock()
 	var kept []apply.Parked
 	for _, l := range all {
-		if len(e.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
+		if len(lt.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
 			kept = append(kept, l)
 			continue
 		}
-		h, err := e.apply.Launch(l.Action, l.Chain, l.Subject, l.Binding, l.Occurrence, l.Passed, l.Within)
-		if h == nil && err == nil && len(e.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
+		h, err := lt.apply.Launch(l.Action, l.Chain, l.Subject, l.Binding, l.Occurrence, l.Passed, l.Within)
+		if h == nil && err == nil && len(lt.settled(mirror.TriggerOf(l.Chain), l.Subject)) > 0 {
 			// A suspension landed between the check above and the start, which refuses under
 			// one (startHooked): the launch is held again, and not one that started nothing.
 			kept = append(kept, l)
 			continue
 		}
-		e.forgetParked(e.parkedID(l))
+		lt.forgetParked(lt.parkedID(l))
 		if err != nil {
-			e.logger.Warn("a parked launch did not start", "chain", l.Chain, "subject", l.Subject.String(), "err", err)
+			lt.logger.Warn("a parked launch did not start", "chain", l.Chain, "subject", l.Subject.String(), "err", err)
 		}
 		// The claim a hooked spawn took rode with the parked launch (applyOne); a launch that
 		// started nothing leaves no task to release it.
 		if l.Action.Hooked() && h == nil {
-			e.claims.Release(l.Chain, l.Subject)
+			lt.claims.Release(l.Chain, l.Subject)
 		}
 		// And a sequence's element that started nothing leaves no task to carry its run on: the
 		// run ends here, with the reason, as one whose element failed off a completion does
@@ -278,15 +278,15 @@ func (e *Engine) releaseLaunches() {
 			if err == nil {
 				err = errNotStarted
 			}
-			e.apply.RecordHookTrouble(l.Subject, l.Chain, "", l.Occurrence, err)
-			e.apply.PublishSeq(carrier, 0, l.Subject, entity.Obj{apply.SeqEnded: apply.SeqEndedError, apply.SeqReason: err.Error()})
-			e.claims.Release(carrier, l.Subject)
+			lt.apply.RecordHookTrouble(l.Subject, l.Chain, "", l.Occurrence, err)
+			lt.apply.PublishSeq(carrier, 0, l.Subject, entity.Obj{apply.SeqEnded: apply.SeqEndedError, apply.SeqReason: err.Error()})
+			lt.claims.Release(carrier, l.Subject)
 		}
 	}
 	if len(kept) > 0 {
-		e.parkMu.Lock()
-		e.parked = append(kept, e.parked...)
-		e.parkMu.Unlock()
+		lt.mu.Lock()
+		lt.parked = append(kept, lt.parked...)
+		lt.mu.Unlock()
 	}
 }
 
@@ -372,9 +372,7 @@ func (e *Engine) Holds(id string) (tasks, questions, launches int) {
 			questions++
 		}
 	}
-	e.parkMu.Lock()
-	parked := append([]apply.Parked(nil), e.parked...)
-	e.parkMu.Unlock()
+	parked := e.lot.all()
 	for _, l := range parked {
 		if slices.Contains(e.settled(mirror.TriggerOf(l.Chain), l.Subject), id) {
 			launches++
@@ -412,3 +410,6 @@ func (e *Engine) SuspendedWhole(rule string) []string {
 
 // errNotStarted is why a run ends whose parked element the lift could not start.
 var errNotStarted = errors.New("the launch a suspension held started no task when it lifted")
+
+// Parked is how many launches this engine is holding.
+func (e *Engine) Parked() int { return e.lot.Parked() }
