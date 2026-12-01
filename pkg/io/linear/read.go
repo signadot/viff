@@ -1,0 +1,333 @@
+package linear
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	viffio "go.viff.dev/viff/pkg/io"
+)
+
+// Reading one issue, listing a team's open ones and changing an issue's words, for a runner's
+// `linear-issue-read`, `-list` and `-update` tools. They are beside the writes (create.go) for
+// the reason those are here: one client reads Linear's error envelope.
+
+// Issue is an issue as a task is told of it: what a person sees on its page, by name.
+type Issue struct {
+	Identifier string // what a person types: `ENG-42`
+	Title      string
+	URL        string
+	State      string // the state's name, as the team calls it
+	StateType  string // Linear's word for the kind of state: started, completed, …
+	Priority   string // the priority's label
+	Creator    string
+	Assignee   string
+	Labels     []string
+	Project    string
+	Cycle      int    // the cycle's number, 0 for none
+	Parent     string // the parent's identifier
+	CreatedAt  string
+	UpdatedAt  string
+	// Description and Comments are what ReadIssue reads and ListIssues does not.
+	Description string
+	Comments    []IssueComment // oldest first
+	// MoreComments is whether the issue has comments older than those read.
+	MoreComments bool
+}
+
+// IssueComment is one comment of an issue's discussion.
+type IssueComment struct {
+	At   string
+	By   string
+	Body string
+}
+
+// person is a user as the reads ask for one, and who is the name a task is told: the display
+// name, the full name where there is none, and "" for no user, an integration's comment.
+type person struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
+}
+
+func who(p *person) string {
+	if p == nil {
+		return ""
+	}
+	if p.DisplayName != "" {
+		return p.DisplayName
+	}
+	return p.Name
+}
+
+// read is an issue as the reads' queries answer it.
+type read struct {
+	Identifier    string `json:"identifier"`
+	Title         string `json:"title"`
+	URL           string `json:"url"`
+	PriorityLabel string `json:"priorityLabel"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+	Description   string `json:"description"`
+	State         struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	} `json:"state"`
+	Creator  *person `json:"creator"`
+	Assignee *person `json:"assignee"`
+	Labels   struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
+	Project *struct {
+		Name string `json:"name"`
+	} `json:"project"`
+	Cycle *struct {
+		Number int `json:"number"`
+	} `json:"cycle"`
+	Parent *struct {
+		Identifier string `json:"identifier"`
+	} `json:"parent"`
+	Comments struct {
+		PageInfo pageInfo `json:"pageInfo"`
+		Nodes    []struct {
+			CreatedAt string  `json:"createdAt"`
+			Body      string  `json:"body"`
+			User      *person `json:"user"`
+		} `json:"nodes"`
+	} `json:"comments"`
+}
+
+func (r read) issue() Issue {
+	i := Issue{Identifier: r.Identifier, Title: r.Title, URL: r.URL, State: r.State.Name, StateType: r.State.Type,
+		Priority: r.PriorityLabel, Creator: who(r.Creator), Assignee: who(r.Assignee),
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Description: r.Description,
+		MoreComments: r.Comments.PageInfo.HasNextPage}
+	for _, l := range r.Labels.Nodes {
+		i.Labels = append(i.Labels, l.Name)
+	}
+	if r.Project != nil {
+		i.Project = r.Project.Name
+	}
+	if r.Cycle != nil {
+		i.Cycle = r.Cycle.Number
+	}
+	if r.Parent != nil {
+		i.Parent = r.Parent.Identifier
+	}
+	for _, c := range r.Comments.Nodes {
+		i.Comments = append(i.Comments, IssueComment{At: c.CreatedAt, By: who(c.User), Body: c.Body})
+	}
+	// Linear's timestamps are RFC 3339 in UTC, which sort as text. The order Linear lists a
+	// connection in is its own to choose, so the order a task reads is made here.
+	slices.SortStableFunc(i.Comments, func(a, b IssueComment) int { return strings.Compare(a.At, b.At) })
+	return i
+}
+
+// issueFields is what both reads ask of an issue; ReadIssue asks for its words beside them.
+const issueFields = `identifier title url priorityLabel createdAt updatedAt
+  state { name type } creator { name displayName } assignee { name displayName }
+  labels(first: 50) { nodes { name } } project { name } cycle { number } parent { identifier }`
+
+// CommentsMost is how many of an issue's comments ReadIssue reads: one page, and an issue with
+// more says so (Issue.MoreComments). Linear pages forward from the newest (its schema's
+// PaginationOrderBy, and what its API answers: `first: 2` of seven comments is the last two
+// made), so the page is the newest comments and what it lacks is older.
+const CommentsMost = 100
+
+// ReadIssue reads an issue a person names (`ENG-42`), with its description and its comments,
+// oldest first, as the credential auth. An issue the credential cannot see is refused by name.
+func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifier string) (Issue, error) {
+	a := newAPI(auth, base, hc)
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" {
+		return Issue{}, fmt.Errorf("linear: an issue identifier is required (ENG-42)")
+	}
+	var r struct {
+		Issue *read `json:"issue"`
+	}
+	const q = `query($id: String!, $comments: Int!) { issue(id: $id) {
+  ` + issueFields + `
+  description
+  comments(first: $comments) { pageInfo { hasNextPage } nodes { createdAt body user { name displayName } } }
+} }`
+	if err := a.query(ctx, q, map[string]any{"id": identifier, "comments": CommentsMost}, &r); err != nil {
+		return Issue{}, err
+	}
+	if r.Issue == nil || r.Issue.Identifier == "" {
+		return Issue{}, noIssue(identifier)
+	}
+	if err := sameIssue(identifier, r.Issue.Identifier); err != nil {
+		return Issue{}, err
+	}
+	return r.Issue.issue(), nil
+}
+
+// sameIssue is an error where the issue Linear answered with is not the one asked for by name.
+// `issue(id:)` takes a uuid as well as an identifier, and an identifier an issue had before it
+// moved to another team; a caller that decided on `ENG-42` (a row, a shape, a ceiling) decided
+// on that name, so an answer that is `SEC-7` is refused rather than read or changed.
+func sameIssue(asked, answered string) error {
+	if strings.EqualFold(asked, answered) {
+		return nil
+	}
+	return refusal("linear: %s is the issue %s now, or its id: name it as %s", asked, answered, answered)
+}
+
+// Refusal is an answer about what was asked for rather than a failure to ask: an issue or a team
+// the credential cannot see, an issue that goes by another name now. The same request meets it
+// again (viffio.Permanent), and a caller that asked for a task tells the task so, to plan again
+// on, where a failure of the call is an error.
+type Refusal struct{ why string }
+
+func (r *Refusal) Error() string { return r.why }
+
+func refusal(format string, args ...any) error {
+	return viffio.Permanent(&Refusal{why: fmt.Sprintf(format, args...)})
+}
+
+// IsRefusal is whether err, or anything it wraps, is a Refusal.
+func IsRefusal(err error) bool {
+	var r *Refusal
+	return errors.As(err, &r)
+}
+
+// noIssue and noTeam are the refusals of a name that names nothing here. An issue or a team
+// nobody made and one this credential may not see answer alike, so they are said alike.
+func noIssue(identifier string) error {
+	return refusal("linear: no issue %s this credential can see", identifier)
+}
+
+func noTeam(key string) error { return refusal("linear: no team %s this credential can see", key) }
+
+// named resolves the identifier a person types (`ENG-42`) into the uuid Linear's mutations take,
+// for an act decided on that name: the issue Linear answers with must go by it (sameIssue).
+func (a *api) named(ctx context.Context, identifier string) (string, error) {
+	var found struct {
+		Issue *struct {
+			ID         string `json:"id"`
+			Identifier string `json:"identifier"`
+		} `json:"issue"`
+	}
+	const q = `query($id: String!) { issue(id: $id) { id identifier } }`
+	if err := a.query(ctx, q, map[string]any{"id": identifier}, &found); err != nil {
+		return "", err
+	}
+	if found.Issue == nil || found.Issue.ID == "" {
+		return "", noIssue(identifier)
+	}
+	if err := sameIssue(identifier, found.Issue.Identifier); err != nil {
+		return "", err
+	}
+	return found.Issue.ID, nil
+}
+
+// listPage is how many issues one request of ListIssues asks for.
+const listPage = 50
+
+// ListIssues reads the open issues of the team whose key is teamKey (`ENG`), most recently
+// changed first, as the credential auth: those whose state is neither of Linear's two closed
+// kinds, completed and canceled. It stops at most and says whether it did. A team the credential
+// cannot see is refused by name.
+func ListIssues(ctx context.Context, auth, base string, hc *http.Client, teamKey string, most int) (issues []Issue, cut bool, err error) {
+	a := newAPI(auth, base, hc)
+	teamKey = strings.TrimSpace(teamKey)
+	if teamKey == "" {
+		return nil, false, fmt.Errorf("linear: a team key is required (ENG, …)")
+	}
+	const q = `query($key: String!, $after: String, $page: Int!) {
+  teams(filter: {key: {eq: $key}}, first: 1) { nodes {
+    issues(first: $page, after: $after, orderBy: updatedAt, filter: {state: {type: {nin: ["completed", "canceled"]}}}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ` + issueFields + ` }
+    }
+  } }
+}`
+	after := ""
+	for {
+		vars := map[string]any{"key": teamKey, "page": listPage}
+		if after != "" {
+			vars["after"] = after
+		}
+		var out struct {
+			Teams struct {
+				Nodes []struct {
+					Issues struct {
+						PageInfo pageInfo `json:"pageInfo"`
+						Nodes    []read   `json:"nodes"`
+					} `json:"issues"`
+				} `json:"nodes"`
+			} `json:"teams"`
+		}
+		if err := a.query(ctx, q, vars, &out); err != nil {
+			return nil, false, err
+		}
+		if len(out.Teams.Nodes) == 0 {
+			return nil, false, noTeam(teamKey)
+		}
+		page := out.Teams.Nodes[0].Issues
+		for _, r := range page.Nodes {
+			issues = append(issues, r.issue())
+		}
+		switch {
+		case len(issues) >= most:
+			return issues[:most], len(issues) > most || page.PageInfo.HasNextPage, nil
+		case !page.PageInfo.HasNextPage:
+			return issues, false, nil
+		}
+		after = page.PageInfo.EndCursor
+	}
+}
+
+// Updated is the issue Linear answered an update with.
+type Updated struct {
+	Identifier string
+	URL        string
+}
+
+// UpdateIssue changes the title or the description of an issue a person names (`ENG-42`), each
+// only where one is given, as the credential auth. An update that names neither is refused
+// before anything is asked of Linear, and an issue the credential cannot see is refused by name.
+func UpdateIssue(ctx context.Context, auth, base string, hc *http.Client, identifier, title, description string) (Updated, error) {
+	a := newAPI(auth, base, hc)
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" {
+		return Updated{}, fmt.Errorf("linear: an issue identifier is required (ENG-42)")
+	}
+	input := map[string]any{}
+	if strings.TrimSpace(title) != "" {
+		input["title"] = title
+	}
+	if strings.TrimSpace(description) != "" {
+		input["description"] = description
+	}
+	if len(input) == 0 {
+		return Updated{}, fmt.Errorf("linear: an update names a title or a description")
+	}
+	id, err := a.named(ctx, identifier)
+	if err != nil {
+		return Updated{}, err
+	}
+	var r struct {
+		IssueUpdate *struct {
+			Success bool `json:"success"`
+			Issue   struct {
+				Identifier string `json:"identifier"`
+				URL        string `json:"url"`
+			} `json:"issue"`
+		} `json:"issueUpdate"`
+	}
+	const m = `mutation($id: String!, $input: IssueUpdateInput!) {
+	  issueUpdate(id: $id, input: $input) { success issue { identifier url } }
+	}`
+	if err := a.query(ctx, m, map[string]any{"id": id, "input": input}, &r); err != nil {
+		return Updated{}, err
+	}
+	if r.IssueUpdate == nil || !r.IssueUpdate.Success {
+		return Updated{}, fmt.Errorf("linear: %s was not updated", identifier)
+	}
+	return Updated{Identifier: r.IssueUpdate.Issue.Identifier, URL: r.IssueUpdate.Issue.URL}, nil
+}

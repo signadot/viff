@@ -71,16 +71,21 @@ func TestCommentAndCloseResolveTheIssueFirst(t *testing.T) {
 			calls = append(calls, "states:"+in.Variables["id"].(string))
 			switch in.Variables["id"] {
 			case "ENG-42":
-				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42","team":{"key":"ENG","states":{"nodes":[{"id":"s1","name":"Todo","type":"unstarted"},{"id":"s9","name":"Done","type":"completed"}]}}}}}`))
+				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42","identifier":"ENG-42","team":{"key":"ENG","states":{"nodes":[{"id":"s1","name":"Todo","type":"unstarted"},{"id":"s9","name":"Done","type":"completed"}]}}}}}`))
+			case "ENG-41":
+				// ENG-41 moved to another team: Linear answers for its old name with the issue as it is now.
+				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i7","identifier":"SEC-7","team":{"key":"SEC","states":{"nodes":[{"id":"s9","name":"Done","type":"completed"}]}}}}}`))
 			case "OPS-1":
-				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i1","team":{"key":"OPS","states":{"nodes":[{"id":"s1","name":"Todo","type":"unstarted"}]}}}}}`))
+				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i1","identifier":"OPS-1","team":{"key":"OPS","states":{"nodes":[{"id":"s1","name":"Todo","type":"unstarted"}]}}}}}`))
 			default:
 				_, _ = w.Write([]byte(`{"data":{"issue":null}}`))
 			}
 		case strings.Contains(in.Query, "issue(id:"):
 			calls = append(calls, "issue:"+in.Variables["id"].(string))
 			if in.Variables["id"] == "ENG-42" {
-				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42"}}}`))
+				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i42","identifier":"ENG-42"}}}`))
+			} else if in.Variables["id"] == "ENG-41" {
+				_, _ = w.Write([]byte(`{"data":{"issue":{"id":"i7","identifier":"SEC-7"}}}`))
 			} else {
 				_, _ = w.Write([]byte(`{"data":{"issue":null}}`))
 			}
@@ -109,5 +114,17 @@ func TestCommentAndCloseResolveTheIssueFirst(t *testing.T) {
 	}
 	if got := strings.Join(calls, " "); got != "issue:ENG-42 comment:i42 issue:NOPE-1 states:ENG-42 update:i42:s9 states:OPS-1" {
 		t.Errorf("calls: %s", got)
+	}
+	// An issue that goes by another name now is neither commented on nor closed under its old
+	// one: the act was decided on the name it was asked by, and the refusal says the new one.
+	calls = nil
+	if _, err := Comment(context.Background(), "k", srv.URL, nil, "ENG-41", "x"); !IsRefusal(err) || !strings.Contains(err.Error(), "name it as SEC-7") {
+		t.Errorf("a comment on a moved issue: %v", err)
+	}
+	if _, err := CloseIssue(context.Background(), "k", srv.URL, nil, "ENG-41"); !IsRefusal(err) || !strings.Contains(err.Error(), "name it as SEC-7") {
+		t.Errorf("a close of a moved issue: %v", err)
+	}
+	if got := strings.Join(calls, " "); got != "issue:ENG-41 states:ENG-41" {
+		t.Errorf("a moved issue was written to: %s", got)
 	}
 }

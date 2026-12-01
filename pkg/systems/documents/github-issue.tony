@@ -5,11 +5,21 @@ attributes:
 verbs:
 - name: create
   description: "Open an issue at the repository, with a title and body."
+- name: update
+  description: "Change an issue at the repository, by its number: its title or body. What the update does not name stays as it is. A pull request's number is refused: github's update-pr changes a pull request."
+  fields:
+  - {name: issue, form: text, description: "the issue's number"}
+- name: list
+  description: "Read the repository's open issues: each one's number, title, author, labels, assignees, how many comments it has, and when it last changed. A read: nothing at the forge changes."
+- name: read
+  description: "Read one issue by its number: its fields, its description and its comments. What its author and commenters wrote comes into the task as they wrote it. A pull request's number is refused: github's read-pr reads a pull request."
+  fields:
+  - {name: issue, form: text, description: "the issue's number"}
 - name: comment
   description: "Comment on an issue at the repository, by its number. A pull request's number is refused: github's comment-pr comments on a pull request."
   fields:
   - {name: issue, form: text, description: "the issue's number"}
 - name: close
-  description: "Close an issue at the repository, by its number. A pull request's number is refused: this system closes no pull request."
+  description: "Close an issue at the repository, by its number. A pull request's number is refused: github's close-pr closes a pull request."
   fields:
   - {name: issue, form: text, description: "the issue's number"}

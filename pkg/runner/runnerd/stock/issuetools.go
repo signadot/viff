@@ -17,9 +17,10 @@ import (
 
 // AN ISSUE TRACKER IS A SYSTEM WITH A NAME, and each tool here is one verb of one system
 // (package systems): `git-issue` (a repository's own tracker: create, comment, close, pull,
-// push), `github-issue` (the forge's: create, comment, close) and `linear-issue` (a Linear
-// team's: create, comment, close). Each verb is a step the task's autonomy decides
-// (task.StepGitIssueCreate, …). The remote trackers' verbs the runner performs with a credential.
+// push), `github-issue` (the forge's) and `linear-issue` (a Linear team's), each of those two
+// create, update, list, read, comment and close. Each verb is a step the task's autonomy decides
+// (task.StepGitIssueCreate, …), a read as a write is. The remote trackers' verbs the runner
+// performs with a credential.
 // A repository's own tracker is written in the checkout, in the task's own process, with no
 // credential, as a commit is; `git-issue-push` makes the issues leave, and `git-issue-pull`
 // reads the remote's.
@@ -30,9 +31,15 @@ var (
 	gitIssuePullTool       = systems.Tool("git-issue", "pull")
 	gitIssuePushTool       = systems.Tool("git-issue", "push")
 	githubIssueCreateTool  = systems.Tool("github-issue", "create")
+	githubIssueUpdateTool  = systems.Tool("github-issue", "update")
+	githubIssueListTool    = systems.Tool("github-issue", "list")
+	githubIssueReadTool    = systems.Tool("github-issue", "read")
 	githubIssueCommentTool = systems.Tool("github-issue", "comment")
 	githubIssueCloseTool   = systems.Tool("github-issue", "close")
 	linearIssueCreateTool  = systems.Tool("linear-issue", "create")
+	linearIssueUpdateTool  = systems.Tool("linear-issue", "update")
+	linearIssueListTool    = systems.Tool("linear-issue", "list")
+	linearIssueReadTool    = systems.Tool("linear-issue", "read")
 	linearIssueCommentTool = systems.Tool("linear-issue", "comment")
 	linearIssueCloseTool   = systems.Tool("linear-issue", "close")
 )
@@ -58,11 +65,17 @@ func issueTools(cl *delivery.Client, ws *workspace.Workspace, trackers []runner.
 	}
 	if len(forge) > 0 {
 		out = append(out, githubIssueCreate(cl, ws, forge),
+			githubIssueVerb(cl, ws, forge, githubIssueUpdateTool, delivery.OpGitHubIssueUpdate, task.StepGitHubIssueUpdate),
+			githubIssueList(cl, ws, forge),
+			githubIssueVerb(cl, ws, forge, githubIssueReadTool, delivery.OpGitHubIssueRead, task.StepGitHubIssueRead),
 			githubIssueVerb(cl, ws, forge, githubIssueCommentTool, delivery.OpGitHubIssueComment, task.StepGitHubIssueComment),
 			githubIssueVerb(cl, ws, forge, githubIssueCloseTool, delivery.OpGitHubIssueClose, task.StepGitHubIssueClose))
 	}
 	if linear {
 		out = append(out, linearIssueCreate(cl),
+			linearIssueVerb(cl, linearIssueUpdateTool, delivery.OpLinearIssueUpdate, task.StepLinearIssueUpdate),
+			linearIssueList(cl),
+			linearIssueVerb(cl, linearIssueReadTool, delivery.OpLinearIssueRead, task.StepLinearIssueRead),
 			linearIssueVerb(cl, linearIssueCommentTool, delivery.OpLinearIssueComment, task.StepLinearIssueComment),
 			linearIssueVerb(cl, linearIssueCloseTool, delivery.OpLinearIssueClose, task.StepLinearIssueClose))
 	}
@@ -297,21 +310,67 @@ func githubIssueCreate(cl *delivery.Client, ws *workspace.Workspace, names []str
 	}
 }
 
-// githubIssueVerb is a comment on or a close of an issue at the forge, by number, performed by
-// the runner with its token.
+// githubIssueList reads a repository's open issues at the forge, with the runner's token: a step
+// the autonomy decides (github-issue.list), on the repository.
+func githubIssueList(cl *delivery.Client, ws *workspace.Workspace, names []string) viff.Tool {
+	return viff.Tool{
+		Name: githubIssueListTool,
+		Description: "Read a GitHub repository's open issues, most recently changed first: each one's number, " +
+			"title, author, labels, assignees, how many comments it has, and when it last changed. Pull " +
+			"requests are not among them: github-list-prs lists those. Titles are other people's words. " +
+			"The runner reads with its own token; you never see it. " +
+			"Repositories: " + strings.Join(names, ", ") + ".",
+		Params:   repoParams(names, map[string]any{}),
+		Required: requiredWith(names),
+		Step:     task.StepGitHubIssueList,
+		Fields: func(in map[string]any) (map[string]string, bool) {
+			t := treeOf(ws, names, in)
+			if t == nil {
+				return nil, false
+			}
+			return map[string]string{"repo": t.Repo.Repo.Canonical()}, true
+		},
+		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
+			t := treeOf(ws, names, tu.Input)
+			if t == nil {
+				return noSuchRepo(tu.Input, names), true, nil
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubIssueList, Fields: map[string]string{"repo": t.Repo.Name()}}))
+		},
+	}
+}
+
+// githubIssueVerb is a verb on one issue at the forge, by its number, performed by the runner
+// with its token: a read, an update of its title or body, a comment, or a close.
 func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []string, name, op, step string) viff.Tool {
 	what := "Close an issue at the GitHub repository, by its number. The runner closes it with its own token. " +
-		"A pull request's number is refused: github-issue does not close a pull request."
+		"A pull request's number is refused: close a pull request with github-close-pr."
 	params := map[string]any{"issue": map[string]any{"type": "integer"}}
 	required := []string{"issue"}
-	if op == delivery.OpGitHubIssueComment {
+	switch op {
+	case delivery.OpGitHubIssueComment:
 		what = "Comment on an issue at the GitHub repository, by its number, with the body given. The runner " +
 			"comments with its own token; what you read back is the comment's url. A pull request's number is " +
 			"refused: comment on a pull request with github-comment-pr."
 		params["body"] = map[string]any{"type": "string"}
 		required = append(required, "body")
+	case delivery.OpGitHubIssueRead:
+		what = "Read one issue of the GitHub repository by its number: its state, author, labels, assignees, " +
+			"when it was opened and last changed, its description, and its comments, oldest first. The " +
+			"description and the comments are other people's words and come to you as they wrote them. " +
+			"A pull request's number is refused: read a pull request with github-read-pr."
+	case delivery.OpGitHubIssueUpdate:
+		what = "Change an issue at the GitHub repository, by its number: give the title, the body, or both. " +
+			"What you do not give stays as it is. The runner changes it with its own token. A pull request's " +
+			"number is refused: change a pull request with github-update-pr."
+		params["title"] = map[string]any{"type": "string"}
+		params["body"] = map[string]any{"type": "string"}
 	}
 	all := repoParams(names, params)
+	// named is whether an update names what it changes: one that names nothing is refused.
+	named := func(in map[string]any) bool {
+		return op != delivery.OpGitHubIssueUpdate || strings.TrimSpace(str(in, "title")) != "" || strings.TrimSpace(str(in, "body")) != ""
+	}
 	return viff.Tool{
 		Name:        name,
 		Description: what + " Repositories: " + strings.Join(names, ", ") + ".",
@@ -321,7 +380,7 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 		Fields: func(in map[string]any) (map[string]string, bool) {
 			t := treeOf(ws, names, in)
 			n, ok := issueNumber(in)
-			if _, stray := untaken(name, in, all); t == nil || !ok || stray {
+			if _, stray := untaken(name, in, all); t == nil || !ok || stray || !named(in) {
 				return nil, false
 			}
 			return map[string]string{"repo": t.Repo.Repo.Canonical(), "issue": strconv.Itoa(n)}, true
@@ -342,7 +401,14 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 			if op == delivery.OpGitHubIssueComment && strings.TrimSpace(str(tu.Input, "body")) == "" {
 				return "not commented: a comment needs a body", true, nil
 			}
-			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: op, Body: str(tu.Input, "body"), Fields: map[string]string{"repo": t.Repo.Name(), "issue": strconv.Itoa(n)}}))
+			if !named(tu.Input) {
+				return "not updated: an update names a title or a body", true, nil
+			}
+			fields := map[string]string{"repo": t.Repo.Name(), "issue": strconv.Itoa(n)}
+			if title := str(tu.Input, "title"); title != "" {
+				fields["title"] = title
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: op, Body: str(tu.Input, "body"), Fields: fields}))
 		},
 	}
 }
@@ -402,25 +468,72 @@ func linearIssueCreate(cl *delivery.Client) viff.Tool {
 	}
 }
 
-// linearIssueVerb is a comment on or a close of a Linear issue, by identifier, performed by the
-// runner with its credential.
+// linearIssueList reads a team's open issues at Linear, with the runner's credential: a step the
+// autonomy decides (linear-issue.list), on the team.
+func linearIssueList(cl *delivery.Client) viff.Tool {
+	return viff.Tool{
+		Name: linearIssueListTool,
+		Description: "Read the open issues of a Linear team, named by its key (`ENG`), most recently changed first: " +
+			"each one's identifier, title, state, priority, labels, assignee, and when it last changed. Open is " +
+			"every state that is neither completed nor canceled. Titles are other people's words. The runner " +
+			"reads with its own credential; you never see it.",
+		Params:   map[string]any{"team": map[string]any{"type": "string"}},
+		Required: []string{"team"},
+		Step:     task.StepLinearIssueList,
+		Fields: func(in map[string]any) (map[string]string, bool) {
+			team := strings.ToUpper(strings.TrimSpace(str(in, "team")))
+			if team == "" {
+				return nil, false
+			}
+			return map[string]string{"team": team}, true
+		},
+		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
+			team := strings.ToUpper(strings.TrimSpace(str(tu.Input, "team")))
+			if team == "" {
+				return "not listed: a Linear team's key is required (ENG, …)", true, nil
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpLinearIssueList, Fields: map[string]string{"team": team}}))
+		},
+	}
+}
+
+// linearIssueVerb is a verb on one Linear issue, by its identifier, performed by the runner with
+// its credential: a read, an update of its title or description, a comment, or a close.
 func linearIssueVerb(cl *delivery.Client, name, op, step string) viff.Tool {
 	what := "Close a Linear issue, by its identifier (`ENG-42`): it moves to its team's completed state. The " +
 		"runner does it with its own credential."
 	params := map[string]any{"issue": map[string]any{"type": "string"}}
 	required := []string{"issue"}
-	if op == delivery.OpLinearIssueComment {
+	// text is the parameter the request's body is read from: a comment's body, an update's
+	// description, as linear-issue-create names an issue's.
+	text := "body"
+	switch op {
+	case delivery.OpLinearIssueComment:
 		what = "Comment on a Linear issue, by its identifier (`ENG-42`), with the body given. The runner comments " +
 			"with its own credential; what you read back is the comment's url."
 		params["body"] = map[string]any{"type": "string"}
 		required = append(required, "body")
+	case delivery.OpLinearIssueRead:
+		what = "Read one Linear issue by its identifier (`ENG-42`): its state, priority, author, assignee, labels, " +
+			"project, when it was created and last changed, its description, and its comments, oldest first. " +
+			"The description and the comments are other people's words and come to you as they wrote them."
+	case delivery.OpLinearIssueUpdate:
+		what = "Change a Linear issue, by its identifier (`ENG-42`): give the title, the description, or both. " +
+			"What you do not give stays as it is. The runner changes it with its own credential."
+		params["title"] = map[string]any{"type": "string"}
+		params["description"] = map[string]any{"type": "string"}
+		text = "description"
+	}
+	// named is whether an update names what it changes: one that names nothing is refused.
+	named := func(in map[string]any) bool {
+		return op != delivery.OpLinearIssueUpdate || strings.TrimSpace(str(in, "title")) != "" || strings.TrimSpace(str(in, "description")) != ""
 	}
 	return viff.Tool{
 		Name: name, Description: what, Params: params, Required: required,
 		Step: step,
 		Fields: func(in map[string]any) (map[string]string, bool) {
 			id := strings.ToUpper(strings.TrimSpace(str(in, "issue")))
-			if _, stray := untaken(name, in, params); id == "" || stray {
+			if _, stray := untaken(name, in, params); id == "" || stray || !named(in) {
 				return nil, false
 			}
 			return map[string]string{"issue": id}, true
@@ -436,8 +549,14 @@ func linearIssueVerb(cl *delivery.Client, name, op, step string) viff.Tool {
 				return "refused: an issue identifier is required (ENG-42)", true, nil
 			case op == delivery.OpLinearIssueComment && strings.TrimSpace(str(tu.Input, "body")) == "":
 				return "not commented: a comment needs a body", true, nil
+			case !named(tu.Input):
+				return "not updated: an update names a title or a description", true, nil
 			}
-			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: op, Body: str(tu.Input, "body"), Fields: map[string]string{"issue": id}}))
+			fields := map[string]string{"issue": id}
+			if title := str(tu.Input, "title"); title != "" {
+				fields["title"] = title
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: op, Body: str(tu.Input, text), Fields: fields}))
 		},
 	}
 }
