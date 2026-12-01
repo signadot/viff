@@ -285,6 +285,12 @@ rules:
 - name: main-refused
   stratum: checks
   condition:
+    # Only once main is reflected: a `!get-path` of what does not stand fails the firing, and
+    # says so in the log (docs/reference/action.md), where a `when` that does not hold is the
+    # ordinary answer. Every rule here that reads `state.main` or `state.live` in its condition
+    # waits for it so; one that reads both waits for viff/live, which main comes before.
+    when:
+      path: "repo-charters.{{.Repo}}.state.main"
     subject:
       path: "repo-charters.{{.Repo}}.check.*"
       value: !let
@@ -304,6 +310,8 @@ rules:
 - name: main-passed
   stratum: checks
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.main"
     subject:
       path: "repo-charters.{{.Repo}}.check.*"
       value: !let
@@ -356,6 +364,8 @@ rules:
 - name: propose
   stratum: candidates
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.main"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
@@ -524,13 +534,15 @@ rules:
 - name: candidate-issue
   stratum: candidates
   condition:
+    # Only once viff/live stands (main-refused says why it is a `when`).
+    when:
+      path: "repo-charters.{{.Repo}}.state.live"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
         let:
         - mainTree: !get-path {at: [repo-charters, {{.Repo}}, state, main], path: tree}
         - mainSha: !get-path {at: [repo-charters, {{.Repo}}, state, main], path: sha}
-        # A read of what does not stand matches nothing, so this rule waits for viff/live.
         - liveTree: !get-path {at: [repo-charters, {{.Repo}}, state, live], path: tree}
         in: !and
         - !not.has-path answer
@@ -579,6 +591,8 @@ rules:
 - name: candidate-superseded
   stratum: candidates
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.main"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
@@ -610,11 +624,13 @@ rules:
 # A yes on main's tree makes viff/live hold it: the record made holding it where viff/live does
 # not stand yet (the first install), and the tree appended where it holds another (a later yes,
 # or a rollback to a tree answered before), each entry naming the candidate's commit. Two inputs
-# for the one record, because a read of viff/live is nothing before it stands, and a rule reading
-# nothing never fires.
+# for the one record, because the second reads viff/live, and waits until it stands (its
+# `when`).
 - name: live-made
   stratum: candidates
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.main"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
@@ -630,6 +646,8 @@ rules:
 - name: live-moved
   stratum: candidates
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.live"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
@@ -652,6 +670,8 @@ rules:
 - name: install
   stratum: candidates
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.live"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
@@ -675,6 +695,8 @@ rules:
 - name: installed
   stratum: install
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.live"
     subject:
       path: "repo-charters.{{.Repo}}.install.*"
       value: !let
@@ -730,6 +752,8 @@ rules:
 - name: main-denied
   stratum: candidates
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.main"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
@@ -749,6 +773,8 @@ rules:
 - name: main-not-denied
   stratum: candidates
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.main"
     subject:
       path: "repo-charters.{{.Repo}}.candidate.*"
       value: !let
@@ -767,6 +793,8 @@ rules:
 - name: live-check
   stratum: ticks
   condition:
+    when:
+      path: "repo-charters.{{.Repo}}.state.live"
     subject:
       path: 'mirror.schedule."repo-charters.{{.Repo}}:minute".tick.*'
       value: !let

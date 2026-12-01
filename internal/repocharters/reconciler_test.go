@@ -339,6 +339,13 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	if _, ok, _ := srv.Store.Get(installIn(treeA)); ok {
 		t.Fatal("an install was asked for before viff/live held the tree")
 	}
+	// Before viff/live stands, and before main was reflected, the rules that read them wait and
+	// none goes wrong: a reconciler for a repository whose charters are never installed is in
+	// this state for good, and a rule whose read fails says so in the log at every firing
+	// (staging's live-check did, once a minute).
+	if body := status(t, ts); strings.Contains(body, "firings") {
+		t.Fatalf("a rule's firing went wrong before viff/live stood: %s", body)
+	}
 	// 3. The io made it; the tree viff/live holds is installed, for viff/live's entry, from
 	// main's commit.
 	liveAt(t, srv, entry(1), treeA, sha(1))
