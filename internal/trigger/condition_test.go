@@ -2,7 +2,6 @@ package trigger
 
 import (
 	"context"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -367,7 +366,17 @@ func TestConditionJSONRoundTrip(t *testing.T) {
 	if err := codec.Unmarshal(out, &tr2, codec.JSON); err != nil {
 		t.Fatalf("re-unmarshal: %v", err)
 	}
-	if !reflect.DeepEqual(tr.Condition, tr2.Condition) {
-		t.Fatalf("condition drifted on round-trip:\n in: %#v\nout: %#v", tr.Condition, tr2.Condition)
+	// Compared as what each says, not node for node: a node knows the document it was read
+	// out of, and the two were read out of different ones.
+	was, err := codec.Marshal(tr.Condition, codec.Tony)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	is, err := codec.Marshal(tr2.Condition, codec.Tony)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if string(was) != string(is) {
+		t.Fatalf("condition drifted on round-trip:\n in: %s\nout: %s", was, is)
 	}
 }

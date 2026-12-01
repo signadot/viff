@@ -123,7 +123,7 @@ func (e *Engine) passed(ctx context.Context, name string) {
 // author left above it moved — is a commit it says nothing of. The record holds the words, a
 // restart reads them, and the engine's copy follows here.
 func (e *Engine) reworded(t rules.Trigger) {
-	if cur, ok := e.Rule(t.Name); ok && match.SameValue(cur, t) && !match.SameText(cur, t) {
+	if cur, ok := e.Rule(t.Name); ok && match.SameValue(cur.Detached(), t.Detached()) && !match.SameText(cur.Detached(), t.Detached()) {
 		e.reword(t)
 	}
 }

@@ -75,7 +75,7 @@ func canonicalise(n *ir.Node, comments bool) *ir.Node {
 	case ir.ObjectType:
 		kvs := make([]ir.KeyVal, 0, len(n.Fields))
 		for i, k := range n.Fields {
-			kvs = append(kvs, ir.KeyVal{Key: k, Val: canonicalise(n.Values[i], comments)})
+			kvs = append(kvs, ir.KeyVal{Key: k.Clone(), Val: canonicalise(n.Values[i], comments)})
 		}
 		sort.SliceStable(kvs, func(i, j int) bool { return ir.Compare(kvs[i].Key, kvs[j].Key) < 0 })
 		out := ir.FromKeyVals(kvs)
@@ -97,7 +97,9 @@ func canonicalise(n *ir.Node, comments bool) *ir.Node {
 		out.Tag = t
 		return out
 	}
-	return n
+	// A copy, and not n: what this returns is put into a document by the caller above, which
+	// writes its new parent into it (ir.FromKeyVals), and n is somebody else's to read.
+	return n.Clone()
 }
 
 // shell is n's own fields over room for as many values as n has, for a branch that rebuilds

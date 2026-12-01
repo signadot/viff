@@ -451,7 +451,9 @@ func FiringWithin(t Trigger) [][]string {
 	// new place to hold one cannot quietly escape this. An error is NOT ignored here, unlike in
 	// outsideReads, where a read it cannot resolve merely goes undeclared: here the same silence
 	// would narrow that read's own place away and answer it with nothing.
-	doc, err := t.ToTonyIR()
+	// Of a detached copy: the rule is installed, and this runs at each firing (Detached).
+	d := t.Detached()
+	doc, err := d.ToTonyIR()
 	if err != nil {
 		return nil
 	}

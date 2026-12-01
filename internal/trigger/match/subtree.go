@@ -268,7 +268,9 @@ func (m Match) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 	}
 	// The predicate goes back out as the node it is, operators and all.
 	if node, ok := predicateNode(m[KeyValue]); ok {
-		kvs = append(kvs, ir.KeyVal{Key: ir.FromString(KeyValue), Val: node})
+		// A copy: the document built here adopts what is put into it, and the predicate is
+		// the match's own, read by whoever else holds the match.
+		kvs = append(kvs, ir.KeyVal{Key: ir.FromString(KeyValue), Val: node.Clone()})
 	}
 	return ir.FromKeyVals(kvs), nil // {} for the empty match, which matches everything
 }
