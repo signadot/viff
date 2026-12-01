@@ -215,11 +215,11 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 		if !strings.HasSuffix(lines[4], fmt.Sprintf("é…(cut here: %d more bytes)", descriptionMost)) || !utf8.ValidString(rep.Out) {
 			t.Errorf("the description ends: %q", lines[4][max(0, len(lines[4])-60):])
 		}
-		if lines[5] != "40 comment(s) on the issue, oldest first; the 30 oldest are left out, to keep this read short" {
+		if lines[5] != "40 comment(s) on the issue, oldest first; the 35 oldest are left out, to keep this read short" {
 			t.Errorf("the count line: %q", lines[5])
 		}
-		if !strings.Contains(rep.Out, "(comment 1039)") || strings.Contains(rep.Out, "(comment 1029)") || !strings.Contains(rep.Out, "(comment 1030)") {
-			t.Errorf("the comments kept are not the newest ten")
+		if !strings.Contains(rep.Out, "(comment 1039)") || strings.Contains(rep.Out, "(comment 1034)") || !strings.Contains(rep.Out, "(comment 1035)") {
+			t.Errorf("the comments kept are not the newest five")
 		}
 		for _, l := range lines {
 			if strings.HasPrefix(l, "#99") {
@@ -451,4 +451,73 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 			t.Errorf("a read the row does not name: %+v", rep)
 		}
 	})
+}
+
+// A PULL REQUEST'S READ STAYS UNDER HALF OF WHAT A DOER KEEPS, at its worst: more reviews,
+// comments of both kinds and failing checks than it carries, and a description past its cut.
+// The reviews and the checks are cut as the comments are, and each cut says what it left out.
+func TestAPullRequestsReadIsBoundedAtItsWorst(t *testing.T) {
+	// Bodies that are mostly newlines, which indenting grows fivefold: the worst a read is given.
+	long := strings.Repeat("x\n", bodyMost)
+	many := func(n int, each func(i int) map[string]any) []map[string]any {
+		out := []map[string]any{}
+		for i := range n {
+			out = append(out, each(i))
+		}
+		return out
+	}
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		first := r.URL.Query().Get("page") == "1"
+		switch r.URL.Path {
+		case "/repos/acme/app/pulls/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "title": "big", "state": "open", "body": strings.Repeat("d\n", 2*descriptionMost),
+				"head": map[string]any{"ref": "f", "sha": "abcdef1234567"}, "base": map[string]any{"ref": "main"}})
+		case "/repos/acme/app/pulls/7/reviews":
+			out := []map[string]any{}
+			if first {
+				out = many(40, func(i int) map[string]any {
+					return map[string]any{"user": map[string]any{"login": "bo"}, "state": "COMMENTED", "submitted_at": fmt.Sprintf("r%02d", i), "body": long}
+				})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case "/repos/acme/app/issues/7/comments", "/repos/acme/app/pulls/7/comments":
+			out := []map[string]any{}
+			if first {
+				out = many(40, func(i int) map[string]any {
+					return map[string]any{"id": 1000 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": long}
+				})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case "/repos/acme/app/commits/abcdef1234567/check-runs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"check_runs": many(80, func(i int) map[string]any {
+				return map[string]any{"name": fmt.Sprintf("job %d", i), "status": "completed", "conclusion": "failure", "html_url": "https://ci/" + strings.Repeat("u", 100)}
+			})})
+		case "/repos/acme/app/commits/abcdef1234567/status":
+			_, _ = w.Write([]byte(`{"statuses": []}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer forge.Close()
+	out, err := ReadGitHubPR(t.Context(), forge.Client(), "tok", forge.URL, "acme", "app", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > 128<<10 {
+		t.Errorf("a read of %d bytes, want under 128 KiB", len(out))
+	}
+	for _, want := range []string{
+		"40 review(s), oldest first; the 38 oldest are left out, to keep this read short",
+		"\n  failing: job 49 ", "\n  and 30 more, failing or not done, not named here",
+		"40 comment(s) on the conversation, oldest first; the 37 oldest are left out",
+		"40 comment(s) on the diff, oldest first; the 37 oldest are left out",
+		"(comment 1039)", "(cut here: ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the read lacks %q", want)
+		}
+	}
+	if strings.Contains(out, "failing: job 50 ") || strings.Contains(out, "\nr37 ") {
+		t.Errorf("the read names a check or a review past its budget")
+	}
 }

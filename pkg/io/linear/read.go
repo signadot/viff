@@ -154,7 +154,7 @@ func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifi
   description
   comments(first: $comments) { pageInfo { hasNextPage } nodes { createdAt body user { name displayName } } }
 } }`
-	if err := a.query(ctx, q, map[string]any{"id": identifier, "comments": CommentsMost}, &r); err != nil {
+	if err := a.lookup(ctx, q, map[string]any{"id": identifier, "comments": CommentsMost}, &r); err != nil {
 		return Issue{}, err
 	}
 	if r.Issue == nil || r.Issue.Identifier == "" {
@@ -189,6 +189,22 @@ func refusal(format string, args ...any) error {
 	return viffio.Permanent(&Refusal{why: fmt.Sprintf(format, args...)})
 }
 
+// lookup is a query that finds what a name names: an issue by its identifier, a team by its key.
+// An error Linear says is the request's own is, there, an answer about the name, and a Refusal in
+// Linear's words: `issue(id:)` fails for an issue that is not there or cannot be seen (`Entity
+// not found: Issue`), where this client once took it to answer null. ONLY A LOOKUP reads such an
+// error so. The same mark on a mutation is on what the caller may do or sent (a credential
+// without the scope, an input Linear will not take), which an operator is to see as the failure
+// it is, not a task to plan around.
+func (a *api) lookup(ctx context.Context, q string, vars map[string]any, out any) error {
+	err := a.query(ctx, q, vars, out)
+	var r requestError
+	if errors.As(err, &r) {
+		return viffio.Permanent(&Refusal{why: r.Error()})
+	}
+	return err
+}
+
 // IsRefusal is whether err, or anything it wraps, is a Refusal.
 func IsRefusal(err error) bool {
 	var r *Refusal
@@ -213,7 +229,7 @@ func (a *api) named(ctx context.Context, identifier string) (string, error) {
 		} `json:"issue"`
 	}
 	const q = `query($id: String!) { issue(id: $id) { id identifier } }`
-	if err := a.query(ctx, q, map[string]any{"id": identifier}, &found); err != nil {
+	if err := a.lookup(ctx, q, map[string]any{"id": identifier}, &found); err != nil {
 		return "", err
 	}
 	if found.Issue == nil || found.Issue.ID == "" {
@@ -262,7 +278,7 @@ func ListIssues(ctx context.Context, auth, base string, hc *http.Client, teamKey
 				} `json:"nodes"`
 			} `json:"teams"`
 		}
-		if err := a.query(ctx, q, vars, &out); err != nil {
+		if err := a.lookup(ctx, q, vars, &out); err != nil {
 			return nil, false, err
 		}
 		if len(out.Teams.Nodes) == 0 {

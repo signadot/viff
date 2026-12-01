@@ -40,7 +40,7 @@ func CreateIssue(ctx context.Context, auth, base string, hc *http.Client, teamKe
 		} `json:"teams"`
 	}
 	const teamByKey = `query($key: String!) { teams(filter: {key: {eq: $key}}, first: 1) { nodes { id } } }`
-	if err := a.query(ctx, teamByKey, map[string]any{"key": teamKey}, &teams); err != nil {
+	if err := a.lookup(ctx, teamByKey, map[string]any{"key": teamKey}, &teams); err != nil {
 		return Created{}, err
 	}
 	if len(teams.Teams.Nodes) == 0 {
@@ -136,7 +136,7 @@ func CloseIssue(ctx context.Context, auth, base string, hc *http.Client, identif
 		} `json:"issue"`
 	}
 	const q = `query($id: String!) { issue(id: $id) { id identifier team { key states(first: 50) { nodes { id name type } } } } }`
-	if err := a.query(ctx, q, map[string]any{"id": identifier}, &found); err != nil {
+	if err := a.lookup(ctx, q, map[string]any{"id": identifier}, &found); err != nil {
 		return Closed{}, err
 	}
 	if found.Issue == nil || found.Issue.ID == "" {

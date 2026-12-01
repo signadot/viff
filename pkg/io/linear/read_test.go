@@ -162,9 +162,10 @@ func TestUpdateIssueSendsOnlyWhatItNames(t *testing.T) {
 	}
 }
 
-// WHAT LINEAR SAYS IS THE REQUEST'S OWN ERROR IS A REFUSAL, in Linear's words: `issue(id:)` fails
-// for an issue that is not there, with an error it marks `userError`. An error it does not mark
-// so, and an answer that is no success, are failures of the call.
+// WHAT LINEAR SAYS IS THE REQUEST'S OWN ERROR IS A REFUSAL WHERE A NAME IS LOOKED UP, in Linear's
+// words: `issue(id:)` fails for an issue that is not there, with an error it marks `userError`.
+// An error it does not mark so is a failure of the call. So is one it marks so on a MUTATION: a
+// credential without the scope to write is the operator's to see, not the task's to plan around.
 func TestAUserErrorIsARefusal(t *testing.T) {
 	answer := `{"data":null,"errors":[{"message":"Entity not found: Issue","extensions":{"userError":true}}]}`
 	srv := graphql(t, func(string, map[string]any) string { return answer })
@@ -174,5 +175,19 @@ func TestAUserErrorIsARefusal(t *testing.T) {
 	answer = `{"data":null,"errors":[{"message":"Internal server error"}]}`
 	if _, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-9"); err == nil || IsRefusal(err) {
 		t.Errorf("an error that is not the request's: %v (a refusal: %v)", err, IsRefusal(err))
+	}
+	writes := graphql(t, func(q string, _ map[string]any) string {
+		if strings.Contains(q, "issueUpdate(") || strings.Contains(q, "commentCreate(") {
+			return `{"data":null,"errors":[{"message":"You don't have permission to do that","extensions":{"userError":true}}]}`
+		}
+		return `{"data":{"issue":{"id":"i42","identifier":"ENG-42","team":{"key":"ENG","states":{"nodes":[{"id":"s9","name":"Done","type":"completed"}]}}}}}`
+	})
+	_, updating := UpdateIssue(context.Background(), "k", writes.URL, nil, "ENG-42", "a", "")
+	_, commenting := Comment(context.Background(), "k", writes.URL, nil, "ENG-42", "b")
+	_, closing := CloseIssue(context.Background(), "k", writes.URL, nil, "ENG-42")
+	for what, err := range map[string]error{"an update": updating, "a comment": commenting, "a close": closing} {
+		if err == nil || IsRefusal(err) || !strings.Contains(err.Error(), "permission") {
+			t.Errorf("%s Linear will not let the credential make: %v (a refusal: %v)", what, err, IsRefusal(err))
+		}
 	}
 }

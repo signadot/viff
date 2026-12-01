@@ -386,7 +386,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		}
 		entries = append(entries, e)
 	}
-	kept, left := newest(entries, commentsMost)
+	kept, left := newest(entries, reviewsMost)
 	fmt.Fprintf(&b, "%d review(s), oldest first", len(reviews))
 	if cut {
 		fmt.Fprintf(&b, "; the first %d, and there may be more", prsMost)
@@ -414,13 +414,18 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 }
 
 // How much of other people's words one read carries. A doer keeps the head of a long tool result
-// and drops the rest (the viff agent at 256 KiB), so a read stays well under that whatever the
-// thread holds: one body is cut at bodyMost, a description at descriptionMost, and the comments of
-// one kind are held to commentsMost together, the oldest left out first. Each cut says it is one.
+// and drops the rest (the viff agent at 256 KiB), so a read is held to under half of that whatever
+// the thread holds: one body is cut at bodyMost, a description at descriptionMost, and the reviews,
+// and the comments of each kind, at reviewsMost and commentsMost together, the oldest left out
+// first. Each cut says it is one. A pull request's read is the largest, four such parts and its
+// checks: 112 KiB and what checksNamed lines come to.
 const (
 	bodyMost        = 8 << 10
-	descriptionMost = 32 << 10
-	commentsMost    = 64 << 10
+	descriptionMost = 24 << 10
+	reviewsMost     = 24 << 10
+	commentsMost    = 32 << 10
+	// checksNamed is how many failing and unfinished checks a read names; the rest are counted.
+	checksNamed = 50
 )
 
 // clip is s cut to most bytes, at a character's edge, saying how much was cut.
@@ -435,11 +440,12 @@ func clip(s string, most int) string {
 	return fmt.Sprintf("%s…(cut here: %d more bytes)", s[:n], len(s)-n)
 }
 
-// written is what somebody wrote, as a read carries it beside the line that says whose it is: cut
-// at most, and every line after its first indented, so no line of it starts where the read's own
-// lines do.
+// written is what somebody wrote, as a read carries it beside the line that says whose it is:
+// every line after its first indented, so no line of it starts where the read's own lines do,
+// and then cut at most. The cut is of the text as the read carries it, indentation and all: a
+// body that is mostly newlines grows fivefold when indented, and is held to most all the same.
 func written(body string, most int) string {
-	return strings.ReplaceAll(clip(strings.TrimSpace(body), most), "\n", "\n    ")
+	return clip(strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    "), most)
 }
 
 // writeDescription is a description, where there is one, under a line that says it is one.
@@ -598,11 +604,20 @@ func prChecks(ctx context.Context, hc *http.Client, token, api, owner, repo, sha
 	if statusErr != nil {
 		fmt.Fprintf(&b, "\n  not read: commit statuses (%v)", statusErr)
 	}
+	// By name up to checksNamed, the failing first: the counts above are of all of them.
+	named := 0
 	for _, f := range failing {
-		b.WriteString("\n  failing: " + f)
+		if named++; named <= checksNamed {
+			b.WriteString("\n  failing: " + f)
+		}
 	}
 	for _, p := range pending {
-		b.WriteString("\n  not done: " + p)
+		if named++; named <= checksNamed {
+			b.WriteString("\n  not done: " + p)
+		}
+	}
+	if named > checksNamed {
+		fmt.Fprintf(&b, "\n  and %d more, failing or not done, not named here", named-checksNamed)
 	}
 	return b.String()
 }
