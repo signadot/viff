@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -115,10 +116,36 @@ type FlowTree struct {
 	Roots     []FlowNode `tony:"field=roots,omitzero"`
 }
 
+// treeView is what one engine answers about the tasks it minted, for a flow tree: its charter's
+// shape, its live tasks, who holds them and which suspensions cover them. It reads; it changes
+// nothing.
+type treeView struct {
+	store  entity.Store
+	logger func() *slog.Logger
+
+	at        func() string                               // the charter package's address
+	owner     func() string                               // the engine's id owner
+	matchFlow func(m match.Match) []flow.Task             // the live tasks an address selects
+	live      func(id string) bool                        // is the task live here
+	heldBy    func(id string) []string                    // who holds a live task
+	holding   func(rule string, subj entity.Ref) []string // the suspensions holding a rule's work about a subject
+	covering  func(subj entity.Ref) []string              // the suspensions that would hold work about a subject
+	ruleNamed func(name string) (rules.Trigger, bool)     // an armed rule by name
+}
+
+// FlowTreesAcross is the flow trees over every engine a request may see (treesAcross).
+func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree {
+	views := make([]*treeView, len(engines))
+	for i, e := range engines {
+		views[i] = e.tree
+	}
+	return treesAcross(views, m, active)
+}
+
 // FlowTrees renders the flow tree of every subject the address selects, as this engine alone
 // sees it. FlowTreesAcross is the same over every engine a request may see.
 func (e *Engine) FlowTrees(m match.Match) []FlowTree {
-	return FlowTreesAcross([]*Engine{e}, m, nil)
+	return treesAcross([]*treeView{e.tree}, m, nil)
 }
 
 // FlowTreesAcross renders the flow tree of every subject the address selects: one per subject
@@ -135,19 +162,19 @@ func (e *Engine) FlowTrees(m match.Match) []FlowTree {
 // engine's to answer: asked of baseline's, a package's task has no charter shape to extend, holds
 // nothing and is covered only by suspensions of every charter. A task goes to the engine tracking
 // it live, else to the engine whose prefix its id carries (ownerOf), else to the first.
-func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree {
+func treesAcross(engines []*treeView, m match.Match, active *bool) []FlowTree {
 	if len(engines) == 0 {
 		return []FlowTree{}
 	}
 	// The first engine's roots first, then each package's by its address, so a tree reads the
 	// same at every request whatever order the engines were handed over in.
 	engines = slices.Clone(engines)
-	slices.SortStableFunc(engines[1:], func(a, b *Engine) int { return strings.Compare(a.At(), b.At()) })
+	slices.SortStableFunc(engines[1:], func(a, b *treeView) int { return strings.Compare(a.at(), b.at()) })
 	first := engines[0]
-	bySubject := map[string]map[*Engine][]entity.Entity{}
-	at := func(subj string) map[*Engine][]entity.Entity {
+	bySubject := map[string]map[*treeView][]entity.Entity{}
+	at := func(subj string) map[*treeView][]entity.Entity {
 		if bySubject[subj] == nil {
-			bySubject[subj] = map[*Engine][]entity.Entity{}
+			bySubject[subj] = map[*treeView][]entity.Entity{}
 		}
 		return bySubject[subj]
 	}
@@ -174,7 +201,7 @@ func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree 
 	// than one that omits what ran yesterday.
 	live := map[string]bool{}
 	for _, eng := range engines {
-		for _, fp := range eng.tasks.MatchFlow(m) {
+		for _, fp := range eng.matchFlow(m) {
 			at(subjectKey(fp.Subject))
 			live[subjectKey(fp.Subject)] = true
 		}
@@ -239,10 +266,10 @@ func subjectKey(s string) string {
 }
 
 // coveringAcross is Covering over every engine, each id once, sorted.
-func coveringAcross(engines []*Engine, subj entity.Ref) []string {
+func coveringAcross(engines []*treeView, subj entity.Ref) []string {
 	var out []string
 	for _, eng := range engines {
-		for _, id := range eng.Covering(subj) {
+		for _, id := range eng.covering(subj) {
 			if !slices.Contains(out, id) {
 				out = append(out, id)
 			}
@@ -288,15 +315,15 @@ func (e *Engine) Covering(subj entity.Ref) []string {
 
 // mintedBy is the engine a task belongs to: the one tracking it live, else the one whose id
 // prefix it carries — the longest, since baseline's is empty — else the first.
-func mintedBy(engines []*Engine, id string) *Engine {
+func mintedBy(engines []*treeView, id string) *treeView {
 	for _, eng := range engines {
-		if _, ok := eng.Live(id); ok {
+		if eng.live(id) {
 			return eng
 		}
 	}
 	best, bestLen := engines[0], 0
 	for _, eng := range engines {
-		if owner := eng.idOwner(); len(owner) > bestLen && strings.HasPrefix(id, owner) {
+		if owner := eng.owner(); len(owner) > bestLen && strings.HasPrefix(id, owner) {
 			best, bestLen = eng, len(owner)
 		}
 	}
@@ -305,7 +332,7 @@ func mintedBy(engines []*Engine, id string) *Engine {
 
 // rootsFor builds one subject's roots from its mirrored tasks, then extends each root
 // with the charter shape it has not reached yet.
-func (e *Engine) rootsFor(subject string, ents []entity.Entity) []FlowNode {
+func (tv *treeView) rootsFor(subject string, ents []entity.Entity) []FlowNode {
 	// Index the run tasks by chain. A chain is unique per (trigger, subject) by
 	// construction — spawnID derives from exactly that pair — so this cannot collide.
 	run := map[string]entity.Entity{}
@@ -313,7 +340,7 @@ func (e *Engine) rootsFor(subject string, ents []entity.Entity) []FlowNode {
 	for _, ent := range ents {
 		chain := entity.Str(ent.Payload, "chain")
 		if chain == "" {
-			bare = append(bare, e.nodeFrom("", "task", ent))
+			bare = append(bare, tv.nodeFrom("", "task", ent))
 			continue
 		}
 		run[chain] = ent
@@ -333,39 +360,39 @@ func (e *Engine) rootsFor(subject string, ents []entity.Entity) []FlowNode {
 
 	out := make([]FlowNode, 0, len(names)+len(bare))
 	for _, name := range names {
-		t, ok := e.triggerNamed(name)
+		t, ok := tv.ruleNamed(name)
 		if !ok {
 			// The trigger was removed after it spawned. The history is still true, so show
 			// what ran; there is simply no shape left to extend it with.
-			out = append(out, e.node(name, "root", run, nil, ""))
+			out = append(out, tv.node(name, "root", run, nil, ""))
 			continue
 		}
-		root := e.node(name, "root", run, &t.Action, "")
+		root := tv.node(name, "root", run, &t.Action, "")
 		// A carrier spawns nothing itself, so its own status can only come from the sequence
 		// it holds — otherwise a finished sequence would render under a root marked `pending`,
 		// which is the tree lying about the one thing it is for.
-		applySeqProgress(&root, e.seqProgressFor(subject, name))
+		applySeqProgress(&root, tv.seqProgressFor(subject, name))
 		// …and the hooks under it were derived against the status it had BEFORE that
 		// correction, which is the same lie one level down: a finished sequence's `onDone`
 		// rendered `pending` while the patch it applied was already on the subject. Re-derive
 		// them against the corrected status rather than restating the inference here.
-		e.reviseHooks(&root, name, run, &t.Action)
+		tv.reviseHooks(&root, name, run, &t.Action)
 		out = append(out, root)
 	}
 	sort.Slice(bare, func(i, j int) bool { return bare[i].ID < bare[j].ID })
 	out = append(out, bare...)
-	e.markSuspended(out, flow.SubjectRef(subject))
+	tv.markSuspended(out, flow.SubjectRef(subject))
 	return out
 }
 
 // markSuspended says, on every position that has not finished, what suspends its work.
-func (e *Engine) markSuspended(nodes []FlowNode, subj entity.Ref) {
+func (tv *treeView) markSuspended(nodes []FlowNode, subj entity.Ref) {
 	for i := range nodes {
 		n := &nodes[i]
 		if !task.TerminalStatus(n.Status) && n.Status != StatusSkipped && n.Status != StatusApplied {
-			n.Suspended = e.holding(mirror.TriggerOf(n.Chain), subj)
+			n.Suspended = tv.holding(mirror.TriggerOf(n.Chain), subj)
 		}
-		e.markSuspended(n.Children, subj)
+		tv.markSuspended(n.Children, subj)
 	}
 }
 
@@ -373,13 +400,13 @@ func (e *Engine) markSuspended(nodes []FlowNode, subj entity.Ref) {
 // charter action at this position (nil once the charter runs out — a removed trigger, or a
 // task whose action is gone); parentStatus is the terminal status of the task above,
 // which decides whether an unrun branch is still coming or is dead.
-func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *action.Action, parentStatus string) FlowNode {
+func (tv *treeView) node(chain, kind string, run map[string]entity.Entity, act *action.Action, parentStatus string) FlowNode {
 	n := FlowNode{Chain: chain, Kind: kind, Status: StatusPending}
 	ent, didRun := run[chain]
 	failed := hookFailedAt(run, chain)
 	switch {
 	case didRun:
-		n = e.nodeFrom(chain, kind, ent)
+		n = tv.nodeFrom(chain, kind, ent)
 	case kind == "root": // nothing above it to be unreachable from
 	case failed != "":
 		// It fired and did not land. Read before the inference below, because that one
@@ -411,7 +438,7 @@ func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *act
 	stopped := false
 	for i := range act.Seq {
 		child := ids.SeqChain(chain, i)
-		el := e.node(child, "seq", run, &act.Seq[i], n.Status)
+		el := tv.node(child, "seq", run, &act.Seq[i], n.Status)
 		if stopped && el.ID == "" {
 			// Everything after an element that ended badly is unreachable, not merely
 			// waiting — the sequence is fail-stop.
@@ -438,7 +465,7 @@ func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *act
 		if h.act == nil {
 			continue
 		}
-		n.Children = append(n.Children, e.node(chain+"."+h.field, h.field, run, h.act, n.Status))
+		n.Children = append(n.Children, tv.node(chain+"."+h.field, h.field, run, h.act, n.Status))
 	}
 	return n
 }
@@ -448,7 +475,7 @@ func (e *Engine) node(chain, kind string, run map[string]entity.Entity, act *act
 // carrier, whose own status comes from the sequence's progress facts rather than from a
 // task of its own. Rebuilding rather than patching keeps one inference: whatever `node`
 // decides an unrun hook means under a terminal parent is what a carrier's hook means too.
-func (e *Engine) reviseHooks(n *FlowNode, chain string, run map[string]entity.Entity, act *action.Action) {
+func (tv *treeView) reviseHooks(n *FlowNode, chain string, run map[string]entity.Entity, act *action.Action) {
 	if act == nil {
 		return
 	}
@@ -461,7 +488,7 @@ func (e *Engine) reviseHooks(n *FlowNode, chain string, run map[string]entity.En
 		if h == nil {
 			continue
 		}
-		*c = e.node(chain+"."+c.Kind, c.Kind, run, h, n.Status)
+		*c = tv.node(chain+"."+c.Kind, c.Kind, run, h, n.Status)
 	}
 }
 
@@ -501,7 +528,7 @@ func hookAction(act *action.Action, field string) *action.Action {
 // is one hop away, on the question itself. Following it costs a read per blocked task and
 // keeps the name in one place; carrying a copy on the task would be the second spelling
 // this step exists to remove.
-func (e *Engine) nodeFrom(chain, kind string, ent entity.Entity) FlowNode {
+func (tv *treeView) nodeFrom(chain, kind string, ent entity.Entity) FlowNode {
 	str := func(k string) string { return entity.Str(ent.Payload, k) }
 	n := FlowNode{
 		Chain:      chain,
@@ -509,9 +536,9 @@ func (e *Engine) nodeFrom(chain, kind string, ent entity.Entity) FlowNode {
 		ID:         ent.Ref.Name(),
 		Prompt:     str("prompt"),
 		Status:     str("status"),
-		Gate:       e.gateNameOf(str("pending")),
+		Gate:       tv.gateNameOf(str("pending")),
 		LastAction: str("lastAction"),
-		HeldBy:     e.HeldBy(ent.Ref.Name()),
+		HeldBy:     tv.heldBy(ent.Ref.Name()),
 	}
 	if n.Status == "" {
 		n.Status = string(task.Running)
@@ -542,14 +569,14 @@ type seqProgress struct {
 }
 
 // seqProgressFor reads viff.<trigger> off the subject.
-func (e *Engine) seqProgressFor(subject, trigger string) seqProgress {
+func (tv *treeView) seqProgressFor(subject, trigger string) seqProgress {
 	ref, err := entity.ParseAddr(subject)
 	if err != nil {
 		return seqProgress{}
 	}
-	ent, ok, err := e.store.Get(ref)
+	ent, ok, err := tv.store.Get(ref)
 	if err != nil {
-		e.logger.Warn("a flow's sequence progress could not be read; it renders as no progress",
+		tv.logger().Warn("a flow's sequence progress could not be read; it renders as no progress",
 			"subject", subject, "err", err)
 		return seqProgress{}
 	}
@@ -601,7 +628,7 @@ func applySeqProgress(carrier *FlowNode, p seqProgress) {
 // gateNameOf follows a task's `pending` ref to the question it names and reads the gate
 // off it. Empty when nothing is pending, or when the question has already been reaped — a
 // blocked-looking task with no question is a display question, not a correctness one.
-func (e *Engine) gateNameOf(pendingRef string) string {
+func (tv *treeView) gateNameOf(pendingRef string) string {
 	if pendingRef == "" {
 		return ""
 	}
@@ -609,9 +636,9 @@ func (e *Engine) gateNameOf(pendingRef string) string {
 	if err != nil {
 		return ""
 	}
-	ent, ok, err := e.store.Get(ref)
+	ent, ok, err := tv.store.Get(ref)
 	if err != nil {
-		e.logger.Warn("a pending gate's name could not be read; the flow renders without it",
+		tv.logger().Warn("a pending gate's name could not be read; the flow renders without it",
 			"at", pendingRef, "err", err)
 		return ""
 	}

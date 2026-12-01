@@ -140,6 +140,8 @@ type Engine struct {
 
 	// lot holds the launches a suspension stopped (parked.go).
 	lot *parking.Lot
+	// tree is what this engine answers about its tasks for a flow tree (flowtree.go).
+	tree *treeView
 
 	// gates puts a rule's gates to their answerers (asking.go).
 	gates *asking.Asker
@@ -258,6 +260,10 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		ParkedIn: func(c string, s entity.Ref) bool { return e.lot.In(c, s) }}
 	e.tasks = &flow.Tracker{Flow: e.flow, Store: store, Pay: e.pay.Pay, Settled: e.settled, RecordHold: e.recordHold,
 		IsOpen: e.isOpen, AwaitOpen: e.awaitOpen, Ctx: func() context.Context { return e.bgctx }}
+	e.tree = &treeView{store: store, logger: func() *slog.Logger { return e.logger },
+		at: e.At, owner: e.idOwner, matchFlow: e.tasks.MatchFlow,
+		live:   func(id string) bool { _, ok := e.flow.Live(id); return ok },
+		heldBy: e.flow.HeldBy, holding: e.holding, covering: e.Covering, ruleNamed: e.triggerNamed}
 	e.causal.Cap = e.chainCap
 	return e
 }
