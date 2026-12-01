@@ -240,7 +240,7 @@ generate: ## regenerate tony codegen (currently a no-op — see the note above)
 # checkout — and a check you cannot run locally is a check that fails for the first time in
 # CI. The second clause catches a NEW generated file that was never committed, which a diff
 # alone would not see.
-GEN_FILES := '*_gen.go' '*schema_gen.tony'
+GEN_FILES := '*_gen.go' '*schema_gen.tony' 'docs/_data/systems.json'
 .PHONY: check-generate
 check-generate: ## fail if the generated files are stale or uncommitted
 	$(GO) generate ./...

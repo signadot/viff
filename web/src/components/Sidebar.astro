@@ -1,0 +1,46 @@
+---
+import { nav } from '../data/nav';
+const current = Astro.url.pathname.replace(/\/$/, '');
+const isActive = (slug: string) => current === `/${slug}`;
+---
+<aside class="sidebar">
+  <nav class="side-nav">
+    {nav.map((section) => (
+      <div class="side-section">
+        <p class="side-title">{section.title}</p>
+        <ul>
+          {section.items.map((item) => (
+            <li>
+              <a href={`/${item.slug}`} class={isActive(item.slug) ? 'active' : ''}>{item.label}</a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
+  </nav>
+</aside>
+
+<style>
+  .sidebar {
+    position: sticky; top: var(--nav-h); align-self: start;
+    height: calc(100vh - var(--nav-h)); overflow-y: auto;
+    padding: 28px 20px 60px 0; border-right: 1px solid var(--line-soft);
+  }
+  .side-section { margin-bottom: 26px; }
+  .side-title {
+    margin: 0 0 8px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--ink-faint); padding-left: 12px;
+  }
+  .side-nav ul { list-style: none; margin: 0; padding: 0; }
+  .side-nav li { margin: 1px 0; }
+  .side-nav a {
+    display: block; padding: 5px 12px; font-size: 14px; color: var(--ink-dim);
+    border-left: 2px solid transparent; border-radius: 0 7px 7px 0; transition: all .13s;
+  }
+  .side-nav a:hover { color: var(--ink); background: var(--panel-3); text-decoration: none; }
+  .side-nav a.active {
+    color: var(--brand-bright); background: var(--brand-ghost);
+    border-left-color: var(--brand); font-weight: 550;
+  }
+  @media (max-width: 1000px) { .sidebar { display: none; } }
+</style>
