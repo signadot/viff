@@ -821,12 +821,10 @@ func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 	// the link is there. What is asked here is how deep the chain goes, not when it was written
 	// down.
 	depth := func() int {
-		eng.chainMu.Lock()
-		defer eng.chainMu.Unlock()
 		deepest := 0
-		for _, l := range eng.causes {
-			if l.depth > deepest {
-				deepest = l.depth
+		for _, l := range eng.causal.Links() {
+			if l.Depth > deepest {
+				deepest = l.Depth
 			}
 		}
 		return deepest

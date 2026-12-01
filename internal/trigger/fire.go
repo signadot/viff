@@ -86,7 +86,7 @@ func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Com
 	snap := &snapCache{}
 	reader := e.reader(t.Name)
 	for _, subj := range subjects {
-		parent := e.causeFor(t, c, subj)
+		parent := e.causal.CauseFor(t, c, subj)
 		// The causing commit rides ALONGSIDE the causal parent rather than replacing it: parent
 		// is zeroed when this firing begins a fresh chain, and c is the commit that caused it
 		// either way. See occasion.
@@ -97,7 +97,7 @@ func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Com
 			e.tracef("%s: %s is suspended (%s); not firing", t.Name, subj, strings.Join(held, ", "))
 			continue
 		}
-		if e.throttled(t, subj, parent) {
+		if e.causal.Throttled(t, subj, parent) {
 			if e.tripPace <= 0 {
 				continue // no pace configured: refuse outright, and the chain ends here
 			}
@@ -105,7 +105,7 @@ func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Com
 			// runs at a dull steady rate rather than at the speed of the store. The wait is
 			// in this goroutine, not on the dispatch path — see pauseFor.
 			go func(subj entity.Ref, oc occasion) {
-				if !e.pauseFor(ctx, subj, e.tripPace) {
+				if !e.causal.PauseFor(ctx, subj, e.tripPace) {
 					return
 				}
 				e.fireOne(ctx, t, oc, subj)

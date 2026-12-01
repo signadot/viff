@@ -253,7 +253,7 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 	if f := eng.Fired(); f < len(ids) {
 		t.Fatalf("fired = %d, want at least %d — every member of the set must be acted on", f, len(ids))
 	}
-	if n := eng.tripCount(); n != 0 {
+	if n := eng.causal.TripCount(); n != 0 {
 		t.Fatalf("a fan-out over %d members tripped %d times; width is not depth", len(ids), n)
 	}
 }

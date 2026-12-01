@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -425,7 +426,7 @@ func (e *Engine) claimOrDefer(name string, subj entity.Ref, oc *occasion) (*flig
 		e.inflight = map[string]*flight{}
 	}
 	if f := e.inflight[key]; f != nil {
-		if oc != nil && !changedIn(oc.commit, subj) {
+		if oc != nil && !causal.ChangedIn(oc.commit, subj) {
 			f.mu.Lock()
 			if f.again == nil || f.again.commit.Rev < oc.commit.Rev {
 				later := *oc

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
@@ -226,14 +227,10 @@ func TestASuspendedFiringCountsNoTrip(t *testing.T) {
 		}
 		// A commit this engine wrote deep in a chain, about the subject.
 		rev := int64(99)
-		eng.chainMu.Lock()
-		eng.causes[rev] = link{depth: 5, chain: "review", parent: 98}
-		eng.chainMu.Unlock()
+		eng.causal.Seed(rev, causal.Link{Depth: 5, Chain: "review", Parent: 98})
 		c := entity.Commit{Rev: rev, Changes: []entity.Event{{Ref: pr1}}}
 		eng.fireSubjects(context.Background(), trig, c, []entity.Ref{pr1})
-		eng.chainMu.Lock()
-		trips := eng.trips
-		eng.chainMu.Unlock()
+		trips := eng.causal.TripCount()
 		if suspended && trips != 0 {
 			t.Fatalf("a suspended firing counted %d trips", trips)
 		}

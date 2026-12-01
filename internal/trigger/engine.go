@@ -15,6 +15,7 @@ import (
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
@@ -97,24 +98,12 @@ type Engine struct {
 	// reads is what this engine's charter declares it READS outside its confinement. Empty on
 	// a package means it reads only inside its own address; meaningless on baseline, which is
 	// unconfined. See reads.go.
-	reads   []match.Subtree
-	chainMu sync.Mutex
-	causes  map[int64]link
-	trips   int // firings refused for running past the depth bound (see throttled)
-	// reported holds the chain roots already named in a report, so a runaway that keeps being
-	// re-ignited from the same origin is described once rather than at the rate the store
-	// accepts writes. Keyed by root and not by trigger: it is the CHAIN that has been
-	// explained, and the same pair of rules looping from a different origin is news again.
-	reported map[int64]bool
+	reads []match.Subtree
+	// causal is the chain of causes behind each write, and the throttle that reads it (causal.go).
+	causal causal.Tracker
 	// tripPace is D: how long a tripped firing waits before proceeding. 0 refuses it outright.
 	// Set once at startup (SetTripPace) and read on the firing path.
 	tripPace time.Duration
-
-	// pacing holds the subjects with a tripped firing waiting out D, so a write to one of them
-	// can tell it the chain broke. It holds only what is WAITING — entries are removed as each
-	// firing gives up or proceeds — so it does not grow with the viff.
-	pacingMu sync.Mutex
-	pacing   map[entity.Ref][]chan struct{}
 
 	// inflight holds the (trigger, subject) firings currently under way. A firing takes time
 	// — a gate is answered by a person, a spawn runs — and every commit meanwhile re-evaluates
@@ -258,14 +247,14 @@ type Engine struct {
 
 // New builds an engine over store, using resolver for trigger gates.
 func New(store entity.Store, resolver task.Resolver) *Engine {
-	return &Engine{
+	e := &Engine{
 		store: store, resolver: resolver, logger: slog.Default(),
 		troubles: trouble.Log{Logger: slog.Default()},
+		causal:   causal.Tracker{Logger: slog.Default()},
 		control:  make(chan func(), 64),
 		stopped:  make(chan struct{}),
 		live:     map[string]flowTask{},
-		causes:   map[int64]link{},
-		tripPace: DefaultTripPace,
+		tripPace: causal.DefaultTripPace,
 		shapes:   map[string]string{},
 		watches:  map[string]*ruleWatches{},
 		kicks:    make(chan struct{}, 1),
@@ -275,6 +264,9 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		followWait:  followWait,
 		followRetry: followRetry,
 	}
+	e.causal.Trace = e.tracef
+	e.causal.Cap = e.chainCap
+	return e
 }
 
 func (e *Engine) SetSpawner(s Spawner) { e.spawn = s }
@@ -310,7 +302,11 @@ func (e *Engine) Scope() string { return e.scope }
 
 // SetLogger redirects engine logging. Debug carries dispatch detail (off by default),
 // Warn carries misconfiguration an operator must act on.
-func (e *Engine) SetLogger(l *slog.Logger) { e.logger = l; e.troubles.Logger = l }
+func (e *Engine) SetLogger(l *slog.Logger) {
+	e.logger = l
+	e.troubles.Logger = l
+	e.causal.Logger = l
+}
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.
 func (e *Engine) Troubles() []trouble.Record { return e.troubles.List() }
@@ -541,7 +537,7 @@ func (e *Engine) dispatch(ctx context.Context, c entity.Commit) {
 	trigs := make([]rules.Trigger, len(e.triggers))
 	copy(trigs, e.triggers)
 	e.trigMu.Unlock()
-	e.subjectsMoved(c) // a paced firing about an entity this commit wrote is stale; let it go
+	e.causal.SubjectsMoved(c) // a paced firing about an entity this commit wrote is stale; let it go
 	for i := range trigs {
 		// AS THE RULE'S OWNER SEES IT: a change to what the owner may not read is not a
 		// change this rule is woken by, and the skip is asked of the narrowed commit so a
@@ -610,8 +606,8 @@ func (e *Engine) modifyOn(s entity.Store, ref entity.Ref, fn func(entity.Payload
 	// the node, somebody else's included, and the write is refused for reaching into them: no
 	// rule patches a row that holds another party's place. Read as the rule, the node comes
 	// back without what the rule may not read, and what is written is the rule's.
-	if c, ok := s.(causal); ok && entity.PolicyOf(c.Store) != nil {
-		s = readsAs{Store: c, reader: entity.As(c.Store, c.principal)}
+	if c, ok := s.(causal.Writes); ok && entity.PolicyOf(c.Store) != nil {
+		s = readsAs{Store: c, reader: entity.As(c.Store, c.Principal)}
 	}
 	return entity.Modify(ctx, s, ref, fn)
 }

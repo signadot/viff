@@ -189,7 +189,7 @@ func TestRunawayOscillationIsStoppedByTheThrottle(t *testing.T) {
 	if f := eng.Fired(); f != 3 {
 		t.Fatalf("fired = %d, want 3 — two triggers, so a chain commits at most cap+1 hops", f)
 	}
-	if n := eng.tripCount(); n != 1 {
+	if n := eng.causal.TripCount(); n != 1 {
 		t.Fatalf("trips = %d, want 1: the oscillation must be stopped by the throttle", n)
 	}
 }
@@ -219,7 +219,7 @@ func TestIdempotentWriteDoesNotLoop(t *testing.T) {
 	if f := eng.Fired(); f != 1 {
 		t.Fatalf("fired = %d, want 1 (the idempotent re-write is inert, no loop)", f)
 	}
-	if n := eng.tripCount(); n != 0 {
+	if n := eng.causal.TripCount(); n != 0 {
 		t.Fatalf("trips = %d, want 0: a rule that settles by writing the same value is not a runaway", n)
 	}
 }
