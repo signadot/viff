@@ -268,6 +268,79 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 	defer e.endFlight(given, t.Name, subj)
 
 	subjects := []entity.Ref{subj} // the gate and motion identities are over the firing's set
+	// THE RULE'S THREE PARTS, IN ORDER. The condition has already named subj (evaluate). The gates
+	// give one verdict of the firing (askGates). And the verdict picks what runs: `action` where
+	// they passed, `onDenied` where one refused, nothing where the question went moot.
+	v := e.askGates(ctx, fl, t, oc, subj, subjects)
+	if !v.asked {
+		return
+	}
+
+	if !v.proceed {
+		// A no is a decision, and until this it was a decision with no consequence in the
+		// store: nothing was written, so the subject stayed in the state that asked the
+		// question, and the next commit to touch it for any reason re-fired the rule and
+		// asked again what somebody had already answered. The
+		// latch a well-formed rule carries could not help — it lives in the action, and on
+		// a deny the action never runs.
+		//
+		// So the charter says what a no means, and the engine writes nothing of its own
+		// invention. A rule with no onDenied behaves exactly as it did (advise names it at
+		// install), which is what keeps this additive.
+		//
+		// ONCE, however many gates refused: the consequence is the rule's, and two refusals of
+		// one firing are one no. It is told of the first by the gates' order in the rule
+		// (`denied`), which is the same on every run.
+		act := t.DeniedAction()
+		if act == nil || v.denied == nil {
+			return // nobody refused, or the rule says nothing about a no — no budget consumed
+		}
+		oc.denied = v.denied
+		// Addressed as its place in the charter, like a completion hook's chain: the id it
+		// writes or spawns under is where a reader can go and find the words. What fails in
+		// it is kept on the rule by apply, per subject.
+		chain := t.Name + "." + rules.DeniedField
+		if err := e.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
+			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.denied[deniedPartGate], err)
+		}
+		return // some gate denied — no budget consumed
+	}
+	// Counted only for a firing that proceeds, so a denied gate leaves no trace of a firing
+	// that did not happen. One firing, one entity acted on.
+	e.countFire()
+	e.tracef("fire %s on %s", t.Name, subj)
+	// ev.Rev is this firing's place in its causal chain, settled by causeFor before the firing
+	// started — including whether a gate paces it. Nothing here needs to revisit that.
+	//
+	// A trigger firing has no privileged cause: the change that dispatched it is a doorbell,
+	// so the action's references read the subject (see refSource).
+	//
+	// What fails in it is kept on the rule by apply, per subject (trouble.go): the firing has no
+	// task to write a failure on, and its author is who can mend it.
+	oc.passed = append(oc.passed, v.passed...)
+	_ = e.applyAction(t.Action, t.Name, oc, subjects, refs.FromSubject)
+}
+
+// verdict is what a rule's gates said of one firing: the one thing its action and its onDenied
+// are chosen by.
+type verdict struct {
+	// asked is false where a question could not be put at all — its docket, its answerers or its
+	// deadline could not be settled — and the firing does nothing.
+	asked bool
+	// proceed is every gate passed. False with denied nil is a firing gone moot: a question
+	// withdrawn, or a subject that left the selection while it stood.
+	proceed bool
+	// passed is the gates that passed, in the rule's order, as the action's spawn is told of them.
+	passed []launch.Passed
+	// denied is the first gate that refused, by the rule's order (`denied` in onDenied), nil where
+	// none did.
+	denied map[string]any
+}
+
+// askGates puts the rule's gates to their answerers about subj and waits for all of them. An auto
+// gate passes without asking. fl is the firing's flight, under which a standing question is
+// withdrawn (ask).
+func (e *Engine) askGates(ctx context.Context, fl *flight, t rules.Trigger, oc occasion, subj entity.Ref, subjects []entity.Ref) verdict {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	allProceed := true
@@ -306,21 +379,21 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 		if err != nil {
 			e.tracef("%s: gate %s on %s: the docket could not be read, so nothing is asked: %v",
 				t.Name, gname, subj, err)
-			return
+			return verdict{}
 		}
 		qids[i] = id
 		who, err := e.answerersOf(g, oc, subj)
 		if err != nil {
 			e.tracef("%s: gate %s on %s: who it asks could not be settled, so nothing is asked: %v",
 				t.Name, g.Name, subj, err)
-			return
+			return verdict{}
 		}
 		answerers[i] = who
 		clock, err := e.deadlineOf(g, e.refPayload(oc.ev, subj, refs.FromSubject))
 		if err != nil {
 			e.tracef("%s: gate %s on %s: its deadline could not be settled, so nothing is asked: %v",
 				t.Name, g.Name, subj, err)
-			return
+			return verdict{}
 		}
 		deadlines[i] = clock
 	}
@@ -442,58 +515,16 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc occasion, subj
 	}
 	wg.Wait()
 
-	if !allProceed {
-		// A no is a decision, and until this it was a decision with no consequence in the
-		// store: nothing was written, so the subject stayed in the state that asked the
-		// question, and the next commit to touch it for any reason re-fired the rule and
-		// asked again what somebody had already answered. The
-		// latch a well-formed rule carries could not help — it lives in the action, and on
-		// a deny the action never runs.
-		//
-		// So the charter says what a no means, and the engine writes nothing of its own
-		// invention. A rule with no onDenied behaves exactly as it did (advise names it at
-		// install), which is what keeps this additive.
-		//
-		// ONCE, however many gates refused: the consequence is the rule's, and two refusals of
-		// one firing are one no. It is told of the first by the gates' order in the rule
-		// (`denied`), which is the same on every run.
-		act := t.DeniedAction()
-		if act == nil || len(denied) == 0 {
-			return // nobody refused, or the rule says nothing about a no — no budget consumed
-		}
-		for gi := range t.AllGates() {
-			if d, ok := denied[gi]; ok {
-				oc.denied = d
-				break
-			}
-		}
-		// Addressed as its place in the charter, like a completion hook's chain: the id it
-		// writes or spawns under is where a reader can go and find the words. What fails in
-		// it is kept on the rule by apply, per subject.
-		chain := t.Name + "." + rules.DeniedField
-		if err := e.applyAction(*act, chain, oc, subjects, refs.FromSubject); err != nil {
-			e.tracef("%s on %s (gate %v): %v", chain, subj, oc.denied[deniedPartGate], err)
-		}
-		return // some gate denied — no budget consumed
-	}
-	// Counted only for a firing that proceeds, so a denied gate leaves no trace of a firing
-	// that did not happen. One firing, one entity acted on.
-	e.countFire()
-	e.tracef("fire %s on %s", t.Name, subj)
-	// ev.Rev is this firing's place in its causal chain, settled by causeFor before the firing
-	// started — including whether a gate paces it. Nothing here needs to revisit that.
-	//
-	// A trigger firing has no privileged cause: the change that dispatched it is a doorbell,
-	// so the action's references read the subject (see refSource).
-	//
-	// What fails in it is kept on the rule by apply, per subject (trouble.go): the firing has no
-	// task to write a failure on, and its author is who can mend it.
+	v := verdict{asked: true, proceed: allProceed}
 	for gi := range t.AllGates() {
 		if p, ok := passed[gi]; ok {
-			oc.passed = append(oc.passed, p)
+			v.passed = append(v.passed, p)
+		}
+		if d, ok := denied[gi]; ok && v.denied == nil {
+			v.denied = d
 		}
 	}
-	_ = e.applyAction(t.Action, t.Name, oc, subjects, refs.FromSubject)
+	return v
 }
 
 // passedBy is a gate that asked and was passed, as its resolution says it was: on a ballot somebody cast, or on its
