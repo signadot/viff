@@ -18,6 +18,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/edge"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/hook"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
@@ -120,7 +121,7 @@ type Engine struct {
 	inflight firing.Flights
 
 	// pay pays what a rule's firing owes on a task's end (settle.go, flows.go).
-	pay *payer
+	pay *hook.Payer
 
 	// opened is closed once the engine is open: its charter is restored, the tasks the last
 	// viff left it are in, and its claims are settled (open). Until then no rule arms and no
@@ -248,10 +249,10 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: e.park,
 		Spawn:       func(id string, spec launch.Spec) task.Handle { return e.spawn(id, spec) },
 		StartHooked: e.startHooked}
-	e.pay = &payer{store: store, writer: e.writer, claims: e.claims, flow: e.flow, apply: e.apply,
-		logger: e.logger, trace: e.tracef,
-		owner: e.idOwner, rule: e.Rule, reader: e.reader, reconsider: e.reconsider,
-		parkedAt: e.parkedAt, parkedIn: e.parkedIn}
+	e.pay = &hook.Payer{Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Apply: e.apply,
+		Logger: e.logger, Trace: e.tracef,
+		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Reconsider: e.reconsider,
+		ParkedAt: e.parkedAt, ParkedIn: e.parkedIn}
 	e.causal.Cap = e.chainCap
 	return e
 }
@@ -299,7 +300,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.writer.Logger = l
 	e.apply.Logger = l
 	e.gates.Logger = l
-	e.pay.logger = l
+	e.pay.Logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.

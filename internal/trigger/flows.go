@@ -6,36 +6,14 @@ import (
 	"sort"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger/action"
-	"go.viff.dev/viff/internal/trigger/apply"
-	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
-	"go.viff.dev/viff/internal/trigger/refs"
-	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
 )
-
-// obligation is what a firing owes on the end of a task it spawned: the completion hooks of the
-// spawning action, scoped to this task and not to every task about the subject.
-type obligation struct {
-	// hooks is the spawning action, whose onDone/onFailed/onCancelled the task's end runs.
-	hooks *action.Action
-	// within is what the hooks read by (occasion.within): the narrowing of the firing that
-	// spawned the task, worked out from the rule that fired, so that a hook reads what its own
-	// rule reads whatever has replaced that rule since. nil reads whole.
-	within [][]string
-}
-
-// owedOn is the obligation a task carries, nil when it carries none.
-func owedOn(fp flow.Task) *obligation {
-	o, _ := fp.Owed.(*obligation)
-	return o
-}
 
 func (e *Engine) Spawn(id string, spec launch.Spec) task.Handle {
 	return e.spawnHooked(id, spec, nil, "")
@@ -57,7 +35,7 @@ func (e *Engine) track(fp flow.Task) bool {
 	if why, never := task.NeverStarted(fp.Handle); never {
 		if !e.flow.IsDropped() { // dropped work runs no hooks (CancelLive)
 			e.flow.Owe()
-			go e.pay.applyHook(fp, task.Failed, e.neverStarted(fp, why))
+			go e.pay.Pay(fp, task.Failed, e.neverStarted(fp, why))
 		}
 		return true
 	}
@@ -127,7 +105,7 @@ func (e *Engine) reapEnded(fp flow.Task) {
 		return
 	}
 	if got, ok := e.flow.RetireHandle(fp.ID, fp.Handle); ok {
-		e.pay.applyHook(got, task.Status(status), entity.Event{Ref: ref, To: ent.Payload})
+		e.pay.Pay(got, task.Status(status), entity.Event{Ref: ref, To: ent.Payload})
 	}
 }
 
@@ -155,170 +133,6 @@ func (e *Engine) AdoptChain(subject, id, chain string, h task.Handle) bool {
 		return false
 	}
 	return e.track(flow.Task{ID: id, Subject: subject, Handle: h, Chain: chain})
-}
-
-// hooksOf is the action whose completion hooks a task's end runs: the one its firing spawned it
-// from, or for a task this engine did not spawn — one re-attached after a restart, or one whose
-// end is settled with no task at all (Settle) — the action its chain addresses in the charter as
-// it stands. A rule removed while its task ran, or a charter edited so the chain no longer
-// resolves, leaves no action to run, which is the correct outcome and not an error.
-func (hp *payer) hooksOf(fp flow.Task) *action.Action {
-	if o := owedOn(fp); o != nil {
-		return o.hooks
-	}
-	if fp.Chain == "" {
-		return nil
-	}
-	t, ok := hp.rule(mirror.TriggerOf(fp.Chain)) // armed or pending: the task ran, whatever its rule waits on
-	if !ok {
-		hp.trace("task %s: rule %s is gone; no hook runs", fp.ID, mirror.TriggerOf(fp.Chain))
-		return nil
-	}
-	act, ok := rules.Navigate(t, fp.Chain)
-	if !ok {
-		hp.trace("task %s: chain %s no longer resolves; no hook runs", fp.ID, fp.Chain)
-		return nil
-	}
-	return act
-}
-
-// hookOccasion is the occasion a hook of rule runs at: the head, about ev (applyHook). Its reads
-// are narrowed by the rule armed or pending, as hooksOf finds it: a hook paid before the engine
-// opens, when nothing is armed, reads as narrowly as one paid after. A hook the firing carried
-// is narrowed by that firing's rule instead (flowTask.within, in applyHook).
-func (hp *payer) hookOccasion(rule string, ev entity.Event) firing.Occasion {
-	var within [][]string
-	if t, ok := hp.rule(rule); ok {
-		within = rules.FiringWithin(t)
-	}
-	return firing.Occasion{Event: ev, Commit: entity.Commit{Rev: hp.store.Head()},
-		Snap: &firing.SnapCache{}, Within: within, Reader: hp.reader(rule)}
-}
-
-// applyHook fires the completion hook for a terminated task's status (if any), scoped to
-// exactly that task: the hook (a full Action) runs about the task's own subject. The chain
-// name descends by status, so a hook's own spawn gets a distinct deterministic id. ev carries the
-// completed task:instance payload, so the hook's expressions can read status, flow and result.
-func (hp *payer) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
-	if !hp.flow.BeginHook() {
-		return // the engine was stopped: its host takes what the task held (Stop)
-	}
-	defer hp.flow.HookDone()
-	subject, serr := entity.ParseAddr(fp.Subject)
-	// WHAT COMMIT THIS READS AT: the head, the viff instance as it is when the task ends.
-	//
-	// A hook is woken by a task finishing rather than by a write, so it has no cause of its
-	// own — and for a while that was taken to mean it had no revision to read at either, which
-	// left `$subject.value`, `$subject.commit`, `!get-path` and `!list-paths` unresolvable in
-	// every onDone/onFailed/onCancelled there has ever been (git-issue hjxd56jy).
-	// It then read at the commit its rule fired at, off the record's `occurrence`, so that a
-	// rule was one statement about one moment. That moment is history, and the store keeps
-	// history for its compaction cutoff only: a task that ran past it lost its hook to a read
-	// the store rightly refused (entity.ErrReplayTooOld), and a capture of that moment on the
-	// task's record (signadot/viff#76) narrowed the loss without removing it, at a copy of
-	// the rule's places on every write of every hooked task (git-issue 8mzvx61xha9xres1xdn0).
-	//
-	// The head is always there to read: no cutoff reaches it and no restart loses it, since
-	// nothing but the store is needed. A hook patches the subject as it is now, so the subject
-	// as it is now is also what its patch means. A value from the firing's moment is the
-	// firing's to write, on the subject beside its spawn, where the hook reads it back
-	// (docs/reference/action.md, Bindings); the claim the spawn took keeps the rule from
-	// writing over it in between (applyOne). What makes the hook survive a restart is as it
-	// was: the chain on the record names the action, which is looked up when the task ends.
-	//
-	// Head, as every read the engine makes of the viff instance as it stands (selectsNow, a lift's
-	// reArm): what this process has been told of, which the task's own terminal write is, with
-	// no round trip. A write another process made that the watch has not delivered yet is one the
-	// next commit brings, as for any firing.
-	//
-	// This is the read only. The causal PARENT stays 0 — a hook does begin a fresh chain for
-	// the cycle throttle, which is causal.go's argument and a different question from which
-	// world the references see.
-	// A hook's snapshot is shared and narrowed like a firing's — it is one: the rule is the one
-	// whose chain this is, and a hook that reads twice must read one world (see occasion.snap).
-	// A rule that has since been removed narrows to nothing and reads whole, which is the same
-	// answer it gave before there was a narrowing to work out.
-	hookOf := mirror.TriggerOf(fp.Chain)
-	oc := hp.hookOccasion(hookOf, ev)
-	// THE SUBJECT IS RELEASED ONCE THE HOOK HAS RUN, however it ran: the claim the spawn took on
-	// it (applyOne) comes off on every path out of here, and the rule may fire about the subject
-	// again. After the hook's own writes, so that there is no moment in which the claim is free
-	// and what the hook had to say is unwritten (the order stopSeq keeps, for the same reason).
-	// Released whether or not the action still carries a hook: a resumed task's is looked up in
-	// the charter as it is now, and a hook removed while its task ran would otherwise leave the
-	// claim standing, and the rule refusing the subject once the hook is added back. A claim
-	// that is not there deletes as a no-op, and a sequence's run claim lives at the carrier's
-	// chain, never at a task's.
-	//
-	// AND WHAT THE HOLD REFUSED IS OWED: a firing refused while the task ran, or between its end
-	// and this release — the hook's own write is one, when its commit is dispatched before the
-	// release lands — is one evaluation at the head now (reconsider). For the rule's own action
-	// only: a hook's hooked spawn is held at its own chain, which no firing is refused for.
-	if serr == nil && fp.Chain != "" {
-		defer func() {
-			if hp.released(fp.Chain, subject, fp.Chain == hookOf) {
-				hp.reconsider(hookOf, subject)
-			}
-		}()
-	}
-	// A completed SEQUENCE ELEMENT advances its sequence instead of firing a hook: the list
-	// already says what follows, which is why an element may not carry its own onDone. Only
-	// on `done` — any other terminal status is an off-ramp, and takes the hook path below so
-	// the element's own onFailed/onCancelled can run and the sequence stops there (fail-stop).
-	if status == task.Done && serr == nil {
-		if hp.apply.ResumeSeq(fp.Chain, subject, oc) {
-			return
-		}
-	}
-	// An off-ramp ENDS the sequence, so the run ends here and has to be written down as ended.
-	// Before the two returns below, because a sequence stops at an off-ramp whether or not the
-	// element carries a hook for it — a failure nobody wrote an `onFailed` for is still a
-	// failure, and the run behind it is still over.
-	if status != task.Done && serr == nil {
-		hp.apply.StopSeq(fp.Chain, subject, status)
-	}
-	act := hp.hooksOf(fp)
-	if act == nil {
-		return
-	}
-	hook := act.HookFor(status)
-	if hook == nil {
-		return
-	}
-	if serr != nil {
-		return
-	}
-	subj := subject
-	// Descend the chain by the hook's FIELD name, not by the status: `review.onDone` is the
-	// kpath of the action that is about to run, so the id it spawns under is its address in
-	// the charter. (An empty field cannot happen — hookFor already returned non-nil only for
-	// a terminal status — but a chain is a wire-visible id, so do not build a malformed one.)
-	seg := action.HookField(status)
-	if seg == "" {
-		return
-	}
-	// Appended directly rather than via kpath.Join, which reads its PREFIX as a single
-	// segment and so quotes a multi-segment chain: Join("review.onDone", "onFailed") is
-	// `"review.onDone".onFailed`, a valid kpath naming one field with a dotted name — and
-	// a quote is not legal unescaped in a URL path. A field segment appends with '.'.
-	chain := fp.Chain + "." + seg
-	if o := owedOn(fp); o != nil {
-		// The firing's action, and so the firing's reads (flowTask.within). A sequence's next
-		// element above is the rule's as it stands, and reads by it.
-		oc.Within = o.within
-	}
-	err := hp.apply.Apply(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
-	if errors.Is(err, apply.ErrClosing) {
-		// Refused whole, as its charter is being taken down: no fault of the hook's, and nothing
-		// is written about it on a subject that outlives the charter.
-		hp.trace("%s: %s: not run, its charter is being taken down", chain, subj)
-		return
-	}
-	if err != nil {
-		hp.apply.RecordHookFailure(mirror.Ref(fp.ID), subj, chain, mirror.OccurrenceOf(ev.To), err)
-		return
-	}
-	hp.apply.ClearHookFailure(subj, chain)
 }
 
 // neverStarted is the event a completion hook reads for work that never started (track): the
@@ -459,7 +273,7 @@ func (e *Engine) reap(ev entity.Event) {
 	// Retired here, in the order the records ended; the hook runs beside the loop, since a hook
 	// can launch a task and one task's launch should not hold up another task's end.
 	if fp, ok := e.flow.Retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
-		go e.pay.applyHook(fp, task.Status(status), ev)
+		go e.pay.Pay(fp, task.Status(status), ev)
 	}
 }
 

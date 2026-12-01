@@ -7,6 +7,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/hook"
 	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
@@ -118,7 +119,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 		e.tracef("%s: %s is suspended (%s); not firing", t.Name, subj, strings.Join(held, ", "))
 		return
 	}
-	if e.pay.heldOff(t, subj) {
+	if e.pay.HeldOff(t, subj) {
 		return
 	}
 	fl, ok := e.inflight.ClaimOrDefer(t.Name, subj, &oc)
@@ -240,7 +241,7 @@ func (e *Engine) startHooked(id string, spec launch.Spec, hooks *action.Action, 
 	if h != nil && spec.Subject != "" {
 		var owed any
 		if hooks != nil {
-			owed = &obligation{hooks: hooks, within: within}
+			owed = &hook.Obligation{Hooks: hooks, Within: within}
 		}
 		e.track(flow.Task{ID: id, Subject: spec.Subject, Handle: h, Owed: owed, Chain: chain, Occurrence: spec.Occurrence})
 	}

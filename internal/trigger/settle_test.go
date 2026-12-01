@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/claims"
 	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/hook"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
@@ -104,7 +105,7 @@ func TestSettlingASpawnClaimRunsWhatItsTasksEndOwed(t *testing.T) {
 			if c.record != nil {
 				entitytest.Set(t, store, mirror.Ref(id), c.record.Payload())
 			}
-			if !eng.pay.settleClaim(claim) {
+			if !eng.pay.SettleClaim(claim) {
 				t.Fatal("Settle found nothing to pay")
 			}
 			got := subjectNow(t, store)
@@ -173,7 +174,7 @@ func TestSettlingARunClaim(t *testing.T) {
 	t.Run("its task's record says done: the run advances and the next element runs", func(t *testing.T) {
 		eng, store, sp, claim, id := run(t, 0)
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 0)), entity.Obj{"status": string(task.Done)}.Payload())
-		eng.pay.settleClaim(claim)
+		eng.pay.SettleClaim(claim)
 		if got := subjectNow(t, store); got["built"] != "yes" {
 			t.Fatalf("subject = %v, want the second element's write", got)
 		}
@@ -187,7 +188,7 @@ func TestSettlingARunClaim(t *testing.T) {
 	t.Run("its task's record says another end: the run stops and the off-ramp runs", func(t *testing.T) {
 		eng, store, sp, claim, id := run(t, 0)
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 0)), entity.Obj{"status": string(task.Failed), "err": "it could not"}.Payload())
-		eng.pay.settleClaim(claim)
+		eng.pay.SettleClaim(claim)
 		if got := subjectNow(t, store); got["stage"] != "broke" || got["lost"] != false {
 			t.Fatalf("subject = %v, want the off-ramp's write, not orphaned", got)
 		}
@@ -200,7 +201,7 @@ func TestSettlingARunClaim(t *testing.T) {
 	})
 	t.Run("it spawns and no record says an end: the run stops as an orphaned failure", func(t *testing.T) {
 		eng, store, _, claim, id := run(t, 0)
-		eng.pay.settleClaim(claim)
+		eng.pay.SettleClaim(claim)
 		if got := subjectNow(t, store); got["stage"] != "broke" || got["lost"] != true {
 			t.Fatalf("subject = %v, want the off-ramp's write, orphaned", got)
 		}
@@ -213,11 +214,11 @@ func TestSettlingARunClaim(t *testing.T) {
 	})
 	t.Run("it spawns nothing: the run stops in error, saying why, and the element does not run", func(t *testing.T) {
 		eng, store, sp, claim, id := run(t, 1)
-		eng.pay.settleClaim(claim)
+		eng.pay.SettleClaim(claim)
 		if got := subjectNow(t, store); got["built"] != nil {
 			t.Fatalf("subject = %v: the element ran again", got)
 		}
-		if f := charterFacts(t, store); f[apply.SeqEnded] != apply.SeqEndedError || f[apply.SeqReason] != errRestarted.Error() {
+		if f := charterFacts(t, store); f[apply.SeqEnded] != apply.SeqEndedError || f[apply.SeqReason] != hook.ErrRestarted.Error() {
 			t.Fatalf("run facts = %v, want it ended in error with the restart for its reason", f)
 		}
 		if claimStands(t, store, id) || sp.get(elementID(eng, 2)) != nil {
@@ -227,7 +228,7 @@ func TestSettlingARunClaim(t *testing.T) {
 	t.Run("every element completed and no done: the sequence's onDone is owed and runs", func(t *testing.T) {
 		eng, store, _, claim, id := run(t, 3)
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 2)), entity.Obj{"status": string(task.Done)}.Payload())
-		eng.pay.settleClaim(claim)
+		eng.pay.SettleClaim(claim)
 		if got := subjectNow(t, store); got["stage"] != "shipped" {
 			t.Fatalf("subject = %v, want the sequence's onDone", got)
 		}
@@ -244,7 +245,7 @@ func TestSettlingARunClaim(t *testing.T) {
 		eng, store, _, claim, id := run(t, 3)
 		eng.apply.PublishSeq("deploy", 0, prRef("1"), entity.Obj{apply.SeqDone: true})
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 2)), entity.Obj{"status": string(task.Done)}.Payload())
-		eng.pay.settleClaim(claim)
+		eng.pay.SettleClaim(claim)
 		if got := subjectNow(t, store); got["stage"] != "deploying" {
 			t.Fatalf("subject = %v: the onDone of a run recorded done ran", got)
 		}
@@ -259,7 +260,7 @@ func TestSettlingARunClaim(t *testing.T) {
 func TestAnElementsEndRunTwiceAdvancesOnce(t *testing.T) {
 	eng, store, sp, _, _ := run(t, 0)
 	entitytest.Set(t, store, mirror.Ref(elementID(eng, 0)), entity.Obj{"status": string(task.Done)}.Payload())
-	eng.pay.settleTask(elementID(eng, 0), prRef("1"), ids.SeqChain("deploy", 0), 0)
+	eng.pay.SettleTask(elementID(eng, 0), prRef("1"), ids.SeqChain("deploy", 0), 0)
 	if sp.get(elementID(eng, 2)) == nil {
 		t.Fatal("the first end did not carry the run to its third element")
 	}
@@ -267,7 +268,7 @@ func TestAnElementsEndRunTwiceAdvancesOnce(t *testing.T) {
 	now := subjectNow(t, store)
 	now["built"] = "once"
 	entitytest.Set(t, store, prRef("1"), entity.Obj(now).Payload())
-	eng.pay.settleTask(elementID(eng, 0), prRef("1"), ids.SeqChain("deploy", 0), 0)
+	eng.pay.SettleTask(elementID(eng, 0), prRef("1"), ids.SeqChain("deploy", 0), 0)
 	if got := subjectNow(t, store); got["built"] != "once" {
 		t.Fatalf("subject = %v: the second end ran the second element again", got)
 	}
@@ -288,7 +289,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 		if !eng.claims.Take("deploy", prRef("1"), nil) {
 			t.Fatal("the claim was not taken")
 		}
-		if eng.pay.settleClaim(listed) || !claimStands(t, store, id) {
+		if eng.pay.SettleClaim(listed) || !claimStands(t, store, id) {
 			t.Fatal("Settle paid a claim a firing took after the listing")
 		}
 	})
@@ -297,7 +298,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 		claim, id := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
 		entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Running)}.Payload())
 		eng.AdoptChain(prRef("1").String(), id, ids.SeqChain("deploy", 0), live())
-		if eng.pay.settleClaim(claim) || !claimStands(t, store, id) {
+		if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 			t.Fatal("Settle paid the claim of a tracked task")
 		}
 		if got := subjectNow(t, store); got["stage"] != "deploying" {
@@ -308,7 +309,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 		eng, store, _, claim, id := run(t, 0)
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 0)), entity.Obj{"status": string(task.Running)}.Payload())
 		eng.AdoptChain(prRef("1").String(), elementID(eng, 0), ids.SeqChain("deploy", 0), live())
-		if eng.pay.settleClaim(claim) || !claimStands(t, store, id) {
+		if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 			t.Fatal("Settle paid the run claim of a sequence whose element is tracked")
 		}
 		if f := charterFacts(t, store); f[apply.SeqEnded] != nil {
@@ -320,7 +321,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 		claim, id := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
 		hook := ids.SeqChain("deploy", 0) + ".onFailed"
 		eng.AdoptChain(prRef("1").String(), ids.SpawnID(eng.idOwner(), ids.ChainID(hook), prRef("1")), hook, live())
-		if !eng.pay.settleClaim(claim) || claimStands(t, store, id) {
+		if !eng.pay.SettleClaim(claim) || claimStands(t, store, id) {
 			t.Fatal("a task of the hook kept the claim of the spawn the hook is of")
 		}
 	})
@@ -343,7 +344,7 @@ func TestSettleDoesNotReadTheRunBeforesRecord(t *testing.T) {
 	eng, store, _ := settleWorld(t, rule, "reviewing")
 	claim, id := claimAt(t, eng, store, "review", true, 20)
 	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done), "occurrence": int64(10)}.Payload())
-	if !eng.pay.settleClaim(claim) {
+	if !eng.pay.SettleClaim(claim) {
 		t.Fatal("Settle found nothing to pay")
 	}
 	if got := subjectNow(t, store); got["stage"] != "failed" {
@@ -364,10 +365,10 @@ func TestAnElementsClaimSettledFirstDoesNotKeepItsRunsClaim(t *testing.T) {
 	elClaim, elID := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
 	entitytest.Set(t, store, mirror.Ref(elID), entity.Obj{"status": string(task.Done)}.Payload())
 	entitytest.Set(t, store, mirror.Ref(elementID(eng, 2)), entity.Obj{"status": string(task.Failed)}.Payload())
-	if !eng.pay.settleClaim(elClaim) || claimStands(t, store, elID) {
+	if !eng.pay.SettleClaim(elClaim) || claimStands(t, store, elID) {
 		t.Fatal("the element's claim was not paid")
 	}
-	if !eng.pay.settleClaim(runClaim) || claimStands(t, store, runID) {
+	if !eng.pay.SettleClaim(runClaim) || claimStands(t, store, runID) {
 		t.Fatal("the run's claim was not paid after its element's")
 	}
 	if f := charterFacts(t, store); f[apply.SeqEnded] != string(task.Failed) {
@@ -380,7 +381,7 @@ func TestAnElementsClaimSettledFirstDoesNotKeepItsRunsClaim(t *testing.T) {
 func TestSettlingARunThatEndedReleasesItsClaim(t *testing.T) {
 	eng, store, _, claim, id := run(t, 0)
 	eng.apply.PublishSeq("deploy", 0, prRef("1"), entity.Obj{apply.SeqEnded: string(task.Cancelled)})
-	if !eng.pay.settleClaim(claim) || claimStands(t, store, id) {
+	if !eng.pay.SettleClaim(claim) || claimStands(t, store, id) {
 		t.Fatal("the claim of an ended run was not released")
 	}
 	if got := subjectNow(t, store); got["stage"] != "deploying" {
@@ -485,7 +486,7 @@ func TestASequenceIsDoneOnceItsOnDoneHasRun(t *testing.T) {
 func TestSettleLeavesARunWaitingAtAParkedElement(t *testing.T) {
 	eng, store, _, claim, id := run(t, 2)
 	eng.park(apply.Parked{Action: deploy().Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1")})
-	if eng.pay.settleClaim(claim) || !claimStands(t, store, id) {
+	if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 		t.Fatal("Settle paid the claim of a run waiting at a parked element")
 	}
 	if f := charterFacts(t, store); f[apply.SeqEnded] != nil {
@@ -507,7 +508,7 @@ func TestSettleLeavesAClaimWaitingOnAParkedLaunch(t *testing.T) {
 	eng, store, _ := settleWorld(t, rule, "reviewing")
 	claim, id := claimAt(t, eng, store, "review", true, 0)
 	eng.park(apply.Parked{Action: rule.Action, Chain: "review", Subject: prRef("1")})
-	if eng.pay.settleClaim(claim) || !claimStands(t, store, id) {
+	if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 		t.Fatal("Settle paid the claim of a launch a suspension holds")
 	}
 	if got := subjectNow(t, store); got["stage"] != "reviewing" {
@@ -521,7 +522,7 @@ func TestSettleLeavesAClaimWaitingOnAParkedLaunch(t *testing.T) {
 func TestAnElementsEndAdvancesARunWhoseStepIsBehind(t *testing.T) {
 	eng, store, _, _, id := run(t, 0)
 	entitytest.Set(t, store, mirror.Ref(elementID(eng, 2)), entity.Obj{"status": string(task.Done)}.Payload())
-	eng.pay.settleTask(elementID(eng, 2), prRef("1"), ids.SeqChain("deploy", 2), 0)
+	eng.pay.SettleTask(elementID(eng, 2), prRef("1"), ids.SeqChain("deploy", 2), 0)
 	if got := subjectNow(t, store); got["stage"] != "shipped" {
 		t.Fatalf("subject = %v, want the sequence's onDone to have run", got)
 	}
