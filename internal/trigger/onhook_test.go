@@ -338,7 +338,7 @@ func TestAdoptChainRehydratesHooks(t *testing.T) {
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask("review@demo.pr.1", sup, immediate{}, noExec{})
 	mirror.Reflect(store, p.ID, p, mirror.Meta{Subject: prRef("1").String(), Runner: "local", Chain: "review"})
-	eng.AdoptChain(prRef("1").String(), p.ID, "review", p)
+	eng.tasks.AdoptChain(prRef("1").String(), p.ID, "review", p)
 	go p.Run(context.Background())
 
 	waitField(t, store, prRef("1"), "stage", "reviewed")
@@ -352,7 +352,7 @@ func TestAdoptChainSurvivesAMissingCharter(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask("gone@demo.pr.1", sup, immediate{}, noExec{})
-	eng.AdoptChain(prRef("1").String(), p.ID, "gone.onDone", p)
+	eng.tasks.AdoptChain(prRef("1").String(), p.ID, "gone.onDone", p)
 	if got := eng.SubjectOf("gone@demo.pr.1"); got != prRef("1").String() {
 		t.Errorf("task not adopted when its chain did not resolve: subject = %q", got)
 	}

@@ -173,7 +173,7 @@ func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree 
 	// than one that omits what ran yesterday.
 	live := map[string]bool{}
 	for _, eng := range engines {
-		for _, fp := range eng.matchFlow(m) {
+		for _, fp := range eng.tasks.matchFlow(m) {
 			at(subjectKey(fp.Subject))
 			live[subjectKey(fp.Subject)] = true
 		}

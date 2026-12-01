@@ -41,7 +41,7 @@ func TestHoldTaskHoldsThenReleases(t *testing.T) {
 		t.Fatal("spawner was not invoked")
 	}
 
-	if _, ok := eng.HoldTask("work-1", true); !ok {
+	if _, ok := eng.tasks.HoldTask("work-1", true); !ok {
 		t.Fatal("HoldTask did not find the live run")
 	}
 	go tk.Run(context.Background())
@@ -54,7 +54,7 @@ func TestHoldTaskHoldsThenReleases(t *testing.T) {
 		t.Fatal("the run completed while held — HoldTask did not hold")
 	}
 
-	if _, ok := eng.HoldTask("work-1", false); !ok {
+	if _, ok := eng.tasks.HoldTask("work-1", false); !ok {
 		t.Fatal("HoldTask did not find the live run to release")
 	}
 	deadline := time.After(2 * time.Second)
@@ -125,14 +125,14 @@ func TestReapVsFlowControlNoRace(t *testing.T) {
 			for _, id := range []string{"a", "b", "c"} {
 				eng.flow.Put(flow.Task{ID: id, Subject: subj, Handle: mkTask(id)})
 			}
-			eng.reap(terminal)
+			eng.tasks.reap(terminal)
 		}
 	}()
 	go func() { // address the flow concurrently
 		defer wg.Done()
 		for range 3000 {
 			for _, lt := range eng.SelectFlow(sel) {
-				eng.HoldTask(lt.ID, true)
+				eng.tasks.HoldTask(lt.ID, true)
 			}
 		}
 	}()

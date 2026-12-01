@@ -122,6 +122,8 @@ type Engine struct {
 
 	// pay pays what a rule's firing owes on a task's end (settle.go, flows.go).
 	pay *hook.Payer
+	// tasks registers live tasks and takes their ends (flows.go).
+	tasks *tracker
 
 	// opened is closed once the engine is open: its charter is restored, the tasks the last
 	// viff left it are in, and its claims are settled (open). Until then no rule arms and no
@@ -253,6 +255,8 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Logger: e.logger, Trace: e.tracef,
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Reconsider: e.reconsider,
 		ParkedAt: e.parkedAt, ParkedIn: e.parkedIn}
+	e.tasks = &tracker{flow: e.flow, store: store, pay: e.pay.Pay, settled: e.settled, recordHold: e.recordHold,
+		isOpen: e.isOpen, awaitOpen: e.awaitOpen, ctx: func() context.Context { return e.bgctx }}
 	e.causal.Cap = e.chainCap
 	return e
 }
@@ -392,7 +396,7 @@ func (e *Engine) watchTaskRecords(ctx context.Context) {
 	at := mirror.Ref("").Segs() // mirror.task.instance.<id>, without the id
 	at = at[:len(at)-1]         // …and without the kind: a run record is taskish too
 	if ch, unsub, err := e.store.WatchSubtree(len(at)+2, at...); err == nil {
-		go e.reapLoop(ctx, ch, unsub)
+		go e.tasks.reapLoop(ctx, ch, unsub)
 	} else {
 		// A task's record reaching its end is what retires the task and runs its hook, and this
 		// watch is where the engine sees that.

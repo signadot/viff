@@ -34,9 +34,9 @@ func TestReapLeavesTheRunThatTookTheID(t *testing.T) {
 			eng := New(entitytest.Store(t), task.AutoResolver{})
 			sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 			h := task.NewTask(id, sup, blockForever{}, noExec{})
-			eng.track(flow.Task{ID: id, Subject: subj, Handle: h, Occurrence: run2})
+			eng.tasks.track(flow.Task{ID: id, Subject: subj, Handle: h, Occurrence: run2})
 
-			eng.reap(entity.Event{Ref: mirror.Ref(id), Op: entity.Set, To: c.record.Payload()})
+			eng.tasks.reap(entity.Event{Ref: mirror.Ref(id), Op: entity.Set, To: c.record.Payload()})
 
 			got, live := eng.Handle(id)
 			if c.takes {

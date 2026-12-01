@@ -297,7 +297,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 		eng, store, _ := settleWorld(t, deploy(), "deploying")
 		claim, id := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
 		entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Running)}.Payload())
-		eng.AdoptChain(prRef("1").String(), id, ids.SeqChain("deploy", 0), live())
+		eng.tasks.AdoptChain(prRef("1").String(), id, ids.SeqChain("deploy", 0), live())
 		if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 			t.Fatal("Settle paid the claim of a tracked task")
 		}
@@ -308,7 +308,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 	t.Run("the run of a sequence whose element this engine tracks", func(t *testing.T) {
 		eng, store, _, claim, id := run(t, 0)
 		entitytest.Set(t, store, mirror.Ref(elementID(eng, 0)), entity.Obj{"status": string(task.Running)}.Payload())
-		eng.AdoptChain(prRef("1").String(), elementID(eng, 0), ids.SeqChain("deploy", 0), live())
+		eng.tasks.AdoptChain(prRef("1").String(), elementID(eng, 0), ids.SeqChain("deploy", 0), live())
 		if eng.pay.SettleClaim(claim) || !claimStands(t, store, id) {
 			t.Fatal("Settle paid the run claim of a sequence whose element is tracked")
 		}
@@ -320,7 +320,7 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 		eng, store, _ := settleWorld(t, deploy(), "deploying")
 		claim, id := claimAt(t, eng, store, ids.SeqChain("deploy", 0), true, 0)
 		hook := ids.SeqChain("deploy", 0) + ".onFailed"
-		eng.AdoptChain(prRef("1").String(), ids.SpawnID(eng.idOwner(), ids.ChainID(hook), prRef("1")), hook, live())
+		eng.tasks.AdoptChain(prRef("1").String(), ids.SpawnID(eng.idOwner(), ids.ChainID(hook), prRef("1")), hook, live())
 		if !eng.pay.SettleClaim(claim) || claimStands(t, store, id) {
 			t.Fatal("a task of the hook kept the claim of the spawn the hook is of")
 		}
@@ -418,7 +418,7 @@ func TestAnEngineIsShutUntilItsTasksAreIn(t *testing.T) {
 	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done)}.Payload())
 
 	eng.AwaitTasks()
-	eng.AdoptChain(prRef("1").String(), id, "review", &heldHandle{ch: make(chan task.Event, 1)})
+	eng.tasks.AdoptChain(prRef("1").String(), id, "review", &heldHandle{ch: make(chan task.Event, 1)})
 	eng.ObserveScoped(t.Context())
 
 	time.Sleep(300 * time.Millisecond)

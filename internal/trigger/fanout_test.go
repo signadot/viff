@@ -146,7 +146,7 @@ func TestFanOutSpawnsPerMember(t *testing.T) {
 	// last send is a race the test loses about one run in five.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		n := len(eng.matchFlow(mustExpr(t, "demo.pr.*")))
+		n := len(eng.tasks.matchFlow(mustExpr(t, "demo.pr.*")))
 		if n == 3 {
 			break
 		}

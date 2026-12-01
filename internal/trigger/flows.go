@@ -15,6 +15,21 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
+// tracker registers live tasks and takes their ends. A task's record ends it: when the record
+// reaches a terminal status the task is retired, by whoever sees it first, and that one caller
+// pays its end (pay). Nothing here knows what is owed on an end, or whether anything is.
+type tracker struct {
+	flow  *flow.Registry
+	store entity.Store
+
+	pay        func(t flow.Task, status task.Status, ev entity.Event) // take a retired task's end
+	settled    func(rule string, subj entity.Ref) []string            // the suspensions holding a subject's work
+	recordHold func(t flow.Task)                                      // write who holds a task on its record
+	isOpen     func() bool                                            // are ends being taken yet
+	awaitOpen  func() bool                                            // wait until they are; false if never
+	ctx        func() context.Context                                 // ends when the engine does; nil before it starts
+}
+
 func (e *Engine) Spawn(id string, spec launch.Spec) task.Handle {
 	return e.spawnHooked(id, spec, nil, "")
 }
@@ -31,17 +46,17 @@ func (e *Engine) Spawn(id string, spec launch.Spec) task.Handle {
 //
 // It answers false for a task tracked after the engine's work was dropped (Stop, CancelLive),
 // which is cancelled and is not the engine's.
-func (e *Engine) track(fp flow.Task) bool {
+func (tk *tracker) track(fp flow.Task) bool {
 	if why, never := task.NeverStarted(fp.Handle); never {
-		if !e.flow.IsDropped() { // dropped work runs no hooks (CancelLive)
-			e.flow.Owe()
-			go e.pay.Pay(fp, task.Failed, e.neverStarted(fp, why))
+		if !tk.flow.IsDropped() { // dropped work runs no hooks (CancelLive)
+			tk.flow.Owe()
+			go tk.pay(fp, task.Failed, tk.neverStarted(fp, why))
 		}
 		return true
 	}
-	held := e.settled(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
+	held := tk.settled(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
 	fp.Suspended = held
-	if why, ok := e.flow.Add(fp); !ok {
+	if why, ok := tk.flow.Add(fp); !ok {
 		// A firing that was already past its gate when the work was dropped: what it started
 		// has no program left to belong to.
 		fp.Handle.Cancel(why, flow.Actor)
@@ -49,9 +64,9 @@ func (e *Engine) track(fp flow.Task) bool {
 	}
 	if len(held) > 0 {
 		fp.Handle.Pause(flow.Actor)
-		e.recordHold(fp)
+		tk.recordHold(fp)
 	}
-	go e.reapEnded(fp)
+	go tk.reapEnded(fp)
 	return true
 }
 
@@ -67,16 +82,16 @@ func (e *Engine) track(fp flow.Task) bool {
 // write did not land leaves the earlier run's record to be taken for this one's.
 //
 // A read the store did not answer is asked again, for as long as the engine runs.
-func (e *Engine) reapEnded(fp flow.Task) {
+func (tk *tracker) reapEnded(fp flow.Task) {
 	// Once the engine is open, and no sooner: this is the read that takes an end reap let pass
 	// while it was not.
-	if !e.awaitOpen() {
+	if !tk.awaitOpen() {
 		return
 	}
 	ref := mirror.Ref(fp.ID)
 	var ent entity.Entity
 	for wait := 250 * time.Millisecond; ; wait = min(2*wait, 8*time.Second) {
-		got, ok, err := e.store.Get(ref)
+		got, ok, err := tk.store.Get(ref)
 		if err == nil {
 			if !ok {
 				return
@@ -87,7 +102,7 @@ func (e *Engine) reapEnded(fp flow.Task) {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
-		ctx := e.bgctx
+		ctx := tk.ctx()
 		if ctx == nil {
 			ctx = context.Background()
 		}
@@ -104,8 +119,8 @@ func (e *Engine) reapEnded(fp flow.Task) {
 	if fp.Occurrence != 0 && mirror.OccurrenceOf(ent.Payload) != fp.Occurrence {
 		return
 	}
-	if got, ok := e.flow.RetireHandle(fp.ID, fp.Handle); ok {
-		e.pay.Pay(got, task.Status(status), entity.Event{Ref: ref, To: ent.Payload})
+	if got, ok := tk.flow.RetireHandle(fp.ID, fp.Handle); ok {
+		tk.pay(got, task.Status(status), entity.Event{Ref: ref, To: ent.Payload})
 	}
 }
 
@@ -115,7 +130,7 @@ func (e *Engine) reapEnded(fp flow.Task) {
 // cancel, suspend) and reaped from the flow when it ends — not merely observed. subject
 // "" is a no-op.
 func (e *Engine) Adopt(subject, id string, h task.Handle) {
-	e.AdoptChain(subject, id, "", h)
+	e.tasks.AdoptChain(subject, id, "", h)
 }
 
 // AdoptChain is Adopt for a task that came from the charter: chain is the kpath of the
@@ -128,21 +143,21 @@ func (e *Engine) Adopt(subject, id string, h task.Handle) {
 // ahead of the charter that holds its rule.
 //
 // It answers whether the engine took the task: an engine that was stopped takes none (Stop).
-func (e *Engine) AdoptChain(subject, id, chain string, h task.Handle) bool {
+func (tk *tracker) AdoptChain(subject, id, chain string, h task.Handle) bool {
 	if h == nil || subject == "" {
 		return false
 	}
-	return e.track(flow.Task{ID: id, Subject: subject, Handle: h, Chain: chain})
+	return tk.track(flow.Task{ID: id, Subject: subject, Handle: h, Chain: chain})
 }
 
 // neverStarted is the event a completion hook reads for work that never started (track): the
 // facts the engine holds itself, over whatever record stands at the task's id. A refused launch
 // may have no record, or one its mirror has not written yet, and a hook must bind `status`,
 // `err`, `flow` and `chain` either way.
-func (e *Engine) neverStarted(fp flow.Task, why string) entity.Event {
+func (tk *tracker) neverStarted(fp flow.Task, why string) entity.Event {
 	ref := mirror.Ref(fp.ID)
 	st := entity.Obj{}
-	if ent, ok, _ := e.store.Get(ref); ok {
+	if ent, ok, _ := tk.store.Get(ref); ok {
 		if o := entity.ToObj(ent.Payload); o != nil {
 			st = o
 		}
@@ -170,8 +185,8 @@ func (e *Engine) neverStarted(fp flow.Task, why string) entity.Event {
 // primitive: a flow is not a stored key but the answer to "which live tasks are about
 // entities matching this". A payload predicate (`value`) is applied by reading the subject
 // entity.
-func (e *Engine) matchFlow(m match.Match) []flow.Task {
-	all := e.flow.Tasks()
+func (tk *tracker) matchFlow(m match.Match) []flow.Task {
+	all := tk.flow.Tasks()
 
 	hasPredicate := m.HasPredicate()
 	out := make([]flow.Task, 0, len(all))
@@ -183,7 +198,7 @@ func (e *Engine) matchFlow(m match.Match) []flow.Task {
 		if hasPredicate {
 			// Unreadable is treated as non-matching: a field predicate that cannot be
 			// evaluated must not select the flow. Skipping is the conservative answer.
-			ent, ok, _ := e.store.Get(ref)
+			ent, ok, _ := tk.store.Get(ref)
 			if !ok || !m.MatchEvent(entity.Event{Ref: ref, To: ent.Payload}) {
 				continue
 			}
@@ -217,16 +232,16 @@ func (e *Engine) SelectFlow(sel suspend.Suspension) []flow.LiveTask {
 // holds it too, when the operator's hold is lifted and the task stays held; the route refuses that
 // case before it gets here (TaskSuspended). Out-of-band control, honored at the boundary. False
 // when the task is not live here.
-func (e *Engine) HoldTask(id string, hold bool) (flow.LiveTask, bool) {
+func (tk *tracker) HoldTask(id string, hold bool) (flow.LiveTask, bool) {
 	var held []string
 	if !hold {
-		fp, ok := e.Live(id)
+		fp, ok := tk.flow.Live(id)
 		if !ok {
 			return flow.LiveTask{}, false
 		}
-		held = e.settled(fp.Rule, subjectOf(fp.Subject))
+		held = tk.settled(fp.Rule, subjectOf(fp.Subject))
 	}
-	fp, ok := e.flow.SetHold(id, func(fp *flow.Task) {
+	fp, ok := tk.flow.SetHold(id, func(fp *flow.Task) {
 		fp.Operator = hold
 		if !hold {
 			fp.Suspended = held
@@ -241,7 +256,7 @@ func (e *Engine) HoldTask(id string, hold bool) (flow.LiveTask, bool) {
 	case len(held) == 0:
 		fp.Handle.Resume(flow.Actor)
 	}
-	e.recordHold(fp)
+	tk.recordHold(fp)
 	return fp.Listing(), true
 }
 
@@ -259,7 +274,7 @@ func (e *Engine) TaskSuspended(id string) []string {
 // Flows()/matchFlow see only in-flight work — no lingering completed handles. The same
 // task:instance change a completion trigger reacts to also releases the handle. Keyed by task
 // id, so this is one delete, with no scan of subjects.
-func (e *Engine) reap(ev entity.Event) {
+func (tk *tracker) reap(ev entity.Event) {
 	if !mirror.IsTaskish(ev.Ref) {
 		return
 	}
@@ -267,13 +282,13 @@ func (e *Engine) reap(ev entity.Event) {
 	if !task.TerminalStatus(status) {
 		return
 	}
-	if !e.isOpen() {
+	if !tk.isOpen() {
 		return // taken once the engine is open (reapEnded)
 	}
 	// Retired here, in the order the records ended; the hook runs beside the loop, since a hook
 	// can launch a task and one task's launch should not hold up another task's end.
-	if fp, ok := e.flow.Retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
-		go e.pay.Pay(fp, task.Status(status), ev)
+	if fp, ok := tk.flow.Retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
+		go tk.pay(fp, task.Status(status), ev)
 	}
 }
 
@@ -282,7 +297,7 @@ func (e *Engine) reap(ev entity.Event) {
 // then, so a task whose event stream drops stays live until its mirror has written how it
 // ended. Replayed old terminals are harmless: retire finds no live entry for a task this engine
 // never tracked, and leaves the entry of a later run that took the id (retire's occurrence).
-func (e *Engine) reapLoop(ctx context.Context, ch <-chan entity.Commit, unsub func()) {
+func (tk *tracker) reapLoop(ctx context.Context, ch <-chan entity.Commit, unsub func()) {
 	defer unsub()
 	for {
 		select {
@@ -293,7 +308,7 @@ func (e *Engine) reapLoop(ctx context.Context, ch <-chan entity.Commit, unsub fu
 				return
 			}
 			for _, ev := range c.Changes {
-				e.reap(ev)
+				tk.reap(ev)
 			}
 		}
 	}
@@ -326,3 +341,14 @@ func (e *Engine) Running() []flow.Running { return e.flow.Running() }
 
 // Stopped says whether the engine was stopped (Stop).
 func (e *Engine) Stopped() bool { return e.flow.Stopped() }
+
+// AdoptChain is Adopt for a task that came from the charter: chain is the kpath of the action that
+// spawned it, which its end is looked up by. It answers whether the engine took the task.
+func (e *Engine) AdoptChain(subject, id, chain string, h task.Handle) bool {
+	return e.tasks.AdoptChain(subject, id, chain, h)
+}
+
+// HoldTask takes or lifts an operator's hold on one live task. False when the task is not live here.
+func (e *Engine) HoldTask(id string, hold bool) (flow.LiveTask, bool) {
+	return e.tasks.HoldTask(id, hold)
+}
