@@ -1,0 +1,66 @@
+---
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
+import '../styles/global.css';
+import { ClientRouter } from 'astro:transitions';
+
+interface Props { title?: string; description?: string; }
+const { title, description = "A shared runtime for a team's software delivery work — agents, scripts and people, under rules you write." } = Astro.props;
+const fullTitle = title ? `${title} · viff` : 'viff — delivery work that runs itself, as far as you let it';
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{fullTitle}</title>
+  <meta name="description" content={description} />
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/pygments.css" />
+  <ClientRouter />
+  <script is:inline>
+    (function () {
+      try {
+        var t = localStorage.getItem('viff-theme');
+        if (t) document.documentElement.setAttribute('data-theme', t);
+        else if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.setAttribute('data-theme', 'light');
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <slot />
+  <script is:inline>
+    function initDocsUI() {
+      // copy buttons
+      document.querySelectorAll('.copybtn').forEach(function (b) {
+        if (b.dataset.bound) return; b.dataset.bound = '1';
+        b.addEventListener('click', function () {
+          var card = b.closest('.codecard');
+          var code = card && card.querySelector('.codehilite');
+          if (!code) return;
+          navigator.clipboard.writeText(code.innerText).then(function () {
+            var s = b.querySelector('span'), t = s.textContent;
+            s.textContent = 'Copied'; b.classList.add('copied');
+            setTimeout(function () { s.textContent = t; b.classList.remove('copied'); }, 1400);
+          });
+        });
+      });
+      // theme toggle
+      var tb = document.getElementById('theme-toggle');
+      if (tb && !tb.dataset.bound) {
+        tb.dataset.bound = '1';
+        tb.addEventListener('click', function () {
+          var root = document.documentElement;
+          var dark = root.getAttribute('data-theme') !== 'light'
+            && !(root.getAttribute('data-theme') == null && matchMedia('(prefers-color-scheme: light)').matches);
+          var next = dark ? 'light' : 'dark';
+          root.setAttribute('data-theme', next);
+          try { localStorage.setItem('viff-theme', next); } catch (e) {}
+        });
+      }
+    }
+    document.addEventListener('astro:page-load', initDocsUI);
+  </script>
+</body>
+</html>

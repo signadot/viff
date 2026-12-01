@@ -16,11 +16,22 @@
         <link rel="apple-touch-icon" href="{{ 'images/apple-touch-icon.png'|url }}">
 {% endblock %}
 
-{#- The brand is the lockup drawn for the theme's navbar (nav_style's cerulean bar): a slate ring
-    and the light wordmark, which the blue would otherwise swallow. The alt text is what the theme
-    would have printed. -#}
+{#- The brand is the lockup drawn for the theme's navbar: a slate ring and the light wordmark.
+    The alt text is what the theme would have printed. -#}
 {% block site_name %}
                 <a class="navbar-brand" href="{{ nav.homepage.url|url }}"><img src="{{ 'images/viff-logo-navbar.svg'|url }}" alt="{{ config.site_name }}"></a>
+{% endblock %}
+
+{#- The homepage is a custom landing (docs/overrides/home.html, styled by docs/home.css): it
+    replaces the theme's TOC + content columns, reuses the navbar and footer, and breaks out of
+    the narrow container in CSS. Every other page keeps the theme's two-column layout. -#}
+{% block content %}
+    {% if page and page.is_homepage %}
+        {% include "home.html" %}
+    {% else %}
+        <div class="col-md-3">{% include "toc.html" %}</div>
+        <div class="col-md-9" role="main">{% include "content.html" %}</div>
+    {% endif %}
 {% endblock %}
 
 {#- Keeps the site out of search results until launch. Remove the robots line when viff goes
