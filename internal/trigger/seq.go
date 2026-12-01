@@ -1,11 +1,9 @@
 package trigger
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/internal/trigger/action"
@@ -85,7 +83,7 @@ func (e *Engine) startSeq(chain string, carrier action.Action, oc occasion, subj
 	//
 	// The rule it teaches: every predicate guarding a decision must be evaluated UNDER the
 	// exclusive thing, or the exclusion guards nothing.
-	if !e.claimRun(chain, subj, entity.Obj{"occurrence": oc.commit.Rev}) {
+	if !e.claims.Take(chain, subj, entity.Obj{"occurrence": oc.commit.Rev}) {
 		e.tracef("seq %s: another run holds the claim for %s", chain, subj)
 		return
 	}
@@ -95,7 +93,7 @@ func (e *Engine) startSeq(chain string, carrier action.Action, oc occasion, subj
 	shape := e.shapeOf(chain)
 	if e.seqConcluded(chain, subj, shape) {
 		e.tracef("seq %s: already ran to a conclusion for %s at this shape; not re-running", chain, subj)
-		e.releaseRun(chain, subj)
+		e.claims.Release(chain, subj)
 		return
 	}
 	e.clearConclusion(chain, subj)
@@ -146,7 +144,7 @@ func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc occas
 			// subject, its onFailed not yet run — which is no failure of the element and no element
 			// that ran: this run releases, and the next commit tries again.
 			e.tracef("seq %s: element %d is held (%v); sequence stops", chain, i, err)
-			e.releaseRun(chain, subj)
+			e.claims.Release(chain, subj)
 			return
 		}
 		if errors.Is(err, errParked) {
@@ -174,7 +172,7 @@ func (e *Engine) advanceSeq(chain string, carrier action.Action, i int, oc occas
 			// that was unavailable. Recording it would make a moment permanent. So this releases
 			// and lets the next commit try again, which costs an evaluation and no task.
 			e.tracef("seq %s: element %d failed (%v); sequence stops", chain, i, err)
-			e.releaseRun(chain, subj)
+			e.claims.Release(chain, subj)
 			return
 		}
 		if resumed {
@@ -211,7 +209,7 @@ func (e *Engine) failResumed(chain, elChain string, oc occasion, subj entity.Ref
 		e.recordHookTrouble(subj, elChain, "", occurrenceOf(oc), err)
 	}
 	e.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: err.Error()})
-	e.releaseRun(chain, subj)
+	e.claims.Release(chain, subj)
 }
 
 // occurrenceOf is the firing a hook's or a resumed element's trouble is about: the commit the
@@ -238,7 +236,7 @@ func occurrenceOf(oc occasion) int64 {
 // claim. That second is also what a firing leaves that claimed a run already concluded and went
 // no further (startSeq), and the two are settled alike.
 func (e *Engine) finishSeq(chain string, carrier action.Action, oc occasion, subj entity.Ref, src refs.RefSource) {
-	defer e.releaseRun(chain, subj)
+	defer e.claims.Release(chain, subj)
 	defer e.publishSeq(chain, oc.parent, subj, entity.Obj{seqStep: len(carrier.Seq), seqDone: true})
 	if carrier.OnDone != nil {
 		hook := chain + "." + "onDone"
@@ -286,7 +284,7 @@ func (e *Engine) stopSeq(chain string, subj entity.Ref, status task.Status) {
 	// No causing commit — an off-ramp is downstream of a task finishing, which is where a
 	// causal chain ends (causal.go), the same parent resumeSeq publishes progress under.
 	e.publishSeq(carrier, 0, subj, entity.Obj{seqEnded: string(status)})
-	e.releaseRun(carrier, subj)
+	e.claims.Release(carrier, subj)
 }
 
 // resumeSeq continues the sequence a just-completed element belonged to. Returns false if the
@@ -312,13 +310,13 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 	t, ok := e.Rule(mirror.TriggerOf(chain))
 	if !ok {
 		e.tracef("seq %s: trigger gone; sequence cannot continue", chain)
-		e.releaseRun(carrierChain, subj)
+		e.claims.Release(carrierChain, subj)
 		return true // it WAS a sequence element; there is just nothing left to advance into
 	}
 	carrier, ok := rules.Navigate(t, carrierChain)
 	if !ok {
 		e.tracef("seq %s: carrier %s no longer resolves; sequence stops", chain, carrierChain)
-		e.releaseRun(carrierChain, subj)
+		e.claims.Release(carrierChain, subj)
 		return true
 	}
 	// The charter may have moved under a running sequence — an inserted element shifts every
@@ -327,7 +325,7 @@ func (e *Engine) resumeSeq(chain string, subj entity.Ref, oc occasion) bool {
 	if want := e.shapeOf(carrierChain); !e.shapeMatches(carrierChain, subj, want) {
 		e.tracef("seq %s: the trigger's sequence changed while it was running; stopping rather "+
 			"than running whatever now sits at element %d", carrierChain, idx+1)
-		e.releaseRun(carrierChain, subj)
+		e.claims.Release(carrierChain, subj)
 		return true
 	}
 	// AN ELEMENT'S END ADVANCES THE RUN ONLY WHILE `step` HAS NOT PASSED THAT ELEMENT. An end can
@@ -532,103 +530,3 @@ func seqShapeHash(seq []action.Action) string {
 }
 
 // ── claiming a run ───────────────────────────────────────────────────────────
-
-// claimRun takes the exclusive claim on a sequence for a subject, atomically. It reports
-// whether this caller won it.
-//
-// The claim is what makes overlap impossible rather than unlikely. Engine.dispatch ends in
-// `go e.fire(...)`, so two firings genuinely race, and the check they used to race on lived in
-// a Go map — which settles nothing across two goroutines that both read "absent", and which a
-// restart forgets entirely. A create-only CommitIf settles it in the store: exactly one create
-// wins, and the loser does nothing.
-//
-// It is held for the WHOLE sequence, not per element, which is what closes the gap between
-// elements where no task is live and the registry therefore had nothing to say.
-//
-// A hooked spawn's hold on its subject is the same claim (applyOne), marked on its payload,
-// since a restart settles the two by different rules (Settle): more is what the mark adds.
-func (e *Engine) claimRun(chain string, subj entity.Ref, more entity.Obj) bool {
-	ref := mirror.ClaimRef(ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj))
-	// `taken` is which claim this is: a claim's address is the same from one run to the next, and
-	// a release is of the claim it read (releaseRun).
-	payload := entity.Obj{"flow": subj.String(), "chain": chain, takenField: time.Now().UTC().Format(time.RFC3339Nano)}
-	for k, v := range more {
-		payload[k] = v
-	}
-	won, _, err := e.store.Write(entity.Write{At: ref.At(), Value: payload.Payload(), When: []entity.Require{entity.Created()}})
-	if err != nil {
-		e.tracef("seq %s: claiming %s failed: %v", chain, ref, err)
-		return false
-	}
-	return won
-}
-
-// releaseRun drops the claim when a sequence ends, however it ends. A claim that outlives its
-// run would block the next one forever, so every exit path releases.
-//
-// THE RELEASE ALWAYS LANDS, AND TAKES ONLY THE CLAIM IT READ. The claim is read first and removed
-// on the condition that it is still what was read, which `taken` makes this claim and no other. So a release may be asked
-// again: where the store did not answer, the removal may or may not have landed, and by the next
-// attempt another run may hold a claim at the same address, which the condition leaves alone.
-//
-// It is tried here, so that a caller finds the claim gone when this returns, which is the
-// ordinary case and what the result reports. Where the store did not take it, it is asked again
-// in the background for as long as the engine runs, and late runs once it has landed: nothing
-// else removes a claim of this viff instance's while it is up, so a release that was dropped is a subject the rule
-// never fires about again.
-func (e *Engine) releaseRun(chain string, subj entity.Ref, late ...func()) bool {
-	ref := mirror.ClaimRef(ids.SpawnID(e.idOwner(), ids.ChainID(chain), subj))
-	var when []entity.Require
-	read := false
-	release := func() error {
-		if !read {
-			ent, ok, err := e.store.Get(ref)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return nil // nothing stands there
-			}
-			when = []entity.Require{{Pattern: entity.Unchanged(ent.Payload)}}
-			read = true
-		}
-		// Not committed is released too: the claim this read is no longer the one standing.
-		_, _, err := e.store.Write(entity.Write{At: ref.At(), Value: nil, When: when}) // nil removes it
-		return err
-	}
-	err := release()
-	if err == nil {
-		return true
-	}
-	if errors.Is(err, context.Canceled) {
-		return false // the store is closed
-	}
-	e.logger.Warn("a claim's release did not land; it is being asked again", "at", ref.String(), "err", err)
-	go func() {
-		ctx := e.bgctx
-		if ctx == nil {
-			ctx = context.Background() // not started (a direct call in a test)
-		}
-		for wait := 250 * time.Millisecond; ; wait = min(2*wait, 8*time.Second) {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-			err := release()
-			if errors.Is(err, context.Canceled) {
-				return
-			}
-			if err == nil {
-				for _, f := range late {
-					f()
-				}
-				return
-			}
-		}
-	}()
-	return false
-}
-
-// takenField is the field of a claim that says when it was taken.
-const takenField = "taken"

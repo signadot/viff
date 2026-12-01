@@ -317,7 +317,7 @@ func (e *Engine) released(chain string, subj entity.Ref, own bool) bool {
 		delete(e.refused, key)
 		return own && was
 	}
-	landed := e.releaseRun(chain, subj, func() {
+	landed := e.claims.Release(chain, subj, func() {
 		e.refusedMu.Lock()
 		was := take()
 		e.refusedMu.Unlock()

@@ -372,7 +372,7 @@ func (e *Engine) releaseLaunches() {
 		// The claim a hooked spawn took rode with the parked launch (applyOne); a launch that
 		// started nothing leaves no task to release it.
 		if l.a.Hooked() && h == nil {
-			e.releaseRun(l.chain, l.subj)
+			e.claims.Release(l.chain, l.subj)
 		}
 		// And a sequence's element that started nothing leaves no task to carry its run on: the
 		// run ends here, with the reason, as one whose element failed off a completion does
@@ -383,7 +383,7 @@ func (e *Engine) releaseLaunches() {
 			}
 			e.recordHookTrouble(l.subj, l.chain, "", l.occurrence, err)
 			e.publishSeq(carrier, 0, l.subj, entity.Obj{seqEnded: seqEndedError, seqReason: err.Error()})
-			e.releaseRun(carrier, l.subj)
+			e.claims.Release(carrier, l.subj)
 		}
 	}
 	if len(kept) > 0 {

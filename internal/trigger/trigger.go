@@ -223,7 +223,7 @@ func (e *Engine) applyOne(a action.Action, chain string, oc occasion, subj entit
 	// pays what it is owed where no task is left to (Settle). fireOne asks the
 	// same question before the gates (heldForHook); this is the answer that cannot be raced.
 	hooked := a.Hooked()
-	if hooked && !e.claimRun(chain, subj, entity.Obj{mirror.ClaimOfField: mirror.ClaimOfSpawn, "occurrence": oc.commit.Rev}) {
+	if hooked && !e.claims.Take(chain, subj, entity.Obj{mirror.ClaimOfField: mirror.ClaimOfSpawn, "occurrence": oc.commit.Rev}) {
 		e.tracef("trigger %s: a task of this action holds %s until its hook has run; not firing", chain, subj)
 		return nil, errHeld
 	}
@@ -232,7 +232,7 @@ func (e *Engine) applyOne(a action.Action, chain string, oc occasion, subj entit
 	// suspension to lift (launchSpawn), which starts then. Anything else — a reference that did
 	// not resolve, a write refused, no spawner — leaves no task to release it.
 	if hooked && h == nil && !errors.Is(err, errParked) {
-		e.releaseRun(chain, subj)
+		e.claims.Release(chain, subj)
 	}
 	return h, err
 }

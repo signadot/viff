@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/claims"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/refs"
@@ -225,7 +226,7 @@ func (e *Engine) settleClaim(claim entity.Entity) bool {
 		e.unsettled(err)
 		return false
 	}
-	if !ok || entity.Str(now.Payload, takenField) != entity.Str(claim.Payload, takenField) {
+	if !ok || entity.Str(now.Payload, claims.TakenField) != entity.Str(claim.Payload, claims.TakenField) {
 		return false
 	}
 	since := mirror.OccurrenceOf(claim.Payload)
@@ -261,7 +262,7 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	}
 	if carrier == nil || len(carrier.Seq) == 0 {
 		e.tracef("settle %s: no sequence stands at the chain; its claim on %s is released", chain, subj)
-		e.releaseRun(chain, subj)
+		e.claims.Release(chain, subj)
 		return true
 	}
 	// Where the run has got to is the subject's to say, and a subject unread says nothing: the
@@ -274,14 +275,14 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	}
 	if got := entity.Str(facts, seqShape); got != "" && got != e.shapeOf(chain) {
 		e.tracef("settle %s: the sequence changed while it was running; its claim on %s is released", chain, subj)
-		e.releaseRun(chain, subj)
+		e.claims.Release(chain, subj)
 		return true
 	}
 	if d := entity.Get(facts, seqDone); entity.Str(facts, seqEnded) != "" || d != nil && d.Bool {
 		// The run's conclusion is on record, written after everything it owed but its claim: a
 		// stop ahead of the release (stopSeq), with the off-ramp's hook its element's own
 		// claim's to pay, and `done` after the sequence's onDone (finishSeq).
-		e.releaseRun(chain, subj)
+		e.claims.Release(chain, subj)
 		return true
 	}
 	step, _ := stepIn(facts)
@@ -310,7 +311,7 @@ func (e *Engine) settleRun(subj entity.Ref, chain string, since int64) bool {
 	if el.Spawn == nil {
 		e.recordHookTrouble(subj, elChain, "", 0, errRestarted)
 		e.publishSeq(chain, 0, subj, entity.Obj{seqEnded: seqEndedError, seqReason: errRestarted.Error()})
-		e.releaseRun(chain, subj)
+		e.claims.Release(chain, subj)
 		return true
 	}
 	return e.settleTask(ids.SpawnID(e.idOwner(), ids.ChainID(elChain), subj), subj, elChain, since)

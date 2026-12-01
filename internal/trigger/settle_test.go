@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/claims"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -41,7 +42,7 @@ func settleWorld(t *testing.T, rule rules.Trigger, stage string) (*Engine, entit
 func claimAt(t *testing.T, eng *Engine, store entity.Store, chain string, spawn bool, occurrence int64) (entity.Entity, string) {
 	t.Helper()
 	id := ids.SpawnID(eng.idOwner(), ids.ChainID(chain), prRef("1"))
-	payload := entity.Obj{"flow": prRef("1").String(), "chain": chain, takenField: "2026-01-01T00:00:00Z"}
+	payload := entity.Obj{"flow": prRef("1").String(), "chain": chain, claims.TakenField: "2026-01-01T00:00:00Z"}
 	if spawn {
 		payload[mirror.ClaimOfField] = mirror.ClaimOfSpawn
 	}
@@ -282,8 +283,8 @@ func TestSettleLeavesAClaimBeingPaid(t *testing.T) {
 	t.Run("taken since by a firing, at the address of the one listed", func(t *testing.T) {
 		eng, store, _ := settleWorld(t, deploy(), "deploying")
 		listed, id := claimAt(t, eng, store, "deploy", false, 0)
-		eng.releaseRun("deploy", prRef("1"))
-		if !eng.claimRun("deploy", prRef("1"), nil) {
+		eng.claims.Release("deploy", prRef("1"))
+		if !eng.claims.Take("deploy", prRef("1"), nil) {
 			t.Fatal("the claim was not taken")
 		}
 		if eng.settleClaim(listed) || !claimStands(t, store, id) {

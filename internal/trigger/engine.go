@@ -16,6 +16,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/causal"
+	"go.viff.dev/viff/internal/trigger/claims"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -168,6 +169,8 @@ type Engine struct {
 
 	// flow is the live tasks and the account of the engine's own work (flows.go).
 	flow *flow.Registry
+	// claims is the claims this engine takes in the store (claims.go).
+	claims *claims.Book
 
 	// the charter (e.triggers, declared above). Guarded because triggers can be
 	// added/removed at runtime (over the wire) while the loop dispatches.
@@ -246,6 +249,8 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		followRetry: followRetry,
 	}
 	e.causal.Trace = e.tracef
+	e.claims = &claims.Book{Store: store, Owner: e.idOwner, Ctx: func() context.Context { return e.bgctx },
+		Logger: e.logger, Trace: e.tracef}
 	e.causal.Cap = e.chainCap
 	return e
 }
@@ -287,6 +292,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.logger = l
 	e.troubles.Logger = l
 	e.causal.Logger = l
+	e.claims.Logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.
