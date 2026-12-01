@@ -8,9 +8,9 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -45,7 +45,7 @@ func ioFor(r entity.Reader, place string) (viffio.Entity, bool) {
 // setPackageSends installs a package's outboxes: each `to` is an out place a registered io reads,
 // the record says what is declared, and each outbox is held out to the io that reads it — and no
 // longer to one whose entry went.
-func (s *Server) setPackageSends(store entity.Store, installer, at string, sends, was []trigger.Send) error {
+func (s *Server) setPackageSends(store entity.Store, installer, at string, sends, was []send.Send) error {
 	confine, err := match.ParseAt(at)
 	if err != nil {
 		return err
@@ -61,11 +61,11 @@ func (s *Server) setPackageSends(store entity.Store, installer, at string, sends
 	}
 	var field any = entity.Removed()
 	if len(sends) > 0 {
-		field = trigger.StampSends(sends)
+		field = send.Stamp(sends)
 	}
 	if _, _, err := store.Write(entity.Write{
 		At:    entity.Path{Ref: charter.PackageRef(confine.Stamp())},
-		Value: entity.Obj{charter.AtField: confine.Stamp(), trigger.SendsField: field}.Payload(),
+		Value: entity.Obj{charter.AtField: confine.Stamp(), send.SendsField: field}.Payload(),
 	}); err != nil {
 		return fmt.Errorf("sends: recording the declaration: %w", err)
 	}
@@ -174,20 +174,20 @@ func releaseOutbox(store entity.Store, from, as string) {
 }
 
 // packageSends is what a package's record says it sends, nil for none.
-func (s *Server) packageSends(at string) ([]trigger.Send, error) {
+func (s *Server) packageSends(at string) ([]send.Send, error) {
 	decl, had, err := s.packageDecl(at)
 	if err != nil || !had {
 		return nil, err
 	}
-	return trigger.SendsOf(decl), nil
+	return send.Of(decl), nil
 }
 
 // outboxesTo is every declared outbox sending to place, in package order.
-func (s *Server) outboxesTo(place string) []trigger.Send {
-	var out []trigger.Send
+func (s *Server) outboxesTo(place string) []send.Send {
+	var out []send.Send
 	for _, ent := range entity.Below(s.Store, charter.IsPackage, 2,
 		entity.ViffRoot, charter.System) {
-		for _, send := range trigger.SendsOf(ent.Payload) {
+		for _, send := range send.Of(ent.Payload) {
 			if send.To == place {
 				out = append(out, send)
 			}
@@ -226,8 +226,8 @@ func (s *Server) listOutboxes(w http.ResponseWriter, r *http.Request) {
 
 // relativeSends writes each `from` relative to the package's address, as a charter writes it, so
 // a listing installs back as the declaration it came from.
-func relativeSends(sends []trigger.Send, at string) []trigger.Send {
-	out := make([]trigger.Send, len(sends))
+func relativeSends(sends []send.Send, at string) []send.Send {
+	out := make([]send.Send, len(sends))
 	for i, send := range sends {
 		out[i] = send
 		if confine, err := match.ParseAt(at); err == nil {
@@ -238,7 +238,7 @@ func relativeSends(sends []trigger.Send, at string) []trigger.Send {
 }
 
 // sendNodes renders outboxes as the charter's `sends:` list.
-func sendNodes(sends []trigger.Send) *ir.Node {
+func sendNodes(sends []send.Send) *ir.Node {
 	vals := make([]*ir.Node, len(sends))
 	for i, send := range sends {
 		vals[i] = ir.FromMap(map[string]*ir.Node{"from": ir.FromString(send.From), "to": ir.FromString(send.To)})

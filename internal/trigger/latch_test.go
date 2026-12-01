@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -419,7 +420,7 @@ func TestSamplingAdvice(t *testing.T) {
 		On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
 		Subject: ship,
 	}}
-	notes := advise(narrow)
+	notes := advise.On(narrow)
 	if len(notes) != 1 || !strings.Contains(notes[0], "demo.pr") {
 		t.Fatalf("no note about the subtree the cause does not cover: %v", notes)
 	}
@@ -427,7 +428,7 @@ func TestSamplingAdvice(t *testing.T) {
 
 	// No `on` at all: every commit re-evaluates, so nothing is sampled and there is nothing
 	// to say.
-	if notes := advise(rules.Trigger{Name: "ship", Condition: condition.Condition{Subject: ship}}); len(notes) != 0 {
+	if notes := advise.On(rules.Trigger{Name: "ship", Condition: condition.Condition{Subject: ship}}); len(notes) != 0 {
 		t.Fatalf("advised a rule that samples nothing: %v", notes)
 	}
 	// An `on` that covers what the rule reads is not sampling either.
@@ -435,7 +436,7 @@ func TestSamplingAdvice(t *testing.T) {
 		On:      match.MatchWhen(match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}),
 		Subject: ship,
 	}}
-	if notes := advise(full); len(notes) != 0 {
+	if notes := advise.On(full); len(notes) != 0 {
 		t.Fatalf("advised a rule whose cause covers what it reads: %v", notes)
 	}
 }

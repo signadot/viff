@@ -17,6 +17,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -115,10 +116,10 @@ func (s *Server) fillCharter(node *charterNode, at string, rows []api.ScheduleRo
 	node.writes = "anywhere"
 	if at != "" {
 		node.writes = at + ".*"
-		node.reads = trigger.StampReads(eng.Reads())
+		node.reads = match.StampReads(eng.Reads())
 		// The declaration once, for what it sends and when it goes.
 		if decl, had, err := s.packageDecl(at); err == nil && had {
-			if sends := trigger.SendsOf(decl); len(sends) > 0 {
+			if sends := send.Of(decl); len(sends) > 0 {
 				node.sends = relativeSends(sends, at)
 			}
 			node.ttl, node.expires = entity.Str(decl, charterTTLField), entity.Str(decl, charterExpiresField)
@@ -179,7 +180,7 @@ type charterNode struct {
 	here   bool // a charter is installed AT this address, rather than only under it
 	writes string
 	reads  []string
-	sends  []trigger.Send // `from` relative to the package's address, as the charter wrote it
+	sends  []send.Send // `from` relative to the package's address, as the charter wrote it
 	// ttl is how long the charter stands, as its file wrote it, and expires the instant it goes
 	// at; both empty for one with no ttl (charterttl.go).
 	ttl, expires string
@@ -241,7 +242,7 @@ func (n *charterNode) node() *ir.Node {
 		add("reads", strNodes(n.reads))
 	}
 	if len(n.sends) > 0 {
-		add(trigger.SendsField, sendNodes(n.sends))
+		add(send.SendsField, sendNodes(n.sends))
 	}
 	if n.ttl != "" {
 		add(charterTTLField, ir.FromString(n.ttl))
@@ -876,7 +877,7 @@ func (g charterGroup) empty() bool {
 
 // fileKeys are the keys of a fielded charter, and the only ones it may carry. The file is the
 // node `viff c` prints for one address, so what the install reads is what the listing wrote.
-var fileKeys = []string{"at", charter.ReadsField, trigger.SendsField, charterTTLField, "rules", "schedules", "strata"}
+var fileKeys = []string{"at", charter.ReadsField, send.SendsField, charterTTLField, "rules", "schedules", "strata"}
 
 // charterFiles splits a request into the charters it installs, in request order.
 //
@@ -990,7 +991,7 @@ func fieldedCharter(doc *ir.Node, at string) (charterGroup, error) {
 			declared = v.String
 		case charter.ReadsField:
 			hasReads = true
-		case trigger.SendsField:
+		case send.SendsField:
 			hasSends = true
 		case charterTTLField:
 			ttl = v
@@ -1197,7 +1198,7 @@ func (tx *charterTx) as() string { return entity.PrincipalOf(tx.store) }
 
 // imports installs a package's declaration of what it reads, remembering the one it replaced.
 func (tx *charterTx) imports(def *ir.Node) (int, error) {
-	subs, err := trigger.ReadsFromNode(def)
+	subs, err := match.ReadsFromNode(def)
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
@@ -1210,11 +1211,11 @@ func (tx *charterTx) imports(def *ir.Node) (int, error) {
 	if err != nil {
 		return http.StatusServiceUnavailable, err
 	}
-	sends, err := trigger.SendsFromNode(def, at)
+	sends, err := send.FromNode(def, at)
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
-	was := trigger.SendsOf(prev)
+	was := send.Of(prev)
 	if err := tx.s.setPackageImports(tx.store, at, subs); err != nil {
 		if entity.IsUnread(err) {
 			return http.StatusServiceUnavailable, err

@@ -327,7 +327,7 @@ func classify(defs []*ir.Node) ([]rules.Trigger, []*ir.Node, []strata.Stratum, p
 	var pkg pkgDecl
 	for _, def := range defs {
 		if at, ok := declaredAt(def); ok {
-			ims, err := ReadsFromNode(def)
+			ims, err := match.ReadsFromNode(def)
 			if err != nil {
 				return nil, nil, nil, pkgDecl{}, false
 			}

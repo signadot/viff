@@ -352,7 +352,7 @@ func (s *Server) setPackageImports(store entity.Store, at string, subs []match.S
 			"closes a cycle cannot be said: %w", err)
 	}
 	graph[confine.Stamp()] = subs
-	if c := trigger.Cycle(graph); c != "" {
+	if c := match.Cycle(graph); c != "" {
 		return fmt.Errorf("reads: this would close a cycle between packages: %s — one reads "+
 			"what the next writes, all the way round, so a write on any of them can wake the "+
 			"others and come back. A package graph is acyclic: break the loop, or fold the two "+
@@ -370,7 +370,7 @@ func (s *Server) setPackageImports(store entity.Store, at string, subs []match.S
 	}
 	p := entity.Obj{charter.AtField: confine.Stamp()}
 	if len(subs) > 0 {
-		p[charter.ReadsField] = trigger.StampReads(subs)
+		p[charter.ReadsField] = match.StampReads(subs)
 	}
 	if _, _, err := store.Write(entity.Write{
 		At:    entity.Path{Ref: charter.PackageRef(confine.Stamp())},
@@ -466,7 +466,7 @@ func importsIn(records []entity.Entity, names []string) map[string][]match.Subtr
 		if at == "" {
 			at = ent.Ref.Name()
 		}
-		subs, err := trigger.ParseReads(entity.Strs(ent.Payload, charter.ReadsField))
+		subs, err := match.ParseReads(entity.Strs(ent.Payload, charter.ReadsField))
 		if err != nil {
 			logPackage("records package %q: %v", at, err)
 			continue

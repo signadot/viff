@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
@@ -20,7 +21,7 @@ import (
 // are not flat: a hook is handed the TASK's record. The reference does not resolve, the patch is
 // refused, and the subject stays exactly where it was (git-issue 91jktrr3h12ksa8fgsn0).
 func TestAHookNamingASubjectFieldIsAdvised(t *testing.T) {
-	notes := advise(rules.Trigger{
+	notes := advise.On(rules.Trigger{
 		Name:      "claim",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{
@@ -49,7 +50,7 @@ func TestAHookNamingASubjectFieldIsAdvised(t *testing.T) {
 // hook is for, and a note on them would be noise on every correct charter in the tree.
 func TestAHookNamingTheTaskIsNotAdvised(t *testing.T) {
 	for name := range mirror.RecordFields {
-		notes := advise(rules.Trigger{
+		notes := advise.On(rules.Trigger{
 			Name:      "claim",
 			Condition: condition.Condition{Subject: prSubject("open")},
 			Action: action.Action{
@@ -68,7 +69,7 @@ func TestAHookNamingTheTaskIsNotAdvised(t *testing.T) {
 // What a hook reads through `subject`, or under a task field, is left alone — `subject.value.x`
 // is the spelling the note asks for, and `data.x` walks the answer.
 func TestADottedHookReferenceIsNotAdvised(t *testing.T) {
-	notes := advise(rules.Trigger{
+	notes := advise.On(rules.Trigger{
 		Name:      "claim",
 		Condition: condition.Condition{Subject: prSubject("open")},
 		Action: action.Action{

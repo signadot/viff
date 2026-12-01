@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -118,12 +119,12 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 	}
 	var reads []match.Subtree
 	for _, def := range g.reads {
-		subs, err := trigger.ReadsFromNode(def)
+		subs, err := match.ReadsFromNode(def)
 		if err != nil {
 			return pkg, err
 		}
 		reads = append(reads, subs...)
-		sends, err := trigger.SendsFromNode(def, g.at)
+		sends, err := send.FromNode(def, g.at)
 		if err != nil {
 			return pkg, err
 		}

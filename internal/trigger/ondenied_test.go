@@ -11,6 +11,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/parse"
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/condition"
 	"go.viff.dev/viff/internal/trigger/gate"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -146,7 +147,7 @@ func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
 		}
 		return r
 	}
-	notes := advise(gated(gate.Gate{Name: "approval", Mode: "ask"}))
+	notes := advise.On(gated(gate.Gate{Name: "approval", Mode: "ask"}))
 	if len(notes) != 1 || !strings.Contains(notes[0], "onDenied") {
 		t.Fatalf("a gate with no onDenied earned no usable note: %v", notes)
 	}
@@ -154,22 +155,22 @@ func TestAdviseNamesAnUnlatchedDeny(t *testing.T) {
 		t.Fatalf("the note does not name the field to advance: %v", notes[0])
 	}
 	// Latched: silent.
-	if notes := advise(gated(gate.Gate{Name: "approval", Mode: "ask"},
+	if notes := advise.On(gated(gate.Gate{Name: "approval", Mode: "ask"},
 		entity.Obj{"stage": "rejected"})); len(notes) != 0 {
 		t.Fatalf("a latched deny still earned a note: %v", notes)
 	}
 	// An onDenied that writes the WRONG field does not latch, and is named.
-	if notes := advise(gated(gate.Gate{Name: "approval", Mode: "ask"},
+	if notes := advise.On(gated(gate.Gate{Name: "approval", Mode: "ask"},
 		entity.Obj{"seen": true})); len(notes) != 1 {
 		t.Fatalf("an onDenied writing an unread field passed as a latch: %v", notes)
 	}
 	// auto asks nobody, so it refuses nobody.
-	if notes := advise(gated(gate.Gate{Name: "approval", Mode: "auto"})); len(notes) != 0 {
+	if notes := advise.On(gated(gate.Gate{Name: "approval", Mode: "auto"})); len(notes) != 0 {
 		t.Fatalf("an auto gate earned a deny note: %v", notes)
 	}
 	// An onDenied that writes the same value back does NOT latch, and the note says so — the
 	// key intersection called this one latched, and re-posed the question forever.
-	if notes := advise(gated(gate.Gate{Name: "approval", Mode: "ask"},
+	if notes := advise.On(gated(gate.Gate{Name: "approval", Mode: "ask"},
 		entity.Obj{"stage": "open"})); len(notes) != 1 {
 		t.Fatalf("an onDenied writing the subject's own state back passed as a latch: %v", notes)
 	}
@@ -193,10 +194,10 @@ func TestAdviseReadsACompoundPredicate(t *testing.T) {
 			OnDenied:  &action.Action{Patch: denied},
 		}
 	}
-	if notes := advise(gated(entity.Obj{"stage": "rejected"}.Payload())); len(notes) != 0 {
+	if notes := advise.On(gated(entity.Obj{"stage": "rejected"}.Payload())); len(notes) != 0 {
 		t.Fatalf("a deny that advances one operand of an `!and` was still advised: %v", notes)
 	}
-	notes := advise(gated(entity.Obj{"seen": true}.Payload()))
+	notes := advise.On(gated(entity.Obj{"seen": true}.Payload()))
 	if len(notes) != 1 || !strings.Contains(notes[0], "stage") || !strings.Contains(notes[0], "urgent") {
 		t.Fatalf("the note does not name what a compound predicate reads: %v", notes)
 	}
@@ -263,7 +264,7 @@ func TestAGatesOnDeniedReadsAsTheRules(t *testing.T) {
 	if act, ok := rules.Navigate(rule, "guard.onDenied"); !ok || act != rule.Gates[1].OnDenied {
 		t.Fatalf("guard.onDenied does not address the gate's action: %v %v", act, ok)
 	}
-	if notes := advise(rule); len(notes) != 0 {
+	if notes := advise.On(rule); len(notes) != 0 {
 		t.Fatalf("a latched deny in the older spelling earned a note: %v", notes)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

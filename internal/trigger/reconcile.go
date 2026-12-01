@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/rules"
 )
 
@@ -238,7 +239,7 @@ func (e *Engine) try(h held) {
 	}
 	if !h.cause.passing() {
 		// Advised as it arms: what a rule held for its stratum crosses is not known until then.
-		for _, w := range append(advise(h.Trigger), e.adviseDeriveClobber(h.Trigger)...) {
+		for _, w := range append(advise.On(h.Trigger), e.adviseDeriveClobber(h.Trigger)...) {
 			e.logger.Warn("charter", "trigger", h.Name, "note", w)
 		}
 		e.logger.Info("pending rule armed: what it waited for is here", "trigger", h.Name, "waited", h.cause.String())

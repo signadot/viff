@@ -37,14 +37,14 @@ func TestAnImportCycleIsFound(t *testing.T) {
 		{"but a shorter path covers the places under it",
 			map[string][]match.Subtree{"demo.pr": {st("demo")}, "demo.issue": {st("demo.pr")}}, true},
 	} {
-		got := Cycle(tc.pkgs)
+		got := match.Cycle(tc.pkgs)
 		if (got != "") != tc.want {
 			t.Errorf("%s: Cycle = %q, want cycle=%v", tc.name, got, tc.want)
 		}
 	}
 
 	// And it SHOWS the loop, because "there is a cycle" would send somebody to draw it by hand.
-	if got := Cycle(map[string][]match.Subtree{"a": {st("b")}, "b": {st("a")}}); got != "a → b → a" {
+	if got := match.Cycle(map[string][]match.Subtree{"a": {st("b")}, "b": {st("a")}}); got != "a → b → a" {
 		t.Errorf("the cycle does not read as a path: %q", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -423,7 +424,7 @@ func (e *Engine) admit(t rules.Trigger, hold *cause) {
 		// intended. These name it and install it anyway. And the ones that need the REST of the
 		// charter to see — a derive of one rule over a field another rule owns is not visible
 		// in either rule alone. A held rule is advised as it arms.
-		for _, w := range append(advise(t), e.adviseDeriveClobber(t)...) {
+		for _, w := range append(advise.On(t), e.adviseDeriveClobber(t)...) {
 			e.logger.Warn("charter", "trigger", t.Name, "note", w)
 		}
 	}
@@ -552,7 +553,7 @@ func (e *Engine) NotesOn(t rules.Trigger) Notes {
 		// A held rule is advised when it arms: what it crosses is not known until then.
 		return n
 	}
-	n.Advice = append(advise(t), e.adviseDeriveClobber(t)...)
+	n.Advice = append(advise.On(t), e.adviseDeriveClobber(t)...)
 	return n
 }
 

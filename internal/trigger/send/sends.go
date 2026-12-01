@@ -1,4 +1,4 @@
-package trigger
+package send
 
 import (
 	"fmt"
@@ -43,7 +43,7 @@ const (
 
 // SendsFromNode reads a fielded charter's `sends:`, each `from` read against at, the package's
 // address. A charter with no `sends:` declares no outbox.
-func SendsFromNode(node *ir.Node, at string) ([]Send, error) {
+func FromNode(node *ir.Node, at string) ([]Send, error) {
 	field := ir.Uncomment(entity.Get(ir.Uncomment(node), SendsField))
 	if field == nil {
 		return nil, nil
@@ -128,7 +128,7 @@ func sendOf(n *ir.Node, pkg match.Subtree) (Send, error) {
 }
 
 // StampSends renders outboxes the way the package's record keeps them.
-func StampSends(in []Send) []any {
+func Stamp(in []Send) []any {
 	out := make([]any, 0, len(in))
 	for _, s := range in {
 		out = append(out, entity.Obj{sendFrom: s.From, sendTo: s.To})
@@ -137,7 +137,7 @@ func StampSends(in []Send) []any {
 }
 
 // SendsOf reads the outboxes a package's record keeps, already resolved.
-func SendsOf(p entity.Payload) []Send {
+func Of(p entity.Payload) []Send {
 	field := ir.Uncomment(entity.Get(p, SendsField))
 	if field == nil || field.Type != ir.ArrayType {
 		return nil
