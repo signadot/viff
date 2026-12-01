@@ -59,7 +59,7 @@
 :root {
   --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
-  --nav-h: 60px;
+  --nav-h: 104px;
   --sidebar-w: 268px;
   --toc-w: 220px;
   --max: 1360px;

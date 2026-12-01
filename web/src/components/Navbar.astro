@@ -1,66 +1,86 @@
 ---
-const { pathname } = Astro.url;
-const link = (href: string) => (pathname.startsWith(href) ? 'active' : '');
+import { tabs, activeTab } from '../data/nav';
+const current = activeTab(Astro.url.pathname);
+const onLanding = Astro.url.pathname === '/';
 ---
-<header class="nav">
-  <div class="nav-inner">
-    <a class="brand" href="/" aria-label="viff home">
-      <img class="logo logo-dark" src="/viff-logo-dark.svg" alt="viff" width="64" height="26" />
-      <img class="logo logo-light" src="/viff-logo.svg" alt="viff" width="64" height="26" />
-    </a>
-    <nav class="nav-links">
-      <a href="/concepts" class={link('/concepts')}>Concepts</a>
-      <a href="/tutorial" class={link('/tutorial')}>Tutorial</a>
-      <a href="/systems" class={link('/systems')}>Systems</a>
-      <a href="/reference" class={link('/reference')}>Reference</a>
-    </nav>
-    <div class="nav-right">
-      <a class="ghost-link" href="https://github.com/signadot/viff" aria-label="GitHub">
-        <svg viewBox="0 0 16 16" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+<header class="site-header">
+  <!-- top bar: logo · search · actions -->
+  <div class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="viff home">
+        <img class="logo logo-dark" src="/viff-logo-dark.svg" alt="viff" width="64" height="26" />
+        <img class="logo logo-light" src="/viff-logo.svg" alt="viff" width="64" height="26" />
       </a>
-      <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">
-        <svg class="moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-        <svg class="sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+
+      <button class="search" type="button" aria-label="Search docs">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>Search docs…</span>
+        <kbd>⌘K</kbd>
       </button>
-      <a class="cta" href="/tutorial"><span class="p">$</span> viff up</a>
+
+      <div class="actions">
+        <a class="icon-btn" href="https://github.com/signadot/viff" aria-label="GitHub">
+          <svg viewBox="0 0 16 16" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+        <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">
+          <svg class="moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
+        <a class="cta" href="/tutorial"><span class="p">$</span> viff up</a>
+      </div>
     </div>
   </div>
+
+  <!-- tab row: the top-level areas -->
+  <nav class="tabs" aria-label="Documentation sections">
+    <div class="tabs-inner">
+      {tabs.map((tab) => (
+        <a href={`/${tab.sections[0].items[0].slug}`} class={!onLanding && tab.id === current.id ? 'tab active' : 'tab'}>{tab.label}</a>
+      ))}
+    </div>
+  </nav>
 </header>
 
 <style>
-  .nav {
-    position: sticky; top: 0; z-index: 50; height: var(--nav-h);
-    background: color-mix(in srgb, var(--ground) 80%, transparent);
-    backdrop-filter: saturate(150%) blur(12px);
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .nav-inner { height: 100%; max-width: var(--max); margin-inline: auto; padding: 0 24px; display: flex; align-items: center; gap: 30px; }
+  .site-header { position: sticky; top: 0; z-index: 50; background: color-mix(in srgb, var(--ground) 85%, transparent); backdrop-filter: saturate(150%) blur(12px); border-bottom: 1px solid var(--line-soft); }
+
+  .topbar-inner { max-width: var(--max); margin-inline: auto; padding: 0 24px; height: 58px; display: flex; align-items: center; gap: 24px; }
   .brand { display: inline-flex; align-items: center; }
   .brand:hover { text-decoration: none; }
   .logo { height: 26px; width: auto; display: block; }
-  /* the palette is dark by default, so show the white-wordmark logo; the light
-     logo appears only when the light theme is chosen. */
-  .logo-light { display: none; }
-  .logo-dark { display: block; }
+  .logo-light { display: none; } .logo-dark { display: block; }
   :root[data-theme='light'] .logo-light { display: block; }
   :root[data-theme='light'] .logo-dark { display: none; }
-  .nav-links { display: flex; gap: 24px; font-size: 14.5px; color: var(--ink-dim); }
-  .nav-links a { transition: color .14s; }
-  .nav-links a:hover, .nav-links a.active { color: var(--ink); text-decoration: none; }
-  .nav-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
-  .ghost-link, .icon-btn {
-    width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px;
-    color: var(--ink-dim); border: 1px solid transparent; cursor: pointer; background: none; transition: all .14s;
+
+  /* search field (visual for now; opens a search panel later) */
+  .search {
+    display: flex; align-items: center; gap: 9px; width: min(360px, 38vw); margin: 0 auto 0 8px;
+    padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel); color: var(--ink-faint); font-family: var(--font-sans); font-size: 13.5px; cursor: text;
+    transition: border-color .14s;
   }
-  .ghost-link:hover, .icon-btn:hover { color: var(--ink); background: var(--panel-3); text-decoration: none; }
+  .search:hover { border-color: var(--ink-faint); }
+  .search span { flex: 1; text-align: left; }
+  .search kbd { font-family: var(--font-mono); font-size: 11px; color: var(--ink-faint); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+
+  .actions { margin-left: auto; display: flex; align-items: center; gap: 11px; }
+  .icon-btn { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; color: var(--ink-dim); border: 1px solid transparent; cursor: pointer; background: none; transition: all .14s; }
+  .icon-btn:hover { color: var(--ink); background: var(--panel-3); text-decoration: none; }
   .sun { display: none; } .moon { display: block; }
   :root[data-theme='light'] .sun { display: block; } :root[data-theme='light'] .moon { display: none; }
-  .cta {
-    display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 13px; font-weight: 500;
-    color: #04131b; background: linear-gradient(180deg, var(--brand-bright), var(--brand));
-    padding: 8px 14px; border-radius: 9px; box-shadow: 0 6px 18px -8px rgba(var(--brand-rgb), .8); transition: transform .14s, box-shadow .16s;
-  }
-  .cta:hover { transform: translateY(-1px); text-decoration: none; box-shadow: 0 12px 26px -10px rgba(var(--brand-rgb), .95); }
+  .cta { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 13px; font-weight: 500; color: #04131b; background: linear-gradient(180deg, var(--brand-bright), var(--brand)); padding: 8px 14px; border-radius: 9px; box-shadow: 0 6px 18px -8px rgba(var(--brand-rgb), .8); transition: transform .14s; }
+  .cta:hover { transform: translateY(-1px); text-decoration: none; }
   .cta .p { opacity: .5; }
-  @media (max-width: 860px) { .nav-links { display: none; } }
+
+  /* tab row */
+  .tabs { border-top: 1px solid var(--line-soft); }
+  .tabs-inner { max-width: var(--max); margin-inline: auto; padding: 0 24px; display: flex; gap: 28px; }
+  .tab {
+    position: relative; padding: 13px 2px; font-size: 14.5px; color: var(--ink-dim);
+    border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color .14s;
+  }
+  .tab:hover { color: var(--ink); text-decoration: none; }
+  .tab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--brand); }
+
+  @media (max-width: 640px) { .search { display: none; } .tabs-inner { overflow-x: auto; } }
 </style>
