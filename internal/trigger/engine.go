@@ -18,6 +18,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -77,7 +78,7 @@ type Engine struct {
 	mu    sync.Mutex
 	fired int // entities acted on, for the trace and for tests; see countFire
 	// troubles is what went wrong at each rule's firings, the latest of each kind (trouble.go).
-	troubles map[string]Trouble
+	troubles trouble.Log
 
 	// seen is the commits each trigger has been evaluated at, which makes one verdict per
 	// (trigger, commit). See firstSight.
@@ -259,6 +260,7 @@ type Engine struct {
 func New(store entity.Store, resolver task.Resolver) *Engine {
 	return &Engine{
 		store: store, resolver: resolver, logger: slog.Default(),
+		troubles: trouble.Log{Logger: slog.Default()},
 		control:  make(chan func(), 64),
 		stopped:  make(chan struct{}),
 		live:     map[string]flowTask{},
@@ -308,8 +310,14 @@ func (e *Engine) Scope() string { return e.scope }
 
 // SetLogger redirects engine logging. Debug carries dispatch detail (off by default),
 // Warn carries misconfiguration an operator must act on.
-func (e *Engine) SetLogger(l *slog.Logger) { e.logger = l }
-func (e *Engine) Store() entity.Store      { return e.store }
+func (e *Engine) SetLogger(l *slog.Logger) { e.logger = l; e.troubles.Logger = l }
+
+// Troubles is what went wrong at each rule's firings, the latest of each kind.
+func (e *Engine) Troubles() []trouble.Record { return e.troubles.List() }
+
+// TroubleCounts is how many firings failed and how many commits went unread.
+func (e *Engine) TroubleCounts() (failed, unread int) { return e.troubles.Counts() }
+func (e *Engine) Store() entity.Store                 { return e.store }
 
 // Fired reports how many entities triggers have acted on — the trace counter. It only ever
 // rises: countFire increments per firing that proceeds and nothing decrements or persists it,

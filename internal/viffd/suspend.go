@@ -13,6 +13,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -377,7 +378,7 @@ func markTroubledRules(eng *trigger.Engine, rules *ir.Node) error {
 	if rules == nil || rules.Type != ir.ArrayType {
 		return nil
 	}
-	byRule := map[string][]trigger.Trouble{}
+	byRule := map[string][]trouble.Record{}
 	for _, t := range eng.Troubles() {
 		byRule[t.Rule] = append(byRule[t.Rule], t)
 	}

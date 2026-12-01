@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -16,7 +17,7 @@ import (
 )
 
 // troubleOf waits for a rule to be in trouble of a kind, and answers it.
-func troubleOf(t *testing.T, eng *Engine, rule, kind string) Trouble {
+func troubleOf(t *testing.T, eng *Engine, rule, kind string) trouble.Record {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
 	for {
@@ -55,7 +56,7 @@ func TestAFailedActionIsKeptOnTheRule(t *testing.T) {
 	}
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 
-	got := troubleOf(t, eng, "copies", TroubleFailed)
+	got := troubleOf(t, eng, "copies", trouble.KindFailed)
 	if got.Chain != "copies" || got.Subject != prRef("1").String() {
 		t.Errorf("trouble = %+v, want the rule's own action, about the pr", got)
 	}
@@ -119,7 +120,7 @@ func TestACommitARuleCouldNotReadIsKeptOnTheRule(t *testing.T) {
 	store.off.Store(true)
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 
-	got := troubleOf(t, eng, "advances", TroubleUnread)
+	got := troubleOf(t, eng, "advances", trouble.KindUnread)
 	if got.Rev == 0 || !strings.Contains(got.Why, "context deadline exceeded") {
 		t.Errorf("trouble = %+v, want the commit's revision and the read's failure", got)
 	}

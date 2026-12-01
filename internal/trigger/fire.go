@@ -138,7 +138,7 @@ func (e *Engine) pose(rule string, g gate.Gate, oc occasion, subj entity.Ref) st
 	said, err := launch.Expand(g.Pose, refs.BindingFor(v, subj, v))
 	if err != nil {
 		e.tracef("%s: gate %s: its pose did not expand: %v", g.Name, subj, err)
-		e.failed(rule+"."+g.Name+".pose", subj, fmt.Errorf("the pose did not expand: %w", err))
+		e.troubles.Failed(rule+"."+g.Name+".pose", subj, fmt.Errorf("the pose did not expand: %w", err))
 		return ""
 	}
 	return said

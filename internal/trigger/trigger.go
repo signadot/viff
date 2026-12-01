@@ -188,7 +188,7 @@ func (e *Engine) applyAction(a action.Action, chain string, oc occasion, subject
 			}
 			// Kept on the rule, for its author: this is the one place every action passes
 			// through, a rule's own and a hook's and a gate's onDenied alike.
-			e.failed(chain, subj, err)
+			e.troubles.Failed(chain, subj, err)
 			continue // this subject does not advance
 		}
 		// A sequence starts once the carrier's own write has landed. It cannot also have
@@ -558,7 +558,7 @@ func (e *Engine) launch(a action.Action, chain string, subj entity.Ref, b launch
 	if refused != nil {
 		err := fmt.Errorf("spawn refused: %w", refused)
 		e.tracef("trigger %s: %v; the task fails without starting", chain, err)
-		e.failed(chain, subj, err)
+		e.troubles.Failed(chain, subj, err)
 		spec.Refusal = err.Error()
 		return e.startHooked(id, spec, &hooks, chain, within, func(id string, spec launch.Spec) task.Handle {
 			if h := e.spawn(id, spec); h != nil {

@@ -1,7 +1,9 @@
-package trigger
+package trouble
 
 import (
+	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/ids"
@@ -32,14 +34,14 @@ const (
 	// A SPAWN THAT STARTED AND FAILED IS NOT HERE. A runner that is not installed, or a driver
 	// the runtime does not have, is a task that failed: its record says so, and the rule's
 	// `onFailed` hook fires. What is kept here is what leaves no task to say it.
-	TroubleFailed = "failed"
+	KindFailed = "failed"
 	// TroubleUnread is a commit the rule could not read, and so did not evaluate. The commit
 	// is marked seen before it is read (firstSight), so the rule does not look at it again.
-	TroubleUnread = "unread"
+	KindUnread = "unread"
 )
 
 // Trouble is one kind of trouble a rule is in.
-type Trouble struct {
+type Record struct {
 	Rule string `tony:"field=rule"`
 	Kind string `tony:"field=kind"`
 	// Chain is the place in the rule that failed — `review`, `review.onDone`,
@@ -57,56 +59,64 @@ type Trouble struct {
 	Count int    `tony:"field=count"`
 }
 
+// troubleLog is what went wrong at each rule's firings, the latest of each kind. It is its own
+// thing with its own lock: nothing it holds is read to decide a firing.
+type Log struct {
+	mu     sync.Mutex
+	m      map[string]Record
+	Logger *slog.Logger
+}
+
 // failed records that an action at chain, about subj, did not do what the rule says.
-func (e *Engine) failed(chain string, subj entity.Ref, err error) {
+func (l *Log) Failed(chain string, subj entity.Ref, err error) {
 	if err == nil {
 		return
 	}
-	t := Trouble{Rule: ids.ChainRule(chain), Kind: TroubleFailed, Chain: ids.ChainID(chain), Why: err.Error()}
+	t := Record{Rule: ids.ChainRule(chain), Kind: KindFailed, Chain: ids.ChainID(chain), Why: err.Error()}
 	if len(subj.Segs()) > 0 {
 		t.Subject = subj.String()
 	}
-	e.trouble(t)
+	l.note(t)
 }
 
 // unread records that rule could not read the viff instance at rev, and did not evaluate the commit.
-func (e *Engine) unread(rule string, rev int64, err error) {
-	e.trouble(Trouble{Rule: rule, Kind: TroubleUnread, Rev: rev, Why: err.Error()})
+func (l *Log) Unread(rule string, rev int64, err error) {
+	l.note(Record{Rule: rule, Kind: KindUnread, Rev: rev, Why: err.Error()})
 }
 
-func (e *Engine) trouble(t Trouble) {
+func (l *Log) note(t Record) {
 	t.At = time.Now().UTC().Format(time.RFC3339)
 	key := t.Rule + "\x00" + t.Kind
-	e.mu.Lock()
-	if e.troubles == nil {
-		e.troubles = map[string]Trouble{}
+	l.mu.Lock()
+	if l.m == nil {
+		l.m = map[string]Record{}
 	}
-	t.Count = e.troubles[key].Count + 1
-	e.troubles[key] = t
-	e.mu.Unlock()
-	if e.logger != nil {
-		e.logger.Warn("a rule's firing went wrong", "rule", t.Rule, "kind", t.Kind,
+	t.Count = l.m[key].Count + 1
+	l.m[key] = t
+	l.mu.Unlock()
+	if l.Logger != nil {
+		l.Logger.Warn("a rule's firing went wrong", "rule", t.Rule, "kind", t.Kind,
 			"chain", t.Chain, "subject", t.Subject, "rev", t.Rev, "why", t.Why, "count", t.Count)
 	}
 }
 
 // forgetTrouble drops what is kept about a rule that is leaving the engine.
-func (e *Engine) forgetTrouble(rule string) {
-	e.mu.Lock()
-	for _, kind := range []string{TroubleFailed, TroubleUnread} {
-		delete(e.troubles, rule+"\x00"+kind)
+func (l *Log) Forget(rule string) {
+	l.mu.Lock()
+	for _, kind := range []string{KindFailed, KindUnread} {
+		delete(l.m, rule+"\x00"+kind)
 	}
-	e.mu.Unlock()
+	l.mu.Unlock()
 }
 
 // Troubles is what has gone wrong at this engine's rules, by rule and then by kind.
-func (e *Engine) Troubles() []Trouble {
-	e.mu.Lock()
-	out := make([]Trouble, 0, len(e.troubles))
-	for _, t := range e.troubles {
+func (l *Log) List() []Record {
+	l.mu.Lock()
+	out := make([]Record, 0, len(l.m))
+	for _, t := range l.m {
 		out = append(out, t)
 	}
-	e.mu.Unlock()
+	l.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Rule != out[j].Rule {
 			return out[i].Rule < out[j].Rule
@@ -118,12 +128,12 @@ func (e *Engine) Troubles() []Trouble {
 
 // TroubleCounts is how many firings have failed, and how many commits went unread, across this
 // engine's rules as they stand.
-func (e *Engine) TroubleCounts() (failed, unread int) {
-	for _, t := range e.Troubles() {
+func (l *Log) Counts() (failed, unread int) {
+	for _, t := range l.List() {
 		switch t.Kind {
-		case TroubleFailed:
+		case KindFailed:
 			failed += t.Count
-		case TroubleUnread:
+		case KindUnread:
 			unread += t.Count
 		}
 	}

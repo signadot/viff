@@ -474,7 +474,7 @@ func (e *Engine) unplaceLocked(name string) bool {
 	e.triggers = slices.DeleteFunc(slices.Clone(e.triggers), named)
 	if armed {
 		e.stopWatchers(name)
-		e.forgetTrouble(name)
+		e.troubles.Forget(name)
 	}
 	pending := false
 	for i := range e.pending {
