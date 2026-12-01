@@ -3,10 +3,13 @@ import Base from './Base.astro';
 import Navbar from '../components/Navbar.astro';
 import Sidebar from '../components/Sidebar.astro';
 import Toc from '../components/Toc.astro';
+import Demo from '../components/Demo.astro';
 import { flatNav } from '../data/nav';
+import { demos } from '../data/demos';
 
 const { title, headings = [] } = Astro.props;
 const current = Astro.url.pathname.replace(/\/$/, '');
+const demo = demos[current.replace(/^\//, '')]; // the page's animated demo, if any
 const idx = flatNav.findIndex((i) => `/${i.slug}` === current);
 const prev = idx > 0 ? flatNav[idx - 1] : null;
 const next = idx >= 0 && idx < flatNav.length - 1 ? flatNav[idx + 1] : null;
@@ -16,6 +19,7 @@ const next = idx >= 0 && idx < flatNav.length - 1 ? flatNav[idx + 1] : null;
   <div class="docs-grid">
     <Sidebar />
     <main class="doc-main">
+      {demo && <div class="doc-demo fade-up"><Demo title={demo.title} lines={demo.lines} /></div>}
       <article class="prose fade-up">
         <slot />
       </article>
