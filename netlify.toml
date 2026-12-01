@@ -1,15 +1,17 @@
-# What viff.dev serves: the mkdocs site built from docs/ (mkdocs.yml says which pages).
+# What viff.dev serves: the Astro site in web/, which renders the docs from
+# docs/*.md and highlights code with Pygments (the pinned pygments-tony lexer).
 #
-# The go-import page at go.viff.dev is a second Netlify site on this repository, and this file
-# is not its config: that site's base directory is deploy/go-import, where Netlify looks for a
-# netlify.toml and finds none, so it publishes the directory as it stands.
+# The go-import page at go.viff.dev is a second Netlify site on this repository;
+# its base directory is deploy/go-import and it has no netlify.toml of its own.
 [build]
-  command = "pip install -r docs/requirements.txt && mkdocs build --strict"
-  publish = "site"
-  # Most commits touch no page. A build runs only when something the site is made from changed;
-  # the hooks are scripts/mkdocs_*.py, and the theme and its pins are under docs/.
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- docs/ mkdocs.yml scripts/mkdocs_repo_links.py scripts/mkdocs_heading_links.py netlify.toml"
+  base = ""
+  publish = "web/dist"
+  # Install the Python highlighter, then build the Astro site. PYGMENTS_PY tells
+  # web/scripts/highlight.py which interpreter to use.
+  command = "pip install -r web/requirements.txt && cd web && npm ci && PYGMENTS_PY=$(command -v python3) npm run build"
+  # Rebuild when the docs, the site, or this config change.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- docs/ web/ netlify.toml"
 
 [build.environment]
-  # docs/requirements.txt pins every package but the interpreter; this pins that.
   PYTHON_VERSION = "3.13"
+  NODE_VERSION = "20"
