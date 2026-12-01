@@ -64,12 +64,9 @@ type Engine struct {
 	store    entity.Store
 	resolver task.Resolver // answers trigger ASK gates
 	// elsewhere answers whether a rule name is installed in another engine of this viff.
-	spawn Spawner // optional: how actions spawn tasks
-	// moveDeadline moves a standing question's deadline (SetDeadlineMover); nil leaves a date a
-	// question reads from its subject fixed at the instant it was posed with.
-	moveDeadline func(scope, id string, at time.Time) error
-	offerCheck   func(l runner.Launch) error // optional: whether some runner offers what the spawn asks
-	triggers     []rules.Trigger
+	spawn      Spawner                     // optional: how actions spawn tasks
+	offerCheck func(l runner.Launch) error // optional: whether some runner offers what the spawn asks
+	triggers   []rules.Trigger
 	// logger carries both the running dispatch commentary (Debug) and anything an
 	// operator has to act on (Warn). One channel with levels, rather than a verbose
 	// io.Writer that defaulted to io.Discard and that nothing ever wired up — which meant
@@ -151,10 +148,8 @@ type Engine struct {
 	parkMu sync.Mutex
 	parked []apply.Parked
 
-	// lifted is closed and replaced whenever a suspension lifts, so a firing waiting on one
-	// wakes and asks whether it is still held (awaitLift). Guarded by liftMu.
-	liftMu sync.Mutex
-	lifted chan struct{}
+	// gates puts a rule's gates to their answerers (asking.go).
+	gates *asker
 
 	// Control plane — steering, serviced with strict priority over observation
 	// (see docs/deployment-and-steering.md). Closures run on the loop goroutine, so
@@ -252,6 +247,9 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Logger: e.logger, Trace: e.tracef}
 	e.claims = &claims.Book{Store: store, Owner: e.idOwner, Ctx: func() context.Context { return e.bgctx },
 		Logger: e.logger, Trace: e.tracef}
+	e.gates = &asker{store: store, resolver: resolver, troubles: &e.troubles, logger: e.logger, trace: e.tracef,
+		owner: e.idOwner, scope: func() string { return e.scope }, at: e.At,
+		selects: e.stillSelects, settled: e.settled, checkAnswerers: e.checkGateAnswerers}
 	e.apply = &apply.Applier{Shapes: map[string]string{}, Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Troubles: &e.troubles,
 		Logger: e.logger, Trace: e.tracef,
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: e.park,
@@ -266,7 +264,9 @@ func (e *Engine) SetSpawner(s Spawner) { e.spawn = s }
 // SetDeadlineMover installs what moves a standing question's deadline, which is viffd's: the
 // instant is stamped on the question's record and a timer settles it, and both are kept where
 // the record is. A gate reading its date from the subject calls it when the date is edited.
-func (e *Engine) SetDeadlineMover(m func(scope, id string, at time.Time) error) { e.moveDeadline = m }
+func (e *Engine) SetDeadlineMover(m func(scope, id string, at time.Time) error) {
+	e.gates.moveDeadline = m
+}
 
 // SetOfferCheck sets what an install checks a spawn against: whether some runner offers its doer
 // and holds its environment, as the runners described themselves. The launch is the spawn as
@@ -301,6 +301,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.claims.Logger = l
 	e.writer.Logger = l
 	e.apply.Logger = l
+	e.gates.logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.

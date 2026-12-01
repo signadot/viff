@@ -65,11 +65,11 @@ func (e *Engine) countFire() {
 // Empty when the action has no spawn: a set-only trigger starts no task, and inventing an
 // id for one would be worse than saying nothing. Note the id is what the task WILL be
 // called — the gate may be denied, and then nothing by that name is ever created.
-func (e *Engine) spawnLabel(t rules.Trigger, subjects []entity.Ref) string {
+func (ak *asker) spawnLabel(t rules.Trigger, subjects []entity.Ref) string {
 	if t.Action.Spawn == nil || len(subjects) == 0 {
 		return ""
 	}
-	return ids.SpawnID(e.idOwner(), t.Name, subjects[0])
+	return ids.SpawnID(ak.owner(), t.Name, subjects[0])
 }
 
 // fireSubjects starts one firing per selected member, settling first what each one's causal
@@ -132,15 +132,15 @@ func (e *Engine) fireSubjects(ctx context.Context, t rules.Trigger, c entity.Com
 // A sentence that will not expand does not stop the question. The words are dropped and the
 // failure is kept on the rule (trouble.go), so its author sees that the charter is broken
 // while the people it waits on are still asked, in the terms `reason` has always given.
-func (e *Engine) pose(rule string, g gate.Gate, oc firing.Occasion, subj entity.Ref) string {
+func (ak *asker) pose(rule string, g gate.Gate, oc firing.Occasion, subj entity.Ref) string {
 	if g.Pose == "" {
 		return ""
 	}
-	v := firing.RefPayload(e.store, oc.Event, subj, refs.FromSubject)
+	v := firing.RefPayload(ak.store, oc.Event, subj, refs.FromSubject)
 	said, err := launch.Expand(g.Pose, refs.BindingFor(v, subj, v))
 	if err != nil {
-		e.tracef("%s: gate %s: its pose did not expand: %v", g.Name, subj, err)
-		e.troubles.Failed(rule+"."+g.Name+".pose", subj, fmt.Errorf("the pose did not expand: %w", err))
+		ak.trace("%s: gate %s: its pose did not expand: %v", g.Name, subj, err)
+		ak.troubles.Failed(rule+"."+g.Name+".pose", subj, fmt.Errorf("the pose did not expand: %w", err))
 		return ""
 	}
 	return said
@@ -151,11 +151,11 @@ func (e *Engine) pose(rule string, g gate.Gate, oc firing.Occasion, subj entity.
 // list. What the subject contributes is held to the checks a gate's own names meet at install,
 // asked now because it could not be asked then: a name somebody wrote into a record is exactly
 // as likely to be a typo, a group that was removed, or one person short of the threshold.
-func (e *Engine) answerersOf(g gate.Gate, oc firing.Occasion, subj entity.Ref) ([]string, error) {
+func (ak *asker) answerersOf(g gate.Gate, oc firing.Occasion, subj entity.Ref) ([]string, error) {
 	if _, reads := g.AnswerersPath(); !reads {
 		return g.Answerers, nil
 	}
-	v := readField(firing.RefPayload(e.store, oc.Event, subj, refs.FromSubject), g.AnswerersFrom)
+	v := readField(firing.RefPayload(ak.store, oc.Event, subj, refs.FromSubject), g.AnswerersFrom)
 	var named []string
 	switch {
 	case v == nil:
@@ -181,7 +181,7 @@ func (e *Engine) answerersOf(g gate.Gate, oc firing.Occasion, subj entity.Ref) (
 		return nil, fmt.Errorf("answerersFrom %s: %s names nobody", g.AnswerersFrom, subj)
 	}
 	all := append(append([]string(nil), g.Answerers...), named...)
-	if err := e.checkGateAnswerers(all, g.Need, g.Options); err != nil {
+	if err := ak.checkAnswerers(all, g.Need, g.Options); err != nil {
 		return nil, fmt.Errorf("answerersFrom %s: %w", g.AnswerersFrom, err)
 	}
 	return all, nil
@@ -192,7 +192,7 @@ func (e *Engine) answerersOf(g gate.Gate, oc firing.Occasion, subj entity.Ref) (
 // the question carries. A date the record does not hold, or holds in no form a clock can read, is
 // a question that would never settle as its asker meant, so it is refused like a name nobody can
 // ask (answerersOf).
-func (e *Engine) deadlineOf(g gate.Gate, v entity.Payload) (*task.Deadline, error) {
+func (ak *asker) deadlineOf(g gate.Gate, v entity.Payload) (*task.Deadline, error) {
 	if g.Deadline == nil || g.Deadline.AtFrom == "" {
 		return g.Deadline, nil
 	}
@@ -272,7 +272,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 	// THE RULE'S THREE PARTS, IN ORDER. The condition has already named subj (evaluate). The gates
 	// give one verdict of the firing (askGates). And the verdict picks what runs: `action` where
 	// they passed, `onDenied` where one refused, nothing where the question went moot.
-	v := e.askGates(ctx, fl, t, oc, subj, subjects)
+	v := e.gates.askGates(ctx, fl, t, oc, subj, subjects)
 	if !v.Asked {
 		return
 	}
@@ -325,7 +325,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 // askGates puts the rule's gates to their answerers about subj and waits for all of them. An auto
 // gate passes without asking. fl is the firing's flight, under which a standing question is
 // withdrawn (ask).
-func (e *Engine) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigger, oc firing.Occasion, subj entity.Ref, subjects []entity.Ref) firing.Verdict {
+func (ak *asker) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigger, oc firing.Occasion, subj entity.Ref, subjects []entity.Ref) firing.Verdict {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	allProceed := true
@@ -360,23 +360,23 @@ func (e *Engine) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigge
 		if gname == "" {
 			gname = t.Name
 		}
-		id, err := e.askingID(ids.GateID(e.idOwner(), t.Name, gname, subjects))
+		id, err := ak.askingID(ids.GateID(ak.owner(), t.Name, gname, subjects))
 		if err != nil {
-			e.tracef("%s: gate %s on %s: the docket could not be read, so nothing is asked: %v",
+			ak.trace("%s: gate %s on %s: the docket could not be read, so nothing is asked: %v",
 				t.Name, gname, subj, err)
 			return firing.Verdict{}
 		}
 		qids[i] = id
-		who, err := e.answerersOf(g, oc, subj)
+		who, err := ak.answerersOf(g, oc, subj)
 		if err != nil {
-			e.tracef("%s: gate %s on %s: who it asks could not be settled, so nothing is asked: %v",
+			ak.trace("%s: gate %s on %s: who it asks could not be settled, so nothing is asked: %v",
 				t.Name, g.Name, subj, err)
 			return firing.Verdict{}
 		}
 		answerers[i] = who
-		clock, err := e.deadlineOf(g, firing.RefPayload(e.store, oc.Event, subj, refs.FromSubject))
+		clock, err := ak.deadlineOf(g, firing.RefPayload(ak.store, oc.Event, subj, refs.FromSubject))
 		if err != nil {
-			e.tracef("%s: gate %s on %s: its deadline could not be settled, so nothing is asked: %v",
+			ak.trace("%s: gate %s on %s: its deadline could not be settled, so nothing is asked: %v",
 				t.Name, g.Name, subj, err)
 			return firing.Verdict{}
 		}
@@ -400,22 +400,22 @@ func (e *Engine) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigge
 			Reason: fmt.Sprintf("trigger %s gate %s on %s", t.Name, gname, subj),
 			// And the same thing in words, when the gate wrote any. `reason` says which rule
 			// asked; `pose` says what is being decided, which is the half a person needs.
-			Pose: e.pose(t.Name, g, oc, subj),
+			Pose: ak.pose(t.Name, g, oc, subj),
 			// What the approver is deciding about, and what saying yes starts. One subject,
 			// named exactly: the question is about this entity and no other.
 			Subject: subj.String(),
-			Spawns:  e.spawnLabel(t, subjects),
+			Spawns:  ak.spawnLabel(t, subjects),
 			// The named layer for a FIRING's gates, which a spawn has had all along and a
 			// rule did not. Empty leaves the question to the standing layer, and then to
 			// the docket a person reads.
 			// And WHICH scope is asking, for the same reason a spawn carries it: the
 			// question is about this engine's subject, which outside this scope is an entity
 			// that does not exist.
-			Scope: e.scope,
+			Scope: ak.scope(),
 			// And which CHARTER's rule is asking. Origin above is the rule's NAME, which is
 			// unique in a charter and not across them, so a docket that printed it alone
 			// left the reader to guess which `review` this was.
-			At: e.At(),
+			At: ak.at(),
 			// How the question settles: the gate's own options and threshold, and the clock
 			// it stands under. Empty is the question every gate has always asked, yes or no
 			// from one person; the tally and the clock are whoever answers' to keep.
@@ -445,13 +445,13 @@ func (e *Engine) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigge
 			if g.Deadline != nil && g.Deadline.AtFrom != "" && d.Deadline != nil {
 				last := d.Deadline.At
 				follow = func() {
-					cur, ok, err := e.store.Get(subj)
+					cur, ok, err := ak.store.Get(subj)
 					if err != nil || !ok {
 						return
 					}
 					at, err := DateAt(cur.Payload, g.Deadline.AtFrom)
 					if err != nil {
-						e.tracef("gate %s/%s on %s: the date moved to one no clock reads, so it stands at %s: %v",
+						ak.trace("gate %s/%s on %s: the date moved to one no clock reads, so it stands at %s: %v",
 							t.Name, gname, subj, last, err)
 						return
 					}
@@ -459,27 +459,27 @@ func (e *Engine) askGates(ctx context.Context, fl *firing.Flight, t rules.Trigge
 					if want == last {
 						return
 					}
-					if e.moveDeadline == nil {
+					if ak.moveDeadline == nil {
 						return
 					}
-					if err := e.moveDeadline(d.Scope, d.ID, at); err != nil {
-						e.tracef("gate %s/%s on %s: moving its deadline to %s: %v", t.Name, gname, subj, want, err)
+					if err := ak.moveDeadline(d.Scope, d.ID, at); err != nil {
+						ak.trace("gate %s/%s on %s: moving its deadline to %s: %v", t.Name, gname, subj, want, err)
 						return
 					}
-					e.tracef("gate %s/%s on %s: its deadline moved from %s to %s", t.Name, gname, subj, last, want)
+					ak.trace("gate %s/%s on %s: its deadline moved from %s to %s", t.Name, gname, subj, last, want)
 					last = want
 				}
 			}
-			wctx, stop := e.untilMoot(ctx, t, subj, follow)
+			wctx, stop := ak.untilMoot(ctx, t, subj, follow)
 			defer stop()
-			res, err := e.ask(wctx, fl, t, subj, d)
-			e.tracef("gate %s/%s on %s → %s by %s", t.Name, gname, subj, proceedWord(res.Proceed), res.By)
+			res, err := ak.ask(wctx, fl, t, subj, d)
+			ak.trace("gate %s/%s on %s → %s by %s", t.Name, gname, subj, proceedWord(res.Proceed), res.By)
 			if err == nil && res.Proceed {
 				// Answered yes — about a subject the rule may have stopped selecting between
 				// the asking and the answer. Then the yes is about work that will not be
 				// taken, and the firing withdraws rather than acts.
-				if subj != (entity.Ref{}) && !e.stillSelects(t, subj) {
-					e.tracef("gate %s/%s: %s left the selection after it was answered → withdrawn", t.Name, gname, subj)
+				if subj != (entity.Ref{}) && !ak.selects(t, subj) {
+					ak.trace("gate %s/%s: %s left the selection after it was answered → withdrawn", t.Name, gname, subj)
 					mu.Lock()
 					allProceed = false
 					mu.Unlock()
@@ -537,14 +537,14 @@ func passedBy(gate, question string, res task.Resolution) launch.Passed {
 //
 // changed, when not nil, runs on each commit to the subject that leaves it selected: what a
 // standing question reads from its subject (a date it settles at) is followed while it stands.
-func (e *Engine) untilMoot(ctx context.Context, t rules.Trigger, subj entity.Ref, changed func()) (context.Context, func()) {
+func (ak *asker) untilMoot(ctx context.Context, t rules.Trigger, subj entity.Ref, changed func()) (context.Context, func()) {
 	wctx, cancel := context.WithCancelCause(ctx)
 	stop := func() { cancel(nil) }
 	if subj == (entity.Ref{}) {
 		return wctx, stop
 	}
 	st := match.SubtreeAt(subj.Segs()...)
-	ch, unsub, err := e.store.WatchSubtree(st.Depth(), st.Path()...)
+	ch, unsub, err := ak.store.WatchSubtree(st.Depth(), st.Path()...)
 	if err != nil {
 		return wctx, stop
 	}
@@ -558,7 +558,7 @@ func (e *Engine) untilMoot(ctx context.Context, t rules.Trigger, subj entity.Ref
 				if !ok {
 					return
 				}
-				if !e.stillSelects(t, subj) {
+				if !ak.selects(t, subj) {
 					cancel(fmt.Errorf("%s no longer selects %s, so the question it asked is moot", t.Name, subj))
 					return
 				}

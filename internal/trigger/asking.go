@@ -1,10 +1,46 @@
 package trigger
 
 import (
+	"log/slog"
+	"sync"
+	"time"
+
 	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
+	"go.viff.dev/viff/pkg/task"
 )
+
+// asker puts a rule's gates to their answerers and brings back one verdict (askGates). It
+// settles who is asked and by when from the subject, numbers the question on its docket, and
+// keeps a question withdrawn while a suspension holds its subject.
+//
+// What it holds itself is the signal a lift wakes waiting questions by. Of the engine it is given
+// only what the fields below name.
+type asker struct {
+	store    entity.Store
+	resolver task.Resolver
+	troubles *trouble.Log
+	logger   *slog.Logger
+	trace    func(format string, a ...any)
+
+	// lifted is closed and replaced whenever a suspension lifts, so a firing waiting on one
+	// wakes and asks whether it is still held (awaitLift). Guarded by liftMu.
+	liftMu sync.Mutex
+	lifted chan struct{}
+
+	owner   func() string                               // the engine's id owner
+	scope   func() string                               // the scope a question is asked in
+	at      func() string                               // the charter package's address
+	selects func(t rules.Trigger, subj entity.Ref) bool // does the rule still select the subject
+	settled func(rule string, subj entity.Ref) []string // the suspensions holding a subject's work
+	// moveDeadline moves a standing question's clock; nil where nothing can.
+	moveDeadline func(scope, id string, at time.Time) error
+	// checkAnswerers refuses answerers that cannot carry the gate.
+	checkAnswerers func(answerers []string, need int, options []task.Option) error
+}
 
 // AN ASK SETTLES ONCE. The id a firing derives for its question (gateID, selectID) names what is
 // being decided, and it is where that question is asked — until an answer settles it. A firing
@@ -30,8 +66,8 @@ import (
 // among its asks where one stands, and a new one where none does. The error is the docket not
 // answering, and then nothing is asked: a guess would either pose over a settled answer or split
 // an open question in two.
-func (e *Engine) askingID(base string) (string, error) {
-	ents, err := entity.BelowErr(e.store, func(ref entity.Ref) bool {
+func (ak *asker) askingID(base string) (string, error) {
+	ents, err := entity.BelowErr(ak.store, func(ref entity.Ref) bool {
 		_, ok := ids.AskingOrdinal(base, ref.Name())
 		return ok
 	}, 1, entity.ViffRoot, mirror.AskSystem)

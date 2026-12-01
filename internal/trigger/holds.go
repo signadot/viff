@@ -33,7 +33,7 @@ func (e *Engine) SetSuspensions(t *suspend.Table) {
 func (e *Engine) SuspensionsLoaded() {
 	e.releaseTasks()
 	e.releaseLaunches()
-	e.signalLift()
+	e.gates.signalLift()
 	e.reArm(func(string) bool { return true })
 }
 
@@ -45,7 +45,7 @@ func (e *Engine) Suspended() {
 func (e *Engine) Lifting() {
 	e.releaseTasks()
 	e.releaseLaunches()
-	e.signalLift()
+	e.gates.signalLift()
 }
 
 func (e *Engine) Lifted(s suspend.Suspension) {
@@ -147,32 +147,32 @@ func (e *Engine) atSegs() []string {
 // the lift. Then, if the rule still selects the subject, it asks the same question again under
 // the same id, joining what was cast, with the time it had left on its clock. Mootness still ends
 // a suspended firing, since the pose sits under it.
-func (e *Engine) ask(wctx context.Context, fl *firing.Flight, t rules.Trigger, subj entity.Ref, d task.GateQuestion) (task.Resolution, error) {
+func (ak *asker) ask(wctx context.Context, fl *firing.Flight, t rules.Trigger, subj entity.Ref, d task.GateQuestion) (task.Resolution, error) {
 	tool := task.ToolUse{Name: "viff:trigger:" + t.Name}
 	for withdrawn := false; ; {
-		if !e.awaitLift(wctx, t.Name, subj) {
+		if !ak.awaitLift(wctx, t.Name, subj) {
 			return task.Resolution{By: task.ByCancelled, Question: d}, context.Cause(wctx)
 		}
 		if withdrawn {
-			if !e.stillSelects(t, subj) {
+			if !ak.selects(t, subj) {
 				err := fmt.Errorf("%s no longer selects %s, so the question it asked is moot", t.Name, subj)
 				return task.Resolution{By: task.ByCancelled, Question: d}, err
 			}
-			e.resumeClock(d.ID)
+			ak.resumeClock(d.ID)
 		}
 		pctx, cancel := context.WithCancelCause(wctx)
 		done := fl.Posing(cancel)
 		// Asked again once the pose is registered: a suspension landing between the wait above and
 		// here has already walked the flights, and would otherwise be missed.
-		if held := e.settled(t.Name, subj); len(held) > 0 {
+		if held := ak.settled(t.Name, subj); len(held) > 0 {
 			cancel(suspend.Error{IDs: held})
 		}
-		res, err := e.resolver.Resolve(pctx, d, tool)
+		res, err := ak.resolver.Resolve(pctx, d, tool)
 		done()
 		var susp suspend.Error
 		if err != nil && wctx.Err() == nil && errors.As(context.Cause(pctx), &susp) {
 			cancel(nil)
-			e.tracef("gate %s on %s: %v", d.ID, subj, susp)
+			ak.trace("gate %s on %s: %v", d.ID, subj, susp)
 			fl.SetWithdrawn(susp.IDs)
 			withdrawn = true
 			continue
@@ -184,10 +184,10 @@ func (e *Engine) ask(wctx context.Context, fl *firing.Flight, t rules.Trigger, s
 }
 
 // awaitLift waits until the work is not suspended, or ctx ends; false means it ended.
-func (e *Engine) awaitLift(ctx context.Context, rule string, subj entity.Ref) bool {
+func (ak *asker) awaitLift(ctx context.Context, rule string, subj entity.Ref) bool {
 	for {
-		lifted := e.liftSignal() // before the question, so a lift in between still wakes it
-		if len(e.settled(rule, subj)) == 0 {
+		lifted := ak.liftSignal() // before the question, so a lift in between still wakes it
+		if len(ak.settled(rule, subj)) == 0 {
 			return true
 		}
 		select {
@@ -199,23 +199,23 @@ func (e *Engine) awaitLift(ctx context.Context, rule string, subj entity.Ref) bo
 }
 
 // liftSignal is closed at the next lift.
-func (e *Engine) liftSignal() <-chan struct{} {
-	e.liftMu.Lock()
-	defer e.liftMu.Unlock()
-	if e.lifted == nil {
-		e.lifted = make(chan struct{})
+func (ak *asker) liftSignal() <-chan struct{} {
+	ak.liftMu.Lock()
+	defer ak.liftMu.Unlock()
+	if ak.lifted == nil {
+		ak.lifted = make(chan struct{})
 	}
-	return e.lifted
+	return ak.lifted
 }
 
 // signalLift wakes everything waiting on a lift.
-func (e *Engine) signalLift() {
-	e.liftMu.Lock()
-	defer e.liftMu.Unlock()
-	if e.lifted != nil {
-		close(e.lifted)
+func (ak *asker) signalLift() {
+	ak.liftMu.Lock()
+	defer ak.liftMu.Unlock()
+	if ak.lifted != nil {
+		close(ak.lifted)
 	}
-	e.lifted = make(chan struct{})
+	ak.lifted = make(chan struct{})
 }
 
 // withdrawHeld withdraws every question a firing of this engine is asking about work now held.
@@ -228,9 +228,9 @@ func (e *Engine) withdrawHeld() {
 }
 
 // resumeClock gives a withdrawn question the time it had left, from now.
-func (e *Engine) resumeClock(id string) {
-	if err := mirror.ResumeDeadline(e.store, id, time.Now()); err != nil {
-		e.logger.Warn("a withdrawn question's deadline could not be moved to its lift",
+func (ak *asker) resumeClock(id string) {
+	if err := mirror.ResumeDeadline(ak.store, id, time.Now()); err != nil {
+		ak.logger.Warn("a withdrawn question's deadline could not be moved to its lift",
 			"question", id, "err", err)
 	}
 }
