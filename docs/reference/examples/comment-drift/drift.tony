@@ -284,11 +284,18 @@ rules:
 
         FIX each stale one in place with write_file: rewrite the comment to say what the code now
         does, in the voice of the comments around it. Change nothing else — not the code, not the
-        formatting, not a comment that is merely unlovely. Run no git command that writes: the
-        working tree is the handoff, and delivery is the runner's.
+        formatting, not a comment that is merely unlovely.
 
-        WHAT YOU DO NOT DO, because the working tree IS the deliverable and every file you leave
-        behind is committed: do not write a test, do not run one, do not build, and do not add a
+        WHEN EVERY FIX IS WRITTEN, DELIVER THEM, ONCE, and before you answer. Commit them in
+        ./viff as the runner's brief above says, with its trailers and as the identity the checkout
+        already has, and call `git-push` naming no branch: that pushes your own branch,
+        `viff/auto/<this task>`, which is the proposal. Uncommitted edits are delivered nowhere:
+        they are held on the runner and no one is asked about them. Run no other git command
+        that writes: no rebase, no amend, no branch of your own, and no push anywhere else. A
+        review that fixed nothing commits nothing and pushes nothing.
+
+        WHAT YOU DO NOT DO, because the commit IS the deliverable and it holds your comment fixes
+        and nothing else: do not write a test, do not run one, do not build, and do not add a
         file. You are judging whether a comment disagrees with the code beside it — never whether
         the code is right. A test you write to satisfy yourself lands in somebody's branch as
         though a reviewer had asked for it.
