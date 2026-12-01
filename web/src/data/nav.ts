@@ -3,12 +3,13 @@
 // the sidebar then shows only that tab's sections — the Blacksmith layout.
 export type NavItem = { label: string; slug: string; icon: string };
 export type NavSection = { title: string; items: NavItem[] };
-export type Tab = { id: string; label: string; sections: NavSection[] };
+export type Tab = { id: string; label: string; icon: string; sections: NavSection[] };
 
 export const tabs: Tab[] = [
   {
     id: 'concepts',
     label: 'Concepts',
+    icon: 'info',
     sections: [
       {
         title: 'Start here',
@@ -31,6 +32,7 @@ export const tabs: Tab[] = [
   {
     id: 'tutorial',
     label: 'Tutorial',
+    icon: 'play',
     sections: [
       {
         title: 'Tutorial',
@@ -48,6 +50,7 @@ export const tabs: Tab[] = [
   {
     id: 'systems',
     label: 'Systems',
+    icon: 'grid',
     sections: [
       {
         title: 'Systems',
@@ -72,6 +75,7 @@ export const tabs: Tab[] = [
   {
     id: 'reference',
     label: 'Reference',
+    icon: 'book',
     sections: [
       {
         title: 'Reference',

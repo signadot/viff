@@ -1,5 +1,6 @@
 ---
 import { tabs, activeTab } from '../data/nav';
+import Icon from './Icon.astro';
 const current = activeTab(Astro.url.pathname);
 const onLanding = Astro.url.pathname === '/';
 ---
@@ -35,7 +36,10 @@ const onLanding = Astro.url.pathname === '/';
   <nav class="tabs" aria-label="Documentation sections">
     <div class="tabs-inner">
       {tabs.map((tab) => (
-        <a href={`/${tab.sections[0].items[0].slug}`} class={!onLanding && tab.id === current.id ? 'tab active' : 'tab'}>{tab.label}</a>
+        <a href={`/${tab.sections[0].items[0].slug}`} class={!onLanding && tab.id === current.id ? 'tab active' : 'tab'}>
+          <Icon name={tab.icon} />
+          <span>{tab.label}</span>
+        </a>
       ))}
     </div>
   </nav>
@@ -76,11 +80,15 @@ const onLanding = Astro.url.pathname === '/';
   .tabs { border-top: 1px solid var(--line-soft); }
   .tabs-inner { max-width: var(--max); margin-inline: auto; padding: 0 24px; display: flex; gap: 28px; }
   .tab {
-    position: relative; padding: 13px 2px; font-size: 14.5px; color: var(--ink-dim);
+    position: relative; display: inline-flex; align-items: center; gap: 8px;
+    padding: 13px 2px; font-size: 14.5px; color: var(--ink-dim);
     border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color .14s;
   }
+  .tab :global(.nav-icon) { color: var(--ink-faint); transition: color .14s; }
   .tab:hover { color: var(--ink); text-decoration: none; }
+  .tab:hover :global(.nav-icon) { color: var(--ink-dim); }
   .tab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--brand); }
+  .tab.active :global(.nav-icon) { color: var(--brand); }
 
   @media (max-width: 640px) { .search { display: none; } .tabs-inner { overflow-x: auto; } }
 </style>
