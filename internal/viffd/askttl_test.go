@@ -128,7 +128,7 @@ func TestAnAsksExpiryHoldsAcrossARestart(t *testing.T) {
 
 // KEEP IS A DURATION, checked where it is asked.
 func TestAnAsksKeepIsADuration(t *testing.T) {
-	_, ts := asking(t)
+	_, ts := askingViff(t)
 	for _, keep := range []string{"a week", "-1h", "0s"} {
 		resp := ask(t, ttlAsker, ts.URL, `{name: x, question: q, keep: "`+keep+`"}`)
 		if resp.StatusCode != http.StatusBadRequest {

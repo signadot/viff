@@ -510,7 +510,7 @@ func TestSpawnLabelIsTheIDApplyWillUse(t *testing.T) {
 	trig := rules.Trigger{Name: "review", Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}}}}
 
 	for _, ref := range refs {
-		announced := New(nil, nil).gates.spawnLabel(trig, []entity.Ref{ref})
+		announced := New(nil, nil).gates.SpawnLabel(trig, []entity.Ref{ref})
 		if want := ids.SpawnID("", trig.Name, ref); announced != want {
 			t.Errorf("gate announced %q but apply will spawn %q", announced, want)
 		}
@@ -518,7 +518,7 @@ func TestSpawnLabelIsTheIDApplyWillUse(t *testing.T) {
 
 	// A set-only action starts nothing, and must not invent an id for a task that will
 	// never exist.
-	if got := New(nil, nil).gates.spawnLabel(rules.Trigger{Name: "reviewed"}, refs); got != "" {
+	if got := New(nil, nil).gates.SpawnLabel(rules.Trigger{Name: "reviewed"}, refs); got != "" {
 		t.Errorf("a set-only trigger announced a spawn: %q", got)
 	}
 

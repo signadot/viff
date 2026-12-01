@@ -13,7 +13,7 @@ import (
 // run the other's answer from inside itself (consequence.go). The change is refused where the loop
 // would close, naming the chain.
 func TestAThenThatAnswersBackIsRefused(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const bob, alice = "user:bob@example.com", "user:alice@example.com"
 	first := askID(t, ask(t, bob, ts.URL, `{name: first, question: "Ship?", to: [alice@example.com]}`))
 	posed(t, srv, mirror.AskRef(first))

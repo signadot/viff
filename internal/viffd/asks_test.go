@@ -37,7 +37,7 @@ func askID(t *testing.T, resp *http.Response) string {
 // AN ASK IS ITS ASKER'S: written at mirror.ask.<id> under a minted id, owned by the asker, read by
 // the asker and whom it asks and nobody else, and posed to whom it names.
 func TestAnAskIsItsAskersAndReadByWhomItAsks(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar, bob = "user:victor@example.com", "user:oscar@example.com", "user:bob@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge viff/ask?", to: [oscar@example.com], on: [{match: {verdict: proceed}, then: {spawn: {prompt: "merge it", environment: {systems: {network: {mode: open}}}}}}]}`))
 	if !strings.HasPrefix(id, "land-") {
@@ -91,7 +91,7 @@ func TestAnAskIsItsAskersAndReadByWhomItAsks(t *testing.T) {
 // NOBODY WRITES INTO SOMEBODY ELSE'S ASK: not through the generic write, which viff's half
 // refuses, and not by owning anything above it, since nobody but the system does.
 func TestNobodyElseWritesAnAsk(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	id := askID(t, ask(t, "user:victor@example.com", ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com], on: [{match: {verdict: proceed}, then: {spawn: {prompt: "merge it", environment: {systems: {network: {mode: open}}}}}}]}`))
 	ref := mirror.AskRef(id)
 	for _, who := range []string{"user:bob@example.com", tester} {
@@ -104,7 +104,7 @@ func TestNobodyElseWritesAnAsk(t *testing.T) {
 
 // AN ASK IS CHECKED BEFORE IT IS WRITTEN, where the asker is present to hear what is wrong.
 func TestAnAskIsCheckedWhereItIsAsked(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	soon := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	for body, want := range map[string]string{
@@ -142,7 +142,7 @@ func TestAnAskIsCheckedWhereItIsAsked(t *testing.T) {
 // the asker's terminal, and no ask stands to fail after somebody answers it. Written by hand, it
 // gets no network it does not name, and this runner builds only the host's.
 func TestAThensSpawnIsHeldToTheRunnerWhenAsked(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	describeLocal(t, srv, stock.Open().Describe([]string{runner.NetworkOpen}))
 	resp := ask(t, "user:victor@example.com", ts.URL, `{name: x, question: q, on: [{match: {verdict: proceed}, then: {spawn: {script: "true"}}}]}`)
 	if msg := bodyOf(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(msg, "mode none: this runner builds open only") {
@@ -188,7 +188,7 @@ func TestAnAsksSilenceIsNoUnlessItSaysYes(t *testing.T) {
 
 // WITHDRAWING IS THE ASKER'S, and a question about an ask that is gone is withdrawn.
 func TestAnAskIsWithdrawnByItsAsker(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	ref := mirror.AskRef(id)
@@ -223,7 +223,7 @@ func TestAnAskIsWithdrawnByItsAsker(t *testing.T) {
 // AN ANSWER IS TO THE ASK AS IT STANDS: one naming an earlier edit is refused, and one naming
 // none answers the edit standing now.
 func TestAnAnswerToAnEarlierEditIsRefused(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	ref := mirror.AskRef(id)

@@ -54,7 +54,7 @@ func TestAnAskingJoinsTheOpenAskAndOtherwiseAsksANewOne(t *testing.T) {
 				entitytest.Set(t, store, mirror.QuestionRef(id), rec.Payload())
 			}
 			eng := New(store, task.AutoResolver{})
-			got, err := eng.gates.askingID(base)
+			got, err := eng.gates.ID(base)
 			if err != nil {
 				t.Fatalf("askingID: %v", err)
 			}

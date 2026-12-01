@@ -76,7 +76,7 @@ func askField(t *testing.T, srv *Server, id, field string) entity.Payload {
 // A YES CASTS THE ASKER'S BALLOT ON ANOTHER ASK: ship takes two proceeds; bob gives one; walter asks
 // ivan whether the UI is ok, and ivan's yes casts walter's, with his words, and ship settles.
 func TestAYesCastsTheAskersBallotOnAnother(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const ship = "mirror.trigger.ship.ship~1"
 	raise(t, srv, ship, []task.Option{{ID: "proceed", Need: 2}, {ID: "deny", Need: 1}})
 	if resp := answerWith(t, thBob, ts.URL, ship, "proceed"); resp.StatusCode != http.StatusAccepted {
@@ -106,7 +106,7 @@ func TestAYesCastsTheAskersBallotOnAnother(t *testing.T) {
 
 // A NO CASTS NOTHING: the ballot waits on the yes, and ivan's no leaves ship as it was.
 func TestANoCastsNothing(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const ship = "mirror.trigger.ship.ship~2"
 	raise(t, srv, ship, []task.Option{{ID: "proceed", Need: 2}, {ID: "deny", Need: 1}})
 	id := askID(t, ask(t, thWalter, ts.URL, `{name: ui-ok, question: "UI ok?", to: [ivan@example.com],
@@ -128,7 +128,7 @@ func TestANoCastsNothing(t *testing.T) {
 // AN ANSWER IS CHECKED WHERE IT IS ASKED FOR: it names an ask that stands and waits on its asker,
 // and an option of that ask's own, in the shape an answer takes.
 func TestAThenThatAnswersIsCheckedWhereItIsAsked(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const ship = "mirror.trigger.ship.ship~3"
 	raise(t, srv, ship, []task.Option{{ID: "proceed", Need: 1}, {ID: "deny", Need: 1}})
 	bobs := askID(t, ask(t, "user:alice@example.com", ts.URL, `{name: bobs, question: q, to: [bob@example.com]}`))
@@ -159,7 +159,7 @@ func TestAThenThatAnswersIsCheckedWhereItIsAsked(t *testing.T) {
 // THE WORDS CONSENTED TO: walter's ballot is for ship as he saw it. Reworded before ivan's yes, ship
 // is not answered, and walter's ask says why.
 func TestAThenAnswerToAnAskSinceRewordedIsRefused(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	ship := askID(t, ask(t, "user:alice@example.com", ts.URL, `{name: ship, question: "Ship it?", to: [walter@example.com]}`))
 	posed(t, srv, mirror.AskRef(ship))
 	id := askID(t, ask(t, thWalter, ts.URL, `{name: ui-ok, question: "UI ok?", to: [ivan@example.com],
@@ -183,7 +183,7 @@ func TestAThenAnswerToAnAskSinceRewordedIsRefused(t *testing.T) {
 // A YES RAISES THE NEXT ASK, and that one's yes casts the ballot: ivan's yes asks ann, due an hour
 // from his yes, and ann's yes answers ship for walter.
 func TestAYesRaisesTheNextAskAndItsYesAnswers(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	ship := askID(t, ask(t, "user:alice@example.com", ts.URL, `{name: ship, question: "Ship it?", to: [walter@example.com]}`))
 	posed(t, srv, mirror.AskRef(ship))
 	id := askID(t, ask(t, thWalter, ts.URL, `{name: ui-ok, question: "UI ok?", to: [ivan@example.com],
@@ -224,7 +224,7 @@ func TestAYesRaisesTheNextAskAndItsYesAnswers(t *testing.T) {
 
 // A NESTED ASK IS CHECKED WHERE THE FIRST IS ASKED, as far as the viff instance can say now.
 func TestAThenThatAsksIsCheckedWhereItIsAsked(t *testing.T) {
-	_, ts := asking(t)
+	_, ts := askingViff(t)
 	for then, want := range map[string]int{
 		`{ask: {name: d, question: q, to: [ann]}}`: http.StatusBadRequest, // a bare word names nothing
 		`{ask: {name: d, question: q, due: -1h}}`:  http.StatusBadRequest,
@@ -246,7 +246,7 @@ func fmtAny(v any) string {
 // A NO MEETS A ROW A YES DOES NOT: ann's no asks the lead instead, as walter; ann's yes on a
 // second meets no row and asks nobody.
 func TestANoMeetsItsOwnRow(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const escalate = `on: [{match: {verdict: !not proceed}, then: {ask: {name: ship-lead, question: "Ann said no: ship it?", to: [lead@example.com]}}}]`
 	no := askID(t, ask(t, thWalter, ts.URL, `{name: ship, question: "Ship it?", to: [ann@example.com], `+escalate+`}`))
 	yes := askID(t, ask(t, thWalter, ts.URL, `{name: ship2, question: "Ship it?", to: [ann@example.com], `+escalate+`}`))
@@ -290,7 +290,7 @@ func TestSilenceMeetsTheNosRow(t *testing.T) {
 
 // EVERY ROW IS CHECKED WHEN ASKED, and a refusal names the row; changing the rows asks again.
 func TestEveryRowIsCheckedAndChangingThemAsksAgain(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	for body, want := range map[string]int{
 		`{name: x, question: q, to: [ann@example.com], on: [{match: {verdict: !not proceed}, then: {answer: {ask: nothing-here, choice: proceed}}}]}`: http.StatusNotFound,
 		`{name: x, question: q, to: [ann@example.com], on: [{match: {verdict: !not proceed}, then: {shell: "rm -rf /"}}]}`:                            http.StatusBadRequest,

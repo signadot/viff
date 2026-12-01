@@ -13,7 +13,7 @@ import (
 // `posedAt`, which every pending question has, and a reader deciding by age reads `posedAt` there:
 // the git iod's obsolete sweep found none, skipped every question, and settled nothing.
 func TestTheDocketKeepsWhenAQuestionWasPosed(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	land := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	posed(t, srv, mirror.AskRef(land))

@@ -12,7 +12,7 @@ import (
 // change that rewords the ask wrote it back that way after posing had made it a list, so a reader
 // taking a list found nobody.
 func TestAnAsksAnswerersAreAListHoweverManyItNames(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor = "user:victor@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	posed(t, srv, mirror.AskRef(id))

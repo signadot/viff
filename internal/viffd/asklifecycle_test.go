@@ -24,7 +24,7 @@ import (
 // the record stays at edit 1, and its date does not move. Before, the record moved to edit 2 and
 // the yes settled it, running a `then` oscar never saw.
 func TestAnAnswerDeliveredBeforeARewordingIsNotOvertaken(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	due := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com], due: "`+due+`"}`))
@@ -53,7 +53,7 @@ func TestAnAnswerDeliveredBeforeARewordingIsNotOvertaken(t *testing.T) {
 // ONLY A PERSON'S ASK IS WITHDRAWN BY DELETING IT: a rule's or a task's question is waited on by
 // what raised it, and its owner's DELETE is refused rather than leaving that waiting on nothing.
 func TestOnlyAPersonsAskIsDeleted(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const walter = "user:walter@example.com"
 	ref := mirror.AskRef("mirror.trigger.review.review~7")
 	if err := entity.Establish(srv.Store, ref, walter, entity.Ref{}, nil); err != nil {

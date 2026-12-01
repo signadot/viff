@@ -34,6 +34,7 @@ import (
 
 	"go.viff.dev/viff/internal/resolver"
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/asking"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/suspend"
@@ -2807,7 +2808,7 @@ func (s *Server) armQuestion(store entity.Store, q task.GateQuestion) {
 	if d.AtFrom != "" && q.Subject != "" {
 		if ref, perr := entity.ParseAddr(q.Subject); perr == nil {
 			if e, ok, gerr := store.Get(ref); gerr == nil && ok {
-				if at, derr := trigger.DateAt(e.Payload, d.AtFrom); derr == nil {
+				if at, derr := asking.DateAt(e.Payload, d.AtFrom); derr == nil {
 					want = at
 				}
 			}

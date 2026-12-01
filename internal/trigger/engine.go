@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/asking"
 	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/claims"
 	"go.viff.dev/viff/internal/trigger/firing"
@@ -149,7 +150,7 @@ type Engine struct {
 	parked []apply.Parked
 
 	// gates puts a rule's gates to their answerers (asking.go).
-	gates *asker
+	gates *asking.Asker
 
 	// Control plane — steering, serviced with strict priority over observation
 	// (see docs/deployment-and-steering.md). Closures run on the loop goroutine, so
@@ -247,9 +248,9 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Logger: e.logger, Trace: e.tracef}
 	e.claims = &claims.Book{Store: store, Owner: e.idOwner, Ctx: func() context.Context { return e.bgctx },
 		Logger: e.logger, Trace: e.tracef}
-	e.gates = &asker{store: store, resolver: resolver, troubles: &e.troubles, logger: e.logger, trace: e.tracef,
-		owner: e.idOwner, scope: func() string { return e.scope }, at: e.At,
-		selects: e.stillSelects, settled: e.settled, checkAnswerers: e.checkGateAnswerers}
+	e.gates = &asking.Asker{Store: store, Resolver: resolver, Troubles: &e.troubles, Logger: e.logger, Trace: e.tracef,
+		Owner: e.idOwner, Scope: func() string { return e.scope }, At: e.At,
+		Selects: e.stillSelects, Settled: e.settled, CheckAnswerers: e.checkGateAnswerers}
 	e.apply = &apply.Applier{Shapes: map[string]string{}, Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Troubles: &e.troubles,
 		Logger: e.logger, Trace: e.tracef,
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: e.park,
@@ -265,7 +266,7 @@ func (e *Engine) SetSpawner(s Spawner) { e.spawn = s }
 // instant is stamped on the question's record and a timer settles it, and both are kept where
 // the record is. A gate reading its date from the subject calls it when the date is edited.
 func (e *Engine) SetDeadlineMover(m func(scope, id string, at time.Time) error) {
-	e.gates.moveDeadline = m
+	e.gates.MoveDeadline = m
 }
 
 // SetOfferCheck sets what an install checks a spawn against: whether some runner offers its doer
@@ -301,7 +302,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.claims.Logger = l
 	e.writer.Logger = l
 	e.apply.Logger = l
-	e.gates.logger = l
+	e.gates.Logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.
@@ -575,11 +576,4 @@ func (e *Engine) tracef(format string, a ...any) {
 		return // the Sprintf is the expensive part; skip it when nobody is listening
 	}
 	e.logger.Debug(fmt.Sprintf(format, a...))
-}
-
-func proceedWord(ok bool) string {
-	if ok {
-		return "proceed"
-	}
-	return "deny"
 }

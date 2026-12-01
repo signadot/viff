@@ -14,18 +14,4 @@
 // docs/trigger-model.md.
 package trigger
 
-import (
-	"strings"
-
-	"go.viff.dev/viff/pkg/entity"
-)
-
-// readField is the value at a dotted field path in v, nil where anything along it is missing.
-func readField(v entity.Payload, path string) entity.Payload {
-	for _, seg := range strings.Split(path, ".") {
-		v = entity.Get(v, seg)
-	}
-	return v
-}
-
 // Action is what a trigger does when it fires

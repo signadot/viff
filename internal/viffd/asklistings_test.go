@@ -13,7 +13,7 @@ import (
 // GET /ASKS ANSWERS ITS TWO LISTINGS AS THEIR TYPES: the caller's own asks as api.AskRows, each
 // with its id, and the docket as api.DocketRows, each saying which plane raised it.
 func TestTheAskListingsAreTheirTypes(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	land := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	posed(t, srv, mirror.AskRef(land))
