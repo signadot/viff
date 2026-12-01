@@ -125,7 +125,7 @@ func TestReapVsFlowControlNoRace(t *testing.T) {
 			for _, id := range []string{"a", "b", "c"} {
 				eng.flow.Put(flow.Task{ID: id, Subject: subj, Handle: mkTask(id)})
 			}
-			eng.tasks.reap(terminal)
+			eng.tasks.Reap(terminal)
 		}
 	}()
 	go func() { // address the flow concurrently

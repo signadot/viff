@@ -344,7 +344,7 @@ func TestAFiringDoesNotAskAgainWhileItsWorkRuns(t *testing.T) {
 	if now := eng.Fired(); now != fired {
 		t.Fatalf("budget spent %d more times on work already running", now-fired)
 	}
-	if n := len(eng.tasks.matchFlow(mustExpr(t, `demo.pr."1"`))); n != 1 {
+	if n := len(eng.tasks.MatchFlow(mustExpr(t, `demo.pr."1"`))); n != 1 {
 		t.Fatalf("%d tasks for one subject, want 1", n)
 	}
 }
@@ -354,7 +354,7 @@ func waitFlow(t *testing.T, eng *Engine, ref entity.Ref, n int) {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
 	for {
-		if len(eng.tasks.matchFlow(mustSteps(t, ref.Segs()...))) == n {
+		if len(eng.tasks.MatchFlow(mustSteps(t, ref.Segs()...))) == n {
 			return
 		}
 		select {

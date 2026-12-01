@@ -165,7 +165,7 @@ func (e *Engine) recordHold(fp flow.Task) {
 // listing count what each suspension holds.
 func (e *Engine) holdTasks() {
 	for _, fp := range e.flow.Tasks() {
-		held := e.settled(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
+		held := e.settled(mirror.TriggerOf(fp.Chain), flow.SubjectRef(fp.Subject))
 		if len(held) == 0 || slices.Equal(held, fp.Suspended) {
 			continue
 		}
@@ -191,7 +191,7 @@ func (e *Engine) releaseTasks() {
 		if len(fp.Suspended) == 0 {
 			continue
 		}
-		held := e.settled(mirror.TriggerOf(fp.Chain), subjectOf(fp.Subject))
+		held := e.settled(mirror.TriggerOf(fp.Chain), flow.SubjectRef(fp.Subject))
 		fp, ok := e.flow.SetHold(fp.ID, func(fp *flow.Task) { fp.Suspended = held })
 		if !ok || len(held) > 0 {
 			continue
@@ -408,12 +408,6 @@ func (e *Engine) Names(s suspend.Suspension) bool {
 // listing marks a rule with.
 func (e *Engine) SuspendedWhole(rule string) []string {
 	return e.holdingRule(rule)
-}
-
-// subjectOf is a live task's subject as an address; zero for a task about none.
-func subjectOf(s string) entity.Ref {
-	ref, _ := entity.ParseAddr(s)
-	return ref
 }
 
 // errNotStarted is why a run ends whose parked element the lift could not start.

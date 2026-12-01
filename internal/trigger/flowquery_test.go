@@ -59,7 +59,7 @@ func spawnFP(t *testing.T, eng *Engine, id, subject string) *task.Task {
 	t.Helper()
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask(id, sup, blockForever{}, noExec{})
-	eng.tasks.track(flow.Task{ID: id, Subject: subject, Handle: p})
+	eng.tasks.Track(flow.Task{ID: id, Subject: subject, Handle: p})
 	return p
 }
 
@@ -94,7 +94,7 @@ func TestFlowAddressingSelectsSets(t *testing.T) {
 		`demo.issue."9"`: 1,
 	}
 	for addr, want := range cases {
-		if got := len(eng.tasks.matchFlow(mustExpr(t, addr))); got != want {
+		if got := len(eng.tasks.MatchFlow(mustExpr(t, addr))); got != want {
 			t.Errorf("address %q selected %d live tasks, want %d", addr, got, want)
 		}
 	}
@@ -159,12 +159,12 @@ func TestSpawnIsIdempotentPerID(t *testing.T) {
 	if h1 != h2 {
 		t.Fatal("a duplicate spawn must return the live handle, not nil or a new one")
 	}
-	if n := len(eng.tasks.matchFlow(mustExpr(t, `demo.pr."1"`))); n != 1 {
+	if n := len(eng.tasks.MatchFlow(mustExpr(t, `demo.pr."1"`))); n != 1 {
 		t.Fatalf("live registry holds %d tasks for one id, want 1", n)
 	}
 
 	// Once it is reaped, the id is free again — a later, genuinely new firing can run.
-	eng.tasks.reap(entity.Event{
+	eng.tasks.Reap(entity.Event{
 		Ref: mirror.Ref("rev-1"), Op: entity.Set,
 		To: entity.Obj{"status": string(task.Done)}.Payload(),
 	})
@@ -186,7 +186,7 @@ func TestSpawnDedupeIsPerSubject(t *testing.T) {
 	eng.Spawn(ids.SpawnID("", "review", a), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: a.String()})
 	eng.Spawn(ids.SpawnID("", "review", b), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: b.String()})
 
-	if n := len(eng.tasks.matchFlow(mustExpr(t, "demo.pr.*"))); n != 2 {
+	if n := len(eng.tasks.MatchFlow(mustExpr(t, "demo.pr.*"))); n != 2 {
 		t.Fatalf("two subjects yielded %d live tasks, want 2", n)
 	}
 }

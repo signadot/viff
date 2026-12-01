@@ -243,7 +243,7 @@ func (e *Engine) startHooked(id string, spec launch.Spec, hooks *action.Action, 
 		if hooks != nil {
 			owed = &hook.Obligation{Hooks: hooks, Within: within}
 		}
-		e.tasks.track(flow.Task{ID: id, Subject: spec.Subject, Handle: h, Owed: owed, Chain: chain, Occurrence: spec.Occurrence})
+		e.tasks.Track(flow.Task{ID: id, Subject: spec.Subject, Handle: h, Owed: owed, Chain: chain, Occurrence: spec.Occurrence})
 	}
 	return h
 }

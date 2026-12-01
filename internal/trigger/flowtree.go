@@ -7,6 +7,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -173,7 +174,7 @@ func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree 
 	// than one that omits what ran yesterday.
 	live := map[string]bool{}
 	for _, eng := range engines {
-		for _, fp := range eng.tasks.matchFlow(m) {
+		for _, fp := range eng.tasks.MatchFlow(m) {
 			at(subjectKey(fp.Subject))
 			live[subjectKey(fp.Subject)] = true
 		}
@@ -216,7 +217,7 @@ func FlowTreesAcross(engines []*Engine, m match.Match, active *bool) []FlowTree 
 				tree.Roots = append(tree.Roots, eng.rootsFor(s, ents)...)
 			}
 		}
-		held := coveringAcross(engines, subjectOf(s))
+		held := coveringAcross(engines, flow.SubjectRef(s))
 		for _, id := range nodeSuspensions(tree.Roots) {
 			if !slices.Contains(held, id) {
 				held = append(held, id)
@@ -353,7 +354,7 @@ func (e *Engine) rootsFor(subject string, ents []entity.Entity) []FlowNode {
 	}
 	sort.Slice(bare, func(i, j int) bool { return bare[i].ID < bare[j].ID })
 	out = append(out, bare...)
-	e.markSuspended(out, subjectOf(subject))
+	e.markSuspended(out, flow.SubjectRef(subject))
 	return out
 }
 
