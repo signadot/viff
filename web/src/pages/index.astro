@@ -97,8 +97,11 @@ const gates = [
   .btn.primary .p { opacity: .5; }
   .btn.ghost { color: var(--ink); background: var(--panel); border-color: var(--line); }
   .btn.ghost:hover { border-color: var(--brand); }
-  .trust { margin-top: 30px; display: flex; gap: 22px; justify-content: center; flex-wrap: wrap; font-family: var(--font-mono); font-size: 12.5px; color: var(--ink-faint); }
-  .trust b { color: var(--ink); }
+  /* a quiet spec line — hairline dividers, no bullet markers */
+  .trust { margin-top: 32px; display: inline-flex; align-items: center; flex-wrap: wrap; row-gap: 6px; font-family: var(--font-mono); font-size: 12.5px; letter-spacing: .02em; color: var(--ink-faint); }
+  .trust span { padding: 2px 18px; border-left: 1px solid var(--line); line-height: 1.2; }
+  .trust span:first-child { border-left: 0; padding-left: 0; }
+  .trust b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 
   .band { background: linear-gradient(var(--ground-2), transparent); border-block: 1px solid var(--line-soft); padding: 66px 0; margin-top: 20px; }
   h2 { font-size: clamp(24px, 3.4vw, 34px); font-weight: 660; letter-spacing: -.02em; }
