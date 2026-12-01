@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const PYTHON = process.env.PYGMENTS_PY || '/private/tmp/claude-501/-Users-davixcky-code-signadot-viff/578cc37d-b1ee-4aaf-97b7-298ecf1d64fe/scratchpad/pygvenv/bin/python';
+const PYTHON = process.env.PYGMENTS_PY || 'python3';
 const HL = fileURLToPath(new URL('./scripts/highlight.py', import.meta.url));
 const DOCS = fileURLToPath(new URL('../docs', import.meta.url));
 const SYSTEMS = JSON.parse(readFileSync(new URL('../docs/_data/systems.json', import.meta.url), 'utf8'));

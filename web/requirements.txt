@@ -1,0 +1,4 @@
+# Python packages the Astro build shells out to for code highlighting.
+# These pins match docs/requirements.txt so tony highlighting stays identical.
+pygments==2.20.0
+pygments-tony @ git+https://github.com/signadot/tony-format@d44697c68b226138029d329be6a5e4e0fb7e2ab8#subdirectory=docs/sketchy/pygments-tony
