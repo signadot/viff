@@ -4,15 +4,16 @@ import Navbar from '../components/Navbar.astro';
 import Sidebar from '../components/Sidebar.astro';
 import Toc from '../components/Toc.astro';
 import Demo from '../components/Demo.astro';
-import { flatNav } from '../data/nav';
+import { getTabs, flatten } from '../data/nav';
 import { demos } from '../data/demos';
 
 const { title, headings = [] } = Astro.props;
 const current = Astro.url.pathname.replace(/\/$/, '');
 const demo = demos[current.replace(/^\//, '')]; // the page's animated demo, if any
-const idx = flatNav.findIndex((i) => `/${i.slug}` === current);
-const prev = idx > 0 ? flatNav[idx - 1] : null;
-const next = idx >= 0 && idx < flatNav.length - 1 ? flatNav[idx + 1] : null;
+const flat = flatten(await getTabs());
+const idx = flat.findIndex((i) => `/${i.slug}` === current);
+const prev = idx > 0 ? flat[idx - 1] : null;
+const next = idx >= 0 && idx < flat.length - 1 ? flat[idx + 1] : null;
 ---
 <Base title={title}>
   <Navbar />

@@ -8,6 +8,27 @@ One example runs through the page. A team keeps its code in `acme/app` on GitHub
 on a pull request fail, the team wants an agent to make them pass. When they pass, the pull
 request is merged into `main`, but only once a person says yes.
 
+Here is one of its rules — fix a pull request whose checks have failed. The four concepts below
+name its parts.
+
+```tony
+condition:
+  subject:                                    # the DATA this rule is about
+    path: "github.acme.app.pr.*"
+    value: {state: open, checks: failure}
+action:
+  spawn:                                       # a TASK: an agent on the pull request's branch
+    agent: {name: viff}
+    prompt: "make the failing checks on $[subject.ref] pass"
+    environment:
+      systems:
+        git: {repo: $[subject.value.repo], from: $[subject.value.head], push: {}}
+```
+
+A second rule reacts when the checks pass: its action merges into `main`, behind a
+`gates: [{name: merge, mode: ask}]` — the *ask* that waits for a person. The whole file of rules
+is the *charter*.
+
 ## What you work with
 
 | Term | What it is | In the example |
