@@ -28,7 +28,7 @@ import (
 // are things a constant cannot get right.
 //
 // The final assistant message is what Result() returns, which is what a completed task's
-// `result` carries, which is what a charter's `result` reads. internal/trigger/deref.go evaluates
+// `result` carries, which is what a charter's `result` reads. internal/trigger/refs/deref.go evaluates
 // `.[result.findings[0].severity]` structurally, so a frame that asked for a closing summary in
 // prose would get prose where a structure is read. So it says the final message is the answer
 // itself, and a launch wanting a particular shape states it in its own frame, which is what the

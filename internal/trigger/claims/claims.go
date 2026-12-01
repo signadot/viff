@@ -11,7 +11,7 @@ import (
 	"go.viff.dev/viff/pkg/mirror"
 )
 
-// claimBook is the claims this engine takes in the store: one per (chain, subject), at an
+// Book is the claims this engine takes in the store: one per (chain, subject), at an
 // address its own ids name, so that exactly one of two firings that race takes the work and a
 // restart finds what was held when the viff went down.
 //

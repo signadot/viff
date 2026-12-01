@@ -323,7 +323,7 @@ func logPackage(format string, a ...any) {
 // ── what a package IMPORTS ───────────────────────────────────────────────────
 
 // setPackageImports installs a package's `reads:` declaration: what its rules may read
-// outside their own address (internal/trigger/reads.go).
+// outside their own address (internal/trigger/match/reads.go).
 //
 // THREE CHECKS, in the order that gives the most specific answer first:
 //
