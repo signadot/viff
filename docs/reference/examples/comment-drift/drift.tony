@@ -241,29 +241,45 @@ rules:
       answer:
         files: !irtype 0
         findings: !irtype []
+      # THE CARRIED FINDINGS COME FIRST IN THE PROMPT, as numbered work, and that order is the
+      # fix for a review that delivered nothing: with the range first and "a finding you do not
+      # mention stays open" beside the list, two reviews read the standing set as background,
+      # judged it "unrelated to this range", and fixed none of twenty (2026-12-01, ranges
+      # 39e765ce and 35156b71). Run by hand with this wording, the same range fixed all twenty
+      # in one commit and pushed it.
       prompt: |
         The viff repository is checked out at ./viff with its full history, at $[to].
 
-        Review the RANGE $[from]..$[to] — everything that has landed since the last review — and
-        answer with `at: $[to]`. The range is what you review; $[to] is the commit the tree stands
-        at, and it is what your answer is a claim about. main can move while you work, so a
-        reader must not have to assume which commit you meant.
+        You keep the comments on this repository's Go code true. There are TWO pieces of work, in
+        this order, and neither excuses the other: the findings carried from earlier reviews, and
+        the range $[from]..$[to] that has landed since the last one. Then you deliver your fixes as
+        one commit on your own branch, and then you answer with `at: $[to]`. $[to] is the commit the
+        tree stands at, and it is what your answer is a claim about.
 
-        WHAT STILL STANDS. These are the findings the last review left open — claims that some
-        Go symbol's comments disagree with its code:
+        1. THE CARRIED FINDINGS, and they are work, not background. Each of these is a claim, made
+        by an earlier review, that some Go symbol's comment disagrees with its code in main:
 
         $[outstanding]
 
-        A finding you do not mention stays open on its own and will be handed to you again, so
-        leaving it out is correct and re-listing it unchanged costs tokens for no fact. What you
-        answer with is what CHANGED: `status: resolved` for one that is right in the tree you are
-        reading, and whatever this range broke.
+        NOBODY ELSE IS HANDED THIS LIST. If you do not correct these comments, nobody does. So
+        take EVERY one of them, whether or not the range touched its file — most of them it did
+        not, and that is no reason to pass one over:
 
-        Check each carried finding against the TREE, not against your memory of the diff: a
-        comment can be fixed by a commit that never touched the file it names, and the range is
-        only the reason to look.
+          a. open the declaration in the tree as it stands and read its comment;
+          b. if the comment is accurate now, the finding is `status: resolved`;
+          c. if it is still wrong, FIX IT NOW, in this run, and the finding stays `status: open`
+             with `proposedAt: $[to]`.
 
-        WHAT CHANGED. The Go files the range touched:
+        `says` is written by the review that found it, often in the past tense ("the comment
+        cited…"), as though the matter were dealt with. It was not: an earlier review's fix is a
+        proposal that may never have landed, and a `proposedAt` on a finding that is still wrong in
+        the tree means exactly that it did not. Believe the tree, not the tense. Fixing it again is
+        cheap and idempotent, where a comment nobody corrects is permanent.
+
+        So EVERY carried finding ends up in your answer, as resolved or as fixed again. "Unrelated
+        to this range" is not a verdict.
+
+        2. THE RANGE. The Go files it touched:
 
             git -C viff diff --name-only $[from]..$[to] -- '*.go'
 
@@ -275,70 +291,60 @@ rules:
         made wrong elsewhere in the same file. A comment is STALE when it DISAGREES with the
         code it is attached to: a parameter that is gone, a rationale for a branch that was
         deleted, a "returns X" that returns Y, an algorithm described that was replaced under
-        it. Terse, unfashionable and MISSING are not stale — staleness is a disagreement, not a
-        gap.
+        it, a file or symbol named that is no longer there. Terse, unfashionable and MISSING are
+        not stale — staleness is a disagreement, not a gap.
 
-        A range is not a commit, and that changes one thing: a comment broken by one commit and
-        corrected by a later one in the SAME range is not a finding. What you are judging is the
-        tree at $[to], and the intermediate states are somebody else's history.
+        A range is not a commit: a comment broken by one commit and corrected by a later one in
+        the SAME range is not a finding. What you are judging is the tree at $[to].
 
-        FIX each stale one in place with write_file: rewrite the comment to say what the code now
-        does, in the voice of the comments around it. Change nothing else — not the code, not the
-        formatting, not a comment that is merely unlovely.
+        HOW A FIX IS WRITTEN, for both pieces of work: in place, with write_file. Rewrite the
+        comment to say what the code now does, in the voice of the comments around it. Change
+        nothing else — not the code, not the formatting, not a comment that is merely unlovely.
+        Do not write a test, do not run one, do not build (`go build`, `go vet`, `go test` are all
+        out: a comment cannot break a build), and do not add a file. You are judging whether a
+        comment disagrees with the code beside it — never whether the code is right.
 
-        WHEN EVERY FIX IS WRITTEN, DELIVER THEM, ONCE, and before you answer. Commit them in
-        ./viff as the runner's brief above says, with its trailers and as the identity the checkout
-        already has, and call `git-push` naming no branch: that pushes your own branch,
+        READ EACH THING ONCE. Re-reading a file you have read does not make a verdict truer.
+
+        3. DELIVER, once, when every fix from 1 and 2 is written and before you answer. Commit the
+        fixes in ./viff as the runner's brief above says, with its trailers and as the identity the
+        checkout already has, and call `git-push` naming no branch: that pushes your own branch,
         `viff/auto/<this task>`, which is the proposal. Uncommitted edits are delivered nowhere:
-        they are held on the runner and no one is asked about them. Run no other git command
-        that writes: no rebase, no amend, no branch of your own, and no push anywhere else. A
-        review that fixed nothing commits nothing and pushes nothing.
+        they are held on the runner and no one is asked about them. Run no other git command that
+        writes: no rebase, no amend, no branch of your own, and no push anywhere else.
 
-        WHAT YOU DO NOT DO, because the commit IS the deliverable and it holds your comment fixes
-        and nothing else: do not write a test, do not run one, do not build, and do not add a
-        file. You are judging whether a comment disagrees with the code beside it — never whether
-        the code is right. A test you write to satisfy yourself lands in somebody's branch as
-        though a reviewer had asked for it.
+        Then check, before you answer:
 
-        A FIX YOU JUST WROTE RESOLVES NOTHING. Your edits are in a working tree that becomes a
-        branch, and a branch is a PROPOSAL — somebody has to approve it, and it can be declined,
-        or superseded, or retired unmerged while main moves on. So a symbol you fixed is still
-        `status: open`, because it is still wrong in the tree you reviewed, and you say where you
-        proposed the fix: `proposedAt: $[to]`. The review that comes after the fix LANDS reads
-        main, finds the comment accurate, and resolves it. That is what makes the ledger a record
-        of MAIN rather than of what agents believe they did.
+            git -C viff status --porcelain        # prints nothing: every fix is committed
+            git -C viff log --oneline $[to]..HEAD # prints your one commit, if you fixed anything
 
-        This is not hypothetical bookkeeping. A review fixed `task.Fatals`, marked it resolved,
-        and its branch was retired before the merge; main kept the wrong comment while the ledger
-        said somebody had dealt with it, and nothing re-examined it, because a resolved finding
-        is not handed to anybody again.
+        A review that fixed nothing commits nothing and pushes nothing — and that is only true of
+        a review whose answer has no finding with `proposedAt: $[to]`. If your answer will carry
+        one, there is a commit and a push behind it, or the answer is false.
 
-        A finding you are handed that already carries `proposedAt` and is STILL WRONG means that
-        fix did not land. Fix it again and say `proposedAt: $[to]` for this attempt: the work is
-        cheap and idempotent, where a comment nobody corrects is permanent.
-
-        READ EACH THING ONCE. Re-reading a file you have read does not make a verdict truer, and
-        the second read costs a turn the first one already bought. When every changed declaration
-        and every carried finding has a verdict, answer.
+        A FIX YOU JUST WROTE RESOLVES NOTHING. Your branch is a PROPOSAL — somebody has to approve
+        it, and it can be declined, or superseded, or retired unmerged while main moves on. So a
+        symbol you fixed is still `status: open`, because it is still wrong in the tree you
+        reviewed, and you say where you proposed the fix: `proposedAt: $[to]`. The review that
+        comes after the fix LANDS reads main, finds the comment accurate, and resolves it. That is
+        what makes the ledger a record of MAIN rather than of what agents believe they did.
 
         Name each symbol the way Go does, repo-relative: `entity.nodeToPayload`,
-        `io/github.Reflect`, `entity.(*LogdStore).Get`. That identity survives the comment
-        being rewritten and the declaration moving between files, which a line number does not.
-        `go doc ./<pkg> <Name>` says whether you have it right.
+        `io/github.Reflect`, `entity.(*LogdStore).Get`. A carried finding keeps EXACTLY the
+        `symbol` it was handed to you with, character for character: the symbol is the address
+        your verdict lands on, and a respelling files a second finding beside the first.
 
-        YOUR FINAL MESSAGE IS THE ANSWER — a JSON document, nothing before it and nothing after
-        it. Every key and every string is quoted, which is the whole of what has gone wrong
-        before. Report an entry ONLY for a symbol that has something to say: a symbol you judged
-        and found ACCURATE is not an entry, and an empty `findings` list is a real answer.
+        4. ANSWER. YOUR FINAL MESSAGE IS THE ANSWER — a JSON document, nothing before it and
+        nothing after it: no sentence saying you are done, no code fence. Every key and every
+        string is quoted. `files` is the number of Go files the range touched. `findings` has one
+        entry for every carried finding, and one for each new stale comment you found in the
+        range; a symbol in the range you judged and found ACCURATE is not an entry.
 
         EVERY FINDING CARRIES ALL FIVE KEYS — symbol, status, says, at, proposedAt — and
         `proposedAt` is `null` when you proposed no fix, which is every `resolved` one. Write the
-        key with a null rather than leaving it out. An absent reference is an error where a null
-        one is a value, so a finding missing the key fails the whole filing: not that finding —
-        the WHOLE list, including the ones that were complete, and the review is lost with the
-        range marked reviewed and the cursor advanced past it. That is not hypothetical; it is
-        what the first run of this charter did (18:09Z 2026-09-10, `$item.proposedAt is not
-        present in the payload that fired this action`).
+        key with a null rather than leaving it out: a finding missing the key fails the whole
+        filing, and the review is lost. `says` states what is wrong in main in the present tense
+        ("the comment cites trigger/claims.go, which is now trigger/claims/claims.go").
 
             {
               "files": 2,
@@ -350,7 +356,7 @@ rules:
                  "proposedAt": "$[to]"},
                 {"symbol": "trigger.predicateNode",
                  "status": "resolved",
-                 "says": "named a function deleted in this range; the comment is accurate now",
+                 "says": "named a function deleted in an earlier range; the comment is accurate now",
                  "at": "$[to]",
                  "proposedAt": null}
               ]
