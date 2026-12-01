@@ -71,7 +71,8 @@ var (
 		Params: []Param{
 			text("at", "the address as a kinded path, as a document prints it: demo.pr.1, demo.pr.*.stage; "+
 				"empty is all of the viff instance that may be read"),
-			text("if", "only entities whose payload matches this tony pattern, chosen by viff before anything is sent: {stage: open}"),
+			text("if", "only entities whose payload matches this tony pattern, chosen by viff before anything is sent: {stage: open}. "+
+				"It picks among what a wildcard in at reaches (demo.pr.*), so at needs one"),
 			text("if_at", "root the if pattern at this dot-separated field path inside the payload (labels)"),
 			text("trim", "write only the parts of each entity this match document names, as a key set: {id status}"),
 			flag("paths", "answer one kinded path per line instead of the document"),

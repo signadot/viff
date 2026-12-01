@@ -47,6 +47,11 @@ func StateQuery(at, pattern, patternAt string, listing bool, depth int, in codec
 	if err != nil {
 		return nil, nil, misuse("at", err)
 	}
+	if pattern != "" {
+		if err := ReadIfAt(kp); err != nil {
+			return nil, nil, misuse("if", err)
+		}
+	}
 	q := url.Values{}
 	if at != "" {
 		q.Set("at", at)
@@ -65,6 +70,26 @@ func StateQuery(at, pattern, patternAt string, listing bool, depth int, in codec
 		}
 	}
 	return q, kp, nil
+}
+
+// ReadIfAt is whether a READ at kp may carry an if: only where the path has a wildcard for it to
+// pick among. GET /state asks it too, so a caller that skips this grammar is refused alike.
+//
+// A PREDICATE NEEDS A WILDCARD TO CHOOSE AMONG. It is asked of each node the path reaches, and a
+// path with no `*` or `..` reaches one: the node it names, as a whole. Asked of that, `--if`
+// keeps all of it or none of it, which at a place holding entities reads as a filter that let
+// everything through (signadot/viff#26). What the caller meant is the nodes BENEATH the address,
+// and saying so is one `*`.
+//
+// It is the read's rule and not the stream's: a watch asks its predicate of each CHANGE, and a
+// plain path there names where changes are watched, not one node to keep or drop.
+func ReadIfAt(kp *kpath.KPath) error {
+	if kp.HasWild() {
+		return nil
+	}
+	return errors.New("picks among the nodes a wildcard reaches, and this address names one " +
+		"node: add a `*` step (or `.*`, `..` in a kinded path) where the nodes to filter are — " +
+		"`demo pr '*'`, demo.pr.*")
 }
 
 // FilterQuery puts the server's selector on q: pattern, read in the format in, rooted at the

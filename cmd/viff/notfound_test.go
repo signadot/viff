@@ -62,7 +62,7 @@ func TestAReadOfWhatStandsStillAnswers(t *testing.T) {
 	}
 	// A predicate that keeps nothing is an empty answer, not a not-found: the path stands, and
 	// the question was about the filter.
-	if _, err := runCLI(t, "data", "demo", "pr", "--if", `{stage: closed}`); err != nil {
+	if _, err := runCLI(t, "data", "demo", "pr", "*", "--if", `{stage: closed}`); err != nil {
 		t.Errorf("a filter that kept nothing reported not-found: %v", err)
 	}
 }

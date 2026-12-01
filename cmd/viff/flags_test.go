@@ -269,17 +269,19 @@ func TestStateTakesFlagsAfterThePath(t *testing.T) {
 	defer func(addr, scope string) { g.Addr, g.Scope = addr, scope }(g.Addr, g.Scope)
 	defer func(f string) { g.OFmt = f }(g.OFmt)
 
-	cmd := rootCmd().FindSub(cli.DefaultContext(), "data")
+	// A FRESH COMMAND PER CASE: the flags parse into the command's config, so one parsed --if
+	// would still be set for every case after it.
+	data := func() *cli.Command { return rootCmd().FindSub(cli.DefaultContext(), "data") }
 	for _, args := range [][]string{
 		{"demo", "pr", "--paths"},
 		{"--paths", "demo", "pr"},
-		{"demo", "pr", "--if", "{stage: open}"},
+		{"demo", "pr", "*", "--if", "{stage: open}"},
 		{"demo", "pr", "--scope", "m"},
 		{"demo", "pr", "-o", "yaml"},
 	} {
 		// No server is running, so reaching the dial is proof the parse got that far: a usage
 		// error would mean it did not.
-		if err := cmd.Hooks.Run(cli.DefaultContext(), args); errors.Is(err, cli.ErrUsage) {
+		if err := data().Hooks.Run(cli.DefaultContext(), args); errors.Is(err, cli.ErrUsage) {
 			t.Errorf("viff data %v: %v — the flag did not parse", args, err)
 		}
 	}
@@ -287,7 +289,7 @@ func TestStateTakesFlagsAfterThePath(t *testing.T) {
 	// the parser takes the flags wherever they sit and hands over what is left, so `demo pr`
 	// with a flag between them is the two-step address it reads as. It used to be an error,
 	// back when the positional was one token and a second one could only be a mistake.
-	if err := cmd.Hooks.Run(cli.DefaultContext(), []string{"demo", "--paths", "pr"}); errors.Is(err, cli.ErrUsage) {
+	if err := data().Hooks.Run(cli.DefaultContext(), []string{"demo", "--paths", "pr"}); errors.Is(err, cli.ErrUsage) {
 		t.Errorf("steps either side of a flag gave %v — they are one address", err)
 	}
 }

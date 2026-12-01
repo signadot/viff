@@ -356,6 +356,10 @@ viff data demo pr '*' -if '{stage: open}'         # by what it says
 viff data demo pr '*' -if '{urgent: true}' -if-at labels   # …rooted inside the payload
 ```
 
+`-if` picks among the nodes a wildcard reaches, so the address needs a `*` (or a `..`) for it to
+choose among: `viff data demo pr -if …` is refused, since `demo pr` names one node, and the
+error says to add the `*`.
+
 The line with the wildcard has a spelling in steps too: `viff data demo pr '*' stage` is the
 same read. `'"*"'` is the name that is an asterisk. See
 [`*`: three layers, three rules](#-three-layers-three-rules).

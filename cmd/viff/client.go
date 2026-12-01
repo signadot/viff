@@ -869,7 +869,7 @@ type stateConfig struct {
 	// With the actions as flags on this command there is no boundary left to keep them apart,
 	// so the precondition is `--expect`, which also puts it in the family it belongs to:
 	// --create expects nothing, --update expects something, --expect names what.
-	If    string `cli:"name=if desc='only entities whose payload matches this tony pattern'"`
+	If    string `cli:"name=if desc='only entities whose payload matches this tony pattern; picks among what a * step reaches, so the address needs one'"`
 	IfAt  string `cli:"name=if-at desc='root --if at this dot-separated field path INSIDE the payload (e.g. labels)'"`
 	Paths bool   `cli:"name=paths desc='print one address per line instead of the document, as steps'"`
 	// KPaths is the same listing in the KINDED PATH spelling: one TOKEN per line, quoted where
