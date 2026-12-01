@@ -4,7 +4,6 @@
 # The go-import page at go.viff.dev is a second Netlify site on this repository;
 # its base directory is deploy/go-import and it has no netlify.toml of its own.
 [build]
-  base = ""
   publish = "web/dist"
   # Install the Python highlighter, then build the Astro site. PYGMENTS_PY tells
   # web/scripts/highlight.py which interpreter to use.
@@ -14,4 +13,5 @@
 
 [build.environment]
   PYTHON_VERSION = "3.13"
-  NODE_VERSION = "20"
+  # Astro 7 requires Node >=22.22.0.
+  NODE_VERSION = "22.22.2"
