@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/flowtree"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -33,7 +34,7 @@ func treeEngine(t *testing.T, store *entity.LogdStore) *Engine {
 
 // find walks a tree for the node at a chain — the tree's nesting IS kpath extension, so
 // this is the assertion helper the shape deserves.
-func find(nodes []FlowNode, chain string) (FlowNode, bool) {
+func find(nodes []flowtree.Node, chain string) (flowtree.Node, bool) {
 	for _, n := range nodes {
 		if n.Chain == chain {
 			return n, true
@@ -42,10 +43,10 @@ func find(nodes []FlowNode, chain string) (FlowNode, bool) {
 			return c, true
 		}
 	}
-	return FlowNode{}, false
+	return flowtree.Node{}, false
 }
 
-func onlyTree(t *testing.T, eng *Engine, addr string) FlowTree {
+func onlyTree(t *testing.T, eng *Engine, addr string) flowtree.Tree {
 	t.Helper()
 	m, err := match.ParseExpr(addr)
 	if err != nil {
@@ -113,8 +114,8 @@ func TestFlowTreeJoinsHistoryAndCharter(t *testing.T) {
 	if !ok {
 		t.Fatalf("declared onFailed branch missing from tree %+v", tree.Roots)
 	}
-	if esc.Status != StatusSkipped {
-		t.Errorf("onFailed branch status = %q; want %q (its parent completed)", esc.Status, StatusSkipped)
+	if esc.Status != flowtree.StatusSkipped {
+		t.Errorf("onFailed branch status = %q; want %q (its parent completed)", esc.Status, flowtree.StatusSkipped)
 	}
 	if esc.ID != "" {
 		t.Errorf("unrun branch carries a task id %q", esc.ID)
@@ -129,9 +130,9 @@ func TestFlowTreeJoinsHistoryAndCharter(t *testing.T) {
 	if !ok {
 		t.Fatal("set-only onDone hook missing from the tree")
 	}
-	if set.Status != StatusApplied {
+	if set.Status != flowtree.StatusApplied {
 		t.Errorf("set-only hook status = %q; want %q — it fired but spawned nothing",
-			set.Status, StatusApplied)
+			set.Status, flowtree.StatusApplied)
 	}
 }
 
@@ -177,17 +178,17 @@ func TestFlowTreeSeqCarrierHooks(t *testing.T) {
 	if !ok {
 		t.Fatalf("carrier onDone missing from tree %+v", tree.Roots)
 	}
-	if done.Status != StatusApplied {
+	if done.Status != flowtree.StatusApplied {
 		t.Errorf("carrier onDone status = %q; want %q — the sequence finished and it wrote `built`",
-			done.Status, StatusApplied)
+			done.Status, flowtree.StatusApplied)
 	}
 	// And the branch the sequence's outcome did not answer to is dead, not waiting.
 	failed, ok := find(tree.Roots, "build.onFailed")
 	if !ok {
 		t.Fatalf("carrier onFailed missing from tree %+v", tree.Roots)
 	}
-	if failed.Status != StatusSkipped {
-		t.Errorf("carrier onFailed status = %q; want %q", failed.Status, StatusSkipped)
+	if failed.Status != flowtree.StatusSkipped {
+		t.Errorf("carrier onFailed status = %q; want %q", failed.Status, flowtree.StatusSkipped)
 	}
 }
 
@@ -224,8 +225,8 @@ func TestFlowTreePendingWhileRunning(t *testing.T) {
 	if !ok {
 		t.Fatalf("onDone branch missing: %+v", tree.Roots)
 	}
-	if next.Status != StatusPending {
-		t.Errorf("onDone status = %q; want %q — its parent has not finished", next.Status, StatusPending)
+	if next.Status != flowtree.StatusPending {
+		t.Errorf("onDone status = %q; want %q — its parent has not finished", next.Status, flowtree.StatusPending)
 	}
 }
 
@@ -316,8 +317,8 @@ func TestFlowTreeHookFailure(t *testing.T) {
 	if !ok {
 		t.Fatalf("hook node missing from the tree")
 	}
-	if n.Status != StatusFailed {
-		t.Errorf("hook status = %q; want %q — the tree reported a hook that did not land", n.Status, StatusFailed)
+	if n.Status != flowtree.StatusFailed {
+		t.Errorf("hook status = %q; want %q — the tree reported a hook that did not land", n.Status, flowtree.StatusFailed)
 	}
 	if n.Err == "" {
 		t.Errorf("hook node carries no err; the reason is the point of reporting the failure")
@@ -352,7 +353,7 @@ func TestFlowTreeSeqCarrierHookFailure(t *testing.T) {
 	if !ok {
 		t.Fatalf("carrier hook node missing from the tree")
 	}
-	if n.Status != StatusFailed || n.Err == "" {
+	if n.Status != flowtree.StatusFailed || n.Err == "" {
 		t.Errorf("carrier hook = %+v; want failed with a reason", n)
 	}
 }

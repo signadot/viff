@@ -1,4 +1,6 @@
-package trigger
+package flowtree
+
+//go:generate go tool tony-codegen -dir .
 
 import _ "embed"
 

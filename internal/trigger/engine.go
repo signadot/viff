@@ -1,7 +1,5 @@
 package trigger
 
-//go:generate go tool tony-codegen -dir .
-
 import (
 	"context"
 	"errors"
@@ -18,6 +16,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/edge"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/flowtree"
 	"go.viff.dev/viff/internal/trigger/hook"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/parking"
@@ -141,7 +140,7 @@ type Engine struct {
 	// lot holds the launches a suspension stopped (parked.go).
 	lot *parking.Lot
 	// tree is what this engine answers about its tasks for a flow tree (flowtree.go).
-	tree *treeView
+	tree *flowtree.View
 
 	// gates puts a rule's gates to their answerers (asking.go).
 	gates *asking.Asker
@@ -260,10 +259,10 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		ParkedIn: func(c string, s entity.Ref) bool { return e.lot.In(c, s) }}
 	e.tasks = &flow.Tracker{Flow: e.flow, Store: store, Pay: e.pay.Pay, Settled: e.settled, RecordHold: e.recordHold,
 		IsOpen: e.isOpen, AwaitOpen: e.awaitOpen, Ctx: func() context.Context { return e.bgctx }}
-	e.tree = &treeView{store: store, logger: func() *slog.Logger { return e.logger },
-		at: e.At, owner: e.idOwner, matchFlow: e.tasks.MatchFlow,
-		live:   func(id string) bool { _, ok := e.flow.Live(id); return ok },
-		heldBy: e.flow.HeldBy, holding: e.holding, covering: e.Covering, ruleNamed: e.triggerNamed}
+	e.tree = &flowtree.View{Store: store, Logger: func() *slog.Logger { return e.logger },
+		At: e.At, Owner: e.idOwner, MatchFlow: e.tasks.MatchFlow,
+		Live:   func(id string) bool { _, ok := e.flow.Live(id); return ok },
+		HeldBy: e.flow.HeldBy, Holding: e.holding, Covering: e.Covering, RuleNamed: e.triggerNamed}
 	e.causal.Cap = e.chainCap
 	return e
 }

@@ -12,10 +12,10 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/flowtree"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -634,13 +634,13 @@ func TestAPackagesFlowIsShownByItsEngine(t *testing.T) {
 	pkg.AdoptChain("notes.seen.head", live, "note-the-head", newIdleHandle(t))
 	record(adrift, "notes.seen.later")
 
-	tree := func(subject string) trigger.FlowNode {
+	tree := func(subject string) flowtree.Node {
 		t.Helper()
 		resp, err := http.Get(ts.URL + "/flow/tree?subject=" + subject)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var trees []trigger.FlowTree
+		var trees []flowtree.Tree
 		decodeResp(t, resp, &trees)
 		if len(trees) != 1 || len(trees[0].Roots) != 1 {
 			t.Fatalf("flow show %s = %+v, want one root", subject, trees)
@@ -857,17 +857,17 @@ func TestASuspensionIsSeenWhereTheWorkIsRead(t *testing.T) {
 	// installed. A subject with no work is shown when something would hold it, with no roots, and
 	// --active / --no-active narrow to the subjects with a live task or without one.
 	entitytest.Set(t, srv.Store, entity.RefAt("demo", "pr", "3"), entity.Obj{"stage": "closed"}.Payload())
-	trees := func(q string) []trigger.FlowTree {
+	trees := func(q string) []flowtree.Tree {
 		t.Helper()
 		resp, err := http.Get(ts.URL + "/flow/tree?" + q)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var out []trigger.FlowTree
+		var out []flowtree.Tree
 		decodeResp(t, resp, &out)
 		return out
 	}
-	shown := func(ts []trigger.FlowTree) string {
+	shown := func(ts []flowtree.Tree) string {
 		var out []string
 		for _, tr := range ts {
 			out = append(out, fmt.Sprintf("%s active=%v roots=%d [%s]", tr.Subject, tr.Active, len(tr.Roots), strings.Join(tr.Suspended, " ")))

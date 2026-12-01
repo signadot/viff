@@ -49,7 +49,7 @@
 //
 //	Flows
 //	GET    /flows                             -                     []FlowRow                    flows.go
-//	GET    /flow/tree                         -                     []trigger.FlowTree
+//	GET    /flow/tree                         -                     []flowtree.Tree
 //	POST   /flow/suspend                      FlowSelect            FlowRow                      flows.go
 //	POST   /flow/resume                       FlowSelect            FlowRow                      flows.go
 //	POST   /flow/say                          FlowSelect            Steered                      flows.go
