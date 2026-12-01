@@ -5,13 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
+	"sync"
 	"testing"
 	"time"
 
 	"go.viff.dev/viff/internal/repocharters"
+	"go.viff.dev/viff/internal/viffd"
 	"go.viff.dev/viff/internal/viffd/viffdtest"
-	"go.viff.dev/viff/pkg/api"
-	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/runner/runnerd/stock"
@@ -25,7 +26,13 @@ import (
 // again too.
 func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 	drivers := stock.New(stock.Open(), stock.Secrets{}, t.TempDir(), io.Discard)
-	srv := viffdtest.Server(t, drivers.Build, entitytest.Store(t))
+	// ON A CLOCK THE TEST MOVES, so that a round is the schedule's own tick and one tick stands
+	// at a time, as on a deployment. live-check fires about every tick standing, at every commit
+	// to what it reads, and each firing says its own round at the one check input: with ticks
+	// written by hand beside each other, which round the input ended on was whichever firing
+	// wrote last, and a round the test waited for was lost to an older one about one run in four.
+	clock := &movedClock{now: time.Now().UTC().Truncate(time.Minute)}
+	srv := viffdtest.Server(t, drivers.Build, entitytest.Store(t), viffd.WithClock(clock))
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -59,16 +66,12 @@ func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 	waitEntity(t, srv, installIn, func(p entity.Payload) bool { return entity.Str(p, "sha") == entry })
 	refusedBy(t, srv, tree, entry, main, "trigger \"work\": spawn: no runner offers it")
 
-	tick := func(at time.Time) string {
+	// tick is the next minute coming due: the schedule's timer writes its tick in place of the
+	// one standing, and the round is that instant.
+	tick := func() string {
 		t.Helper()
-		due := schedule.Key(at)
-		body, _ := codec.Marshal(api.ScheduleTick{Due: due}, codec.Tony)
-		resp := postAs(t, "user:"+tester, ts.URL+"/schedules/repo-charters.r:minute/tick", "application/tony", string(body))
-		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("tick: %s: %s", resp.Status, readBody(t, resp))
-		}
-		resp.Body.Close()
-		return due
+		clock.Advance(time.Minute)
+		return schedule.Key(clock.Now())
 	}
 	// checked answers the round's check of viff/live as the git io would, at an entry, saying
 	// since which round the verdict has held there (pkg/io/gitcheck.go).
@@ -88,13 +91,8 @@ func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 		p, _, _ := srv.Store.Get(installIn)
 		return entity.Str(p.Payload, "again")
 	}
-	// Days back, a minute apart: the schedule ticks on its own while the test runs, and a tick of
-	// its own at the same instant would be read in place of one of these.
-	base := time.Now().UTC().Truncate(time.Minute).Add(-48 * time.Hour)
-	round := func(n int) time.Time { return base.Add(time.Duration(n) * time.Minute) }
-
 	// The check refuses as the install did: nothing asked again.
-	r1 := tick(round(1))
+	r1 := tick()
 	checked(r1, "refused", r1, entry, tree)
 	time.Sleep(300 * time.Millisecond)
 	if a := again(); a != "" {
@@ -102,23 +100,23 @@ func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 	}
 	// The viff instance moved (a runner came up): the check finds it installs, and the install is asked
 	// again, carrying the round.
-	r2 := tick(round(2))
+	r2 := tick()
 	checked(r2, "installs", r2, entry, tree)
 	in := waitEntity(t, srv, installIn, func(p entity.Payload) bool { return entity.Str(p, "again") == r2 })
 	if entity.Str(in, "to") != "install.repos.r" || entity.Str(in, "tree") != tree || entity.Str(in, "sha") != entry || entity.Str(in, "from") != main {
 		t.Fatalf("the install asked again = %v", entity.ToObj(in))
 	}
 	// Still installs a round later: not asked again.
-	r3 := tick(round(3))
+	r3 := tick()
 	checked(r3, "installs", r2, entry, tree)
 	time.Sleep(300 * time.Millisecond)
 	if a := again(); a != r2 {
 		t.Fatalf("a round that found it installs again asked again: %q", a)
 	}
 	// Refused, then installs: asked again, once more.
-	r4 := tick(round(4))
+	r4 := tick()
 	checked(r4, "refused", r4, entry, tree)
-	r5 := tick(round(5))
+	r5 := tick()
 	checked(r5, "installs", r5, entry, tree)
 	waitEntity(t, srv, installIn, func(p entity.Payload) bool { return entity.Str(p, "again") == r5 })
 	// And the install that then succeeds is what runs, closing the refused install's issue.
@@ -132,7 +130,7 @@ func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 	// a yes appends another tree, whose install is refused; the viff instance moves; and the check of the
 	// new entry finds it installs. The verdict never stopped being `installs`, and the install is
 	// asked again all the same, since the verdict begins again at the new entry.
-	r6 := tick(round(6))
+	r6 := tick()
 	checked(r6, "installs", r5, entry, tree)
 	const tree2, main2, entry2 = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222", "2222222222222222222222222222222222222222", "e222222222222222222222222222222222222222"
 	installIn2 := entity.RefAt("repo-charters", "r", "install", tree2)
@@ -145,7 +143,72 @@ func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 	liveAt(t, srv, entry2, tree2, main2)
 	waitEntity(t, srv, installIn2, func(p entity.Payload) bool { return entity.Str(p, "sha") == entry2 })
 	refusedBy(t, srv, tree2, entry2, main2, "trigger \"work\": spawn: no runner offers it")
-	r7 := tick(round(7))
+	r7 := tick()
 	checked(r7, "installs", r7, entry2, tree2)
 	waitEntity(t, srv, installIn2, func(p entity.Payload) bool { return entity.Str(p, "again") == r7 })
+}
+
+// movedClock is a clock that stands still until the test moves it: a timer runs when the clock
+// is advanced to its instant, before Advance returns.
+type movedClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*movedTimer
+}
+
+type movedTimer struct {
+	c    *movedClock
+	due  time.Time
+	f    func()
+	done bool
+}
+
+func (c *movedClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *movedClock) AfterFunc(d time.Duration, f func()) viffd.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tm := &movedTimer{c: c, due: c.now.Add(d), f: f}
+	if d <= 0 {
+		tm.done = true
+		go f()
+		return tm
+	}
+	c.timers = append(c.timers, tm)
+	return tm
+}
+
+// Advance moves the clock by d and runs every timer then due, in the order they are due.
+func (c *movedClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	var due, rest []*movedTimer
+	for _, tm := range c.timers {
+		switch {
+		case tm.done:
+		case tm.due.After(c.now):
+			rest = append(rest, tm)
+		default:
+			tm.done = true
+			due = append(due, tm)
+		}
+	}
+	c.timers = rest
+	c.mu.Unlock()
+	sort.SliceStable(due, func(i, j int) bool { return due[i].due.Before(due[j].due) })
+	for _, tm := range due {
+		tm.f()
+	}
+}
+
+func (tm *movedTimer) Stop() bool {
+	tm.c.mu.Lock()
+	defer tm.c.mu.Unlock()
+	was := !tm.done
+	tm.done = true
+	return was
 }

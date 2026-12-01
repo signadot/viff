@@ -268,12 +268,19 @@ type scopeEngine struct {
 // viff the check describes on its own.
 type Option func(*options)
 
-type options struct{ perms Perms }
+type options struct {
+	perms Perms
+	clock Clock
+}
 
 // WithPerms carries the permission policy a deployment set — the root's default and its admins.
 // It is read BEFORE the seed runs, since the seed writes the records it describes; a viff instance
 // assembled without it is the open one.
 func WithPerms(p Perms) Option { return func(o *options) { o.perms = p } }
+
+// WithClock has the server read the time and set its timers on c in place of the wall clock:
+// for a test outside the package, which moves the clock rather than waiting on it (Clock).
+func WithClock(c Clock) Option { return func(o *options) { o.clock = c } }
 
 // NewWithStore assembles the server over a store. The engine resolves trigger gates through the
 // shared registry, so a human answers them out-of-band via POST /asks/{id}/answer; a trigger's
@@ -322,7 +329,11 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 	susp := suspend.NewTable()
 	susp.Load(nil)
 	eng.SetSuspensions(susp)
-	s := &Server{Store: store, Reg: reg, Eng: eng, susp: susp, clock: wallClock{},
+	clock := Clock(wallClock{})
+	if o.clock != nil {
+		clock = o.clock
+	}
+	s := &Server{Store: store, Reg: reg, Eng: eng, susp: susp, clock: clock,
 		seedErr:   seedErr,
 		leftIn:    make(chan struct{}),
 		scopeEngs: map[string]*scopeEngine{}, stopping: map[string]*stopState{}, uninstalls: map[string]*uninstalling{}, stopWait: stopWait, ioRuns: map[string]*sourceRun{},
