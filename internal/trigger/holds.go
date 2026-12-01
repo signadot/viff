@@ -312,11 +312,7 @@ func (e *Engine) reArm(covers func(rule string) bool) {
 	}
 	head := e.store.Rev()
 	for _, t := range trigs {
-		e.seenMu.Lock()
-		if s := e.seen[t.Name]; s != nil {
-			s.forgetFrom(head)
-		}
-		e.seenMu.Unlock()
+		e.edge.forgetFrom(t.Name, head)
 		if e.subtree {
 			// Back to pending, its watches stopped, for the reconciler to open again: the
 			// opening state they replay is the world as it stands (reconcile.go).

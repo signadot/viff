@@ -45,7 +45,7 @@ import (
 //   - IT CANNOT NAME `subject`. In an action the subject is settled and its fields are the useful
 //     thing to address by; in a condition the subject is what is being SELECTED, so there is no
 //     one entity to be about yet. Refused by name below rather than resolving to nothing.
-func (e *Engine) conditionMatch(m match.Match, snap entity.Snapshot) (match.Match, error) {
+func (ev *evaluator) conditionMatch(m match.Match, snap entity.Snapshot) (match.Match, error) {
 	pred := m.Predicate()
 	if pred == nil {
 		return m, nil

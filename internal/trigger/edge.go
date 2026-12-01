@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 )
@@ -53,25 +55,70 @@ func subjectAddr(m match.Match) string {
 	return subjectText(m)
 }
 
+// evaluator is the condition's half of a firing: given a rule and a commit, the subjects the
+// rule's condition names there, once per (rule, commit). It holds the commits each rule was
+// evaluated at (seen); of the engine it is given how a rule reads the store and which
+// suspensions hold a rule whole.
+type evaluator struct {
+	store    entity.Store
+	troubles *trouble.Log
+	trace    func(format string, a ...any)
+
+	// seen is the commits each rule has been evaluated at, which makes one verdict per
+	// (rule, commit). See firstSight.
+	mu   sync.Mutex
+	seen map[string]*sight
+
+	reader      func(rule string) entity.Store // the store as the rule reads it
+	holdingRule func(rule string) []string     // the suspensions holding the rule whole
+}
+
+// evaluate is one rule at one commit: where its condition rises, it fires about the subjects the
+// condition names.
 func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit) {
+	if subjects := e.edge.rises(t, c); len(subjects) > 0 {
+		e.fireSubjects(ctx, t, c, subjects)
+	}
+}
+
+// forgetFrom has a rule evaluated again at rev and after, and highest is the latest commit it
+// was evaluated at, 0 for none.
+func (ev *evaluator) forgetFrom(rule string, rev int64) {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	if s := ev.seen[rule]; s != nil {
+		s.forgetFrom(rev)
+	}
+}
+
+func (ev *evaluator) highest(rule string) int64 {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	if s := ev.seen[rule]; s != nil {
+		return s.high
+	}
+	return 0
+}
+
+func (ev *evaluator) rises(t rules.Trigger, c entity.Commit) []entity.Ref {
 	if c.Rev <= 0 {
-		return // a synthesized commit with no revision cannot be asked "and as of when?"
+		return nil // a synthesized commit with no revision cannot be asked "and as of when?"
 	}
 	// A RULE SUSPENDED WHOLE is skipped BEFORE firstSight records the commit, so the replay a
 	// lift opens at the head is admitted whether or not the lift wrote a commit. Placed after,
 	// the skip would burn the revision, and a re-arm whose seed lands at that same head — a
 	// scope's rules armed before its table loaded, a rule installed during a restore — would be
 	// refused and never evaluate its backlog. A suspension of some subjects is asked per subject below.
-	if held := e.holdingRule(t.Name); len(held) > 0 {
-		e.tracef("%s: suspended (%s); not evaluated at rev %d", t.Name, strings.Join(held, ", "), c.Rev)
-		return
+	if held := ev.holdingRule(t.Name); len(held) > 0 {
+		ev.trace("%s: suspended (%s); not evaluated at rev %d", t.Name, strings.Join(held, ", "), c.Rev)
+		return nil
 	}
 	// One verdict per (trigger, commit). A trigger reading several subtrees is delivered the
 	// same commit once per subtree it watches, and the rule is a function of the commit — so
 	// without this it would reach the same verdict twice and fire twice for it.
-	first, late := e.firstSight(t.Name, c.Rev)
+	first, late := ev.firstSight(t.Name, c.Rev)
 	if !first {
-		return
+		return nil
 	}
 	// Scoped to what this rule reads. This bounds what crosses the wire and does NOT make the
 	// read cheaper: a read costs the log replay to that commit whatever path it names (see
@@ -80,22 +127,22 @@ func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit)
 	// AS THE RULE'S OWNER: the snapshot holds what the owner may read and nothing else, so a
 	// condition over what they may not read does not hold, and a subject they may not read is
 	// not selected.
-	store := e.reader(t.Name)
+	store := ev.reader(t.Name)
 	now, err := store.AsOf(c.Rev, match.Paths(reads)...)
 	if err != nil {
 		// NOT EVALUATED, AND NOT LOOKED AT AGAIN: the commit is marked seen above. It is
 		// kept on the rule so that its author, and whoever counts how often the store does
 		// not answer, can see a commit went by.
-		e.troubles.Unread(t.Name, c.Rev, err)
-		return
+		ev.troubles.Unread(t.Name, c.Rev, err)
+		return nil
 	}
-	if e.onlyOwnBookkeeping(t, c, store, match.Paths(reads), now) {
-		e.tracef("%s: rev %d changed only its own bookkeeping; not a cause", t.Name, c.Rev)
-		return
+	if ev.onlyOwnBookkeeping(t, c, store, match.Paths(reads), now) {
+		ev.trace("%s: rev %d changed only its own bookkeeping; not a cause", t.Name, c.Rev)
+		return nil
 	}
 	if t.Condition.On != nil {
 		if ok, _ := t.Condition.On.Eval(now); !ok {
-			return // the cause does not hold here, so there is no edge to have risen
+			return nil // the cause does not hold here, so there is no edge to have risen
 		}
 		// C-1 rather than "the value I last saw": logd revisions are monotonic but sparse, so
 		// this is the state as of the commit before C whether or not C-1 is itself a commit.
@@ -103,26 +150,26 @@ func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit)
 		// replayed commit (a catch-up, a restart) reach the same verdict as the live one.
 		before, err := store.AsOf(c.Rev-1, match.Paths(reads)...)
 		if err != nil {
-			e.troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading the commit before it, rev %d: %w", c.Rev-1, err))
-			return
+			ev.troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading the commit before it, rev %d: %w", c.Rev-1, err))
+			return nil
 		}
 		if ok, _ := t.Condition.On.Eval(before); ok {
-			return // it already held: a level, not an edge
+			return nil // it already held: a level, not an edge
 		}
 	}
 
 	if t.Condition.When != nil {
 		if ok, _ := t.Condition.When.Eval(now); !ok {
-			return // the condition does not hold at this commit
+			return nil // the condition does not hold at this commit
 		}
 	}
 	// A condition that reads another entity is answered HERE, from the same snapshot the rest
 	// of the condition was evaluated against, so the selection and the guard are decisions about
 	// one world. Ordinary conditions carry no read and this costs a nil check. See condread.go.
-	subject, err := e.conditionMatch(t.Condition.Subject, now)
+	subject, err := ev.conditionMatch(t.Condition.Subject, now)
 	if err != nil {
-		e.troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading what its condition reads: %w", err))
-		return
+		ev.troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading what its condition reads: %w", err))
+		return nil
 	}
 	subjects := subject.Select(now)
 	if len(subjects) == 0 {
@@ -131,9 +178,9 @@ func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit)
 		// indistinguishable: the trace showed a firing and every failure PAST selection, and
 		// went quiet exactly where a charter author's question is. Debug-level, so it costs a
 		// level check when nobody is listening.
-		e.tracef("%s selected nothing at rev %d (subject %s)", t.Name, c.Rev,
+		ev.trace("%s selected nothing at rev %d (subject %s)", t.Name, c.Rev,
 			subjectAddr(t.Condition.Subject))
-		return
+		return nil
 	}
 	if late {
 		// A LATE COMMIT IS ANSWERED AS OF NOW. It arrived after a newer one this rule was
@@ -141,19 +188,19 @@ func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit)
 		// has already acted on: a latch written since stands in the store and not in it. Each
 		// subject it selects fires only if the rule still selects it, which is the check
 		// endFlight makes of a change deferred behind a firing, and for the same reason.
-		subjects = slices.DeleteFunc(subjects, func(subj entity.Ref) bool { return !e.selectsNow(t, subj) })
+		subjects = slices.DeleteFunc(subjects, func(subj entity.Ref) bool { return !ev.selectsNow(t, subj) })
 		if len(subjects) == 0 {
-			e.tracef("%s: late commit %d selects nothing now", t.Name, c.Rev)
-			return
+			ev.trace("%s: late commit %d selects nothing now", t.Name, c.Rev)
+			return nil
 		}
 	}
-	e.tracef("fire %s at rev %d (%d subject(s))", t.Name, c.Rev, len(subjects))
+	ev.trace("fire %s at rev %d (%d subject(s))", t.Name, c.Rev, len(subjects))
 	// The commit stands in for the change an older firing carried: it names WHERE this
 	// happened, which is what a gate's reason and a trace read. There is no cause entity to
 	// hand on — that is the point of the rule — so the action's references read the subject.
 	//
 	// The commit is also what the cycle throttle reads, per subject — see fireSubjects.
-	e.fireSubjects(ctx, t, c, subjects)
+	return subjects
 }
 
 // firstSight reports whether this is the first time the trigger has been evaluated at rev, and
@@ -170,16 +217,16 @@ func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit)
 //
 // What is remembered is bounded: the revisions within sightWindow of the newest. A delivery
 // older than that is taken for a replay.
-func (e *Engine) firstSight(name string, rev int64) (first, late bool) {
-	e.seenMu.Lock()
-	defer e.seenMu.Unlock()
-	if e.seen == nil {
-		e.seen = map[string]*sight{}
+func (ev *evaluator) firstSight(name string, rev int64) (first, late bool) {
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	if ev.seen == nil {
+		ev.seen = map[string]*sight{}
 	}
-	s := e.seen[name]
+	s := ev.seen[name]
 	if s == nil {
 		s = &sight{at: map[int64]bool{}}
-		e.seen[name] = s
+		ev.seen[name] = s
 	}
 	if s.at[rev] || rev <= s.high-sightWindow {
 		return false, false
@@ -334,7 +381,7 @@ func (e *Engine) released(chain string, subj entity.Ref, own bool) bool {
 // a rule whose done path does not latch would otherwise run without end.
 func (e *Engine) reconsider(name string, subj entity.Ref) {
 	t, ok := e.triggerNamed(name)
-	if !ok || !e.selectsNow(t, subj) {
+	if !ok || !e.edge.selectsNow(t, subj) {
 		return
 	}
 	ctx := e.bgctx
@@ -357,7 +404,7 @@ func (e *Engine) endFlight(ctx context.Context, name string, subj entity.Ref) {
 		return
 	}
 	t, ok := e.triggerNamed(name)
-	if !ok || !e.selectsNow(t, subj) {
+	if !ok || !e.edge.selectsNow(t, subj) {
 		return
 	}
 	go e.fireOne(ctx, t, *again, subj)
