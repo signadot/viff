@@ -1,7 +1,8 @@
 ---
-import { tabs, activeTab } from '../data/nav';
+import { getTabs, findActiveTab } from '../data/nav';
 import Icon from './Icon.astro';
-const current = activeTab(Astro.url.pathname);
+const tabs = await getTabs();
+const current = findActiveTab(tabs, Astro.url.pathname);
 const onLanding = Astro.url.pathname === '/';
 ---
 <header class="site-header">

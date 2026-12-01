@@ -8,7 +8,7 @@ const docs = defineCollection({
     base: '../docs',
     pattern: [
       '**/*.md',
-      '!articles/**', '!design/**', '!platform/**', '!overrides/**',
+      '!design/**', '!platform/**', '!overrides/**',
       '!reference/examples/**',
       '!platform.md', '!repository.md', '!seams.md', '!io.md', '!runners.md',
       '!task-control.md', '!attached-resolvers.md', '!change-events.md',

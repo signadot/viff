@@ -93,14 +93,42 @@ export const tabs: Tab[] = [
   },
 ];
 
-/** Every linkable page, in order — used for prev/next. */
-export const flatNav: NavItem[] = tabs.flatMap((t) => t.sections.flatMap((s) => s.items));
+import { getCollection } from 'astro:content';
 
-/** The tab that owns a path (for the active tab + which sidebar to show). */
-export function activeTab(pathname: string): Tab {
+function articleLabel(id: string): string {
+  const segment = id.split('/').pop() ?? id;
+  if (segment.toLowerCase() === 'readme') return 'Overview';
+  const words = segment.replace(/-/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * The full tab list, including an Articles tab generated from docs/articles so
+ * it tracks that directory — add a file there and it appears, no nav edit.
+ */
+export async function getTabs(): Promise<Tab[]> {
+  const entries = await getCollection('docs');
+  const articles = entries
+    .filter((e) => e.id.toLowerCase().startsWith('articles/'))
+    .sort((a, b) => {
+      const ar = a.id.toLowerCase().endsWith('/readme');
+      const br = b.id.toLowerCase().endsWith('/readme');
+      if (ar !== br) return ar ? -1 : 1; // the section index first
+      return a.id.localeCompare(b.id);
+    })
+    .map((e) => ({ label: articleLabel(e.id), slug: e.id.replace(/\/readme$/i, ''), icon: 'file' }));
+
+  if (articles.length === 0) return tabs;
+  return [...tabs, { id: 'articles', label: 'Articles', icon: 'book', sections: [{ title: 'Articles', items: articles }] }];
+}
+
+/** The tab that owns a path (active tab + which sidebar to show). */
+export function findActiveTab(all: Tab[], pathname: string): Tab {
   const current = pathname.replace(/\/$/, '');
-  return (
-    tabs.find((t) => t.sections.some((s) => s.items.some((i) => `/${i.slug}` === current))) ??
-    tabs[0]
-  );
+  return all.find((t) => t.sections.some((s) => s.items.some((i) => `/${i.slug}` === current))) ?? all[0];
+}
+
+/** Every linkable page across the tabs, in order — used for prev/next. */
+export function flatten(all: Tab[]): NavItem[] {
+  return all.flatMap((t) => t.sections.flatMap((s) => s.items));
 }
