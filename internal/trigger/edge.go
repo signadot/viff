@@ -35,12 +35,12 @@ func (e *Engine) evaluate(ctx context.Context, t rules.Trigger, c entity.Commit)
 // It asks about the id the top-level action's spawn WOULD use, which is the same id
 // spawnLabel publishes on the gate. A sequence is not asked about here: it keeps its own
 // durable run claim (startSeq), which is the same idea one level down.
-func (e *Engine) working(t rules.Trigger, subj entity.Ref) bool {
+func (hp *payer) working(t rules.Trigger, subj entity.Ref) bool {
 	if t.Action.Spawn == nil {
 		return false // nothing it starts could still be running
 	}
-	id := ids.SpawnID(e.idOwner(), ids.ChainID(t.Name), subj)
-	_, live := e.flow.Get(id)
+	id := ids.SpawnID(hp.owner(), ids.ChainID(t.Name), subj)
+	_, live := hp.flow.Get(id)
 	return live
 }
 
@@ -50,11 +50,11 @@ func (e *Engine) working(t rules.Trigger, subj entity.Ref) bool {
 // rather than the live registry, so it holds across a restart and through the moment between a
 // task ending and its hook writing, where the registry has already let the id go. The claim
 // itself settles a race; this spares a question on the docket for a firing it would refuse.
-func (e *Engine) heldForHook(t rules.Trigger, subj entity.Ref) bool {
+func (hp *payer) heldForHook(t rules.Trigger, subj entity.Ref) bool {
 	if !t.Action.Hooked() {
 		return false
 	}
-	_, held, err := e.store.Get(mirror.ClaimRef(ids.SpawnID(e.idOwner(), ids.ChainID(t.Name), subj)))
+	_, held, err := hp.store.Get(mirror.ClaimRef(ids.SpawnID(hp.owner(), ids.ChainID(t.Name), subj)))
 	return err == nil && held
 }
 
@@ -72,22 +72,22 @@ func (e *Engine) heldForHook(t rules.Trigger, subj entity.Ref) bool {
 // otherwise a release could land between this check seeing the hold and the record, and the
 // record would stand with nobody to take it. Recorded for a hooked spawn only: an unhooked
 // spawn's end takes nothing, so a record there would stand for ever and mean nothing.
-func (e *Engine) heldOff(t rules.Trigger, subj entity.Ref) bool {
-	e.refusedMu.Lock()
-	defer e.refusedMu.Unlock()
+func (hp *payer) heldOff(t rules.Trigger, subj entity.Ref) bool {
+	hp.refusedMu.Lock()
+	defer hp.refusedMu.Unlock()
 	held := false
-	if e.working(t, subj) {
-		e.tracef("%s: %s already has work running; not firing again", t.Name, subj)
+	if hp.working(t, subj) {
+		hp.trace("%s: %s already has work running; not firing again", t.Name, subj)
 		held = true
-	} else if e.heldForHook(t, subj) {
-		e.tracef("%s: a task of its spawn holds %s until its hook has run; not firing", t.Name, subj)
+	} else if hp.heldForHook(t, subj) {
+		hp.trace("%s: a task of its spawn holds %s until its hook has run; not firing", t.Name, subj)
 		held = true
 	}
 	if held && t.Action.Hooked() {
-		if e.refused == nil {
-			e.refused = map[string]bool{}
+		if hp.refused == nil {
+			hp.refused = map[string]bool{}
 		}
-		e.refused[t.Name+"\x00"+subj.String()] = true
+		hp.refused[t.Name+"\x00"+subj.String()] = true
 	}
 	return held
 }
@@ -103,21 +103,21 @@ func (e *Engine) heldOff(t rules.Trigger, subj entity.Ref) bool {
 //
 // A release that did not land takes nothing yet: the claim still stands and still refuses, so the
 // record is left for the release to take when it lands, and the reconsidering is done then.
-func (e *Engine) released(chain string, subj entity.Ref, own bool) bool {
-	e.refusedMu.Lock()
-	defer e.refusedMu.Unlock()
+func (hp *payer) released(chain string, subj entity.Ref, own bool) bool {
+	hp.refusedMu.Lock()
+	defer hp.refusedMu.Unlock()
 	take := func() bool { // under refusedMu
 		key := chain + "\x00" + subj.String()
-		was := e.refused[key]
-		delete(e.refused, key)
+		was := hp.refused[key]
+		delete(hp.refused, key)
 		return own && was
 	}
-	landed := e.claims.Release(chain, subj, func() {
-		e.refusedMu.Lock()
+	landed := hp.claims.Release(chain, subj, func() {
+		hp.refusedMu.Lock()
 		was := take()
-		e.refusedMu.Unlock()
+		hp.refusedMu.Unlock()
 		if was {
-			e.reconsider(chain, subj)
+			hp.reconsider(chain, subj)
 		}
 	})
 	return landed && take()

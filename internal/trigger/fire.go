@@ -118,7 +118,7 @@ func (e *Engine) fireOne(ctx context.Context, t rules.Trigger, oc firing.Occasio
 		e.tracef("%s: %s is suspended (%s); not firing", t.Name, subj, strings.Join(held, ", "))
 		return
 	}
-	if e.heldOff(t, subj) {
+	if e.pay.heldOff(t, subj) {
 		return
 	}
 	fl, ok := e.inflight.ClaimOrDefer(t.Name, subj, &oc)

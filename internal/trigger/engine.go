@@ -119,13 +119,8 @@ type Engine struct {
 	// from in front of people while the firing keeps its place and waits to ask it again.
 	inflight firing.Flights
 
-	// refused holds the (trigger, subject) pairs a HOLD refused a firing of: a hooked task running
-	// (working), or standing between its end and its hook's write (heldForHook). The subject is
-	// owed one evaluation at the head once the hold is off (reconsider), so a change made while it
-	// was held is not lost. refusedMu covers the check that records (heldOff) and the release
-	// that takes (released), so neither slips between the other's two halves. See edge.go.
-	refusedMu sync.Mutex
-	refused   map[string]bool
+	// pay pays what a rule's firing owes on a task's end (settle.go, flows.go).
+	pay *payer
 
 	// opened is closed once the engine is open: its charter is restored, the tasks the last
 	// viff left it are in, and its claims are settled (open). Until then no rule arms and no
@@ -138,9 +133,6 @@ type Engine struct {
 	// handed over ahead of the start waits on before it reads that context (awaitOpen).
 	started     chan struct{}
 	startedOnce sync.Once
-	// settleUnread says a claim was left unsettled because the store did not answer: the
-	// settle's own, read and written by its one goroutine (settleLeft).
-	settleUnread bool
 
 	// parked is the launches a suspension stopped at launchSpawn, in the order they arrived —
 	// a hook's or a sequence step's spawn about suspended work — each started when nothing
@@ -256,6 +248,10 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		Owner: e.idOwner, Rule: e.Rule, Reader: e.reader, Settled: e.settled, Park: e.park,
 		Spawn:       func(id string, spec launch.Spec) task.Handle { return e.spawn(id, spec) },
 		StartHooked: e.startHooked}
+	e.pay = &payer{store: store, writer: e.writer, claims: e.claims, flow: e.flow, apply: e.apply,
+		logger: e.logger, trace: e.tracef,
+		owner: e.idOwner, rule: e.Rule, reader: e.reader, reconsider: e.reconsider,
+		parkedAt: e.parkedAt, parkedIn: e.parkedIn}
 	e.causal.Cap = e.chainCap
 	return e
 }
@@ -303,6 +299,7 @@ func (e *Engine) SetLogger(l *slog.Logger) {
 	e.writer.Logger = l
 	e.apply.Logger = l
 	e.gates.Logger = l
+	e.pay.logger = l
 }
 
 // Troubles is what went wrong at each rule's firings, the latest of each kind.

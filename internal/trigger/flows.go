@@ -57,7 +57,7 @@ func (e *Engine) track(fp flow.Task) bool {
 	if why, never := task.NeverStarted(fp.Handle); never {
 		if !e.flow.IsDropped() { // dropped work runs no hooks (CancelLive)
 			e.flow.Owe()
-			go e.applyHook(fp, task.Failed, e.neverStarted(fp, why))
+			go e.pay.applyHook(fp, task.Failed, e.neverStarted(fp, why))
 		}
 		return true
 	}
@@ -127,7 +127,7 @@ func (e *Engine) reapEnded(fp flow.Task) {
 		return
 	}
 	if got, ok := e.flow.RetireHandle(fp.ID, fp.Handle); ok {
-		e.applyHook(got, task.Status(status), entity.Event{Ref: ref, To: ent.Payload})
+		e.pay.applyHook(got, task.Status(status), entity.Event{Ref: ref, To: ent.Payload})
 	}
 }
 
@@ -162,21 +162,21 @@ func (e *Engine) AdoptChain(subject, id, chain string, h task.Handle) bool {
 // end is settled with no task at all (Settle) — the action its chain addresses in the charter as
 // it stands. A rule removed while its task ran, or a charter edited so the chain no longer
 // resolves, leaves no action to run, which is the correct outcome and not an error.
-func (e *Engine) hooksOf(fp flow.Task) *action.Action {
+func (hp *payer) hooksOf(fp flow.Task) *action.Action {
 	if o := owedOn(fp); o != nil {
 		return o.hooks
 	}
 	if fp.Chain == "" {
 		return nil
 	}
-	t, ok := e.Rule(mirror.TriggerOf(fp.Chain)) // armed or pending: the task ran, whatever its rule waits on
+	t, ok := hp.rule(mirror.TriggerOf(fp.Chain)) // armed or pending: the task ran, whatever its rule waits on
 	if !ok {
-		e.tracef("task %s: rule %s is gone; no hook runs", fp.ID, mirror.TriggerOf(fp.Chain))
+		hp.trace("task %s: rule %s is gone; no hook runs", fp.ID, mirror.TriggerOf(fp.Chain))
 		return nil
 	}
 	act, ok := rules.Navigate(t, fp.Chain)
 	if !ok {
-		e.tracef("task %s: chain %s no longer resolves; no hook runs", fp.ID, fp.Chain)
+		hp.trace("task %s: chain %s no longer resolves; no hook runs", fp.ID, fp.Chain)
 		return nil
 	}
 	return act
@@ -186,24 +186,24 @@ func (e *Engine) hooksOf(fp flow.Task) *action.Action {
 // are narrowed by the rule armed or pending, as hooksOf finds it: a hook paid before the engine
 // opens, when nothing is armed, reads as narrowly as one paid after. A hook the firing carried
 // is narrowed by that firing's rule instead (flowTask.within, in applyHook).
-func (e *Engine) hookOccasion(rule string, ev entity.Event) firing.Occasion {
+func (hp *payer) hookOccasion(rule string, ev entity.Event) firing.Occasion {
 	var within [][]string
-	if t, ok := e.Rule(rule); ok {
+	if t, ok := hp.rule(rule); ok {
 		within = rules.FiringWithin(t)
 	}
-	return firing.Occasion{Event: ev, Commit: entity.Commit{Rev: e.store.Head()},
-		Snap: &firing.SnapCache{}, Within: within, Reader: e.reader(rule)}
+	return firing.Occasion{Event: ev, Commit: entity.Commit{Rev: hp.store.Head()},
+		Snap: &firing.SnapCache{}, Within: within, Reader: hp.reader(rule)}
 }
 
 // applyHook fires the completion hook for a terminated task's status (if any), scoped to
 // exactly that task: the hook (a full Action) runs about the task's own subject. The chain
 // name descends by status, so a hook's own spawn gets a distinct deterministic id. ev carries the
 // completed task:instance payload, so the hook's expressions can read status, flow and result.
-func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
-	if !e.flow.BeginHook() {
+func (hp *payer) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
+	if !hp.flow.BeginHook() {
 		return // the engine was stopped: its host takes what the task held (Stop)
 	}
-	defer e.flow.HookDone()
+	defer hp.flow.HookDone()
 	subject, serr := entity.ParseAddr(fp.Subject)
 	// WHAT COMMIT THIS READS AT: the head, the viff instance as it is when the task ends.
 	//
@@ -239,7 +239,7 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 	// A rule that has since been removed narrows to nothing and reads whole, which is the same
 	// answer it gave before there was a narrowing to work out.
 	hookOf := mirror.TriggerOf(fp.Chain)
-	oc := e.hookOccasion(hookOf, ev)
+	oc := hp.hookOccasion(hookOf, ev)
 	// THE SUBJECT IS RELEASED ONCE THE HOOK HAS RUN, however it ran: the claim the spawn took on
 	// it (applyOne) comes off on every path out of here, and the rule may fire about the subject
 	// again. After the hook's own writes, so that there is no moment in which the claim is free
@@ -256,8 +256,8 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 	// only: a hook's hooked spawn is held at its own chain, which no firing is refused for.
 	if serr == nil && fp.Chain != "" {
 		defer func() {
-			if e.released(fp.Chain, subject, fp.Chain == hookOf) {
-				e.reconsider(hookOf, subject)
+			if hp.released(fp.Chain, subject, fp.Chain == hookOf) {
+				hp.reconsider(hookOf, subject)
 			}
 		}()
 	}
@@ -266,7 +266,7 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 	// on `done` — any other terminal status is an off-ramp, and takes the hook path below so
 	// the element's own onFailed/onCancelled can run and the sequence stops there (fail-stop).
 	if status == task.Done && serr == nil {
-		if e.apply.ResumeSeq(fp.Chain, subject, oc) {
+		if hp.apply.ResumeSeq(fp.Chain, subject, oc) {
 			return
 		}
 	}
@@ -275,9 +275,9 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 	// element carries a hook for it — a failure nobody wrote an `onFailed` for is still a
 	// failure, and the run behind it is still over.
 	if status != task.Done && serr == nil {
-		e.apply.StopSeq(fp.Chain, subject, status)
+		hp.apply.StopSeq(fp.Chain, subject, status)
 	}
-	act := e.hooksOf(fp)
+	act := hp.hooksOf(fp)
 	if act == nil {
 		return
 	}
@@ -307,18 +307,18 @@ func (e *Engine) applyHook(fp flow.Task, status task.Status, ev entity.Event) {
 		// element above is the rule's as it stands, and reads by it.
 		oc.Within = o.within
 	}
-	err := e.apply.Apply(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
+	err := hp.apply.Apply(*hook, chain, oc, []entity.Ref{subj}, refs.FromCause)
 	if errors.Is(err, apply.ErrClosing) {
 		// Refused whole, as its charter is being taken down: no fault of the hook's, and nothing
 		// is written about it on a subject that outlives the charter.
-		e.tracef("%s: %s: not run, its charter is being taken down", chain, subj)
+		hp.trace("%s: %s: not run, its charter is being taken down", chain, subj)
 		return
 	}
 	if err != nil {
-		e.apply.RecordHookFailure(mirror.Ref(fp.ID), subj, chain, mirror.OccurrenceOf(ev.To), err)
+		hp.apply.RecordHookFailure(mirror.Ref(fp.ID), subj, chain, mirror.OccurrenceOf(ev.To), err)
 		return
 	}
-	e.apply.ClearHookFailure(subj, chain)
+	hp.apply.ClearHookFailure(subj, chain)
 }
 
 // neverStarted is the event a completion hook reads for work that never started (track): the
@@ -459,7 +459,7 @@ func (e *Engine) reap(ev entity.Event) {
 	// Retired here, in the order the records ended; the hook runs beside the loop, since a hook
 	// can launch a task and one task's launch should not hold up another task's end.
 	if fp, ok := e.flow.Retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
-		go e.applyHook(fp, task.Status(status), ev)
+		go e.pay.applyHook(fp, task.Status(status), ev)
 	}
 }
 
