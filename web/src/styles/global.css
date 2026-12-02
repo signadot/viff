@@ -27,6 +27,8 @@
   --park-rgb:   148,162,198;
   --brand-rgb:  111,184,224;
   --sel:        rgba(111,184,224,.26);
+  --on-brand:   #04131b; /* text on a brand-filled button (light-blue in dark mode) */
+  --overlay:    rgba(2,6,10,.62); /* modal backdrop */
   --shadow:     0 1px 2px rgba(0,0,0,.4), 0 22px 48px -24px rgba(0,0,0,.8);
   color-scheme: dark;
 }
@@ -52,6 +54,8 @@
   --park-rgb:   85,99,138;
   --brand-rgb:  31,102,148;
   --sel:        rgba(31,102,148,.16);
+  --on-brand:   #ffffff; /* text on a brand-filled button (dark-blue in light mode) */
+  --overlay:    rgba(20,30,41,.38); /* modal backdrop */
   --shadow:     0 1px 2px rgba(20,30,41,.06), 0 18px 40px -22px rgba(20,30,41,.28);
   color-scheme: light;
 }
@@ -159,6 +163,7 @@ h1,h2,h3,h4 { color: var(--ink); letter-spacing: -.02em; line-height: 1.18; font
 
 /* mermaid */
 .mermaid { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin: 1.5em 0; text-align: center; overflow-x: auto; }
+.mermaid svg { max-width: 100%; height: auto; }
 
 /* ---------- motion ---------- */
 @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

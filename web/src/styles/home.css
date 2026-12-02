@@ -69,7 +69,7 @@
 /* buttons */
 .viff-home .btn { display: inline-flex; align-items: center; gap: 9px; position: relative; font-family: var(--mono); font-size: 13.5px; font-weight: 500; padding: 11px 17px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; transition: transform .14s, box-shadow .18s, border-color .18s; white-space: nowrap; line-height: 1; }
 .viff-home .btn:hover { text-decoration: none; }
-.viff-home .btn-primary { color: #04131b; background: linear-gradient(180deg, var(--viff-brand-bright), var(--viff-brand)); box-shadow: 0 0 0 1px rgba(255,255,255,.14) inset, 0 10px 30px -10px rgba(var(--viff-brand-rgb), .8); }
+.viff-home .btn-primary { color: var(--on-brand); background: linear-gradient(180deg, var(--viff-brand-bright), var(--viff-brand)); box-shadow: 0 0 0 1px rgba(255,255,255,.14) inset, 0 10px 30px -10px rgba(var(--viff-brand-rgb), .8); }
 .viff-home .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 0 0 1px rgba(255,255,255,.2) inset, 0 16px 40px -12px rgba(var(--viff-brand-rgb), .95); }
 .viff-home .btn-primary .prompt { opacity: .5; }
 .viff-home .btn-ghost { background: color-mix(in srgb, var(--viff-panel) 62%, transparent); border-color: var(--viff-line); color: var(--viff-ink); backdrop-filter: blur(6px); }
