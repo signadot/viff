@@ -67,6 +67,10 @@ type PendingGate struct {
 type Status string
 
 const (
+	// Created: the task's record stands and no runner has taken it yet. A record is created
+	// so, before any runner is asked, and becomes Running when a runner has it. A runner never
+	// reports it: it is a status of the record alone.
+	Created Status = "created"
 	// Running: an executor is working the task.
 	Running Status = "running"
 	// Paused: a pause is in effect (Task.Pause). The task holds at its next boundary, so an
@@ -92,6 +96,19 @@ func (s Status) Terminal() bool {
 	}
 	return false
 }
+
+// IsLive reports whether a status is of a task that has not ended: Created, Running or Paused.
+// It is the one place that says so. No status at all is neither live nor an end.
+func (s Status) IsLive() bool {
+	switch s {
+	case Created, Running, Paused:
+		return true
+	}
+	return false
+}
+
+// LiveStatus is IsLive for a raw status string, as read off a record.
+func LiveStatus(s string) bool { return Status(s).IsLive() }
 
 // TerminalStatus reports whether a raw status string is a terminal end state —
 // for callers holding an untyped status (e.g. read off an entity payload).

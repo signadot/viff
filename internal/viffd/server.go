@@ -117,6 +117,8 @@ type Server struct {
 	// scope its records live in, what it is about, whom it acts for, and whom its questions
 	// naming nobody go to. Keyed by task id; read when the task's runner raises a question.
 	hosted sync.Map
+	// runs is the runs this process follows, and the launches of an id held apart (launch.go).
+	runs runs
 	// hostedMu orders the writes to hosted (host, repolicy, retire); reads take none. It guards
 	// hostedSerial, the serial of the last run hosted.
 	hostedMu     sync.Mutex
@@ -624,26 +626,20 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 		// every refusal below: a reference in its strings reached past what the firing bound
 		// (trigger's launch). Recorded here so the task id says why, with its occurrence.
 		if spec.Refusal != "" {
-			h := task.FailedHandle(fmt.Sprintf("spawn %s: %s", id, spec.Refusal))
-			s.reflect(rec, id, 0, h, meta)
-			return h
+			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %s", id, spec.Refusal))
 		}
 		// A RULE A TASK INSTALLED launches within the task, as its record says it was launched,
 		// bound as this firing bound it (chartertask.go).
 		if rule, ok := eng.Rule(ids.ChainRule(spec.Chain)); ok {
 			if err := s.heldByItsTask(rule, spec); err != nil {
-				h := task.FailedHandle(fmt.Sprintf("spawn %s: %v", id, err))
-				s.reflect(rec, id, 0, h, meta)
-				return h
+				return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, err))
 			}
 		}
 		// WHICH CREDENTIAL, resolved as the rule that named it — before the launch, so a spawn
 		// that may not spend what it asked for never starts.
 		key, kerr := credentialAt(st, by, spec.VirtualKey)
 		if kerr != nil {
-			h := task.FailedHandle(fmt.Sprintf("spawn %s: %v", id, kerr))
-			s.reflect(rec, id, 0, h, meta)
-			return h
+			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, kerr))
 		}
 		spec.VirtualKey = key
 		// THE LAUNCH AS BOUND, checked before anything is minted for it: its shape, as the runner
@@ -661,11 +657,8 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 			place, err = s.route(&l, nil)
 		}
 		if err != nil {
-			h := task.FailedHandle(fmt.Sprintf("spawn %s: %v", id, err))
-			s.reflect(rec, id, 0, h, meta)
-			return h
+			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, err))
 		}
-		meta.Runner, meta.RunnerName, meta.RunnerSubject = place.launcher.Ref(), place.name, place.subject
 		l.Occurrence = spec.Occurrence // which run it is, so the process can say so too
 		// A TASK ACTING FOR SOMEBODY ASKS THEM: `as: subject` runs on the asker's authority, so
 		// its own questions naming nobody are theirs, and a gate naming $principal asks them. A
@@ -673,9 +666,7 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 		// Before the credential, so a refused spawn mints none.
 		actsFor := mirror.ActsFor(by)
 		if err := mirror.CheckPrincipal(spec.Autonomy, actsFor); err != nil {
-			h := task.FailedHandle(fmt.Sprintf("spawn %s: %v", id, err))
-			s.reflect(rec, id, 0, h, meta)
-			return h
+			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, err))
 		}
 		// AND THE GATE'S CREDENTIAL, where the spawn asks for one: minted now, for this task, from
 		// what the firing's gates settled (gatecredential.go). A spawn that asks for one it cannot be
@@ -683,9 +674,7 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 		if spec.Credential != nil {
 			token, minted, cerr := s.mintCredential(base, eng, id, spec, by)
 			if cerr != nil {
-				h := task.FailedHandle(fmt.Sprintf("spawn %s: %v", id, cerr))
-				s.reflect(rec, id, 0, h, meta)
-				return h
+				return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, cerr))
 			}
 			// On the task's record from its first write: what it is good for and until when.
 			l.Credential, meta.Credential = token, minted
@@ -695,10 +684,7 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 			ht.answerers = []string{task.PrincipalAnswerer}
 			meta.Answerers = ht.answerers
 		}
-		serial := s.host(id, ht)
-		h := place.launcher.Launch(l)
-		s.reflect(rec, id, serial, h, meta)
-		return h
+		return s.launch(rec, id, ht, place, l, meta)
 	}
 }
 
@@ -1040,7 +1026,17 @@ func (s *Server) resumeTasks(store entity.Store, scope string, mine func(id stri
 		}
 		// Only a task its record says is live is one the last viff left running. A record
 		// with any other status is of a task that is over, whatever the status is.
-		if status := task.Status(entity.Str(ent.Payload, "status")); status != task.Running && status != task.Paused {
+		status := task.Status(entity.Str(ent.Payload, "status"))
+		if !status.IsLive() {
+			continue
+		}
+		run := mirror.RunOf(ent.Payload)
+		// A record no runner had taken is of a launch that stopped part way, and the launch was
+		// this process's before it stopped. Nothing here says what to launch, so it is over.
+		if status == task.Created {
+			if _, _, err := mirror.WriteEnd(store, ent.Ref.Name(), run, mirror.Orphaned(mirror.OrphanedNotTaken).Payload()); err != nil {
+				fmt.Fprintf(os.Stderr, "viff: reconcile: write %s: %v\n", ent.Ref, err)
+			}
 			continue
 		}
 		runnerRef := entity.Str(ent.Payload, "runner")
@@ -1075,6 +1071,7 @@ func (s *Server) resumeTasks(store entity.Store, scope string, mine func(id stri
 				}
 				serial := s.host(ent.Ref.Name(), ht)
 				s.reflect(store, ent.Ref.Name(), serial, h, mirror.Meta{
+					Run:     run,
 					Subject: subject, Runner: runnerRef, Chain: chain,
 					// Carried for the same reason chain is: Reflect REPLACES the payload, so
 					// provenance this does not hand back is provenance the resumed task
@@ -1122,7 +1119,7 @@ func (s *Server) resumeTasks(store entity.Store, scope string, mine func(id stri
 		// Its runtime was this process: the task ended with the viff instance that ran it, and its
 		// record says so. Only how it ended is written;
 		// the rest of what the task recorded stands.
-		if _, _, err := store.Write(entity.Write{At: ent.Ref.At(), Value: mirror.Orphaned(mirror.OrphanedWithViff).Payload()}); err != nil {
+		if _, _, err := mirror.WriteEnd(store, ent.Ref.Name(), run, mirror.Orphaned(mirror.OrphanedWithViff).Payload()); err != nil {
 			fmt.Fprintf(os.Stderr, "viff: reconcile: write %s: %v\n", ent.Ref, err)
 		}
 	}
@@ -2954,6 +2951,14 @@ func (s *Server) reflect(store entity.Store, id string, serial uint64, h task.Ha
 	}
 	// Followed while this viff instance runs: the one that comes next follows it again (resume).
 	m.Done = s.ctxOrBackground().Done()
+	// ONE MIRROR FOR A RUN IN THIS PROCESS: a run already followed here is not followed twice.
+	if run := m.Run; run != "" {
+		if !s.runs.follow(id, run, h) {
+			return
+		}
+		ended := m.Ended
+		m.Ended = func() { s.runs.over(id, run); ended() }
+	}
 	mirror.Reflect(store, id, h, m)
 }
 
@@ -3455,11 +3460,8 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 	// The same scope the record above goes to, so this run's questions reach the docket of
 	// whoever asked for it rather than everybody's; and whom it acts for, which its rows naming
 	// nobody ask.
-	serial := s.host(id, hostedTask{scope: scope, subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, named}})
-	h := place.launcher.Launch(l)
 	eng := s.engineOf(scope)
-	s.reflect(store, id, serial, h, mirror.Meta{
-		Runner: place.launcher.Ref(), RunnerName: place.name, RunnerSubject: place.subject,
+	h := s.launch(store, id, hostedTask{scope: scope, subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, mirror.Meta{
 		// What it was asked and what ran it, on the record as a rule's spawn puts them: the
 		// two facts a reader of this task wants beside its status, and for a task on a named
 		// runner the record is the only place they can be read without that runner.
