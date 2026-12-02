@@ -245,6 +245,51 @@ func TestAFullSubscriberIsReseededWhileTheOtherStreamsOn(t *testing.T) {
 	}
 }
 
+// A dropped subscriber that reads nothing is not walked for nothing: its catch-up is a walk of
+// the whole slice with a payload for every change since it fell behind, and the reseed makes it
+// only once the subscriber has room to take it. Once it reads, it is caught up as before.
+func TestAStalledSubscriberIsNotWalkedUntilItHasRoom(t *testing.T) {
+	defer func(n int) { pumpBacklog = n }(pumpBacklog)
+	pumpBacklog = 20
+	s := openStore(t)
+	ref := RefAt("demo", "pr", "1")
+	slow, unsub, err := s.WatchSubtree(3, "demo", "pr")
+	if err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	defer unsub()
+
+	// Enough commits to fill its channel and its backlog, and drop it.
+	n := cap(slow) + pumpBacklog + 50
+	for i := 0; i < n; i++ {
+		set(t, s, ref, Obj{"n": fmt.Sprint(i)}.Payload())
+	}
+	// Ten reseed intervals and more, reading nothing.
+	before := pumpReseedWalks.Load()
+	time.Sleep(15 * pumpReseedAfter)
+	if walks := pumpReseedWalks.Load() - before; walks != 0 {
+		t.Fatalf("a subscriber with no room was walked %d times while it read nothing", walks)
+	}
+
+	// It reads, and is caught up with the net: the last state, said as a resync.
+	var last Commit
+	deadline := time.After(5 * time.Second)
+	for Str(lastTo(last), "n") != fmt.Sprint(n-1) {
+		select {
+		case c, ok := <-slow:
+			if !ok {
+				t.Fatal("the stream closed")
+			}
+			last = c
+		case <-deadline:
+			t.Fatalf("never caught up to n=%d; last %+v", n-1, last)
+		}
+	}
+	if !last.resync {
+		t.Fatal("the commit that caught it up does not say it is a resync")
+	}
+}
+
 // lastTo is the level of the one entity a commit carries, or nil for none.
 func lastTo(c Commit) Payload {
 	if len(c.Changes) == 0 {
