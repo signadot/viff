@@ -590,10 +590,28 @@ engine carries on from its cursor, and it looks at no standing state again. Its 
 reconcile of each record, most of which wait on something. The exception is a cursor older
 than the history kept (section 5), which is paced as above.
 
-To measure before building: how many conditional commits a second the store takes with the
-suspension condition attached, and how many subjects the largest rule matches at install.
-The length of a storm is the second times the commits a firing costs, over the first. Not
-measured.
+**Measured** (`design/measure`, 2026-12-03; a fresh logd on the same machine, one writer,
+one commit after another; commits a second):
+
+| commit | nothing else standing | 1,000 records and subjects beside | 5,000 beside |
+|---|---|---|---|
+| take: create a record if absent | 1,050 | 800 | 520 |
+| move: record as read, 20 suspensions as read | 600 | 500 | 220 |
+| write: no mark, record owing, suspensions as read | 420 | 340 | 160 |
+| a patch with no condition | 720 | 740 | 630 |
+
+So a position that spawns, at five commits, is 30 to 100 firings a second on this machine,
+and a rule matching 700 subjects is installed in 7 to 25 seconds. That does not send the
+design back. Three things the numbers do not say:
+
+- They fall as more stands beside what is written, and were measured to 5,000 only.
+  Entities standing elsewhere in the store cost much less: 20,000 of them took a
+  one-condition commit from 810 to 420 a second.
+- A comment in `pkg/io/reflector.go` gives 3 to 24 conditional commits a second. That was
+  not reproduced here, and what it was measured on is not recorded.
+- It is one writer on a laptop. A deployed store over a network was not measured, and nor
+  was how many subjects the largest rule in use matches: the rehearsal before the deploy
+  (`PLAN.md`, stage 7) is where both are seen.
 
 ## 13. Decisions, and what is left
 
@@ -667,11 +685,34 @@ and is built and tested first; it deploys with the rest.
   (tested, as the system and as a rule's principal).
 - A read at a past commit that the store cannot answer exactly is an error, and a replay from
   below the kept history is refused with `ErrReplayTooOld`, naming the commit history is kept
-  from. Open tony issue `sxs8gfghh12ksk3ax1n0` says a read just inside the cutoff can be
-  answered at the wrong snapshot; its status is not checked.
-- Ordinary writes merge, so another writer of the subject leaves the mark alone. A writer
-  that replaces a subject whole would erase it; none was found, and not every writer was
-  checked.
+  from. Tony issue `sxs8gfghh12ksk3ax1n0` is open (read 2026-12-03): a read at a commit
+  shortly after a compaction can be refused as too old though the commit is inside what is
+  kept. For point 7 above that is a patch that cannot be worked out, and so trouble, sooner
+  than the retention says. It is an error and not a wrong answer.
+- Ordinary writes merge, so another writer of the subject leaves the mark alone.
+
+**Read in the code for stage 0, 2026-12-03:**
+
+- **A writer did replace subjects whole: the source reflector.** It compared what a source
+  answered with the subject as stored, `@sys` included, so a subject carrying anything under
+  `@sys` never equalled the answer, was written again at every pass, and the write removed
+  `@sys`. That erased today's sequence progress as it would have erased the mark. Fixed in
+  `pkg/io/reflector.go`: what stands under `@sys` is not the source's and is left out of
+  the comparison and of the replace (`TestAReflectionLeavesTheReservedPartStanding`). The
+  mark stays where point 1 puts it. `entity.ReplaceAt` and `entity.Raw` still remove
+  `@sys` for any other caller that hands them a value read whole.
+- **An answer on a withdrawn ask of a rule's is refused today by memory, not by the
+  record.** `settle` (`internal/viffd/server.go`) writes no claim for a gate question
+  nobody in this process waits on. The reconciler has no waiter. So for a rule's ask the
+  answer is one conditional write: `followed` and `status: answered` together, if the
+  status is `pending` and no `followed` stands. A withdrawn or settled ask refuses it, and
+  the reconciler reads the answer from the record.
+- **Ballots** that do not settle are written on the ask's record as they are cast, and the
+  one that reaches the threshold rides the settling write. Nothing here depends on them.
+- **A runner asked to attach to a task it does not have** answers 404 with the `Answered`
+  header, which a caller can tell from a runner that cannot be reached.
+- **"No mark" as a condition** is a `!not` pattern on the subject. A `Require` with
+  `Absent` at a path inside an entity does not test that path.
 
 **Considered and dropped**, for getting the record's move and the subject's writes into one
 commit:
