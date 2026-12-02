@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import Navbar from '../components/Navbar.astro';
+import ArchitectureFlow from '../components/ArchitectureFlow.tsx';
 import systems from '../../../docs/_data/systems.json';
 import '../styles/home.css';
 
@@ -158,11 +159,25 @@ const systemList = systems.systems as SystemDoc[];
       </div>
     </section>
 
+    <!-- ARCHITECTURE (interactive, React island) -->
+    <section id="architecture">
+      <div class="wrap">
+        <div class="reveal">
+          <div class="kicker"><span class="no">05</span><span class="eyebrow">The whole picture</span></div>
+          <div class="section-head"><h2>Systems in, the store at the centre, actions back out.</h2>
+            <p>The architecture as one graph — drag a node, scroll to zoom. An <span class="mono-accent">iod</span> mirrors each system into the store; a charter reacts; a gate decides; the action writes data and acts back out.</p></div>
+        </div>
+        <div class="reveal" style="margin-top:32px">
+          <ArchitectureFlow client:visible />
+        </div>
+      </div>
+    </section>
+
     <!-- SYSTEMS -->
     <section id="systems">
       <div class="wrap">
         <div class="reveal">
-          <div class="kicker"><span class="no">05</span><span class="eyebrow">Systems</span></div>
+          <div class="kicker"><span class="no">06</span><span class="eyebrow">Systems</span></div>
           <div class="section-head"><h2>Viff watches the systems your work already lives in.</h2>
             <p><strong>{systems.counts.systems} systems</strong> a task can reach, <strong>{systems.counts.verbs} verbs</strong> in all. This list is generated from viff's own system documents, so it never drifts from what the runtime honours — and you can add another with one function.</p></div>
         </div>
@@ -182,7 +197,7 @@ const systemList = systems.systems as SystemDoc[];
     <section>
       <div class="wrap">
         <div class="reveal">
-          <div class="kicker"><span class="no">06</span><span class="eyebrow">Shared, not personal</span></div>
+          <div class="kicker"><span class="no">07</span><span class="eyebrow">Shared, not personal</span></div>
           <div class="section-head"><h2>One instance for the team. Every decision on the record.</h2></div>
         </div>
         <div class="gov">
