@@ -3,6 +3,10 @@ import Base from '../layouts/Base.astro';
 import Navbar from '../components/Navbar.astro';
 import systems from '../../../docs/_data/systems.json';
 import '../styles/home.css';
+
+interface SystemVerb { name: string }
+interface SystemDoc { name: string; verbs: SystemVerb[] }
+const systemList = systems.systems as SystemDoc[];
 ---
 <Base>
   <Navbar />
@@ -163,10 +167,10 @@ import '../styles/home.css';
             <p><strong>{systems.counts.systems} systems</strong> a task can reach, <strong>{systems.counts.verbs} verbs</strong> in all. This list is generated from viff's own system documents, so it never drifts from what the runtime honours — and you can add another with one function.</p></div>
         </div>
         <div class="sys-sheet reveal" role="table" aria-label="Every system a task can reach and the verbs it may call">
-          {systems.systems.map((s: any) => (
+          {systemList.map((system) => (
             <div class="sys-row" role="row">
-              <span class="sys-sys" role="cell"><span class="dot"></span>{s.name}</span>
-              <span class="sys-verbs" role="cell">{s.verbs.map((v: any) => <span class="verb">{v.name}</span>)}</span>
+              <span class="sys-sys" role="cell"><span class="dot"></span>{system.name}</span>
+              <span class="sys-verbs" role="cell">{system.verbs.map((verb) => <span class="verb">{verb.name}</span>)}</span>
             </div>
           ))}
         </div>
