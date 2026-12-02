@@ -65,7 +65,29 @@ web/
       global.css          tokens + prose + code cards
       home.css            landing only
   scripts/highlight.py    Pygments bridge (tony highlighting)
+  scripts/og-template.html  source for the social share image
   content.config.ts       which docs pages are published
 ```
 
 Everything is self-contained — no external fonts or scripts at runtime.
+
+## SEO & social
+
+`Base.astro` emits the canonical URL, Open Graph and Twitter card tags, and a
+`theme-color`; the homepage adds JSON-LD (`WebSite` + `SoftwareApplication`).
+Per-page descriptions come from each doc's first paragraph (`lib/excerpt.ts`).
+`@astrojs/sitemap` writes `sitemap-index.xml` at build; `public/robots.txt`
+points crawlers at it.
+
+### Social / OG image
+
+The share card is `public/og.png` (1200×630), rendered from
+`scripts/og-template.html`. To update it, edit the template, then regenerate
+with a headless Chrome:
+
+```sh
+chrome --headless --force-device-scale-factor=2 --window-size=1200,630 \
+  --default-background-color=00000000 \
+  --screenshot=og@2x.png scripts/og-template.html
+sips -z 630 1200 og@2x.png --out public/og.png   # downscale the 2x for crisp text
+```

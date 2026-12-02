@@ -1,0 +1,102 @@
+<!doctype html>
+<!--
+  Source for the social share image (public/og.png, 1200x630). Edit here, then
+  regenerate with a headless Chrome (see web/README.md → "Social / OG image"):
+
+    chrome --headless --force-device-scale-factor=2 --window-size=1200,630 \
+      --default-background-color=00000000 \
+      --screenshot=og@2x.png scripts/og-template.html
+    sips -z 630 1200 og@2x.png --out public/og.png
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1200px; height: 630px; }
+  :root {
+    --ground: #080D13; --panel: #111A24; --line: #223040;
+    --ink: #EAF0F6; --ink-dim: #9FADBC; --ink-faint: #637282;
+    --brand: #6FB8E0; --brand-bright: #A6E0F5;
+    --auto: #3BD79A; --ask: #FFC24B; --park: #94A2C6;
+    --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  body {
+    position: relative; overflow: hidden; background: var(--ground);
+    font-family: var(--font); color: var(--ink);
+    padding: 72px 80px; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  /* atmosphere */
+  .glow {
+    position: absolute; width: 760px; height: 760px; right: -200px; top: -320px;
+    background: radial-gradient(circle, rgba(111,184,224,.20), rgba(111,184,224,0) 62%);
+    filter: blur(6px);
+  }
+  .grid {
+    position: absolute; inset: 0; opacity: .5;
+    background-image:
+      linear-gradient(rgba(34,48,64,.35) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(34,48,64,.35) 1px, transparent 1px);
+    background-size: 48px 48px;
+    -webkit-mask-image: radial-gradient(120% 100% at 85% 0%, #000 0%, transparent 70%);
+            mask-image: radial-gradient(120% 100% at 85% 0%, #000 0%, transparent 70%);
+  }
+  .edge { position: absolute; left: 0; top: 0; bottom: 0; width: 5px;
+    background: linear-gradient(180deg, var(--auto), var(--ask) 50%, var(--park)); }
+  .content { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: space-between; height: 100%; }
+
+  .top { display: flex; align-items: center; gap: 18px; }
+  .top img { height: 42px; width: auto; display: block; }
+
+  .mid { margin-top: auto; margin-bottom: auto; }
+  .eyebrow { display: flex; align-items: center; gap: 22px; margin-bottom: 26px; }
+  .gate { display: flex; align-items: center; gap: 10px; font-family: var(--mono);
+    font-size: 17px; letter-spacing: .04em; color: var(--ink-dim); text-transform: lowercase; }
+  .dot { width: 13px; height: 13px; border-radius: 50%; }
+  .d-auto { background: var(--auto); box-shadow: 0 0 16px rgba(59,215,154,.55); }
+  .d-ask  { background: var(--ask);  box-shadow: 0 0 16px rgba(255,194,75,.5); }
+  .d-park { background: var(--park); box-shadow: 0 0 14px rgba(148,162,198,.4); }
+
+  h1 { font-size: 66px; line-height: 1.04; letter-spacing: -.028em; font-weight: 700;
+    max-width: 940px; color: var(--ink); }
+  h1 .accent { color: var(--brand-bright); }
+  p.sub { margin-top: 26px; font-size: 27px; line-height: 1.45; color: var(--ink-dim);
+    max-width: 880px; font-weight: 400; }
+
+  .bottom { display: flex; align-items: center; justify-content: space-between; }
+  .url { font-family: var(--mono); font-size: 22px; color: var(--ink-faint); letter-spacing: .02em; }
+  .url b { color: var(--brand); font-weight: 500; }
+  .cmd { font-family: var(--mono); font-size: 20px; color: var(--ink);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 20px; }
+  .cmd .prompt { color: var(--auto); }
+</style>
+</head>
+<body>
+  <div class="edge"></div>
+  <div class="glow"></div>
+  <div class="grid"></div>
+
+  <div class="content">
+    <div class="top">
+      <img src="../public/viff-logo-dark.svg" alt="viff" />
+    </div>
+
+    <div class="mid">
+      <div class="eyebrow">
+        <span class="gate"><span class="dot d-auto"></span>auto</span>
+        <span class="gate"><span class="dot d-ask"></span>ask</span>
+        <span class="gate"><span class="dot d-park"></span>park</span>
+      </div>
+      <h1>Delivery work that runs&nbsp;itself&nbsp;— <span class="accent">as far as you let&nbsp;it.</span></h1>
+      <p class="sub">A shared runtime for agents, scripts, and people. Every action passes a gate you write: run it, ask first, or park it for review.</p>
+    </div>
+
+    <div class="bottom">
+      <div class="url"><b>viff.dev</b> · open-source Go runtime</div>
+      <div class="cmd"><span class="prompt">$</span> viff up</div>
+    </div>
+  </div>
+</body>
+</html>

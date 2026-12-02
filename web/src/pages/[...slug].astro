@@ -1,6 +1,7 @@
 ---
 import { getCollection, render } from 'astro:content';
 import Doc from '../layouts/Doc.astro';
+import { excerpt } from '../lib/excerpt';
 
 export async function getStaticPaths() {
   const entries = await getCollection('docs');
@@ -17,7 +18,11 @@ const { entry } = Astro.props;
 const { Content, headings } = await render(entry);
 // the h1's text carries the '#' appended by rehype-autolink-headings — strip it
 const title = (headings.find((h) => h.depth === 1)?.text ?? entry.id).replace(/\s*#\s*$/, '');
+const description = excerpt(
+  entry.body ?? '',
+  `${title} — part of the viff documentation.`,
+);
 ---
-<Doc title={title} headings={headings}>
+<Doc title={title} description={description} headings={headings}>
   <Content />
 </Doc>
