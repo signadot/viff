@@ -1,0 +1,194 @@
+# Putting the three designs in place
+
+Status: plan, nothing built. Written 2026-12-02.
+
+## Why
+
+Three documents say what the trigger engine should become:
+
+- `TASK-RECORDS.md`: a task's end is final, its record stands before a runner is asked, and
+  a launch of something already being worked attaches.
+- `RULE-REVISIONS.md`: charter changes go through one queue; a rule is installed as
+  revisions that are never changed.
+- `OBLIGATION-RECORD.md`: a firing is one record in the store, and the engine reconciles
+  records.
+
+They were written to stop the engine's state living in memory across several packages, which
+is what made it hard to prove and slow to fix. This document says in what order to build
+them, what has to be settled first, and how each stage is known to be right before the next
+starts. It does not repeat the designs.
+
+Two facts shape it. **They deploy together**, with every charter removed before the deploy
+and installed again after. And **the old engine is deleted, not migrated**: so the new parts
+are built beside it and switched to, and no stage has to keep the old engine working on new
+records.
+
+## The order, and why
+
+| Stage | What | Built where | Depends on |
+|---|---|---|---|
+| 0 | settle what is open; measure the store | no code | nothing |
+| 1 | task records | in place, in the mirror, viffd and the runner client | 0 |
+| 2 | what the store and permissions must offer | in place, in `pkg/entity` | 0 |
+| 3 | the queue and the heads | a new package | 2 |
+| 4 | the reconciler | a new package | 1, 2, 3 |
+| 5 | the switch | viffd wiring; the old engine removed | 4 |
+| 6 | docs | `docs/` | 5 |
+| 7 | the deploy | operations | 6 |
+
+Stage 1 is first among the code because it changes code that stays, needs none of the open
+decisions about firings, and fixes things that are wrong today. Stages 1 and 2 do not touch
+each other and can go side by side. Stage 3 comes before 4 because a firing obligation
+record names a rule revision, and the reconciler reads heads and cancel marks; the queue
+needs nothing from the reconciler but one number, how far behind it is.
+
+## Stage 0. Settle and measure
+
+Nothing is built until these are closed. Each is a line in one of the designs.
+
+**To decide** (Scott's):
+
+- `OBLIGATION-RECORD.md`, "To confirm": eight points, among them where the mark is, the
+  read grants, a suspended firing being taken, the history fallback, and what an action's
+  patch reads.
+- `RULE-REVISIONS.md`, "Chosen here, to confirm" and "Left": eight points, among them one
+  queue for the tree, whether a new revision of a standing rule waits for the engine,
+  history pruning, and who may add to the queue.
+- `TASK-RECORDS.md`, "To confirm": that the first end wins, and what happens at restart to
+  a task a person started.
+
+**To read in the code**, because the designs say they were not:
+
+- whether an answer can be written on an ask already withdrawn, and what is meant then;
+- ballots;
+- what a runner answers when asked to attach to an id it does not have;
+- whether any writer replaces a subject whole, which would erase the mark;
+- the status of tony issue `sxs8gfghh12ksk3ax1n0`, on reads just inside the history cutoff.
+
+**To measure.** How many conditional commits a second the store takes, with a condition on
+the whole suspensions place attached, and how many subjects the largest rule in use matches
+when it is installed. A firing costs about five commits a position that spawns. If the
+storm that follows from those numbers is too long even one rule at a time, the design
+changes before anything is built on it, not after.
+
+Done when: every point above has an answer written into its design, and the measurement is
+in `OBLIGATION-RECORD.md` section 12.
+
+## Stage 1. Task records
+
+`TASK-RECORDS.md`, steps 1 to 3, in that order: final ends, then the record before the
+launch with the `created` status and `IsLive`, then attach. Step 4 changes nothing in how an
+ask settles and is done with stage 4.
+
+The old engine keeps running through this stage, so it is also the check that nothing else
+moved: the existing tests pass unchanged except where they asserted a behaviour the plan
+removes, and each such test is listed with the reason.
+
+Done when: every row of the three test tables in `TASK-RECORDS.md` is a test that passes.
+
+## Stage 2. What the store and permissions must offer
+
+Four things, each small, each tested by itself against the store:
+
+1. A grant that lets a rule's own principal read its firing obligation records, its
+   revision's cancel mark and the suspensions place, usable only by the engine. (Tried in a
+   throwaway test; to be written properly.)
+2. A place where creating a record gives no ownership, for the queue's sealed requests.
+3. A principal that names a rule and a revision and resolves to that revision's owner.
+4. Reading which rules stand, and a subject, at a past commit, with a plain error when
+   history no longer reaches it.
+
+Done when: each has a test with its answer known beforehand, including the refusals: the
+rule's owner in person reads none of the granted places; a caller cannot change a request
+it added.
+
+## Stage 3. The queue and the heads
+
+`RULE-REVISIONS.md`. A new package, with no engine: add a request, process it, heads, cancel
+marks, what `viff c` reports. The engine's side of pacing is one function the processor
+calls, which in this stage is a stub that tests set.
+
+Done when: every statement of the `design/revisions` model is a test against the real store,
+and so is each of its four wrong variants, as a test that the wrong thing is refused; and
+the worked example of section 11 runs as written.
+
+## Stage 4. The reconciler
+
+`OBLIGATION-RECORD.md`. A new package. Built step by step in the order of the walk, each
+step complete before the next:
+
+1. the cursor and the take, with the hold and `owed`;
+2. the gate: asks put, held under a suspension and put again, the verdict, the recheck;
+3. move, write, skip, derives, start;
+4. create, place, ask a runner, and the ends the system writes;
+5. cancel, and `onCancelled`;
+6. the history fallback, and pacing.
+
+For every step, three kinds of test:
+
+- **Its commit.** The step makes exactly the commit its row in section 7 says, with exactly
+  the conditions its row lists. Each condition has a test in which it alone fails and the
+  commit does not land.
+- **A crash on either side of it.** The engine is stopped before and after the commit and
+  started again, and ends where an uninterrupted run ends. This is section 8's table.
+- **The model's statements**, over the real store, for the paths the step completes.
+
+Done when: every row of sections 7 and 8, and every row of "what else can happen" in
+section 11, is a test that passes; and every one of the model's nine wrong variants is a
+test that the code refuses to do the wrong thing.
+
+## Stage 5. The switch
+
+viffd is wired to the new packages and the old engine is removed: everything under "What
+goes away" in both designs. This is one change, because the two engines do not share
+records. The user-facing documents that describe the old behaviour are rewritten in the same
+change: `docs/trigger-model.md`, `docs/reference/gates.md` where it describes restart and
+the gap after an answer, and the charter commands.
+
+Done when: the existing end-to-end tests pass against the new engine, with each one that
+had to change listed and the reason given; and nothing imports the removed packages.
+
+## Stage 6. The docs
+
+A pass over the docs which updates the reference material with the full designs and
+reference to `lp`.
+
+
+## Stage 7. The deploy
+
+Every charter is uninstalled, the new viff is deployed, and the charters are installed
+again through the queue, which paces them. Tasks running at the uninstall are left to end
+or are cancelled first: the new engine owes them nothing.
+
+Before it: one rehearsal against a copy of a real store, to see the install storm with real
+subjects and compare it with stage 0's number.
+
+## How it is known to be right
+
+The designs name two models, `design/firing` and `design/revisions`, each searched whole.
+They say what the design promises; they say nothing about the code. The link is the tests
+of stages 3 and 4: one test per condition of every commit, one per crash point, and one per
+wrong variant. That is the whole of what has to be shown of the code, and it is local to
+each step, which is what the designs were for.
+
+Whether the static prover is also pointed at the new packages is a separate decision. The
+new code is shaped for it, one function per step and one commit per function, but nothing
+here depends on it.
+
+## Housekeeping before stage 1
+
+- (Done: the modelling library is in viff, at `internal/lp`, copied from proofex, and the
+  two models import it from there. The static prover is a module of its own and is not
+  copied.)
+- (Done: `LIFECYCLE-PROOF.md`, which these documents supersede, is removed.)
+- (Done: the prover work in `claims` and `flow`, which was about the old engine, is dropped,
+  and with it the `replace` in `go.mod`.)
+- The four documents and the models are committed on a branch before anything is built
+  from them.
+
+## What could change this plan
+
+- The measurement in stage 0. It is the one thing that can send the firing design back.
+- A writer that replaces subjects whole. The mark would then need a different home.
+- A decision that the three do not deploy together after all. Stage 1 would then need the
+  in-between behaviour this plan leaves out.
