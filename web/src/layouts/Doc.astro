@@ -8,8 +8,8 @@ import { getTabs, flatten } from '../data/nav';
 import { demos } from '../data/demos';
 import type { MarkdownHeading } from 'astro';
 
-interface Props { title?: string; headings?: MarkdownHeading[] }
-const { title, headings = [] } = Astro.props;
+interface Props { title?: string; description?: string; headings?: MarkdownHeading[] }
+const { title, description, headings = [] } = Astro.props;
 const current = Astro.url.pathname.replace(/\/$/, '');
 const demo = demos[current.replace(/^\//, '')]; // the page's animated demo, if any
 const flat = flatten(await getTabs());
@@ -17,7 +17,7 @@ const idx = flat.findIndex((i) => `/${i.slug}` === current);
 const prev = idx > 0 ? flat[idx - 1] : null;
 const next = idx >= 0 && idx < flat.length - 1 ? flat[idx + 1] : null;
 ---
-<Base title={title}>
+<Base title={title} description={description} ogType="article">
   <Navbar />
   <div class="docs-grid">
     <Sidebar />

@@ -8,8 +8,33 @@ import '../styles/home.css';
 interface SystemVerb { name: string }
 interface SystemDoc { name: string; verbs: SystemVerb[] }
 const systemList = systems.systems as SystemDoc[];
+
+// Structured data: viff as an open-source developer tool + the site itself.
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      name: 'viff',
+      url: 'https://viff.dev/',
+      description: "A shared runtime for a team's software delivery work — agents, scripts and people, under rules you write.",
+    },
+    {
+      '@type': 'SoftwareApplication',
+      name: 'viff',
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Linux, macOS',
+      url: 'https://viff.dev/',
+      description: 'An open-source Go runtime that governs software delivery work. It watches GitHub, Slack, Linear and your repos, reacts via rules you write, and every action passes a gate you control: auto, ask, or park.',
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      license: 'https://github.com/signadot/viff/blob/main/LICENSE',
+      codeRepository: 'https://github.com/signadot/viff',
+    },
+  ],
+};
 ---
 <Base>
+  <script type="application/ld+json" slot="head" set:html={JSON.stringify(jsonLd)} />
   <Navbar />
 
   <!-- backdrop layers: aurora atmosphere, animated signal mesh, masked grid -->
