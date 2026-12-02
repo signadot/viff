@@ -1,4 +1,5 @@
 import { defineConfig } from 'astro/config';
+import react from '@astrojs/react';
 import rehypeSlug from 'rehype-slug';
 import rehypeAutolinkHeadings from 'rehype-autolink-headings';
 import { visit } from 'unist-util-visit';
@@ -95,6 +96,7 @@ function rehypePygments() {
 
 export default defineConfig({
   site: 'https://viff.dev',
+  integrations: [react()],
   prefetch: { prefetchAll: true },
   // The landing's charter card and terminal are plain <div>s with white-space:pre,
   // so keep their literal newlines instead of collapsing them.
