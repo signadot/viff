@@ -20,14 +20,21 @@ const fullTitle = title ? `${title} · viff` : 'viff — delivery work that runs
   <ClientRouter />
   <script is:inline>
     // Mark that JS is on (the landing hides its reveal sections until then) and
-    // apply the saved / preferred theme before first paint to avoid a flash.
+    // apply the saved / preferred theme before paint — both on first load and
+    // after every view transition, since the swapped-in <html> resets the attribute.
     (function () {
-      document.documentElement.classList.add('js');
-      try {
-        var saved = localStorage.getItem('viff-theme');
-        if (saved) document.documentElement.setAttribute('data-theme', saved);
-        else if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.setAttribute('data-theme', 'light');
-      } catch (e) {}
+      function applyTheme() {
+        var root = document.documentElement;
+        root.classList.add('js');
+        try {
+          var saved = localStorage.getItem('viff-theme');
+          if (saved) root.setAttribute('data-theme', saved);
+          else if (matchMedia('(prefers-color-scheme: light)').matches) root.setAttribute('data-theme', 'light');
+          else root.removeAttribute('data-theme');
+        } catch (e) {}
+      }
+      applyTheme();
+      document.addEventListener('astro:after-swap', applyTheme);
     })();
   </script>
 </head>
