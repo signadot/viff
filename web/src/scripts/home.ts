@@ -14,13 +14,16 @@ const prefersReducedMotion = () =>
   matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Fade each `.reveal` section in as it scrolls into view, with a small stagger. */
-function revealSectionsOnScroll(): void {
+type Cleanup = () => void;
+const noop: Cleanup = () => {};
+
+function revealSectionsOnScroll(): Cleanup {
   const sections = document.querySelectorAll<HTMLElement>('.viff-home .reveal');
-  if (sections.length === 0) return;
+  if (sections.length === 0) return noop;
 
   if (!('IntersectionObserver' in window)) {
     sections.forEach((el) => el.classList.add('in'));
-    return;
+    return noop;
   }
 
   const observer = new IntersectionObserver(
@@ -38,12 +41,14 @@ function revealSectionsOnScroll(): void {
     el.style.transitionDelay = `${Math.min(i % 6, 5) * 55}ms`;
     observer.observe(el);
   });
+
+  return () => observer.disconnect();
 }
 
 /** A looping stream of example reactions — what viff looks like while it runs. */
-function runReactionFeed(): void {
+function runReactionFeed(): Cleanup {
   const feed = document.getElementById('viff-feed');
-  if (!feed) return;
+  if (!feed) return noop;
 
   // [subject, what changed, what viff did, gate mode]
   const events: [string, string, string, 'auto' | 'ask' | 'park'][] = [
@@ -84,22 +89,24 @@ function runReactionFeed(): void {
 
   // Seed the panel full, then stream a new row in at the top on an interval.
   for (let i = 0; i < VISIBLE_ROWS - 1; i++) feed.appendChild(makeRow());
-  if (prefersReducedMotion()) return;
+  if (prefersReducedMotion()) return noop;
 
-  setInterval(() => {
+  const timer = window.setInterval(() => {
     feed.insertBefore(makeRow(), feed.firstChild);
     while (feed.children.length > VISIBLE_ROWS) feed.lastChild?.remove();
   }, 2100);
+
+  return () => clearInterval(timer);
 }
 
 /**
  * The faint moving network behind the page: drifting nodes joined by lines,
  * with the occasional pulse of light traveling an edge in a gate colour.
  */
-function animateSignalMesh(): void {
+function animateSignalMesh(): Cleanup {
   const canvas = document.getElementById('viff-mesh') as HTMLCanvasElement | null;
   const ctx = canvas?.getContext('2d');
-  if (!canvas || !ctx) return;
+  if (!canvas || !ctx) return noop;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const LINK_DISTANCE = 150 * dpr; // nodes closer than this are joined
@@ -221,7 +228,7 @@ function animateSignalMesh(): void {
   }
 
   let resizeTimer: number;
-  addEventListener('resize', () => {
+  const handleResize = () => {
     clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
       cancelAnimationFrame(frameHandle);
@@ -229,14 +236,25 @@ function animateSignalMesh(): void {
       if (prefersReducedMotion()) drawNodesAndEdges();
       else frame();
     }, 200);
-  });
+  };
+  addEventListener('resize', handleResize);
+
+  return () => {
+    cancelAnimationFrame(frameHandle);
+    clearTimeout(resizeTimer);
+    removeEventListener('resize', handleResize);
+  };
 }
 
+// Astro's ClientRouter re-fires astro:page-load on every navigation, so tear down
+// the previous page's feed interval, animation loop and listeners before re-init.
+let landingCleanups: Cleanup[] = [];
+
 function initLanding(): void {
+  landingCleanups.forEach((cleanup) => cleanup());
+  landingCleanups = [];
   if (!document.querySelector('.viff-home')) return; // not the landing
-  revealSectionsOnScroll();
-  runReactionFeed();
-  animateSignalMesh();
+  landingCleanups.push(revealSectionsOnScroll(), runReactionFeed(), animateSignalMesh());
 }
 
 document.addEventListener('astro:page-load', initLanding);

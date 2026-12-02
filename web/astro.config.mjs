@@ -14,7 +14,9 @@ const DOCS = fileURLToPath(new URL('../docs', import.meta.url));
 const SYSTEMS = JSON.parse(readFileSync(new URL('../docs/_data/systems.json', import.meta.url), 'utf8'));
 
 // ---- excluded (repository-only) pages: links to these go to GitHub ----
-const EX_DIRS = ['articles/', 'design/', 'platform/', 'overrides/', 'reference/examples/'];
+// Repository-only directories — links to pages here go to GitHub. Articles are
+// published (they have an Articles tab), so they are NOT excluded.
+const EX_DIRS = ['design/', 'platform/', 'overrides/', 'reference/examples/'];
 const EX_FILES = new Set([
   'platform.md','repository.md','seams.md','io.md','runners.md','task-control.md',
   'attached-resolvers.md','change-events.md','cycle-throttle.md','external-tasks.md',
