@@ -165,6 +165,10 @@ var pumpBacklog = 4096
 // test that holds two subscribers on one prefix open one watch.
 var pumpOpens atomic.Int64
 
+// pumpReseedWalks counts the catch-up walks the reseed makes for dropped subscribers: an
+// instrument for the test that holds a stalled subscriber is not walked for nothing.
+var pumpReseedWalks atomic.Int64
+
 // subtreeHealAfter and subtreeHealMax bound how long a subtree watch can be DEAD WITHOUT
 // KNOWING IT before it finds out.
 //
@@ -575,14 +579,24 @@ func (p *pump) markProgress(sb *sub, commit int64) {
 
 // retry drains every backlog and tries every dropped subscriber again, under p.mu, and says
 // whether anything is still waiting.
+//
+// ONLY ONE WITH ROOM IS WALKED. A dropped subscriber's catch-up is a walk of the whole slice
+// from where it fell behind, with a payload built for every entity that changed since — and a
+// subscriber that has read nothing since the last try has no room for it, so the walk would be
+// thrown away when hand refuses it. A consumer stalled on a read the store cannot answer was
+// walked that way ten times a second, every walk garbage, which is collection pressure on a
+// store that is already behind (issue 29). emit asks the same question before it walks one.
 func (p *pump) retry() bool {
 	p.reseed = false
 	for _, sb := range p.subs {
 		sb.drain()
-		if sb.dropped {
+		if sb.dropped && sb.room() {
+			pumpReseedWalks.Add(1)
 			p.deliver(sb, true)
 		}
-		if len(sb.backlog) > 0 {
+		// Still dropped is still waiting, backlog or not: with none to drain, nothing else
+		// would bring this one round again.
+		if sb.dropped || len(sb.backlog) > 0 {
 			p.reseed = true
 		}
 	}
