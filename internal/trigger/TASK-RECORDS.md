@@ -1,6 +1,7 @@
 # Task records: final ends, a record before the launch, and attach
 
-Status: plan, nothing built. Written 2026-12-02.
+Status: steps 1 to 3 built and tested, 2026-12-03 ("As built", at the end). Step 4 is built
+with the reconciler. Written 2026-12-02.
 
 ## Why
 
@@ -237,3 +238,83 @@ To confirm:
    choice, letting a real end replace an orphaning, is what makes an end not final.
 2. **A task a person started, found at restart with no runner having it, is ended
    orphaned.** Nothing but the engine's records says what to launch.
+
+## As built
+
+Steps 1 to 3, in `pkg/task`, `pkg/mirror` and `internal/viffd`.
+
+**The writes of a record are four functions, one commit each** (`pkg/mirror/record.go`):
+
+| Function | Writes | Lands only if |
+|---|---|---|
+| `Open` | a new run's record, `created`, naming no runner | nothing stands at the id, or what stands has an end |
+| `Place` | the runner about to be asked | the record is this run's, `created`, and names no runner |
+| `update` | the run as it now stands | the record is this run's and has no end |
+| `WriteEnd` | the run's end | the record is this run's and has no end |
+
+**A run is named by its record's `startedAt`.** It is written once, carried by a re-attach,
+and to the nanosecond, so two runs of one id do not share it. `started` is to the second and
+could not tell two runs apart; `occurrence` is the firing's commit, which two runs of one
+firing share.
+
+**`created` becomes `running`** when the runner accepts a subscribe to the task or says
+anything of it other than its end, and that write is made at once, so a task a runner took is
+seen `running` however soon it ends. A task that failed before any runner took it goes from
+`created` to its end.
+
+**`mirror.Reflect` opens or attaches.** Told which run it follows (`Meta.Run`), it writes no
+record of its own and follows nothing if that run is over. Told nothing, it opens a new run,
+or attaches to the live one standing. A mirror whose update is refused stops following.
+
+**A launch is one function in viffd** (`internal/viffd/launch.go`), for a rule's spawn, a
+person's task and an ask's `then`: open, place, ask the runner, follow. Launches of one id
+are taken one at a time in a process, and a run is followed once in a process. A launch that
+finds a live record carries on from what the record says: placed if it names no runner, the
+named runner asked if no runner has taken it, attached to if one has.
+
+**Every row of the three tables is a test** (`pkg/mirror/record_test.go`,
+`internal/viffd/launch_test.go`):
+
+| Row | Test |
+|---|---|
+| 1.1 two ends at once | `TestOfTwoEndsAtOnceOneStands` |
+| 1.2 orphaned, then the runner reports done | `TestAnEndTheSystemWroteIsNotReplacedByTheRunners` |
+| 1.3 orphaned, then an update | `TestAnUpdateDoesNotLandOnARecordThatHasAnEnd` |
+| 1.4 an older run's end after a new run | `TestAnOlderRunsEndDoesNotLandOnANewRun` |
+| 1.5 the store refuses the end for a while | `TestAnEndTheStoreRefusesLandsOnceLater` |
+| 2.1 crash before a runner is named | `TestALaunchStoppedBeforePlacingCarriesOn` |
+| 2.2 crash after the runner is named | `TestALaunchStoppedBeforeAskingAsksTheRunnerNamed` |
+| 2.3 the same two, nothing waiting on the task | `TestARecordNoRunnerTookEndsOrphanedAtRestart` |
+| 2.4 the runner took it and has lost it | `TestARunItsRunnerHasLostEndsOrphaned` |
+| 2.5 a launch of a live id | `TestOpenLeavesALiveRecordAsItIs` |
+| 2.6 a launch of an id that has an end | `TestOpenReplacesARecordThatHasAnEnd` |
+| 2.7 the runner refuses the launch | `TestALaunchTheRunnerRefusesEndsFailed` |
+| 3.1 the same launch twice | `TestTheSameLaunchTwiceIsOneRun` |
+| 3.2 restart while live, then the same launch | `TestALaunchOfARunARunnerHasAttaches` |
+| 3.3 a launch after the end | `TestTheSameLaunchTwiceIsOneRun` (its last part) |
+
+With either half of the condition on an end taken out, the record is this run's or it has no
+end, rows 1.1 to 1.4 fail.
+
+**Not as the plan said:**
+
+- Rows 2.1 and 2.2 are tested as a launch made again, which is what the reconciler will do.
+  At a restart with the engine as it is today, a `created` record is ended orphaned whoever
+  started it (row 2.3): nothing yet says a firing waits on it.
+- A runner that does not have a task it is asked to attach to is found by the mirror's wait
+  running out, as before (row 2.4). The runner's 404 would say so sooner; it is not read.
+- A record removed while its run is live is written again, by an update or by the end. The
+  plan did not say; this is what happened before.
+- The engine as it is today still writes on a task's record after its end, to say its hook
+  ran. That is a field beside the end and replaces nothing; it goes with that engine.
+
+- A live record that says no `startedAt` is of the run named by nothing. No record the
+  mirror opens is one; tests and older stores have them. It can be ended once, and a mirror
+  that attaches to it names its run first, in one conditional write.
+- A run opened with no occurrence said is about the commit its record was opened at. That is
+  known only after the opening write, so it is a second write, conditional on the run.
+
+**Existing tests that changed:** two calls of `record` in `pkg/mirror/follow_test.go`, for
+its new arguments (the run, and a function that stops the follow). No test's assertion
+changed. The whole suite passes (`go test ./pkg/... ./internal/... ./cmd/... -short`,
+49 packages).

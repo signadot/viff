@@ -302,7 +302,18 @@ func (hp *Payer) SettleTask(id string, subj entity.Ref, chain string, since int6
 	if !task.TerminalStatus(status) {
 		end := mirror.Orphaned(mirror.OrphanedNoAccount)
 		if ok {
-			hp.Writer.Write(ref.At(), end.Payload())
+			// Through the one write of an end: a run that ended meanwhile keeps the end it has,
+			// and that end is the one handed on.
+			stands, landed, err := mirror.WriteEnd(hp.Store, id, mirror.RunOf(ent.Payload), end.Payload())
+			if err != nil {
+				hp.Logger.Warn("write failed; the reaction did not land", "at", ref.String(), "err", err)
+			}
+			if o := entity.ToObj(stands); err == nil && !landed && o != nil && task.TerminalStatus(entity.Str(stands, "status")) &&
+				mirror.RunOf(stands) == mirror.RunOf(ent.Payload) {
+				hp.Flow.Owe()
+				hp.Pay(flow.Task{ID: id, Subject: subj.String(), Chain: chain}, task.Status(entity.Str(stands, "status")), entity.Event{Ref: ref, To: stands})
+				return true
+			}
 		}
 		for k, v := range end {
 			st[k] = v

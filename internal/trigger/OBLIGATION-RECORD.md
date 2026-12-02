@@ -711,8 +711,9 @@ and is built and tested first; it deploys with the rest.
   one that reaches the threshold rides the settling write. Nothing here depends on them.
 - **A runner asked to attach to a task it does not have** answers 404 with the `Answered`
   header, which a caller can tell from a runner that cannot be reached.
-- **"No mark" as a condition** is a `!not` pattern on the subject. A `Require` with
-  `Absent` at a path inside an entity does not test that path.
+- **"No mark" as a condition** is `Absent` required at the mark's path inside the subject,
+  the path given segment by segment (`ref.At("@sys", "charter", rule, …)`). It holds where
+  the mark is absent and where anything above it is (tested).
 
 **Considered and dropped**, for getting the record's move and the subject's writes into one
 commit:

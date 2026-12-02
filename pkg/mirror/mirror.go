@@ -10,10 +10,7 @@ package mirror
 
 import (
 	"cmp"
-	"context"
-	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -138,6 +135,12 @@ type Meta struct {
 	// The mirror subscribes again four times within it, and stops waiting on the runner a
 	// minute after it (follow.go). On the record as `lease`, so a re-attach carries it back.
 	Lease string
+	// Run is the run to follow, where the caller knows which: one it opened before it asked a
+	// runner (Open), or one a record names that it follows again after a restart (RunOf).
+	// Reflect then writes no record of its own, and follows nothing where the record at the
+	// id is no longer that run's, or has an end. Empty, Reflect opens a new run's record, or
+	// attaches to the live one standing.
+	Run Run
 	// Done closes when the viff instance mirroring the task stops: the runner is asked nothing more, the
 	// frames already read are written, and the record stands so, for the viff instance that comes next
 	// to follow it again. Nil is never.
@@ -273,12 +276,110 @@ func Reflect(store entity.Store, id string, h task.Handle, m Meta) {
 	if _, leased := h.(task.Accepting); !leased {
 		ch, unsub = subscribe(h, true, 0, 0) // not leased: no subscribe is waited on
 	}
+	st := opening(m)
+	// THE RECORD IS OPENED OR ATTACHED TO, never replaced while it is live (Open). A caller that
+	// opened it before it asked a runner (the launch) finds it standing here, as does one
+	// following a run again after a restart: what the record says of the run is then the
+	// record's, and the rest is as this caller hands it in.
+	//
+	// WHICH RUN a record is about, where the caller did not say: the commit its own first write
+	// landed at, "the revision this run began at". It rides on st, so every later write carries
+	// it: the first record cannot hold it, since nothing knows the commit until the write
+	// returns.
+	var stands entity.Payload
+	var opened bool
+	var rev int64
+	var err error
+	if m.Run == "" {
+		stands, opened, rev, err = open(store, id, st)
+	} else if ent, ok, gerr := store.Get(Ref(id)); gerr != nil {
+		err = gerr
+		st["startedAt"] = string(m.Run)
+	} else if !ok || RunOf(ent.Payload) != m.Run || task.TerminalStatus(entity.Str(ent.Payload, "status")) {
+		// The run this caller means is over, or its record is gone: there is nothing of it to
+		// follow, and nothing is written.
+		if unsub != nil {
+			unsub()
+		}
+		if m.Ended != nil {
+			m.Ended()
+		}
+		return
+	} else {
+		stands = ent.Payload
+	}
+	switch {
+	case err != nil:
+		// The store did not answer. The run is followed all the same, and its record is
+		// written when the store takes it (update, landEnd).
+	case opened:
+		if m.Occurrence == 0 && rev > 0 {
+			st["occurrence"] = rev
+		}
+		finishOpen(store, id, st, m)
+	default:
+		keep := []string{"status", "started", "startedAt"}
+		if RunOf(stands) == "" {
+			// A record that names no run is given this caller's name for it, and is followed
+			// under that name where it took it.
+			keep = keep[:2]
+			if named, nerr := name(store, id, Run(st["startedAt"].(string))); nerr == nil && !named {
+				if unsub != nil {
+					unsub()
+				}
+				if m.Ended != nil {
+					m.Ended()
+				}
+				return
+			}
+		}
+		for _, k := range keep {
+			if v := entity.Str(stands, k); v != "" {
+				st[k] = v
+			}
+		}
+		if occ := OccurrenceOf(stands); occ != 0 {
+			st["occurrence"] = occ
+		}
+	}
+	run := Run(st["startedAt"].(string))
+	// A runner known at spawn is granted the task now, before its first report lands, and
+	// the reports are written as it from the first frame: the assignment is the owner's act,
+	// made at the moment of assigning.
+	if m.As != "" {
+		claimed(asPrincipal(store, entity.SystemMirror), id, st, m.As)
+	}
+	// Two parts from here: one keeps a subscription to the task's stream (follow.go), and the
+	// other writes what the stream says onto the record. They are apart so that a write the
+	// store is slow to take does not hold up the next subscribe, which is what the task's
+	// lease is renewed by. The second stops the first where the record is no longer this
+	// run's to write.
+	q := newFrames()
+	over := make(chan struct{})
+	done := over
+	if m.Done != nil {
+		done = make(chan struct{})
+		go func() {
+			select {
+			case <-m.Done:
+			case <-over:
+			}
+			close(done)
+		}()
+	}
+	go follow(h, q, ch, unsub, runner.LeaseOf(m.Lease), done)
+	go record(store, id, run, st, m, h, q, func() { close(over) })
+}
+
+// opening is the record of a new run as its launch describes it: `created`, and started now
+// unless the launch says when.
+func opening(m Meta) entity.Obj {
 	// WHEN, and only twice: `started` here, `ended` at the terminal status below. A record
 	// stamped on every update would be an entity that changes whenever anything narrates,
 	// which wakes every trigger watching this slice for no fact anybody wrote — and the two
 	// instants somebody actually asks about are the two ends. RFC3339, the same spelling
 	// `@sys.meta.vanishing` and a source's `lastReflect` use.
-	st := entity.Obj{"status": string(task.Running), "started": cmp.Or(m.Started, nowStamp())}
+	st := entity.Obj{"status": string(task.Created), "started": cmp.Or(m.Started, nowStamp())}
 	if m.Subject != "" {
 		st["flow"] = m.Subject
 	}
@@ -357,60 +458,7 @@ func Reflect(store entity.Store, id string, h task.Handle, m Meta) {
 	if p := m.autonomy(); len(p) > 0 {
 		st["autonomy"] = p
 	}
-	// WHICH RUN this record is about. A firing knows — it is the commit that woke it, carried
-	// on Meta — and anything else learns it here, from the commit its own first write landed
-	// at: "the revision this run began at", the same question asked where there is no cause
-	// to point at. Free, because the write happens either way, and it costs the spawn path no
-	// round trip (Store.Rev() opens a watch when none is live; asking it there put a network
-	// call in front of the record and let a task's first gate question outrun it).
-	//
-	// It rides on st, so every later write carries it: the first record cannot hold it —
-	// nothing knows the commit until the write returns — and every one after does.
-	// The first write REPLACES what stands at this address; every one after it merges.
-	//
-	// An id names the work, so a new run writes to the record the last one left — and a write
-	// is a patch, so `started` and `status` from this run landed on top of `ended`, `err`,
-	// `result` and `lastOutput` from the one before. That is how a record comes to say it
-	// started at 20:42 and ended at 20:41: not a clock, not a race, just two runs merged into
-	// one document with nothing marking where one stopped. entity.Raw is named for exactly
-	// this — "a merge would leave fields of the version before it standing in the version
-	// after" — and a task record is the document it describes.
-	//
-	// Only the FIRST write: the rest are this run's own transitions, and each is meant to land
-	// on what it wrote a moment ago.
-	if rev := project(store, id, st, m); m.Occurrence == 0 && rev > 0 {
-		st["occurrence"] = rev
-	}
-	writeRun(store, id, occurrenceOf(st), st)
-	// A TASK THE SYSTEM'S RULE SPAWNED CARRIES THE SYSTEM'S RECORD. A person's task is theirs by
-	// the write above; the system's write records no owner, and the row above holds
-	// `child-owner` beneath it out to everyone at any depth — so with no record of its own that
-	// line reaches inside the task, and whatever somebody adds beneath it is theirs
-	// (entity.OwnedForSystem).
-	if p := entity.PrincipalOf(store); p != "" {
-		made := []entity.Ref{Ref(id)}
-		if occ := occurrenceOf(st); occ != 0 {
-			made = append(made, RunRef(id, occ))
-		}
-		for _, ref := range made {
-			if err := entity.OwnedForSystem(store, ref, p); err != nil {
-				fmt.Fprintf(os.Stderr, "viff: task %s: %s has no record of its own: %v\n", id, ref, err)
-			}
-		}
-	}
-	// A runner known at spawn is granted the task now, before its first report lands, and
-	// the reports are written as it from the first frame: the assignment is the owner's act,
-	// made at the moment of assigning.
-	if m.As != "" {
-		claimed(asPrincipal(store, entity.SystemMirror), id, st, m.As)
-	}
-	// Two parts from here: one keeps a subscription to the task's stream (follow.go), and the
-	// other writes what the stream says onto the record. They are apart so that a write the
-	// store is slow to take does not hold up the next subscribe, which is what the task's
-	// lease is renewed by.
-	q := newFrames()
-	go follow(h, q, ch, unsub, runner.LeaseOf(m.Lease), m.Done)
-	go record(store, id, st, m, h, q)
+	return st
 }
 
 // launchAsk is the ask of the autonomy's row a frame's question is about, by the row's name:
@@ -772,7 +820,7 @@ func backoff(attempt int) time.Duration {
 // all, and a worker reporting another verdict under it would leave a record saying the
 // answerer chose what they did not. So a relayed task's decision is settled from what viff
 // holds (settleRelayed), and its slide named from what viff relayed (slidBy).
-func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, q *frames) {
+func record(base entity.Store, id string, run Run, st entity.Obj, m Meta, h task.Handle, q *frames, stop func()) {
 	docket, projector := asPrincipal(base, entity.SystemDocket), asPrincipal(base, entity.SystemMirror)
 	relayed := m.Runner != ""
 	store, claimant := base, m.As
@@ -783,20 +831,34 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 	// stands, and the next write carries this one's. A task that says more than the store takes
 	// in a moment is written as fast as the store takes it, and its end lands when it comes,
 	// not behind every frame before it. What waits is written before record waits for more.
-	dirty := false
+	//
+	// AND STOPS WHERE THE RECORD IS NO LONGER THIS RUN'S TO WRITE (update): it has an end somebody
+	// else wrote, or is a later run's. The run is then followed no further.
+	dirty, mine := false, true
+	flush := func() {
+		dirty = false
+		if !update(store, id, run, st, m) {
+			mine = false
+		}
+	}
 	write := func() {
 		if q.queued() {
 			dirty = true
 			return
 		}
-		project(store, id, st, m)
-		dirty = false
+		flush()
 	}
 	{
 		for {
 			if dirty && !q.queued() {
-				project(store, id, st, m)
-				dirty = false
+				flush()
+			}
+			if !mine {
+				stop()
+				if m.Ended != nil {
+					m.Ended()
+				}
+				return
 			}
 			it, ok := q.take()
 			if !ok {
@@ -810,6 +872,16 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 				}
 				continue
 			case markCurrent:
+				// A RUNNER THAT ACCEPTS A SUBSCRIBE TO THE TASK HAS IT: the record was created
+				// before any runner was asked, and says `running` from here.
+				// Written at once, whatever is queued behind it: a task a runner took is seen
+				// running, however soon it ends.
+				if st["status"] == string(task.Created) {
+					st["status"] = string(task.Running)
+					delete(st, "observed")
+					flush()
+					continue
+				}
 				// Removed from the document, since the document is what is stored.
 				if st["observed"] == false {
 					delete(st, "observed")
@@ -820,8 +892,9 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 				for k, v := range Orphaned(OrphanedUnanswered) {
 					st[k] = v
 				}
-				landEnd(base, projector, id, st, m)
-				writeRun(base, id, occurrenceOf(st), st)
+				if landEnd(base, projector, id, run, st, m) {
+					writeRun(base, id, occurrenceOf(st), st)
+				}
 				OrphanQuestions(docket, id)
 				if m.Ended != nil {
 					m.Ended()
@@ -829,6 +902,12 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 				return
 			}
 			ev := it.ev
+			// AND SO HAS ONE THAT SAYS SOMETHING OF IT, other than that it ended: a task that
+			// failed before any runner took it goes from `created` to its end.
+			if st["status"] == string(task.Created) && !(ev.Kind == task.EventStatus && task.Status(ev.Text).Terminal()) {
+				st["status"] = string(task.Running)
+				flush()
+			}
 			if ev.Cursor > 0 { // high-water for resume: viff re-subscribes ?since=cursor
 				st["cursor"] = ev.Cursor
 			}
@@ -961,9 +1040,12 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 						// And which agent ran and with what, the runner's defaults filled in,
 						// said by the runner that ran it.
 						resolved(h, st)
-						landEnd(store, projector, id, st, m)
-						// And the run's own record, which the next run does not overwrite.
-						writeRun(store, id, occurrenceOf(st), st)
+						// An end somebody else wrote first is the run's end, and this one is not
+						// written anywhere (WriteEnd).
+						if landEnd(store, projector, id, run, st, m) {
+							// And the run's own record, which the next run does not overwrite.
+							writeRun(store, id, occurrenceOf(st), st)
+						}
 						// Whatever it was still asking, it will never hear the answer to.
 						// A relayed task may end with an EventStatus and no EventDecision, so
 						// nothing else would ever settle those questions and the docket
@@ -1064,13 +1146,6 @@ func write(store entity.Store, id string, st entity.Obj, at ...entity.Ref) int64
 	return rev
 }
 
-// project is write for a live task's record, with who holds the task asked as it is written:
-// the record is replaced whole, so a hold not carried on every write is a hold forgotten.
-func project(store entity.Store, id string, st entity.Obj, m Meta) int64 {
-	held(st, m)
-	return write(store, id, st)
-}
-
 // held puts who holds the task on the record about to be written, or takes it off.
 func held(st entity.Obj, m Meta) {
 	if m.HeldBy != nil {
@@ -1093,6 +1168,8 @@ const (
 	OrphanedUnanswered = "the runner did not answer, and viff stopped waiting on it"
 	// OrphanedWithViff: the task ran in viff's own process, which ended.
 	OrphanedWithViff = "its runtime ended with viff"
+	// OrphanedNotTaken: its record was created and no runner had taken it when viff stopped.
+	OrphanedNotTaken = "no runner had taken it when viff stopped"
 	// OrphanedNoAccount: a rule holds its subject for a task nothing is running and no record
 	// says the end of.
 	OrphanedNoAccount = "no account of how the task ended"
@@ -1103,94 +1180,6 @@ const (
 func Orphaned(why string) entity.Obj {
 	return entity.Obj{"status": string(task.Failed), OrphanedField: true, "err": why, "ended": nowStamp()}
 }
-
-// landEnd writes a task's terminal record, and returns when it stands there, when the record has
-// become another run's, or when the store has closed.
-//
-// THE ONE WRITE THAT IS NOT DROPPED. A task ends when its record says so and only then: the
-// engine retires it, runs its completion hook and lets go of its subject on the record's
-// terminal status, and on nothing else (trigger.Engine.reap). Every other write of a live
-// record is replaceable, since the next one carries the whole document; nothing follows this
-// one, so a terminal that did not land is a task that never ends.
-//
-// A store that did not answer is asked again, with the reflect loop's backoff, for as long as
-// the store is open. That is said when it begins, again when the reason changes (once a minute
-// at most) and every sayAgain while it does not, and once more when the end lands: a task whose
-// end is not on its record holds its subject, and the log is where an operator learns why. A
-// store that REFUSED is asked as the mirror itself (system): the record is written as the party
-// working the task, and that party's hold on it can be taken away while the task runs, which
-// says nothing about whether the task ended. And a document the store's own
-// check will not take (entity.CheckPatchable) goes without `data`, the one part of the record
-// that is whatever a task answered: how the task ended is owed, and what it said stays readable
-// as `result`.
-//
-// AN ASKING AGAIN IS OF THIS RUN'S RECORD ONLY. A write the store did not answer may have landed,
-// and the engine may have acted on it: by the next attempt the id can name another run, whose
-// record this would replace with an end that is not its own. So every attempt after the first is
-// conditional on what stands there, which is read first: nothing, the record this run opened, or
-// the record of a run that started before this one, which this run's opening write did not
-// replace. A record of a run that started after this one is left as it is.
-func landEnd(store, system entity.Store, id string, st entity.Obj, m Meta) {
-	held(st, m)
-	at := Ref(id)
-	if _, said := st["data"]; said {
-		if err := entity.CheckPatchable(entity.Raw(st.Payload())); err != nil {
-			fmt.Fprintf(os.Stderr, "viff: task %s: its end is recorded without `data`, which the store will not take: %v\n", id, err)
-			delete(st, "data")
-		}
-	}
-	started, _ := st["started"].(string)
-	var when []entity.Require
-	asSystem := false
-	said, saidAt := "", time.Time{}
-	for attempt := 0; ; attempt++ {
-		if attempt > 0 {
-			time.Sleep(backoff(attempt - 1))
-		}
-		committed, _, err := store.Write(entity.Write{At: at.At(), Value: entity.Raw(st.Payload()), When: when})
-		if err == nil && committed {
-			if said != "" {
-				fmt.Fprintf(os.Stderr, "viff: task %s: its end is on its record, after %d attempts\n", id, attempt+1)
-			}
-			return
-		}
-		if errors.Is(err, context.Canceled) {
-			return // the store is closed: nothing reads the record from here on
-		}
-		if errors.Is(err, entity.ErrForbidden) && !asSystem {
-			store, asSystem = system, true
-		}
-		if since := time.Since(saidAt); err != nil && (said == "" || since >= sayAgain || err.Error() != said && since >= time.Minute) {
-			said, saidAt = err.Error(), time.Now()
-			fmt.Fprintf(os.Stderr, "viff: task %s: its end is not on its record yet, and is being written again (attempt %d): %v\n", id, attempt+1, err)
-		}
-		// What stands there now decides what the next attempt may replace.
-		ent, ok, rerr := system.Get(at)
-		switch {
-		case errors.Is(rerr, context.Canceled):
-			return
-		case rerr != nil:
-			if when == nil {
-				when = []entity.Require{{Pattern: entity.Obj{"started": started}.Payload()}}
-			}
-		case !ok:
-			when = []entity.Require{entity.Created()}
-		case entity.Str(ent.Payload, "started") > started,
-			entity.Str(ent.Payload, "started") == started && OccurrenceOf(ent.Payload) > OccurrenceOf(st.Payload()):
-			return // another run's record: one that started later, or within the same second of a later firing
-		case entity.Str(ent.Payload, "started") == started && task.TerminalStatus(entity.Str(ent.Payload, "status")):
-			if said != "" {
-				fmt.Fprintf(os.Stderr, "viff: task %s: its end is on its record\n", id)
-			}
-			return // it landed
-		default:
-			when = []entity.Require{{Pattern: entity.Unchanged(ent.Payload)}}
-		}
-	}
-}
-
-// sayAgain is how often an end that does not land is said again while its reason stays the same.
-const sayAgain = 5 * time.Minute
 
 // ParseResult is the structured face of a driver's final answer: the answer document
 // projected beside the text as `data` so a charter can read into it (`.[data.severity]`)
