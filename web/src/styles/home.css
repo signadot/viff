@@ -265,3 +265,25 @@
   .viff-home .gov { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 520px) { .viff-home .gov { grid-template-columns: 1fr; } .viff-home .hero { padding-top: 52px; } }
+
+/* ---- motion: breathing gate signals + a dot orbiting the reactive loop ---- */
+@keyframes viff-breathe {
+  0%, 100% { box-shadow: 0 0 14px rgba(var(--g-rgb), .85), 0 0 0 5px rgba(var(--g-rgb), .14); }
+  50%      { box-shadow: 0 0 22px rgba(var(--g-rgb), 1),   0 0 0 8px rgba(var(--g-rgb), .06); }
+}
+.viff-home .gate .signal b { animation: viff-breathe 2.8s ease-in-out infinite; }
+.viff-home .g-ask .signal b { animation-delay: .5s; }
+.viff-home .g-park .signal b { animation-delay: 1s; }
+
+.viff-home .loop-pulse {
+  fill: var(--viff-brand);
+  filter: drop-shadow(0 0 6px rgba(var(--viff-brand-rgb), .95));
+  offset-path: path("M210 92 L328 210 L210 328 L92 210 Z");
+  animation: viff-orbit 4.8s linear infinite;
+}
+@keyframes viff-orbit { to { offset-distance: 100%; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .viff-home .gate .signal b { animation: none; }
+  .viff-home .loop-pulse { animation: none; opacity: 0; }
+}
