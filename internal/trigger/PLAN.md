@@ -74,6 +74,13 @@ changes before anything is built on it, not after.
 Done when: every point above has an answer written into its design, and the measurement is
 in `OBLIGATION-RECORD.md` section 12.
 
+**Done 2026-12-03**, except the decisions. What was read and measured is in
+`OBLIGATION-RECORD.md`, sections 12 and 13. The measurement does not send the design back.
+One writer that replaced subjects whole was found, the source reflector, and fixed. The
+points "to decide" are not decided: the build goes ahead on what each design chose, and each
+is still Scott's to change. How many subjects the largest rule in use matches was not
+measured: it needs a real store.
+
 ## Stage 1. Task records
 
 `TASK-RECORDS.md`, steps 1 to 3, in that order: final ends, then the record before the
