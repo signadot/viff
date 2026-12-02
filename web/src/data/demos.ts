@@ -9,8 +9,8 @@ export const demos: Record<string, Demo> = {
     title: 'viff question',
     lines: [
       { t: 'viff question', c: 'p' },
-      { t: 'q-18   merge acme/app#42 → main    waiting on dana', c: 'dim' },
-      { t: 'viff question approve q-18 --as dana', c: 'p' },
+      { t: 'q-18   merge github.acme.app.pr.42 → main    waiting on dana', c: 'dim' },
+      { t: 'viff question approve q-18 --as dana@acme.com', c: 'p' },
       { t: '✓ approved by dana · merge done', c: 'ok' },
     ],
   },
@@ -26,9 +26,9 @@ export const demos: Record<string, Demo> = {
   control: {
     title: 'viff flow',
     lines: [
-      { t: 'viff flow suspend acme/app#42', c: 'p' },
+      { t: 'viff flow suspend github.acme.app.pr.42', c: 'p' },
       { t: '● held — the work pauses, nothing is lost', c: 'ok' },
-      { t: 'viff flow resume acme/app#42', c: 'p' },
+      { t: 'viff flow resume github.acme.app.pr.42', c: 'p' },
       { t: '✓ resumed where it left off', c: 'ok' },
     ],
   },
@@ -44,7 +44,7 @@ export const demos: Record<string, Demo> = {
   'reference/tasks': {
     title: 'viff task',
     lines: [
-      { t: 'viff task run fix-ci --on acme/app#42', c: 'p' },
+      { t: 'viff task run fix-ci --on github.acme.app.pr.42', c: 'p' },
       { t: '→ checked out · made the checks pass · pushed', c: 'dim' },
       { t: 'viff task get fix-ci.a91', c: 'p' },
       { t: 'fix-ci.a91   done · checks green', c: 'ok' },
