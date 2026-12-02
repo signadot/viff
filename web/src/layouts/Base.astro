@@ -3,6 +3,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles/global.css';
 import { ClientRouter } from 'astro:transitions';
+import Search from '../components/Search.astro';
 
 interface Props { title?: string; description?: string; }
 const { title, description = "A shared runtime for a team's software delivery work — agents, scripts and people, under rules you write." } = Astro.props;
@@ -22,17 +23,19 @@ const fullTitle = title ? `${title} · viff` : 'viff — delivery work that runs
     // Mark that JS is on (the landing hides its reveal sections until then) and
     // apply the saved / preferred theme before paint — both on first load and
     // after every view transition, since the swapped-in <html> resets the attribute.
-    (function () {
-      function applyTheme() {
-        var root = document.documentElement;
+    (() => {
+      const applyTheme = () => {
+        const root = document.documentElement;
         root.classList.add('js');
         try {
-          var saved = localStorage.getItem('viff-theme');
+          const saved = localStorage.getItem('viff-theme');
           if (saved) root.setAttribute('data-theme', saved);
           else if (matchMedia('(prefers-color-scheme: light)').matches) root.setAttribute('data-theme', 'light');
           else root.removeAttribute('data-theme');
-        } catch (e) {}
-      }
+        } catch {
+          /* storage blocked (private mode) — fall back to the default theme */
+        }
+      };
       applyTheme();
       document.addEventListener('astro:after-swap', applyTheme);
     })();
@@ -40,9 +43,12 @@ const fullTitle = title ? `${title} · viff` : 'viff — delivery work that runs
 </head>
 <body>
   <slot />
+  <Search />
   <script>
-    // Copy buttons, theme toggle, and the table-of-contents highlight.
+    // Copy buttons, theme toggle, the table-of-contents highlight, and search.
     import '../scripts/docs-ui.ts';
+    import { initSearch } from '../scripts/search.ts';
+    document.addEventListener('astro:page-load', initSearch);
   </script>
 </body>
 </html>

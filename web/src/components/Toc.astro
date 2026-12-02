@@ -1,7 +1,9 @@
 ---
-interface Heading { depth: number; slug: string; text: string; }
-const { headings = [] as Heading[] } = Astro.props;
-const items = (headings as Heading[]).filter((h) => h.depth === 2 || h.depth === 3);
+import type { MarkdownHeading } from 'astro';
+
+interface Props { headings?: MarkdownHeading[] }
+const { headings = [] } = Astro.props;
+const items = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
 ---
 {items.length > 0 && (
   <aside class="toc">
