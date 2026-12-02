@@ -47,6 +47,9 @@ const { title = 'demo', lines } = Astro.props;
       if (reduce) { lines.forEach((l) => l.classList.add('show')); return; }
 
       const run = () => {
+        // Stop once this demo is detached (after a view transition swaps the DOM),
+        // so old loops don't pile up across navigations.
+        if (!demo.isConnected) return;
         lines.forEach((l) => l.classList.remove('show'));
         lines.forEach((line, i) => setTimeout(() => line.classList.add('show'), 450 + i * 650));
         // restart after the lines have shown + a pause

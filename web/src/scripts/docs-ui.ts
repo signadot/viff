@@ -71,7 +71,17 @@ function wireThemeToggle(): void {
  * the viewport; that stays correct between headings and at the very bottom of
  * the page, which a plain IntersectionObserver does not.
  */
+// The scroll/resize listener persists on window across view transitions, so keep
+// a handle and detach the previous page's before attaching the new one.
+let tocListener: (() => void) | null = null;
+
 function wireTableOfContents(): void {
+  if (tocListener) {
+    removeEventListener('scroll', tocListener);
+    removeEventListener('resize', tocListener);
+    tocListener = null;
+  }
+
   const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('.toc a'));
   if (links.length === 0) return;
 
@@ -92,6 +102,7 @@ function wireTableOfContents(): void {
   };
 
   markCurrent();
+  tocListener = markCurrent;
   // passive listeners: we only read layout, never block scrolling
   addEventListener('scroll', markCurrent, { passive: true });
   addEventListener('resize', markCurrent, { passive: true });
