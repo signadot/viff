@@ -95,8 +95,17 @@ function rehypePygments() {
   };
 }
 
+// Canonical origin for absolute URLs (canonical links, sitemap, og:image).
+// Production is always viff.dev; Netlify deploy previews / branch deploys use
+// their own URL so social images resolve on the preview, not on the live site.
+// (Netlify sets CONTEXT and DEPLOY_PRIME_URL during the build.)
+const SITE =
+  process.env.CONTEXT === 'production'
+    ? 'https://viff.dev'
+    : process.env.DEPLOY_PRIME_URL || 'https://viff.dev';
+
 export default defineConfig({
-  site: 'https://viff.dev',
+  site: SITE,
   integrations: [react(), sitemap()],
   prefetch: { prefetchAll: true },
   // The landing's charter card and terminal are plain <div>s with white-space:pre,
