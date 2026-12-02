@@ -73,7 +73,7 @@ const onLanding = Astro.url.pathname === '/';
   .icon-btn:hover { color: var(--ink); background: var(--panel-3); text-decoration: none; }
   .sun { display: none; } .moon { display: block; }
   :root[data-theme='light'] .sun { display: block; } :root[data-theme='light'] .moon { display: none; }
-  .cta { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 13px; font-weight: 500; color: #04131b; background: linear-gradient(180deg, var(--brand-bright), var(--brand)); padding: 8px 14px; border-radius: 9px; box-shadow: 0 6px 18px -8px rgba(var(--brand-rgb), .8); transition: transform .14s; }
+  .cta { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 13px; font-weight: 500; color: var(--on-brand); background: linear-gradient(180deg, var(--brand-bright), var(--brand)); padding: 8px 14px; border-radius: 9px; box-shadow: 0 6px 18px -8px rgba(var(--brand-rgb), .8); transition: transform .14s; }
   .cta:hover { transform: translateY(-1px); text-decoration: none; }
   .cta .p { opacity: .5; }
 

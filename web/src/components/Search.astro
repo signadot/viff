@@ -13,10 +13,12 @@
 <style is:global>
   .search-modal { position: fixed; inset: 0; z-index: 100; display: grid; place-items: start center; padding-top: 11vh; }
   .search-modal[hidden] { display: none; }
-  .search-backdrop { position: fixed; inset: 0; background: rgba(4, 8, 12, .55); backdrop-filter: blur(2px); }
+  .search-backdrop { position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(2px); }
   .search-panel {
-    position: relative; width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line);
-    border-radius: 14px; box-shadow: 0 24px 70px -20px rgba(0,0,0,.6); overflow: hidden; animation: search-in .14s ease-out;
+    position: relative; width: min(560px, 92vw); max-height: 78vh; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; box-shadow: var(--shadow-lift, 0 24px 70px -20px rgba(0,0,0,.6));
+    animation: search-in .14s ease-out;
   }
   @keyframes search-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .search-panel { animation: none; } }
@@ -33,7 +35,17 @@
     --pagefind-ui-font: var(--font-sans);
     padding: 12px 14px;
   }
-  #pagefind-ui .pagefind-ui__search-input { font-size: 16px; background: var(--panel-2); }
+  /* keep the search box pinned while results scroll under it */
+  #pagefind-ui .pagefind-ui__form {
+    position: sticky; top: 0; z-index: 1; background: var(--panel);
+    padding-bottom: 10px; margin-bottom: 2px;
+  }
+  #pagefind-ui .pagefind-ui__search-input { font-size: 16px; background: var(--panel-2); color: var(--ink); }
+  #pagefind-ui .pagefind-ui__search-clear {
+    color: var(--ink-dim); background: var(--panel-3); border: 1px solid var(--line);
+    border-radius: 8px; padding: 4px 11px; cursor: pointer; transition: all .13s;
+  }
+  #pagefind-ui .pagefind-ui__search-clear:hover { color: var(--ink); border-color: var(--brand); }
   #pagefind-ui .pagefind-ui__result { border-top: 1px solid var(--line-soft); }
   #pagefind-ui .pagefind-ui__result-title a { color: var(--ink); }
   #pagefind-ui .pagefind-ui__result-excerpt { color: var(--ink-dim); }

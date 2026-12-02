@@ -48,7 +48,9 @@ const fullTitle = title ? `${title} · viff` : 'viff — delivery work that runs
     // Copy buttons, theme toggle, the table-of-contents highlight, and search.
     import '../scripts/docs-ui.ts';
     import { initSearch } from '../scripts/search.ts';
+    import { initMermaid } from '../scripts/mermaid.ts';
     document.addEventListener('astro:page-load', initSearch);
+    document.addEventListener('astro:page-load', initMermaid);
   </script>
 </body>
 </html>
