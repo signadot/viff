@@ -1,14 +1,18 @@
 package viffd
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/obligation"
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -90,6 +94,20 @@ func TestTheFlowsListingShowsAFiringsTask(t *testing.T) {
 		t.Fatalf("flows under a suspension about another subject: %+v, want the task held by nothing and the suspension holding nothing", rows)
 	}
 	if code, body := flowDo(t, ts, "resume", `{charter: "demo:long", subject: demo.pr.2}`); code != http.StatusOK {
+		t.Fatalf("its lift answered %d: %s", code, body)
+	}
+
+	// Nor does a suspension of another rule, about every subject.
+	if code, body := install(t, ts, "?at=demo", `{name: idle, condition: {subject: {path: "demo.pr.*", value: {a: todo}}}, action: {patch: {a: done}}}`); code != http.StatusCreated {
+		t.Fatalf("the second rule's install answered %d: %s", code, body)
+	}
+	if code, body := flowDo(t, ts, "suspend", `{charter: "demo:idle", why: a test}`); code != http.StatusOK {
+		t.Fatalf("the suspension of another rule answered %d: %s", code, body)
+	}
+	if rows := flows(t, ts, ""); len(rows) != 2 || !same(rows[0]) || rows[1].Holding == nil || rows[1].Holding.Tasks != 0 {
+		t.Fatalf("flows under a suspension of another rule: %+v, want the task held by nothing and the suspension holding nothing", rows)
+	}
+	if code, body := flowDo(t, ts, "resume", `{charter: "demo:idle"}`); code != http.StatusOK {
 		t.Fatalf("its lift answered %d: %s", code, body)
 	}
 
@@ -185,13 +203,147 @@ func TestASuspensionCountsAFiringAtItsGate(t *testing.T) {
 	if rows[0].Covers == nil || !*rows[0].Covers {
 		t.Errorf("the suspension says it covers nothing that stands")
 	}
-	// One that names no rule standing says so.
-	code, body := flowDo(t, ts, "suspend", `{charter: "demo:nosuch", why: a test}`)
-	var other api.FlowRow
-	if err := codec.Unmarshal([]byte(body), &other, codec.Tony); code != http.StatusOK || err != nil {
-		t.Fatalf("the second suspension answered %d: %s (%v)", code, body, err)
+	// One that names no rule standing is refused: it would hold nothing, now or later.
+	if code, body := flowDo(t, ts, "suspend", `{charter: "demo:nosuch", why: a test}`); code != http.StatusBadRequest || !strings.Contains(body, "names no rule that stands") {
+		t.Errorf("a suspension of a rule that does not stand answered %d: %s; want 400", code, body)
 	}
-	if other.Covers == nil || *other.Covers || other.Holding == nil || other.Holding.Questions != 0 {
-		t.Errorf("a suspension of a rule that does not stand: covers %v, holding %+v; want neither", other.Covers, other.Holding)
+}
+
+// A hold on a suspension is on the rules standing when it is placed that its holder may then
+// suspend, and on no other: worked out once, written on the hold, and what the reconciler
+// reads. A rule installed later is not held. A second holder's hold has its own rules, and
+// the suspension holds the rules of both.
+func TestAHoldIsOnTheRulesStandingWhenItIsPlaced(t *testing.T) {
+	const bob, carol = "bob@example.com", "carol@example.com"
+	_, ts, system := recordsServer(t)
+	rule := func(name, path string) string {
+		return `{name: ` + name + `, condition: {subject: {path: "` + path + `", value: {a: todo}}}, action: {patch: {a: done}}}`
+	}
+	if code, body := install(t, ts, "", `{at: demo, rules: [`+rule("one", "demo.pr.*")+`, `+rule("two", "demo.issue.*")+`]}`+"\n---\n"+
+		`{at: demo.sub, rules: [`+rule("under", "demo.sub.*")+`]}`+"\n"); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	// A rule the system installed at demo, which only the system suspends.
+	def, err := codec.ParseNode([]byte(rule("sys", "demo.pr.*")), codec.Tony)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := queue.Add(system, entity.SystemDefault, queue.Request{Kind: queue.Apply, At: "demo",
+		Charters: map[string]queue.Charter{"demo": {Rules: map[string]entity.Payload{"sys": def}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := queue.Wait(t.Context(), system, n, 10*time.Millisecond); err != nil || a.Outcome != queue.Applied {
+		t.Fatalf("the system's rule: %+v, %v", a, err)
+	}
+	// bob controls the charter's address; carol controls the prs and no charter.
+	for who, at := range map[string]entity.Ref{bob: entity.RefAt("demo"), carol: entity.RefAt("demo", "pr")} {
+		if err := entity.SetLevel(system, at, entity.Control, []string{"user:" + who}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	suspendAs := func(who, body string) (int, string) {
+		t.Helper()
+		resp := postAs(t, who, ts.URL+"/flow/suspend", "application/tony", body)
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	held := func(id string) map[string]string {
+		t.Helper()
+		e, ok, err := system.Get(suspend.Ref(id))
+		if err != nil || !ok {
+			t.Fatalf("the suspension %s: standing=%v err=%v", id, ok, err)
+		}
+		sus, err := suspend.Of(e.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for who, h := range sus.Held {
+			out[who] = strings.Join(h.Rules, " ")
+		}
+		return out
+	}
+	const all = `{charter: demo, recursive: true, why: a test}`
+	code, body := suspendAs(ali, all)
+	var row api.FlowRow
+	if err := codec.Unmarshal([]byte(body), &row, codec.Tony); code != http.StatusOK || err != nil {
+		t.Fatalf("the suspension answered %d: %s (%v)", code, body, err)
+	}
+	if got := held(row.ID); len(got) != 1 || got["user:"+ali] != "demo.sub:under demo:one demo:two" {
+		t.Errorf("ali's hold is on %q, want the three rules of ali's standing at and under demo, and not the system's", got)
+	}
+	// A rule installed after the hold is not held by it; a later hold by another is on it too.
+	if code, body := install(t, ts, "?at=demo", rule("three", "demo.pr.*")); code != http.StatusCreated {
+		t.Fatalf("the later install answered %d: %s", code, body)
+	}
+	if got := held(row.ID); got["user:"+ali] != "demo.sub:under demo:one demo:two" {
+		t.Errorf("after a later install ali's hold is on %q", got["user:"+ali])
+	}
+	suspended := func() string {
+		t.Helper()
+		resp := getAs(t, ali, ts.URL+"/charter?at=demo&depth=0")
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		var tree map[string]any
+		if err := codec.Unmarshal(b, &tree, codec.Tony); err != nil {
+			t.Fatalf("the listing %q: %v", b, err)
+		}
+		var out []string
+		for _, e := range tree["rules"].([]any) {
+			if r := e.(map[string]any); r["suspended"] != nil {
+				out = append(out, fmt.Sprint(r["name"]))
+			}
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+	if got := suspended(); got != "one two" {
+		t.Errorf("the rules at demo listed as suspended: %q, want one two", got)
+	}
+	if code, body := suspendAs(bob, all); code != http.StatusOK {
+		t.Fatalf("bob's hold answered %d: %s", code, body)
+	}
+	// bob's control is at demo and not beneath it, so the rule under demo.sub is not bob's to hold.
+	if got := held(row.ID); got["user:"+bob] != "demo:one demo:three demo:two" || got["user:"+ali] != "demo.sub:under demo:one demo:two" {
+		t.Errorf("the holds: %q; want bob's on the three rules at demo and ali's as it was", got)
+	}
+	if got := suspended(); got != "one three two" {
+		t.Errorf("the rules at demo listed as suspended under both holds: %q, want one three two", got)
+	}
+	// A person's resume lifts the suspension, whoever holds it, as today.
+	resp := postAs(t, bob, ts.URL+"/flow/resume", "application/tony", `{charter: demo, recursive: true}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bob's resume answered %d", resp.StatusCode)
+	}
+	if got := suspended(); got != "" {
+		t.Errorf("the rules at demo listed as suspended after the lift: %q, want none", got)
+	}
+	if _, standing, err := system.Get(suspend.Ref(row.ID)); err != nil || standing {
+		t.Errorf("the suspension after the lift: standing=%v err=%v", standing, err)
+	}
+	// From the subject side: carol controls the prs, and holds every rule but the system's
+	// whose subjects can be among them, whoever's charter it is in.
+	code, body = suspendAs(carol, `{subject: "demo.pr.*", why: a test}`)
+	if err := codec.Unmarshal([]byte(body), &row, codec.Tony); code != http.StatusOK || err != nil {
+		t.Fatalf("carol's suspension answered %d: %s (%v)", code, body, err)
+	}
+	if got := held(row.ID); got["user:"+carol] != "demo:one demo:three" {
+		t.Errorf("carol's hold is on %q, want the two rules about prs that are not the system's", got["user:"+carol])
+	}
+	// Naming subjects one has no control over gives nothing from the subject side: bob, by the
+	// charter at demo, holds demo's rules and not the one under demo.sub that is about them.
+	code, body = suspendAs(bob, `{charter: demo, recursive: true, subject: "demo.sub.*", why: a test}`)
+	if err := codec.Unmarshal([]byte(body), &row, codec.Tony); code != http.StatusOK || err != nil {
+		t.Fatalf("bob's suspension about demo.sub answered %d: %s (%v)", code, body, err)
+	}
+	if got := held(row.ID); got["user:"+bob] != "demo:one demo:three demo:two" {
+		t.Errorf("bob's hold about demo.sub is on %q, want the three rules at demo", got["user:"+bob])
+	}
+	// Somebody with control of neither side is refused at the door, as today.
+	if code, body := suspendAs("mallory@example.com", all); code != http.StatusForbidden {
+		t.Errorf("mallory's suspension answered %d: %s; want 403", code, body)
 	}
 }

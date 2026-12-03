@@ -116,7 +116,7 @@ func TestASystemResumeLiftsOnlyTheSystemsHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.hold("", sus, throttle, "the cycle throttle tripped"); err != nil {
+	if _, err := srv.hold("", sus, throttle, "the cycle throttle tripped", nil); err != nil {
 		t.Fatal(err)
 	}
 	// Her rule, as an install leaves it, with bob let in: a person's resume lifts what another

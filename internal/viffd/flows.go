@@ -211,7 +211,27 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a suspension is held by somebody: "+api.PrincipalHeader+" is required", http.StatusBadRequest)
 		return
 	}
-	held, err := s.hold(scope, sus, by, b.Why)
+	var rules []string
+	if s.firings != nil && scope == "" {
+		// Rules run as records: the hold is on the rules the suspension names that stand now
+		// and that its holder may suspend now. It is worked out once, here.
+		var err error
+		if rules, err = s.rulesHeld(sus, by); err != nil {
+			codec.HTTPError(w, r, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		named := false
+		for _, eng := range s.flowEngines("") {
+			named = named || eng.Names(sus)
+		}
+		if len(rules) == 0 && !named {
+			http.Error(w, fmt.Sprintf("%s names no rule that stands and that %s may suspend: a suspension holds the "+
+				"rules standing when it is placed, and not one installed later. Nothing was suspended", sus.ID(), by),
+				http.StatusBadRequest)
+			return
+		}
+	}
+	held, err := s.hold(scope, sus, by, b.Why, rules)
 	if err != nil {
 		suspensionError(w, r, err)
 		return

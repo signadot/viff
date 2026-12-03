@@ -130,7 +130,7 @@ func (s *Server) loadScopeSuspensions(se *scopeEngine, scope string) {
 // hold makes by a holder of the suspension in scope, writing its record and then its table under
 // the one lock. The record is the system's; who holds it is what `held` says. Engine code holding
 // a suspension of its own calls this with a system principal.
-func (s *Server) hold(scope string, sus suspend.Suspension, by, why string) (suspend.Suspension, error) {
+func (s *Server) hold(scope string, sus suspend.Suspension, by, why string, rules []string) (suspend.Suspension, error) {
 	s.suspMu.Lock()
 	defer s.suspMu.Unlock()
 	tbl := s.suspensionsFor(scope)
@@ -139,7 +139,7 @@ func (s *Server) hold(scope string, sus suspend.Suspension, by, why string) (sus
 	}
 	store := s.storeForScope(scope)
 	ref := suspend.Ref(sus.ID())
-	h := suspend.Holder{Why: why, Since: s.now().UTC().Format(time.RFC3339)}
+	h := suspend.Holder{Why: why, Since: s.now().UTC().Format(time.RFC3339), Rules: rules}
 	held := map[string]suspend.Holder{}
 	cur, standing := tbl.Get(sus.ID())
 	for who, was := range cur.Held {

@@ -237,7 +237,7 @@ func TestASuspensionWithdrawsAnAskAndTheLiftPutsItAgain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sus.Held = map[string]suspend.Holder{me: {Why: "a test"}}
+			sus.Held = map[string]suspend.Holder{me: {Why: "a test", Rules: []string{suspend.RuleKey("demo", "review")}}}
 			entitytest.Set(t, w.system, suspend.Ref(sus.ID()), sus.Payload())
 			held := w.ask(fresh, "approval", mirror.QuestionOrphaned)
 			if held.Ref.Name() != id || entity.Get(held.Payload, mirror.SuspendedField) == nil {
