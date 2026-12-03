@@ -376,6 +376,13 @@ func (s *Server) suspensionCount(scope string) *api.SuspensionCount {
 		out.Questions += questions
 		out.Launches += launches
 	}
+	if s.firings != nil && scope == "" {
+		tasks, questions, launches, about, _ := s.heldAmongFirings(tbl.List())
+		out.Tasks, out.Questions, out.Launches = out.Tasks+tasks, out.Questions+questions, out.Launches+launches
+		for _, subj := range about {
+			subjects[subj] = true
+		}
+	}
 	out.Subjects = len(subjects)
 	return out
 }

@@ -2,8 +2,12 @@ package viffd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"slices"
+	"sync"
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/bind"
@@ -12,6 +16,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/runner"
@@ -31,6 +36,59 @@ type firings struct {
 	rules  *bind.Rules
 	chains *bind.Chains // the cycle throttle, in memory
 	checks bind.Checks  // the queue's check of a request
+
+	// troubles is what went wrong at the rules' firings, the latest of each kind for each rule
+	// revision, since this server started: what the old engine keeps for each rule
+	// (internal/trigger/trouble), and in memory as there. A rule installed again with its
+	// mistake corrected is a new revision and reads clean.
+	troubleMu sync.Mutex
+	troubles  map[queue.Rev]*trouble.Log
+}
+
+// troubled keeps what the reconciler says went wrong at a firing's position.
+func (f *firings) troubled(r obligation.Record, why string) {
+	f.troubleMu.Lock()
+	if f.troubles == nil {
+		f.troubles = map[queue.Rev]*trouble.Log{}
+	}
+	log := f.troubles[r.Rev]
+	if log == nil {
+		log = &trouble.Log{Logger: slog.Default()}
+		f.troubles[r.Rev] = log
+	}
+	f.troubleMu.Unlock()
+	log.Failed(bind.Chain(r.Rev.Rule, r.At), r.Subject, errors.New(why))
+}
+
+// troublesOf is what has gone wrong at a rule revision's firings, the latest of each kind.
+func (f *firings) troublesOf(rev queue.Rev) []trouble.Record {
+	f.troubleMu.Lock()
+	log := f.troubles[rev]
+	f.troubleMu.Unlock()
+	if log == nil {
+		return nil
+	}
+	return log.List()
+}
+
+// troubleCount is how many firings have failed under the rule revisions that stand, and it
+// drops what is kept for those that no longer do.
+func (f *firings) troubleCount() (failed int, err error) {
+	stood, err := queue.Standing(f.system)
+	if err != nil {
+		return 0, err
+	}
+	f.troubleMu.Lock()
+	defer f.troubleMu.Unlock()
+	for rev, log := range f.troubles {
+		if !slices.Contains(stood, rev) {
+			delete(f.troubles, rev)
+			continue
+		}
+		n, _ := log.Counts()
+		failed += n
+	}
+	return failed, nil
 }
 
 // cancelWithin is how long a task asked to cancel is given to end before the reconciler ends
@@ -52,6 +110,7 @@ func (s *Server) newFirings() *firings {
 		Tasks: &firingTasks{s: s, store: system, rules: rs, cancelWithin: cancelWithin}}
 	f.chains = bind.NewChains(rs, s.tripPaceNow)
 	f.engine.Chains = f.chains
+	f.engine.Troubled = f.troubled
 	checks := bind.Checks{
 		Vet: func(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
 			rs []rules.Trigger, offer func(runner.Launch) error) (map[string]string, error) {

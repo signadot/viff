@@ -279,6 +279,9 @@ func TestASuspensionCountsAFiringAtItsGate(t *testing.T) {
 	if rows[0].Covers == nil || !*rows[0].Covers {
 		t.Errorf("the suspension says it covers nothing that stands")
 	}
+	if st := statusOf(t, ts); st.Suspensions == nil || *st.Suspensions != (api.SuspensionCount{Count: 1, Questions: 1}) {
+		t.Errorf("the status counts %+v, want one suspension holding one question", st.Suspensions)
+	}
 	// One that names no rule standing is refused: it would hold nothing, now or later.
 	if code, body := flowDo(t, ts, "suspend", `{charter: "demo:nosuch", why: a test}`); code != http.StatusBadRequest || !strings.Contains(body, "names no rule that stands") {
 		t.Errorf("a suspension of a rule that does not stand answered %d: %s; want 400", code, body)

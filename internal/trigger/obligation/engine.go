@@ -155,15 +155,34 @@ type Engine struct {
 	As func(principal string) entity.Store
 	// Chains throttles chains of firings; nil throttles nothing.
 	Chains Chains
+	// Troubled, where given, is told what went wrong at a firing's position that leaves no
+	// task to say it: a patch that could not be worked out, a write the store refuses the
+	// rule, a spawn that cannot be started. It is for whoever reads the rules' troubles;
+	// nothing is decided by it.
+	Troubled func(r Record, why string)
 	// Now is the clock a throttled firing waits by; time.Now if nil.
 	Now func() time.Time
 
 	mu      sync.Mutex
 	derived map[string]bool
 	paced   map[string]*pacing // by firing; a firing no longer standing is dropped each round
+	fired   int                // firings that left the gate for their action since the engine started
 	looked  int64              // the last commit looked at with nothing to take there; losing it only means looking again
 	pace    queue.Pace         // as of the end of the last round that did not fail
 	stale   bool               // a write of the last round was refused: what it was worked out from had changed
+}
+
+// Fired is how many firings have left the gate for their action since this engine started.
+func (e *Engine) Fired() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.fired
+}
+
+func (e *Engine) troubled(r Record, why string) {
+	if e.Troubled != nil {
+		e.Troubled(r, why)
+	}
 }
 
 func (e *Engine) now() time.Time {
@@ -675,7 +694,13 @@ func (e *Engine) Step(id string) (bool, error) {
 		e.mu.Unlock()
 	}
 	t.move(r, next, ended, how, "")
-	return e.commit(t)
+	did, err := e.commit(t)
+	if did && err == nil && r.At == Gate && how == Done {
+		e.mu.Lock()
+		e.fired++
+		e.mu.Unlock()
+	}
+	return did, err
 }
 
 func (e *Engine) commit(t *tx) (bool, error) {
@@ -704,6 +729,7 @@ func (e *Engine) say(r Record, why string) {
 	if r.Why == why {
 		return
 	}
+	e.troubled(r, why)
 	_, _, _ = e.System.Write(entity.Write{At: r.Ref().At(), Value: entity.Obj{"why": why}.Payload(),
 		When: []entity.Require{{Pattern: entity.Exactly(r.read)}}})
 }
@@ -768,6 +794,9 @@ func (e *Engine) Write(id string) (bool, error) {
 	committed, at, err := e.as(r.Rev).Write(w)
 	if committed && err == nil {
 		e.wrote(r, at)
+		if work.Trouble != "" {
+			e.troubled(r, work.Trouble)
+		}
 	}
 	if errors.Is(err, entity.ErrForbidden) {
 		// The store refuses the rule the write. It is not a failure of the action: the record
@@ -957,10 +986,14 @@ func (e *Engine) Start(id string) (bool, error) {
 		if err := e.remove(t, r); err != nil {
 			return false, err
 		}
-		return e.commit(t)
+	} else {
+		t.move(r, next, "", how, why)
 	}
-	t.move(r, next, "", how, why)
-	return e.commit(t)
+	did, err := e.commit(t)
+	if did && err == nil && why != "" {
+		e.troubled(r, why)
+	}
+	return did, err
 }
 
 // Create makes the i'th outside record the firing's record names, by its id, where it does not

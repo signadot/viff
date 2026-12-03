@@ -140,6 +140,11 @@ func (s *Server) permsStatus() *api.Perms {
 // package, and is nil when nothing has: a status with no `firings` is one with none in trouble.
 func (s *Server) firingsStatus() *api.Firings {
 	var out api.Firings
+	if s.firings != nil {
+		// Rules run as records: what the reconciler said went wrong, under the revisions
+		// that stand. A commit it cannot read is not skipped there, so none goes unread.
+		out.Failed, _ = s.firings.troubleCount()
+	}
 	for _, eng := range append([]*trigger.Engine{s.Eng}, s.packageEngines()...) {
 		failed, unread := eng.TroubleCounts()
 		out.Failed += failed
@@ -153,6 +158,9 @@ func (s *Server) firingsStatus() *api.Firings {
 
 func (s *Server) firedTotal() int {
 	n := s.Eng.Fired()
+	if s.firings != nil {
+		n += s.firings.engine.Fired()
+	}
 	for _, eng := range s.packageEngines() {
 		n += eng.Fired()
 	}
@@ -182,6 +190,9 @@ func (s *Server) firedTotal() int {
 // no read beyond the one packagesSeen already makes. An address with records but no engine
 // counts zero rather than creating one: a status must not install anything to describe it.
 func (s *Server) charterTop() *ir.Node {
+	if s.firings != nil {
+		return s.queuedCharterTop()
+	}
 	root := &charterCensus{}
 	root.count(s.Eng)
 	for _, at := range s.packagesSeen() {
@@ -193,6 +204,34 @@ func (s *Server) charterTop() *ir.Node {
 	}
 	if root.empty() {
 		return nil
+	}
+	return root.node()
+}
+
+// queuedCharterTop is charterTop where rules run as records: counted off the charters' heads.
+// The root is a charter there as it is today, whether or not anything is installed at it. No
+// rule is pending or arming: a request is applied whole or rejected whole.
+func (s *Server) queuedCharterTop() *ir.Node {
+	root := &charterCensus{here: true}
+	queued, err := s.queuedCharters()
+	if err != nil {
+		return nil
+	}
+	for _, at := range sortedKeys(queued) {
+		q, node := queued[at], root
+		segs, _ := entity.PathSegs(at)
+		for _, sg := range segs {
+			node = node.child(sg)
+		}
+		node.here, node.rules, node.strata = true, len(q.rules), len(q.levels)
+		for _, t := range q.rules {
+			for _, sus := range s.susp.List() {
+				if sus.EverySubject() && sus.Lists(at, t.Name) {
+					node.suspended = append(node.suspended, t.Name)
+					break
+				}
+			}
+		}
 	}
 	return root.node()
 }

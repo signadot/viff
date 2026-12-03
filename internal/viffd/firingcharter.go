@@ -19,6 +19,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/internal/trigger/suspend"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -450,6 +451,7 @@ func headStands(h queue.Head) bool {
 // them, by name; its levels; and what it declares it reads.
 type queuedCharter struct {
 	rules        []rules.Trigger
+	revs         []queue.Rev // the revision each rule stands at, in the rules' order
 	levels       []strata.Stratum
 	reads        []match.Subtree
 	sends        []send.Send // as resolved: `from` under the charter's address
@@ -488,7 +490,7 @@ func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
 			if t.Task, _, err = queue.InstalledBy(s.firings.system, rev); err != nil {
 				return nil, err
 			}
-			q.rules = append(q.rules, t)
+			q.rules, q.revs = append(q.rules, t), append(q.revs, rev)
 		}
 		for _, name := range sortedKeys(h.Levels) {
 			var st strata.Stratum
@@ -511,11 +513,12 @@ func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
 	return out, nil
 }
 
-// fill adds the charter to its node of the listing, after whatever the old engine listed
-// there. A rule that suspensions hold whole is marked `suspended` with them, as today. The
-// other marks of a listing are not made: `held` is a rule written down and not armed, which
-// a request applied or rejected whole does not leave; `trouble` is not read from records yet.
-func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table) error {
+// fill adds the charter to its node of the listing, with the schedules declared at its
+// address. A rule that suspensions hold whole is marked `suspended` with them, and one whose
+// firings have gone wrong is marked `trouble` with what went wrong, the latest of each kind
+// (troubles answers it for a revision), both as today. `held` is not made: it is a rule
+// written down and not armed, which a request applied or rejected whole does not leave.
+func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table, rows []api.ScheduleRow, troubles func(queue.Rev) []trouble.Record) error {
 	if !node.here {
 		node.here, node.writes = true, "anywhere"
 		if at != "" {
@@ -560,8 +563,34 @@ func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table) e
 			rule.Values = append(rule.Values, strNodes(held))
 		}
 	}
+	if node.triggers != nil && node.triggers.Type == ir.ArrayType {
+		for i, rule := range node.triggers.Values[before:] {
+			if rule.Type != ir.ObjectType || i >= len(q.revs) {
+				continue
+			}
+			went := troubles(q.revs[i])
+			if len(went) == 0 {
+				continue
+			}
+			said, err := codec.ToNode(went)
+			if err != nil {
+				return fmt.Errorf("charter at %q: %w", at, err)
+			}
+			for _, t := range said.Values {
+				dropField(t, "rule") // the entry is on the rule
+			}
+			rule.Fields = append(rule.Fields, ir.FromString("trouble"))
+			rule.Values = append(rule.Values, said)
+		}
+	}
 	if node.strata, err = listedAfter(node.strata, q.levels); err != nil {
 		return fmt.Errorf("charter at %q: %w", at, err)
+	}
+	// The schedules are the server's records, declared at this address.
+	if len(rows) > 0 {
+		if node.schedules, err = codec.ToNode(rows); err != nil {
+			return err
+		}
 	}
 	return nil
 }
