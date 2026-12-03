@@ -307,6 +307,9 @@ func strNodes(in []string) *ir.Node {
 
 // getCharter answers the charter at an address — the tree above.
 func (s *Server) getCharter(w http.ResponseWriter, r *http.Request) {
+	if s.scopeRefused(w, r) {
+		return
+	}
 	at := r.URL.Query().Get("at")
 	depth := -1
 	if d := r.URL.Query().Get("depth"); d != "" {
@@ -401,6 +404,9 @@ func (s *Server) getCharter(w http.ResponseWriter, r *http.Request) {
 // are both named parts of the same program, and a reader seeing `stratum: reflected` beside a
 // rule called `reflected` learns nothing good either.
 func (s *Server) getCharterItem(w http.ResponseWriter, r *http.Request) {
+	if s.scopeRefused(w, r) {
+		return
+	}
 	eng, err := s.engForRequest(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -426,12 +432,15 @@ func (s *Server) getCharterItem(w http.ResponseWriter, r *http.Request) {
 
 // deleteCharterItem removes one rule or one level by name, at an address.
 func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
+	if s.scopeRefused(w, r) {
+		return
+	}
 	release, ok := s.lockCharterHTTP(w, r)
 	if !ok {
 		return
 	}
 	defer release()
-	if s.firings != nil && r.URL.Query().Get("scope") == "" {
+	if s.firings != nil {
 		// Rules run as records: a rule or a level is removed by a request on the queue. A name
 		// that is neither may be a schedule's, which is removed as it is today.
 		if s.removeQueued(w, r, r.URL.Query().Get("at"), "", r.PathValue("name")) {
@@ -527,6 +536,9 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 // wrote down, and (once the levels were in and the rules were not) a package an operator could
 // not remove by correcting the file.
 func (s *Server) addCharter(w http.ResponseWriter, r *http.Request) {
+	if s.scopeRefused(w, r) {
+		return
+	}
 	release, ok := s.lockCharterHTTP(w, r)
 	if !ok {
 		return
@@ -1427,6 +1439,9 @@ func (tx *charterTx) refuse(code int, err error) (int, error) {
 
 // deleteCharter uninstalls the charter package at an address — see Server.removePackage.
 func (s *Server) deleteCharter(w http.ResponseWriter, r *http.Request) {
+	if s.scopeRefused(w, r) {
+		return
+	}
 	release, ok := s.lockCharterHTTP(w, r)
 	if !ok {
 		return
@@ -1464,7 +1479,7 @@ func (s *Server) deleteCharter(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "engine not started", http.StatusServiceUnavailable)
 		return
 	}
-	if s.firings != nil && r.URL.Query().Get("scope") == "" {
+	if s.firings != nil {
 		s.uninstallQueued(w, r, at, r.URL.Query().Get("recurse") == "true")
 		return
 	}
@@ -1533,7 +1548,7 @@ func (s *Server) deleteCharterAt(w http.ResponseWriter, r *http.Request, at stri
 		}
 		return
 	}
-	if s.firings != nil && r.URL.Query().Get("scope") == "" {
+	if s.firings != nil {
 		if !s.removeQueued(w, r, at, kind, name) {
 			http.Error(w, s.charterPathNotFound(at, rest), http.StatusNotFound)
 		}

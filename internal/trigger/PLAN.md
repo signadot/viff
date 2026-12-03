@@ -310,9 +310,10 @@ that exists today on the other, so each can be tested beside the old engine befo
    **What the charter commands do today that neither design mentions**, found reading them
    for (b). Each needs a home before the old engine can go; none is decided:
 
-   - **Scopes.** A scope is a store of its own with an engine of its own. The designs say
-     one queue for the tree. The mechanical reading is a queue and a reconciler for each
-     scope's store.
+   - **Scopes: decided by Scott, 2026-12-03, and built.** Every charter command about a
+     scope is refused where rules run as records (`Server.scopeRefused`, 400, all six
+     routes, tested). Nobody uses scopes or keeps them up; they are to be thought through
+     again as a whole, or removed, later.
    - **Schedules** in a charter file. They are the schedule daemon's records, not the
      engine's, and could stay as they are, installed beside the request.
    - **A charter's `ttl`.** A timer uninstalls the charter. It could add an uninstall request.

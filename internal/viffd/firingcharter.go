@@ -36,6 +36,20 @@ func (e errNotAsRecords) Error() string {
 	return e.what + " is not carried by a server that runs rules as records yet; nothing was changed"
 }
 
+// scopeRefused refuses a charter command about a scope where rules run as records, having
+// answered it: there is one queue and one reconciler, for the tree, and a scope has no
+// charter there (Scott's decision, 2026-12-03: scopes are not kept up, and are to be thought
+// through again or removed). Nothing is changed, and nothing of the scope's is read.
+func (s *Server) scopeRefused(w http.ResponseWriter, r *http.Request) bool {
+	scope := r.URL.Query().Get("scope")
+	if s.firings == nil || scope == "" {
+		return false
+	}
+	http.Error(w, fmt.Sprintf("scope %s: a scope has no charter on a server that runs rules as records; nothing was changed", scope),
+		http.StatusBadRequest)
+	return true
+}
+
 // charterOf is a charter group as an apply carries it: its rules and levels by name, each as
 // its author wrote it, and its declaration.
 func charterOf(g charterGroup) (queue.Charter, error) {
@@ -117,14 +131,11 @@ func requestOf(groups []charterGroup, at, prune string) (queue.Request, error) {
 // addCharterQueued is addCharter where rules run as records.
 func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs []*ir.Node, hold *taskCharter) {
 	q := r.URL.Query()
-	store, scope, at, prune := s.scopedStore(r), q.Get("scope"), q.Get("at"), q.Get("prune")
+	store, at, prune := s.scopedStore(r), q.Get("at"), q.Get("prune")
 	installer := entity.PrincipalOf(store)
 	switch {
 	case installer == "":
 		http.Error(w, "a charter names who installs it: its rules act as their installer", http.StatusBadRequest)
-		return
-	case scope != "":
-		http.Error(w, errNotAsRecords{"a scope's charter"}.Error(), http.StatusNotImplemented)
 		return
 	case hold != nil:
 		http.Error(w, errNotAsRecords{"a charter a task installs"}.Error(), http.StatusNotImplemented)
