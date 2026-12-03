@@ -1,0 +1,1003 @@
+package obligation
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/mirror"
+	"go.viff.dev/viff/pkg/task"
+)
+
+// Rules is what the reconciler asks of a rule revision's content. Every answer is worked out
+// when it is asked for; none is kept.
+type Rules interface {
+	// Shape is the revision's shape.
+	Shape(rev queue.Rev) (*Shape, error)
+	// Matched is the subjects the revision matches at a commit: those the commit changed that
+	// match in the state at it, and at the commit that made the revision stand, every subject
+	// that matches in the state standing then.
+	Matched(rev queue.Rev, commit int64) ([]entity.Ref, error)
+	// Standing is every subject the revision matches as things stand: what a rule looks at
+	// once where history no longer reaches the cursor.
+	Standing(rev queue.Rev) ([]entity.Ref, error)
+	// Matches reports whether the subject matches the revision as things stand.
+	Matches(rev queue.Rev, subject entity.Ref) (bool, error)
+	// Work is the writes of the record's position, worked out now: from the state at the
+	// firing for the rule's own action and its elements, and from the subject as it stands and
+	// the task that ended for a hook.
+	Work(r Record) (Work, error)
+}
+
+// Work is a position's writes, worked out.
+type Work struct {
+	Patch   entity.Payload // the patch to the subject; nil writes the mark alone
+	Removes bool           // the patch removes the subject
+	Derives []Derived      // what it derives, each an address that is a function of the rule and the subject
+	Trouble string         // why the patch could not be worked out: it is skipped
+}
+
+// Derived is one entity a position derives.
+type Derived struct {
+	At    entity.Ref
+	Value entity.Payload
+}
+
+// Out is where an outside record is: a task, or an ask.
+type Out uint8
+
+const (
+	Owed           Out = iota // the firing's record names it; its own record does not stand
+	Created                   // a task: created, given to a runner or not. An ask: to be put
+	InHand                    // a runner has the task; the ask is put
+	Held                      // an ask a suspension withdrew, to be put again at the lift
+	EndedDone                 // a task done; an ask settled on proceed
+	EndedFailed               // a task failed; an ask settled otherwise
+	EndedCancelled            // a task cancelled; an ask withdrawn for good
+)
+
+func (o Out) open() bool  { return o == Created || o == InHand }
+func (o Out) ended() bool { return o >= EndedDone }
+
+// State is an outside record as it was read.
+type State struct {
+	Out    Out
+	Runner bool           // a task's record names its runner
+	AsRead entity.Require // the condition that an ask is as it was read: its answer, or none
+	run    mirror.Run
+}
+
+// Tasks is what the reconciler asks about the tasks firings start, beyond their records, which
+// it reads and writes itself (pkg/mirror).
+type Tasks interface {
+	// Spec is what the record's position starts: what its task's record is opened with. refused
+	// says why it cannot be started at all: no runner offers it, or it is outside its limits.
+	Spec(r Record) (m mirror.Meta, refused string, err error)
+	// Runner is the runner the task is given to.
+	Runner(r Record, id string) (addr, name, subject string, err error)
+	// Work asks the runner the task's record names to work it. It is repeatable: a runner
+	// that has the task is attached to.
+	Work(r Record, id string) error
+	// Hold, Resume and Cancel ask the task's runner for that. Each is repeatable.
+	Hold(id string) error
+	Resume(id string) error
+	Cancel(id string) error
+	// Lost reports that nothing can work the task any more; Overdue, that it was asked to
+	// cancel and has not ended within the cancel's time limit.
+	Lost(id string) (bool, error)
+	Overdue(id string) (bool, error)
+}
+
+// Asks is the asks of a rule's gates: their records are theirs, and the reconciler reads how
+// each stands and asks for it to be created, put, withdrawn and put again.
+type Asks interface {
+	// Name is the full id of the ask a firing poses at a gate: an ask of the rule, the gate
+	// and the subject still open is joined, and once that has settled the next is a new one.
+	Name(r Record, gate string) (string, error)
+	State(id string) (State, error)
+	// Create makes the ask's record, by its id, where it is absent.
+	Create(as entity.Store, r Record, gate, id string) (bool, error)
+	// Put puts the ask to whoever answers it. It is repeatable.
+	Put(r Record, id string) error
+	// Withdraw is the write that withdraws an open ask, which the system makes as part of a
+	// commit of its own: marked as a suspension's, to be put again, or for good.
+	Withdraw(id string, suspension bool) (at entity.Path, value any)
+	// Repose makes an ask a suspension withdrew one to be put again, under the same id.
+	Repose(as entity.Store, r Record, id string) (bool, error)
+}
+
+// Engine is the reconciler. It keeps nothing that decides anything: derived is which
+// positions' derives it has made since it started, which only saves making them again.
+type Engine struct {
+	System entity.Store
+	Rules  Rules
+	Tasks  Tasks
+	Asks   Asks
+	// As is the store a rule revision's principal writes through; entity.As of System if nil.
+	As func(principal string) entity.Store
+
+	mu      sync.Mutex
+	derived map[string]bool
+	looked  int64 // the last commit looked at with nothing to take there; losing it only means looking again
+	busy    bool  // the last round did something
+}
+
+func (e *Engine) as(rev queue.Rev) entity.Store {
+	if e.As != nil {
+		return e.As(rev.Principal())
+	}
+	return entity.As(e.System, rev.Principal())
+}
+
+// Init makes the engine's places stand: the firing obligation records', held out to every rule
+// revision to read, since a rule's write is conditional on its record; the suspensions', held
+// out the same way; and the cursor, at the head where the engine has never run here.
+func Init(system entity.Store) error {
+	every := entity.Via(entity.ViffRef("trigger", "request", entity.Everyone))
+	for _, ref := range []entity.Ref{entity.RefAt(firingsAt...), suspendedAt} {
+		grant := entity.Grant{At: ref.Segs(), To: map[entity.Level][]string{entity.Read: {every}}}
+		_, _, err := system.Write(entity.Write{At: ref.At(), Value: entity.Obj{}.Payload(), When: []entity.Require{entity.Created()}, Grants: []entity.Grant{grant}})
+		if errors.Is(err, entity.ErrStands) {
+			err = entity.AddGrant(system, ref, grant)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", ref, err)
+		}
+	}
+	head := system.(interface{ Rev() int64 }).Rev()
+	if _, _, err := system.Write(entity.Write{At: cursorRef.At(), Value: entity.Obj{"at": head}.Payload(), When: []entity.Require{entity.Created()}}); err != nil {
+		return fmt.Errorf("the cursor: %w", err)
+	}
+	return nil
+}
+
+// view is a record with what a step decides on, all read now.
+type view struct {
+	r         Record
+	shape     *Shape
+	cancelled bool        // its revision is cancelled
+	sus       suspensions //
+	covered   bool        // a suspension covers it
+	out       []State     // its outside records, in order
+}
+
+// held: a suspension holds it. A record at an onCancelled, under a cancelled revision, is not
+// held by one.
+func (v *view) held() bool { return v.covered && !(v.cancelled && v.r.At.Cancelling()) }
+
+// stopped: its revision is cancelled, and it is not at an onCancelled.
+func (v *view) stopped() bool { return v.cancelled && !v.r.At.Cancelling() }
+
+func (e *Engine) view(id string) (*view, bool, error) {
+	r, ok, err := Get(e.System, id)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	v := &view{r: r}
+	if v.shape, err = e.Rules.Shape(r.Rev); err != nil {
+		return nil, false, err
+	}
+	if v.cancelled, err = queue.Cancelled(e.System, r.Rev); err != nil {
+		return nil, false, err
+	}
+	if v.sus, err = readSuspensions(e.System); err != nil {
+		return nil, false, err
+	}
+	v.covered = v.sus.cover(r)
+	for _, out := range r.Outside {
+		var st State
+		if r.At == Gate {
+			st, err = e.Asks.State(out)
+		} else {
+			st, err = taskState(e.System, out)
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		v.out = append(v.out, st)
+	}
+	return v, true, nil
+}
+
+// taskState reads a task's record.
+func taskState(s entity.Store, id string) (State, error) {
+	e, ok, err := s.Get(mirror.Ref(id))
+	if err != nil || !ok {
+		return State{Out: Owed}, err
+	}
+	st := State{Runner: entity.Str(e.Payload, "runner") != "", run: mirror.RunOf(e.Payload)}
+	switch status := task.Status(entity.Str(e.Payload, "status")); status {
+	case task.Created:
+		st.Out = Created
+	case task.Done:
+		st.Out = EndedDone
+	case task.Failed:
+		st.Out = EndedFailed
+	case task.Cancelled:
+		st.Out = EndedCancelled
+	default:
+		st.Out = InHand
+	}
+	return st, nil
+}
+
+// asRecord is a commit of the system's about a record: conditional on the record as read, and,
+// unless its revision is cancelled, on the revision not being cancelled and the suspensions as
+// read.
+func (v *view) asRecord() *tx {
+	t := &tx{}
+	t.require(entity.Require{At: v.r.Ref().At(), Pattern: entity.Exactly(v.r.read)})
+	if !v.cancelled {
+		t.require(v.r.Rev.NotCancelled(), v.sus.asRead())
+	}
+	return t
+}
+
+// carrying is the conditions of a write the rule makes for the record's position: the record
+// carrying this position's writes, and, unless it is an onCancelled's under a cancelled
+// revision, the revision not cancelled and the suspensions as read.
+func (v *view) carrying() []entity.Require {
+	when := []entity.Require{{At: v.r.Ref().At(), Pattern: entity.Obj{"at": string(v.r.At), "pending": true}.Payload()}}
+	if !v.cancelled {
+		when = append(when, v.r.Rev.NotCancelled(), v.sus.asRead())
+	}
+	return when
+}
+
+// move puts the record at its next position, with that position's writes owed.
+func (t *tx) move(r Record, next Pos, ended string, how Ended, why string) {
+	r.At, r.Pending, r.Outside, r.Ended, r.How, r.Why = next, true, nil, ended, how, why
+	t.put(r.Ref().At(), entity.Raw(r.payload()))
+}
+
+// remove adds to a commit the removal of the record, and with it the giving up of the hold
+// where it has it.
+func (e *Engine) remove(t *tx, r Record) error {
+	t.put(r.Ref().At(), entity.Removed())
+	if r.Holding {
+		return e.giveUp(t, r)
+	}
+	return nil
+}
+
+// giveUp adds to a commit the giving up of the hold, conditional on the hold as read: what it
+// turned away stays on it, owed, and a hold that owes nothing is removed.
+func (e *Engine) giveUp(t *tx, r Record) error {
+	ref := holdRef(r.Rev, r.Subject)
+	h, err := readHold(e.System, ref)
+	if err != nil {
+		return err
+	}
+	t.require(h.asRead(ref))
+	if h.Firing == r.ID() {
+		h.Firing = ""
+		t.put(ref.At(), h.value())
+	}
+	return nil
+}
+
+// Take looks at one commit after the cursor: one system commit that covers every rule standing
+// at that commit. For each subject a rule matched there: a record at the gate, holding, and the
+// hold, where nobody has it; `owed` on the hold where somebody does. And the cursor moved to
+// the commit. It is conditional on the cursor being where it was read, behind this commit; on
+// each hold as read; and for each rule on its revision not being cancelled. Which rules stand
+// is read at the commit looked at, not at the head.
+//
+// took says a record or an `owed` was written. Where nothing matched, nothing is committed:
+// the cursor is moved now and then (Pass).
+func (e *Engine) Take(commit int64) (took bool, err error) {
+	cursor, err := Cursor(e.System)
+	if err != nil || commit <= cursor {
+		return false, err
+	}
+	snap, err := e.System.AsOf(commit, queue.Slices()...)
+	if err != nil {
+		return false, err
+	}
+	stood, err := queue.Standing(snap)
+	if err != nil {
+		return false, err
+	}
+	t := &tx{}
+	t.require(entity.Require{At: cursorRef.At(), Pattern: entity.Obj{"at": cursor}.Payload()})
+	for _, rev := range stood {
+		// Cancelled since: nothing is taken under it, and a mark is for good.
+		if gone, err := queue.Cancelled(e.System, rev); err != nil {
+			return false, err
+		} else if gone {
+			continue
+		}
+		subjects, err := e.Rules.Matched(rev, commit)
+		if err != nil {
+			return false, err
+		}
+		for _, subject := range subjects {
+			if err := e.takeInto(t, rev, subject, commit); err != nil {
+				return false, err
+			}
+			t.require(rev.NotCancelled())
+			took = true
+		}
+	}
+	if !took {
+		return false, nil
+	}
+	t.put(cursorRef.At(), entity.Obj{"at": commit})
+	committed, _, err := t.commit(e.System)
+	return committed && err == nil, err
+}
+
+// Pass moves the cursor to a commit at which, and before which, nothing is left to take. It is
+// made now and then: losing it only means looking again at commits that did not match.
+func (e *Engine) Pass(commit int64) (bool, error) {
+	cursor, err := Cursor(e.System)
+	if err != nil || commit <= cursor {
+		return false, err
+	}
+	committed, _, err := e.System.Write(entity.Write{At: cursorRef.At(), Value: entity.Obj{"at": commit}.Payload(),
+		When: []entity.Require{{Pattern: entity.Obj{"at": cursor}.Payload()}}})
+	return committed, err
+}
+
+// TakeOwed takes the firing a hold turned away, once the hold is given up: at the commit
+// recorded, under the revision that stood there, in one commit that clears `owed`. It does not
+// look at the subject afresh. Under a cancelled revision nothing is taken, and `owed` is
+// cleared all the same.
+func (e *Engine) TakeOwed(rule queue.Rev, subject entity.Ref) (bool, error) {
+	ref := holdRef(rule, subject)
+	h, err := readHold(e.System, ref)
+	if err != nil || !h.stands || h.Firing != "" || h.Owed == 0 {
+		return false, err
+	}
+	rev := queue.Rev{At: h.Rev.At, Rule: h.Rev.Rule, N: h.OwedN}
+	gone, err := queue.Cancelled(e.System, rev)
+	if err != nil {
+		return false, err
+	}
+	t := &tx{}
+	t.require(h.asRead(ref))
+	r := Record{Rev: rev, Subject: h.Subject, Matched: h.Owed, At: Gate, Holding: true}
+	h.Owed, h.OwedN = 0, 0
+	if gone {
+		t.require(entity.Require{At: revMark(rev), Pattern: entity.Present()})
+	} else {
+		t.require(rev.NotCancelled())
+		t.put(r.Ref().At(), entity.Raw(r.payload()))
+		h.Firing = r.ID()
+	}
+	t.put(ref.At(), h.value())
+	committed, _, err := t.commit(e.System)
+	return committed && err == nil, err
+}
+
+// revMark is where a revision's cancel mark stands.
+func revMark(rev queue.Rev) entity.Path { return rev.NotCancelled().At }
+
+// OwedHolds is the holds given up with a match owed: each is a firing to take (TakeOwed).
+func OwedHolds(r entity.Reader) ([]queue.Rev, []entity.Ref, error) {
+	es, err := entity.ListAtErr(r, holdsAt, len(holdsAt)+2, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var rules []queue.Rev
+	var subjects []entity.Ref
+	for _, en := range es {
+		h, err := holdOf(en.Payload)
+		if err != nil {
+			return nil, nil, err
+		}
+		if h.Firing == "" && h.Owed != 0 {
+			rules, subjects = append(rules, h.Rev), append(subjects, h.Subject)
+		}
+	}
+	return rules, subjects, nil
+}
+
+// verdict is what the gates have come to: decided when every ask has settled or been withdrawn
+// for good; yes if every one settled on proceed; denied if one settled otherwise. One refusal
+// does not decide it while another ask is open, and an ask a suspension withdrew decides
+// nothing.
+func (v *view) verdict() (yes, denied, decided bool) {
+	yes, decided = true, true
+	for _, st := range v.out {
+		decided = decided && st.Out.ended()
+		yes = yes && st.Out == EndedDone
+		denied = denied || st.Out == EndedFailed
+	}
+	return yes && decided, denied && decided, decided
+}
+
+// Step is the move, and the remove: the record is due, no suspension covers it and its
+// revision is not cancelled. One system commit puts it at its next position, with that
+// position's writes owed, or removes it. It is conditional on the record as read, the revision
+// not cancelled and the suspensions as read; and where it leaves the gate, on each ask as
+// read.
+//
+// At the gate it is also what names the asks the firing poses, and it leaves the gate for the
+// action only if every ask was allowed and the subject still matches, whatever was answered:
+// a record whose subject no longer matches is removed, and the same commit withdraws the asks
+// still open.
+func (e *Engine) Step(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || v.r.Pending || v.covered || v.cancelled || v.r.At.Cancelling() {
+		return false, err
+	}
+	r := v.r
+	t := v.asRecord()
+	var how Ended
+	switch {
+	case r.At == Gate:
+		matches, err := e.Rules.Matches(r.Rev, r.Subject)
+		if err != nil {
+			return false, err
+		}
+		yes, denied, decided := v.verdict()
+		switch {
+		case !matches:
+			for i, st := range v.out {
+				t.require(st.AsRead)
+				if st.Out.open() {
+					t.put(e.Asks.Withdraw(r.Outside[i], false))
+				}
+			}
+			if err := e.remove(t, r); err != nil {
+				return false, err
+			}
+			return e.commit(t)
+		case len(r.Outside) == 0 && len(v.shape.Gates) > 0:
+			// Just taken: the asks it poses, by their full ids.
+			for _, gate := range v.shape.Gates {
+				name, err := e.Asks.Name(r, gate)
+				if err != nil {
+					return false, err
+				}
+				r.Outside = append(r.Outside, name)
+			}
+			t.put(r.Ref().At(), entity.Raw(r.payload()))
+			return e.commit(t)
+		case !decided:
+			return false, nil
+		}
+		for _, st := range v.out {
+			t.require(st.AsRead)
+		}
+		switch {
+		case yes:
+			how = Done
+		case denied:
+			how = Failed
+		default:
+			how = Cancelled // withdrawn for good: not a yes, and not a refusal either
+		}
+	case len(r.Outside) == 0:
+		how = Done // the position started nothing
+	case !v.out[0].Out.ended():
+		return false, nil
+	case v.out[0].Out == EndedDone:
+		how = Done
+	case v.out[0].Out == EndedFailed:
+		how = Failed
+	default:
+		how = Cancelled
+	}
+	next, more, err := v.shape.Next(r.At, how)
+	if err != nil {
+		return false, err
+	}
+	if !more {
+		e.unmark(t, r)
+		if err := e.remove(t, r); err != nil {
+			return false, err
+		}
+		return e.commit(t)
+	}
+	ended := ""
+	if r.At != Gate && len(r.Outside) > 0 {
+		ended = r.Outside[0]
+	}
+	t.move(r, next, ended, how, "")
+	return e.commit(t)
+}
+
+func (e *Engine) commit(t *tx) (bool, error) {
+	committed, _, err := t.commit(e.System)
+	return committed && err == nil, err
+}
+
+// unmark adds to a commit that removes a record the removal of the marks its firing made on
+// the subject, where the subject stands; the commit is then conditional on that.
+func (e *Engine) unmark(t *tx, r Record) {
+	if node, ok, err := e.System.ReadAt(append(r.Subject.Segs(), r.marks()...)); err == nil && ok && node != nil {
+		at := r.Subject.At(r.marks()...)
+		t.require(entity.Require{At: at, Pattern: entity.Present()})
+		t.put(at, entity.Removed())
+	}
+}
+
+// marked reads the mark of the record's position: whether it stands, and what it carries.
+func (e *Engine) marked(r Record) (mark entity.Payload, ok bool, err error) {
+	at := r.markAt()
+	return e.System.ReadAt(at.Ref.Segs())
+}
+
+// say records why a step that was tried did not happen, on the record, while that is so.
+func (e *Engine) say(r Record, why string) {
+	if r.Why == why {
+		return
+	}
+	_, _, _ = e.System.Write(entity.Write{At: r.Ref().At(), Value: entity.Obj{"why": why}.Payload(),
+		When: []entity.Require{{Pattern: entity.Exactly(r.read)}}})
+}
+
+// Write is the rule's write of a position: the patch worked out, and the mark that it was made,
+// which carries the derives, as one write to the subject. Where the patch cannot be worked out
+// it is the skip: the mark and the trouble, and no patch. It is conditional on the mark being
+// absent, on the record carrying this position's writes, on the revision not being cancelled
+// and on the suspensions as read; an onCancelled's under a cancelled revision, on the first
+// two. Made a second time, by anybody, it writes nothing.
+//
+// A patch that removes the subject carries no mark, and is written only where the subject
+// stands.
+func (e *Engine) Write(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || !v.r.Pending || v.held() || v.stopped() {
+		return false, err
+	}
+	r := v.r
+	if _, marked, err := e.marked(r); err != nil || marked {
+		return false, err
+	}
+	work, err := e.Rules.Work(r)
+	if err != nil {
+		return false, err
+	}
+	when := v.carrying()
+	w := entity.Write{At: r.Subject.At()}
+	if work.Removes && work.Trouble == "" {
+		w.When = append(when, entity.Require{Pattern: entity.Present()})
+	} else {
+		mark := entity.Obj{}
+		if work.Trouble != "" {
+			mark["trouble"], work.Patch = work.Trouble, nil
+		} else if len(work.Derives) > 0 {
+			ds := make([]any, len(work.Derives))
+			for i, d := range work.Derives {
+				ds[i] = entity.Obj{"at": d.At.String(), "value": entity.AsData(d.Value)}
+			}
+			mark["derives"] = ds
+		}
+		var holder any = mark
+		path := append(r.marks(), posKey(r.At))
+		for i := len(path) - 1; i >= 0; i-- {
+			holder = entity.Obj{path[i]: holder}
+		}
+		w.Value = withFields(work.Patch, holder.(entity.Obj).Payload())
+		w.When = append(when, entity.Require{At: r.markAt(), Absent: true})
+	}
+	committed, _, err := e.as(r.Rev).Write(w)
+	if errors.Is(err, entity.ErrForbidden) {
+		// The store refuses the rule the write. It is not a failure of the action: the record
+		// waits, saying why, until the permissions change or its revision is cancelled.
+		e.say(r, err.Error())
+		return false, nil
+	}
+	return committed && err == nil, err
+}
+
+// withFields is a patch with the fields of extra beside its own.
+func withFields(patch, extra entity.Payload) entity.Payload {
+	p, x := ir.Uncomment(patch), ir.Uncomment(extra)
+	if p == nil {
+		return extra
+	}
+	out := *p
+	out.Fields = append(slices.Clone(p.Fields), x.Fields...)
+	out.Values = append(slices.Clone(p.Values), x.Values...)
+	return &out
+}
+
+func (e *Engine) derivedKey(r Record) string { return r.ID() + "\x00" + string(r.At) }
+
+// Derive makes the derives the mark of the record's position carries, as the rule, each
+// conditional on the record carrying this position's writes, the revision not cancelled and
+// the suspensions as read. They may be made again: each rewrites one address with one value.
+func (e *Engine) Derive(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || !v.r.Pending || v.held() || v.stopped() {
+		return false, err
+	}
+	r := v.r
+	mark, marked, err := e.marked(r)
+	if err != nil || !marked || entity.Str(mark, "trouble") != "" {
+		return false, err
+	}
+	e.mu.Lock()
+	made := e.derived[e.derivedKey(r)]
+	e.mu.Unlock()
+	if made {
+		return false, nil
+	}
+	as := e.as(r.Rev)
+	ds := ir.Uncomment(entity.Get(mark, "derives"))
+	if ds != nil {
+		for _, d := range ds.Values {
+			at, err := entity.ParseAddr(entity.Str(d, "at"))
+			if err != nil {
+				return false, err
+			}
+			committed, _, err := as.Write(entity.Write{At: at.At(), Value: entity.Raw(entity.Get(d, "value")), When: v.carrying()})
+			if errors.Is(err, entity.ErrForbidden) {
+				e.say(r, err.Error())
+				return false, nil
+			}
+			if err != nil || !committed {
+				return false, err
+			}
+		}
+	}
+	e.mu.Lock()
+	if e.derived == nil {
+		e.derived = map[string]bool{}
+	}
+	e.derived[e.derivedKey(r)] = true
+	e.mu.Unlock()
+	return true, nil
+}
+
+// Start is the system's commit once a position's patch is marked made and its derives are
+// made: the record owes the writes no longer, and names the task it is owed. It is conditional
+// on the record as read, the revision not cancelled, the suspensions as read, and the mark on
+// the subject; or, where the position's patch removes the subject, on the subject being absent.
+//
+// Where the position starts nothing it is the next move; where what it would start is refused,
+// the move as if the position had ended failed, with the reason. After a hook's writes the
+// hold is given up; after an onCancelled's the record is removed.
+func (e *Engine) Start(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || !v.r.Pending || v.held() || v.stopped() {
+		return false, err
+	}
+	r := v.r
+	t := v.asRecord()
+	mark, marked, err := e.marked(r)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case marked:
+		if entity.Str(mark, "trouble") == "" && ir.Uncomment(entity.Get(mark, "derives")) != nil {
+			e.mu.Lock()
+			made := e.derived[e.derivedKey(r)]
+			e.mu.Unlock()
+			if !made {
+				return false, nil
+			}
+		}
+		t.require(entity.Require{At: r.markAt(), Pattern: entity.Present()})
+	default:
+		// No mark: the start is owed only where the patch removed the subject.
+		if _, stands, err := e.System.Get(r.Subject); err != nil || stands {
+			return false, err
+		}
+		if work, err := e.Rules.Work(r); err != nil || !work.Removes {
+			return false, err
+		}
+		t.require(entity.Require{At: r.Subject.At(), Absent: true})
+	}
+	if r.At.Cancelling() {
+		e.unmark(t, r)
+		if err := e.remove(t, r); err != nil {
+			return false, err
+		}
+		return e.commit(t)
+	}
+	act, err := v.shape.At(r.At)
+	if err != nil {
+		return false, err
+	}
+	// The hold is given up by the commit that finds the first hook's patch marked made.
+	if r.Holding && r.At.Hook() {
+		if err := e.giveUp(t, r); err != nil {
+			return false, err
+		}
+		r.Holding = false
+	}
+	how, why := Done, ""
+	if act.Spawns {
+		_, refused, err := e.Tasks.Spec(r)
+		if err != nil {
+			return false, err
+		}
+		if refused == "" {
+			r.Pending, r.Outside, r.Why = false, []string{r.TaskID()}, ""
+			t.put(r.Ref().At(), entity.Raw(r.payload()))
+			return e.commit(t)
+		}
+		how, why = Failed, refused
+	}
+	next, more, err := v.shape.Next(r.At, how)
+	if err != nil {
+		return false, err
+	}
+	if !more {
+		e.unmark(t, r)
+		if err := e.remove(t, r); err != nil {
+			return false, err
+		}
+		return e.commit(t)
+	}
+	t.move(r, next, "", how, why)
+	return e.commit(t)
+}
+
+// Create makes the i'th outside record the firing's record names, by its id, where it does not
+// stand: a task `created` and naming no runner, or a gate's ask. It is the rule's commit.
+func (e *Engine) Create(id string, i int) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || i >= len(v.out) || v.out[i].Out != Owed || v.covered || v.cancelled {
+		return false, err
+	}
+	r := v.r
+	if r.At == Gate {
+		return e.Asks.Create(e.as(r.Rev), r, v.shape.Gates[i], r.Outside[i])
+	}
+	m, refused, err := e.Tasks.Spec(r)
+	if err != nil || refused != "" {
+		return false, err
+	}
+	if m.Occurrence == 0 {
+		m.Occurrence = r.Matched // the commit that woke the firing
+	}
+	return mirror.Create(e.as(r.Rev), r.Outside[i], m)
+}
+
+// Place writes on the task's record the runner it is given to, before that runner is asked. It
+// is the rule's commit, conditional on the record being this task's, `created`, and naming no
+// runner.
+func (e *Engine) Place(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || v.r.At == Gate || len(v.out) == 0 || v.out[0].Out != Created || v.out[0].Runner || v.covered || v.cancelled {
+		return false, err
+	}
+	addr, name, subject, err := e.Tasks.Runner(v.r, v.r.Outside[0])
+	if err != nil {
+		return false, err
+	}
+	return mirror.Place(e.as(v.r.Rev), v.r.Outside[0], v.out[0].run, addr, name, subject)
+}
+
+// Ask asks for the i'th outside record to be taken in hand: the runner a task's record names to
+// work it, or the ask to be put. It changes no record and is repeatable: a runner that has the
+// task is attached to. A task whose record names no runner is not asked for.
+func (e *Engine) Ask(id string, i int) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || i >= len(v.out) || !v.out[i].Out.open() || v.covered || v.cancelled {
+		return false, err
+	}
+	if v.r.At == Gate {
+		return true, e.Asks.Put(v.r, v.r.Outside[i])
+	}
+	if !v.out[i].Runner {
+		return false, nil
+	}
+	return true, e.Tasks.Work(v.r, v.r.Outside[i])
+}
+
+// Hold is what a suspension does to a record at its gate: an ask that stands is withdrawn,
+// marked as the suspension's, in a commit of the system's conditional on the ask as read. It
+// keeps its ballots and what is left of its clock.
+func (e *Engine) Hold(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || v.r.At != Gate || !v.covered || v.cancelled {
+		return false, err
+	}
+	for i, st := range v.out {
+		if st.Out.open() {
+			t := &tx{}
+			t.require(st.AsRead)
+			t.put(e.Asks.Withdraw(v.r.Outside[i], true))
+			return e.commit(t)
+		}
+	}
+	return false, nil
+}
+
+// Repose puts again an ask a suspension withdrew, once no suspension covers the record and
+// the subject still matches, under the same id.
+func (e *Engine) Repose(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || v.r.At != Gate || v.covered || v.cancelled {
+		return false, err
+	}
+	for i, st := range v.out {
+		if st.Out == Held {
+			if matches, err := e.Rules.Matches(v.r.Rev, v.r.Subject); err != nil || !matches {
+				return false, err
+			}
+			return e.Asks.Repose(e.as(v.r.Rev), v.r, v.r.Outside[i])
+		}
+	}
+	return false, nil
+}
+
+// EndCancelled is the first thing done for a record under a cancelled revision, suspended or
+// not: what it waits on is ended. An open ask is withdrawn for good, by the system. A task is
+// asked to cancel, and where it has not ended within the cancel's time limit, or nothing can
+// work it any more, the system writes its end.
+func (e *Engine) EndCancelled(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || !v.cancelled {
+		return false, err
+	}
+	did := false
+	for i, st := range v.out {
+		if !st.Out.open() {
+			continue
+		}
+		out := v.r.Outside[i]
+		if v.r.At == Gate {
+			t := &tx{}
+			t.require(st.AsRead)
+			t.put(e.Asks.Withdraw(out, false))
+			if ok, err := e.commit(t); err != nil {
+				return did, err
+			} else if ok {
+				did = true
+			}
+			continue
+		}
+		if st.Out == InHand {
+			if err := e.Tasks.Cancel(out); err != nil {
+				return did, err
+			}
+			overdue, err := e.Tasks.Overdue(out)
+			if err != nil || !overdue {
+				return did, err
+			}
+		}
+		// Created and never taken, or overdue: the end is the system's to write.
+		if _, landed, err := mirror.WriteEnd(e.System, out, st.run, entity.Obj{"status": string(task.Cancelled), "err": "its rule revision was cancelled"}.Payload()); err != nil {
+			return did, err
+		} else if landed {
+			did = true
+		}
+	}
+	return did, nil
+}
+
+// FinishCancel is the rest of what is done under a cancelled revision, once the record waits
+// on nothing still running: one system commit, conditional on the record as read, that drops
+// what it carried and moves it to its position's onCancelled, where it has one and nothing
+// ended some other way; else removes it.
+func (e *Engine) FinishCancel(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || !v.stopped() {
+		return false, err
+	}
+	r := v.r
+	other := false // something ended some other way than cancelled
+	for _, st := range v.out {
+		if st.Out.open() {
+			return false, nil
+		}
+		other = other || st.Out == EndedDone || st.Out == EndedFailed
+	}
+	t := v.asRecord()
+	t.require(entity.Require{At: revMark(r.Rev), Pattern: entity.Present()})
+	if r.At != Gate && !other {
+		next, more, err := v.shape.Next(r.At, Cancelled)
+		if err != nil {
+			return false, err
+		}
+		if more {
+			ended := ""
+			if len(r.Outside) > 0 {
+				ended = r.Outside[0]
+			}
+			t.move(r, next, ended, Cancelled, "")
+			return e.commit(t)
+		}
+	}
+	e.unmark(t, r)
+	if err := e.remove(t, r); err != nil {
+		return false, err
+	}
+	return e.commit(t)
+}
+
+// Orphan ends a task nothing can work any more: failed and orphaned, by the system, conditional
+// on its record having no end.
+func (e *Engine) Orphan(id string) (bool, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok || v.r.At == Gate || len(v.out) == 0 || !v.out[0].Out.open() {
+		return false, err
+	}
+	lost, err := e.Tasks.Lost(v.r.Outside[0])
+	if err != nil || !lost {
+		return false, err
+	}
+	_, landed, err := mirror.WriteEnd(e.System, v.r.Outside[0], v.out[0].run, mirror.Orphaned(mirror.OrphanedWithViff).Payload())
+	return landed, err
+}
+
+// Reconcile takes the next step for a record, in the order of OBLIGATION-RECORD.md section 7:
+// what a cancelled revision asks first, then what a suspension asks, then the steps. It reports
+// which step it took, "" where the record waits. Run when nothing has changed, it does nothing.
+func (e *Engine) Reconcile(id string) (string, error) {
+	v, ok, err := e.view(id)
+	if err != nil || !ok {
+		return "", err
+	}
+	type step struct {
+		name string
+		do   func() (bool, error)
+	}
+	one := func(f func(string) (bool, error)) func() (bool, error) {
+		return func() (bool, error) { return f(id) }
+	}
+	each := func(name string, f func(string, int) (bool, error)) []step {
+		var out []step
+		for i := range v.r.Outside {
+			out = append(out, step{name, func() (bool, error) { return f(id, i) }})
+		}
+		return out
+	}
+	var steps []step
+	switch {
+	case v.cancelled:
+		steps = []step{{"write", one(e.Write)}, {"derive", one(e.Derive)}, {"start", one(e.Start)},
+			{"end cancelled", one(e.EndCancelled)}, {"finish cancel", one(e.FinishCancel)}}
+	case v.covered:
+		steps = []step{{"hold", one(e.Hold)}, {"hold", func() (bool, error) {
+			for i, st := range v.out {
+				if v.r.At != Gate && st.Out == InHand {
+					return false, e.Tasks.Hold(v.r.Outside[i])
+				}
+			}
+			return false, nil
+		}}}
+	default:
+		steps = []step{{"step", one(e.Step)}, {"write", one(e.Write)}, {"derive", one(e.Derive)}, {"start", one(e.Start)}}
+		steps = append(steps, each("create", e.Create)...)
+		steps = append(steps, step{"place", one(e.Place)}, step{"repose", one(e.Repose)}, step{"orphan", one(e.Orphan)})
+		steps = append(steps, each("ask", e.askOnce)...)
+	}
+	for _, s := range steps {
+		did, err := s.do()
+		if err != nil || did {
+			return s.name, err
+		}
+	}
+	return "", nil
+}
+
+// askOnce is Ask for the reconciler's loop: asking changes no record, so it is not a step that
+// was taken, and is not said to be. A task in hand is also asked to resume, which a runner
+// that does not hold it for a suspension ignores.
+func (e *Engine) askOnce(id string, i int) (bool, error) {
+	if _, err := e.Ask(id, i); err != nil {
+		return false, err
+	}
+	if r, ok, err := Get(e.System, id); err != nil || !ok || r.At == Gate || i >= len(r.Outside) {
+		return false, err
+	} else if st, err := taskState(e.System, r.Outside[i]); err != nil || st.Out != InHand {
+		return false, err
+	} else {
+		return false, e.Tasks.Resume(r.Outside[i])
+	}
+}
+
+// Look takes at a commit after the cursor, and where there was nothing to take there moves the
+// cursor to it.
+func (e *Engine) Look(commit int64) (took bool, err error) {
+	if took, err = e.Take(commit); err != nil || took {
+		return took, err
+	}
+	_, err = e.Pass(commit)
+	return false, err
+}

@@ -1,0 +1,280 @@
+package obligation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/pkg/entity"
+)
+
+// gapRef is where the record of a gap stands: the commits the engine did not look at because
+// history no longer reached its cursor, and the rules that have yet to look once at the state
+// standing.
+var gapRef = entity.ViffRef(charter.System, "gap")
+
+// Gap is the record of a gap.
+type Gap struct {
+	From, To int64       // the cursor it found, and the head it moved it to
+	Rules    []queue.Rev // the rules that stood at To and have not yet looked
+	read     entity.Payload
+}
+
+// ReadGap reads the gap's record; ok is false where none stands.
+func ReadGap(r entity.Reader) (Gap, bool, error) {
+	e, ok, err := r.Get(gapRef)
+	if err != nil || !ok {
+		return Gap{}, false, err
+	}
+	o := entity.ToObj(e.Payload)
+	g := Gap{From: num(o["from"]), To: num(o["to"]), read: e.Payload}
+	for _, p := range entity.Fields(entity.Get(e.Payload, "rules")) {
+		g.Rules = append(g.Rules, queue.Rev{At: entity.Str(p, "at"), Rule: entity.Str(p, "name"), N: num(entity.ToObj(p)["n"])})
+	}
+	return g, true, nil
+}
+
+// Skip is what an engine does that finds its cursor older than the history kept: one system
+// commit moves the cursor to the head and records the gap, from which commit to which, and the
+// rules standing. It is conditional on the cursor as read and on no gap standing. A change that
+// came and went inside the gap is not seen, and the record says which commits those are.
+func (e *Engine) Skip() (bool, error) {
+	cursor, err := Cursor(e.System)
+	if err != nil {
+		return false, err
+	}
+	head := e.head()
+	snap, err := e.System.AsOf(head, queue.Slices()...)
+	if err != nil {
+		return false, err
+	}
+	stood, err := queue.Standing(snap)
+	if err != nil {
+		return false, err
+	}
+	rules := entity.Obj{}
+	for _, rev := range stood {
+		rules[ruleToken(rev)] = entity.Obj{"at": rev.At, "name": rev.Rule, "n": rev.N}
+	}
+	t := &tx{}
+	t.require(entity.Require{At: cursorRef.At(), Pattern: entity.Obj{"at": cursor}.Payload()}, entity.Require{At: gapRef.At(), Absent: true})
+	t.put(cursorRef.At(), entity.Obj{"at": head})
+	t.put(gapRef.At(), entity.Raw(entity.Obj{"from": cursor, "to": head, "rules": rules}.Payload()))
+	return e.commit(t)
+}
+
+// TakeStanding is one rule's look at the state standing, after a gap: one system commit that
+// takes, as Take does, every subject the revision matches as things stand, and strikes the rule
+// from the gap's record; the last strike removes the record. It is conditional on the gap's
+// record as read, each hold as read, and the revision not being cancelled. A revision cancelled
+// since is struck and takes nothing.
+func (e *Engine) TakeStanding(rev queue.Rev) (bool, error) {
+	g, ok, err := ReadGap(e.System)
+	if err != nil || !ok {
+		return false, err
+	}
+	in := false
+	for _, r := range g.Rules {
+		in = in || r == rev
+	}
+	if !in {
+		return false, nil
+	}
+	t := &tx{}
+	t.require(entity.Require{At: gapRef.At(), Pattern: entity.Exactly(g.read)})
+	gone, err := queue.Cancelled(e.System, rev)
+	if err != nil {
+		return false, err
+	}
+	if gone {
+		t.require(entity.Require{At: revMark(rev), Pattern: entity.Present()})
+	} else {
+		t.require(rev.NotCancelled())
+		subjects, err := e.Rules.Standing(rev)
+		if err != nil {
+			return false, err
+		}
+		for _, subject := range subjects {
+			if err := e.takeInto(t, rev, subject, g.To); err != nil {
+				return false, err
+			}
+		}
+	}
+	if len(g.Rules) == 1 {
+		t.put(gapRef.At(), entity.Removed())
+	} else {
+		t.put(gapRef.At(), entity.Obj{"rules": entity.Obj{ruleToken(rev): entity.Removed()}})
+	}
+	return e.commit(t)
+}
+
+// takeInto adds to a commit the take of one subject under one revision, at a commit: a record
+// at the gate and the hold where nobody has it, `owed` on the hold where somebody does;
+// conditional on the hold as read.
+func (e *Engine) takeInto(t *tx, rev queue.Rev, subject entity.Ref, commit int64) error {
+	ref := holdRef(rev, subject)
+	h, err := readHold(e.System, ref)
+	if err != nil {
+		return err
+	}
+	t.require(h.asRead(ref))
+	h.Rev, h.Subject = queue.Rev{At: rev.At, Rule: rev.Rule}, subject
+	if h.Firing == "" {
+		r := Record{Rev: rev, Subject: subject, Matched: commit, At: Gate, Holding: true}
+		t.put(r.Ref().At(), entity.Raw(r.payload()))
+		h.Firing = r.ID()
+	} else {
+		h.Owed, h.OwedN = commit, rev.N
+	}
+	t.put(ref.At(), h.value())
+	return nil
+}
+
+func (e *Engine) head() int64 { return e.System.(interface{ Rev() int64 }).Rev() }
+
+// passEvery is how far the commits looked at may run ahead of the cursor before it is moved.
+const passEvery = 64
+
+// Once is one round of the engine: it looks at the commits after its cursor, takes what holds
+// given up owe, lets one rule look at the state standing where a gap's record asks it and
+// nothing else was to do, and takes the next step of each record, at most limit steps in all
+// (0 is no limit). It reports how many steps it took. Which records, and how many, is pacing:
+// nothing here is remembered that a new engine would need.
+func (e *Engine) Once(limit int) (did int, err error) {
+	defer func() {
+		e.mu.Lock()
+		e.busy = did > 0
+		e.mu.Unlock()
+	}()
+	full := func() bool { return limit > 0 && did >= limit }
+	cursor, err := Cursor(e.System)
+	if err != nil {
+		return 0, err
+	}
+	e.mu.Lock()
+	from := max(cursor, e.looked)
+	e.mu.Unlock()
+	head := e.head()
+	for c := from + 1; c <= head && !full(); c++ {
+		took, err := e.Take(c)
+		if errors.Is(err, entity.ErrReplayTooOld) {
+			if _, err := e.Skip(); err != nil {
+				return did, err
+			}
+			return did + 1, nil
+		}
+		if err != nil {
+			return did, fmt.Errorf("looking at commit %d: %w", c, err)
+		}
+		if took {
+			did++
+			continue
+		}
+		// Not taken: nothing matched there, or another engine has looked at it.
+		if now, err := Cursor(e.System); err != nil {
+			return did, err
+		} else if now >= c {
+			continue
+		}
+		e.mu.Lock()
+		e.looked = c
+		e.mu.Unlock()
+		if c-cursor >= passEvery {
+			if _, err := e.Pass(c); err != nil {
+				return did, err
+			}
+			cursor = c
+		}
+	}
+	rules, subjects, err := OwedHolds(e.System)
+	if err != nil {
+		return did, err
+	}
+	for i := range rules {
+		if full() {
+			return did, nil
+		}
+		if took, err := e.TakeOwed(rules[i], subjects[i]); err != nil {
+			return did, err
+		} else if took {
+			did++
+		}
+	}
+	recs, err := Records(e.System)
+	if err != nil {
+		return did, err
+	}
+	for _, r := range recs {
+		if full() {
+			return did, nil
+		}
+		step, err := e.Reconcile(r.ID())
+		if err != nil {
+			return did, fmt.Errorf("the firing %s: %w", r.ID(), err)
+		}
+		if step != "" {
+			did++
+		}
+	}
+	// A gap's rules look one at a time, each when the engine is no longer behind.
+	if did == 0 {
+		if g, ok, err := ReadGap(e.System); err != nil {
+			return did, err
+		} else if ok && len(g.Rules) > 0 {
+			if took, err := e.TakeStanding(g.Rules[0]); err != nil {
+				return did, err
+			} else if took {
+				did++
+			}
+		}
+	}
+	return did, nil
+}
+
+// Behind is the engine's side of pacing, which the queue of charter requests asks before it
+// applies a request that can make a rule stand: whether the engine still has commits to look
+// at, a gap's rules to let look, or steps it took in its last round.
+func (e *Engine) Behind() (bool, string) {
+	cursor, err := Cursor(e.System)
+	if err != nil {
+		return true, err.Error()
+	}
+	e.mu.Lock()
+	at, busy := max(cursor, e.looked), e.busy
+	e.mu.Unlock()
+	if head := e.head(); at < head {
+		return true, fmt.Sprintf("it has looked up to commit %d of %d", at, head)
+	}
+	if _, ok, err := ReadGap(e.System); err != nil || ok {
+		return true, "rules have yet to look at the state standing after a gap in history"
+	}
+	if busy {
+		return true, "firings were stepped in its last round"
+	}
+	return false, ""
+}
+
+// Run runs rounds until the context ends: again at once while a round did something, else
+// after idle, the slow timer that is the backstop for anything it was not told of.
+func (e *Engine) Run(ctx context.Context, limit int, idle time.Duration) error {
+	for {
+		did, err := e.Once(limit)
+		if err != nil {
+			return err
+		}
+		if did > 0 {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(idle):
+		}
+	}
+}

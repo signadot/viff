@@ -1,7 +1,8 @@
 # The firing obligation as one durable record
 
-Status: design, nothing built. Written 2026-12-02. Section 13 has the decisions, what is
-still to confirm, and what has to be built first.
+Status: the reconciler is built and tested against stand-ins for rules, runners and asks
+(section 14); viffd does not use it yet. Written 2026-12-02. Section 13 has the decisions and
+what is still to confirm.
 
 This is written from first principles, not from the code as it stands, except where it says
 "checked". It supersedes `LIFECYCLE-PROOF.md`.
@@ -533,8 +534,8 @@ conditional as section 7 says.
 | | | *the rule may now fire about `demo.pr.7` again; Th may run for days* | |
 | 18 | system | **remove** R, and its marks on `pr.7` | gone |
 
-Eighteen commits: seven by the system, eleven by the rule. One commit per step, had the store
-allowed it, would have been six.
+Eighteen commits: eight by the system, ten by the rule. One commit per step, had the store
+allowed it, would have been six. (As built it is twenty-two: section 14.)
 
 What else can happen:
 
@@ -729,3 +730,99 @@ commit:
   covers only the patch: derives and the task are separate creating writes either way.
 - **The whole record on the subject.** Every writer of the subject could then change it, and
   it would go with the subject.
+
+## 14. As built (2026-12-03)
+
+`internal/trigger/obligation`. It is not wired into viffd: what a rule says, the runners and
+the asks are three interfaces (`Rules`, `Tasks`, `Asks`), filled by stand-ins in the tests and
+by the real things at the switch (`PLAN.md`, stage 5). Everything else is the real store, the
+real queue (`internal/trigger/queue`) and the real task records (`pkg/mirror`).
+
+**One function per step, one commit per function**, named as the model names them:
+
+| Function | Section 7's row | By |
+|---|---|---|
+| `Take(commit)`, `Pass(commit)` | take; the cursor moved now and then | system |
+| `TakeOwed(rule, subject)` | the firing a hold turned away | system |
+| `Step(id)` | move, remove, and the gate: its asks named, the verdict, the recheck | system |
+| `Write(id)` | write, skip | rule |
+| `Derive(id)` | the derives the mark carries | rule |
+| `Start(id)` | start, and start as failed where refused | system |
+| `Create(id, i)`, `Place(id)` | create, place | rule |
+| `Ask(id, i)` | the runner named asked, or the ask put: no record changes | |
+| `Hold(id)`, `Repose(id)` | an ask withdrawn for a suspension, and put again | system, rule |
+| `EndCancelled(id)`, `FinishCancel(id)` | what a cancelled revision asks | system |
+| `Orphan(id)` | end it: failed and orphaned | system |
+| `Skip()`, `TakeStanding(rule)` | history that no longer reaches the cursor | system |
+| `Reconcile(id)` | the order of section 7: cancelled first, then suspended, then the steps | |
+| `Once(limit)`, `Behind()`, `Run` | a round of at most `limit` steps; the queue's question | |
+
+`walk.go` is section 6's table as one function, `Shape.Next`.
+
+**Where the records stand**, under `mirror.trigger`: `firing.<id>`, `hold.<rule>.<subject>`,
+`cursor`, `gap`. The id of a firing is its rule, revision, subject and the commit it matched
+at. The mark is on the subject at `@sys.charter.<rule>.made.<revision>.<commit>.<position>`.
+
+**How it is known to be right.**
+
+- `TestTheCodeDoesWhatTheModelDoes` reaches every state of `design/firing` against the real
+  store, each step taken by the engine's own function for it, or brought about by the test
+  where it is the world's, and reads the store back after each: 12,496 states, 6,136 runs,
+  117,784 steps against the store, twelve minutes on eight stores at once. With `-short`, one
+  run in forty: eleven seconds. Crash and start of the engine are steps of the model, so they
+  are taken in every state.
+- `TestEachConditionOfEachCommit`: for each row of "what each commit is conditional on", and
+  each condition in it, the world makes that condition alone fail between the step's reads and
+  its commit, and no commit lands; with nothing in between, the same step lands. 20 commits,
+  52 conditions.
+- `TestACrashAnywhereEndsWhereAnUninterruptedRunEnds`: the engine is replaced before each
+  moment of a whole walk in turn, and the outcome is the uninterrupted one. Every row of
+  section 8 is among what the new engines found, and the test fails if one is not.
+- One test for each of the model's nine wrong variants, asking the code for the wrong thing;
+  the worked example; and each row of "what else can happen" (`promises_test.go`).
+- Twelve ways of breaking the code were tried, the nine wrong variants among them, and each
+  is noticed by a test (`viff-overnight-logs/s4-mutations.log`).
+
+**Not as the design said.** Each is small; each is Scott's to change.
+
+- **The gate's asks are named by a move of their own**, after the take, not by the take: the
+  id of an ask depends on whether an earlier asking has ended, which is read when it is named.
+  The model has this step. It is one more system commit a firing with gates.
+- **A task's creation is two commits by the rule**, its record and its run's
+  (`mirror.Create`, as `mirror.Open`). So the worked example of section 11 is 22 commits, 9 by
+  the system and 13 by the rule, where the table says 18. A rule that only writes is 4, as it
+  says. A crash between the two leaves the run's record unwritten, as it does for any task
+  today; that is not fixed here.
+- **Giving up the hold is conditional on the hold as read.** So a hold that names nobody and
+  owes nothing is removed, and does not stand for every subject a rule ever fired about. A
+  take that lands in between makes the giving-up commit try again.
+- **The hold says its rule and subject, and `owed` says the commit and the revision** that
+  stood there, so the firing turned away is taken under the revision it matched under. Where
+  that revision is cancelled by then, nothing is taken and `owed` is cleared.
+- **The read grants are by place, to every rule revision**: the firing obligation records and
+  the suspensions are held out to `via:mirror.trigger.request.*`, as the cancel marks are
+  (`RULE-REVISIONS.md`, section 13). A rule's owner in person still reads none of them.
+- **Removing a record removes its firing's marks**, and leaves `@sys.charter.<rule>.made`
+  standing empty on the subject.
+- **Which derives are made is the engine's memory**, as the model has it: a new engine makes
+  them again before a start.
+- **"Now and then"** for the cursor is every 64 commits that matched nothing. An idle engine
+  commits nothing (tested).
+- **After a gap** the cursor is moved to the head that was read, not to the commit that
+  records the gap, so commits landing meanwhile are looked at in the ordinary way; the takes
+  that follow name the gap's end as the commit matched at.
+- **A gate whose ask was withdrawn for good, and none refused,** removes the record: the
+  verdict is not a yes and not a refusal, and section 6 has no row for it.
+- **Under a cancelled revision, a task created and never taken is ended by the system at
+  once**; one in hand is asked to cancel, and ended by the system when `Tasks.Overdue` says
+  the time limit has passed.
+- **Hold and resume of a task in hand are asked every round** while they apply. Both are
+  repeatable; whether a runner holds a task for a suspension is the runner's to know.
+- **"End it" is built for tasks only.** Nothing here decides that an ask can no longer be
+  carried.
+
+**Not built here**, and owed at the switch: `Rules` over a real charter (matching at a commit,
+a position's patch and derives, `onDenied` reading the refusal), `Tasks` over the runners and
+their limits, `Asks` over the asks' records, with the conditional answer write of section 13
+and `TASK-RECORDS.md` step 4. `Take` asks `Rules.Matched` for every standing rule at every
+commit after the cursor, the engine's own included; how that is made cheap is `Rules`'s.

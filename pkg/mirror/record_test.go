@@ -438,3 +438,36 @@ func TestARecordThatNamesNoRun(t *testing.T) {
 		t.Fatalf("record = %v, want the run named at the attach, done", entity.ToObj(got))
 	}
 }
+
+// Create is for an id that names one run and no other: the record stands `created`, naming no
+// runner whatever the caller said, with its run's record; and where anything stands at the id,
+// live or ended, it is left exactly as it is.
+func TestCreateMakesARecordOnlyWhereNothingStands(t *testing.T) {
+	store := entitytest.Store(t)
+	made, err := Create(store, "f", Meta{Prompt: "work", Runner: "http://r", RunnerName: "r1", Occurrence: 9})
+	if err != nil || !made {
+		t.Fatalf("made=%v err=%v", made, err)
+	}
+	got := mustGet(t, store, "f")
+	if entity.Str(got, "status") != string(task.Created) || entity.Str(got, "runner") != "" || OccurrenceOf(got) != 9 {
+		t.Fatalf("the record is %s, naming the runner %q, occurrence %d", entity.Str(got, "status"), entity.Str(got, "runner"), OccurrenceOf(got))
+	}
+	if _, ok, _ := store.Get(RunRef("f", 9)); !ok {
+		t.Fatal("the run has no record at its own address")
+	}
+	again := func(what string) {
+		t.Helper()
+		before, rev := mustGet(t, store, "f"), store.Rev()
+		if made, err := Create(store, "f", Meta{Prompt: "other"}); err != nil || made {
+			t.Fatalf("%s: made=%v err=%v", what, made, err)
+		}
+		if store.Rev() != rev || entity.Str(mustGet(t, store, "f"), "prompt") != entity.Str(before, "prompt") {
+			t.Fatalf("%s: the record was written again", what)
+		}
+	}
+	again("over a live record")
+	if _, landed, err := WriteEnd(store, "f", RunOf(got), entity.Obj{"status": string(task.Done)}.Payload()); err != nil || !landed {
+		t.Fatalf("ending it: landed=%v err=%v", landed, err)
+	}
+	again("over an ended record")
+}

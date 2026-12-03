@@ -71,6 +71,25 @@ func Open(store entity.Store, id string, m Meta) (run Run, opened bool, err erro
 	return run, true, nil
 }
 
+// Create makes the record of a run of id stand where NOTHING stands at the id, `created` and
+// naming no runner, and reports whether it did. It is Open for an id that names one run and no
+// other, as a firing's task's does: a record that stands there, live or ended, is that run's,
+// and is left as it is.
+func Create(store entity.Store, id string, m Meta) (bool, error) {
+	m.Runner, m.RunnerName, m.RunnerSubject = "", "", ""
+	st := opening(m)
+	committed, rev, err := store.Write(entity.Write{At: Ref(id).At(), Value: entity.Raw(st.Payload()), When: []entity.Require{entity.Created()}})
+	if err != nil || !committed {
+		return false, err
+	}
+	if m.Occurrence == 0 && rev > 0 {
+		st["occurrence"] = rev
+		_, _, _ = store.Write(entity.Write{At: Ref(id).At(), Value: entity.Obj{"occurrence": rev}.Payload(), When: Run(st["startedAt"].(string)).live(id)})
+	}
+	finishOpen(store, id, st, m)
+	return true, nil
+}
+
 // name gives a live record that says no `startedAt` the one given, so that its run has a name:
 // a record nothing the mirror opened would lack one. It reports whether the record is now that
 // run's.
