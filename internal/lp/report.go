@@ -43,6 +43,12 @@ func Print[S comparable](w io.Writer, m Model[S], r Result[S]) {
 		}
 		fmt.Fprintf(w, "  %-16s %s\n", v.Name, mark)
 	}
+	if len(r.Premises) > 0 {
+		fmt.Fprintln(w, "\nResting on, and not shown here")
+		for _, p := range r.Premises {
+			fmt.Fprintf(w, "  %s\n", p)
+		}
+	}
 	for _, v := range r.Verdicts {
 		if v.Holds {
 			continue

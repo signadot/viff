@@ -42,9 +42,10 @@ type Musts []string
 // whichever entry leaves it so.
 //
 // A step is required where it can be taken in every state the model may be
-// in. Where what the code has not reported leaves that open, nothing is
-// required: what the model may suppose done silently weakens what it can
-// demand (Driver.Silent).
+// in, and what its caller owes (Model.Requires) holds in each. Where what
+// the code has not reported leaves that open, nothing is required: what the
+// model may suppose done silently weakens what it can demand
+// (Driver.Silent).
 func Must[S any, K comparable](steps ...StepOf[S, K]) Musts {
 	var out Musts
 	for _, st := range steps {
@@ -112,6 +113,23 @@ type Driver[S comparable, K comparable, W any] struct {
 	// Quiet, where Idle is not set, is how long nothing must be reported
 	// for the code to be taken to have done all it will: a guess.
 	Quiet time.Duration
+}
+
+// Premises is what a driven run rests on and does not show: the model's, as
+// this world can run it, and what the driver supposes of the code. How deep
+// the paths went (Paths, Orders) is the caller's, and the caller says it.
+func (d Driver[S, K, W]) Premises() []string {
+	out := d.here().Premises()
+	if len(d.Silent) > 0 {
+		out = append(out, "supposed done where the code does not say, since it does not mark them: "+strings.Join(d.Silent, ", "))
+	}
+	if d.NoMust {
+		out = append(out, "nothing is required to follow what is brought about: a run is checked only for doing nothing the model does not allow")
+	}
+	if d.Idle == nil {
+		out = append(out, fmt.Sprintf("the code is taken to have done all it will after %v of saying nothing: a guess", d.Quiet))
+	}
+	return out
 }
 
 // here is the model as this world can run it.
@@ -344,10 +362,13 @@ func (d Driver[S, K, W]) Run(w W, key K, p Path) Driven {
 			if !slices.Contains(e.must, st.Name) {
 				continue
 			}
+			// Nothing is required where its caller may not have made true
+			// what it owes: the code is not asked to take it there.
+			req, owes := m.Requires[st.Name]
 			can := true
 			for s := range at {
 				t := s
-				can = can && st.Do(&t)
+				can = can && (!owes || req.Holds(s)) && st.Do(&t)
 			}
 			if can {
 				owed = append(owed, Finding{[]string{st.Name}, fmt.Sprintf(

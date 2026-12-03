@@ -46,6 +46,9 @@ func search(t *testing.T) (broken []string) {
 	m := Model()
 	r := lp.Explore(m)
 	t.Logf("%d states", r.States)
+	for _, p := range r.Premises {
+		t.Logf("resting on: %s", p)
+	}
 	for _, v := range r.Verdicts {
 		if !v.Holds {
 			broken = append(broken, v.Name)
