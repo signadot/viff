@@ -45,6 +45,15 @@ import (
 //	text: "Deploy this?"                 # optional: the question says itself without it
 //	asks: mirror.trigger.rule.deploy~3    # or a list of ids
 //
+// Or by the task that asks it, where its id is not known ahead of the run that asks it:
+//
+//	asksOf: repo-charters.r:propose@repo-charters.r.candidate.<tree>   # a task's id
+//
+// is the newest `question-ask` that task raised, read again each pass (GET /asks?task=), after the
+// ids `asks` names where the input carries both. Until the task has one standing — it has not
+// started, or its question has gone — the comment says the input's text and that no question
+// stands yet, and is redrawn on the pass one does. `asksOf: ""` names none.
+//
 // The comment says what each question asks and how to answer it: a comment on the pull request
 // saying `/viff <option>` on a line of its own. Each pass reads the replies and answers one as
 // its author, through the author's GitHub account binding, so the ballot is theirs; an author
@@ -104,7 +113,7 @@ import (
 // and body; one it ADOPTED keeps its author's, since what a person wrote on their own pull request
 // is not this io's to rewrite.
 //
-// An `open` input may ALSO carry `text` and `asks`, and then this keeps the comment on the pull
+// An `open` input may ALSO carry `text` and `asks` (or `asksOf`), and then this keeps the comment on the pull
 // request it opened as a `pr.<n>` input would, and reads the replies to it (asks.go): a question
 // asked by opening the pull request it is about, in one input, for a charter that cannot know the
 // number before the pull request exists. The comment's fields stand beside the pull request's on
@@ -221,7 +230,8 @@ func (k *Sink) deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 		return k.merge(ctx, repo, in, spec)
 	}
 	if kind, _, _ := strings.Cut(in.To, "."); kind == "pr" && (entity.Get(in.Value, "commitStatus") != nil ||
-		(entity.Get(in.Value, "review") != nil && (entity.Get(in.Value, "text") != nil || entity.Get(in.Value, "asks") != nil))) {
+		(entity.Get(in.Value, "review") != nil && (entity.Get(in.Value, "text") != nil || entity.Get(in.Value, "asks") != nil ||
+			entity.Get(in.Value, "asksOf") != nil))) {
 		return k.keepPull(ctx, repo, in)
 	}
 	if spec := entity.Get(in.Value, "review"); spec != nil {
@@ -231,13 +241,15 @@ func (k *Sink) deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 		return k.close(ctx, repo, in)
 	}
 	text := strings.TrimSpace(entity.Str(in.Value, "text"))
-	asks := viffio.Strs(entity.Get(in.Value, "asks"))
-	if text == "" && len(asks) == 0 {
+	asks, err := k.asksOf(in)
+	if err != nil {
+		return nil, err
+	}
+	if text == "" && asks.none() {
 		return nil, viffio.Permanent(fmt.Errorf("an input carries {to, text}, and this one has no text"))
 	}
 	var asked []asked
-	if len(asks) > 0 {
-		var err error
+	if !asks.none() {
 		if text, asked, err = k.asksBody(ctx, text, asks); err != nil {
 			return nil, err
 		}
@@ -357,10 +369,13 @@ func (k *Sink) openWith(ctx context.Context, repo string, in viffio.Input, spec 
 		}
 	}
 	text := strings.TrimSpace(entity.Str(in.Value, "text"))
-	asks := viffio.Strs(entity.Get(in.Value, "asks"))
-	if text != "" || len(asks) > 0 {
+	asks, err := k.asksOf(in)
+	if err != nil {
+		return fields, err
+	}
+	if text != "" || !asks.none() {
 		var asked []asked
-		if len(asks) > 0 {
+		if !asks.none() {
 			if text, asked, err = k.asksBody(ctx, text, asks); err != nil {
 				return fields, err
 			}
@@ -711,7 +726,7 @@ func (k *Sink) mergeAt(ctx context.Context, repo string, number int, spec, statu
 }
 
 // keepPull keeps several things on one pull request in one input, for a pull request somebody
-// else opened: the question's comment (`text`, `asks`; its facts as `comment`, `commentUrl`,
+// else opened: the question's comment (`text`, `asks`, `asksOf`; its facts as `comment`, `commentUrl`,
 // `commentPosted`, `commentAt`), viff's review (`review`; reviewBeside), and its commit statuses
 // (`commitStatus`; commitStatuses). It is how the repo-charters reconciler asks its question on a
 // pull request to main, beside its answer and its check as statuses (git-issue dzxn44gw).
@@ -730,10 +745,13 @@ func (k *Sink) keepPull(ctx context.Context, repo string, in viffio.Input) (enti
 		}
 	}
 	text := strings.TrimSpace(entity.Str(in.Value, "text"))
-	asks := viffio.Strs(entity.Get(in.Value, "asks"))
-	if text != "" || len(asks) > 0 {
+	asks, err := k.asksOf(in)
+	if err != nil {
+		return nil, err
+	}
+	if text != "" || !asks.none() {
 		var asked []asked
-		if len(asks) > 0 {
+		if !asks.none() {
 			if text, asked, err = k.asksBody(ctx, text, asks); err != nil {
 				return nil, err
 			}

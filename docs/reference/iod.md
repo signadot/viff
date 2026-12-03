@@ -1020,8 +1020,8 @@ claim of its repository and outside every cover of the reflection.
 
 | | where | written by | holds |
 |---|---|---|---|
-| input | anywhere under `github.<org>.<name>.out`, or in an outbox sending there | whoever asks | `to`, which is `pr.<n>` or `issue.<n>`, and `text`; or `text` and `asks` (below); or `to: branch.<name>` and `open`, with `commitStatus`; or `to: issue` and `open`; or `to: pr.<n>` and `merge` or `review`; or `to: pr.<n>` or `issue.<n>` and `close` (below) |
-| status | the sibling `<name>~status` | the iod alone | `comment, url, postedAt, updatedAt, posted`, and `error` while an error stands. `comment` is the id of the comment, and `posted` is the fingerprint of its text. With `asks`, also `handled`: the replies acted on. With `commitStatus`, `commitStatus.<context>`: `state`, `sha` and `at`. |
+| input | anywhere under `github.<org>.<name>.out`, or in an outbox sending there | whoever asks | `to`, which is `pr.<n>` or `issue.<n>`, and `text`; or `text` and `asks` or `asksOf` (below); or `to: branch.<name>` and `open`, with `commitStatus`; or `to: issue` and `open`; or `to: pr.<n>` and `merge` or `review`; or `to: pr.<n>` or `issue.<n>` and `close` (below) |
+| status | the sibling `<name>~status` | the iod alone | `comment, url, postedAt, updatedAt, posted`, and `error` while an error stands. `comment` is the id of the comment, and `posted` is the fingerprint of its text. With `asks` or `asksOf`, also `handled`: the replies acted on. With `commitStatus`, `commitStatus.<context>`: `state`, `sha` and `at`. |
 
 A pass runs every `-out-every`, as the principal of `-as`, which is `agent:github-iod` by
 default, proving itself with `-token-file` where it has one.
@@ -1046,6 +1046,16 @@ asks it to (`POST /accounts/github/verify`). The comment is redrawn as the quest
 A reply reaches the reflection on the comment's delivery, which also asks the out half for a pass,
 or on the resync; a reply older than the in half's comment window is not in the reflection and
 is not seen.
+
+An input may name the [task](../glossary.md#task) that asks instead of the question, `asksOf:
+<task id>`, since a task's question id carries the run that asked it and nobody knows it ahead of
+the run ([tasks](tasks.md)). Each pass the iod reads the asks that task raised (`GET
+/asks?task=<id>`) and shows the newest raised by `question-ask`, after any `asks` names. Until
+the task has one, because it has not started or its question has gone, the comment says the
+input's text and a line saying no question stands yet, the commit statuses are kept, and the
+comment is redrawn on the pass that finds one. A later run's question is a record of its own,
+and the comment moves to it. `asksOf: ""` names none. A question that settled with nobody's
+decision shows its status and why.
 
 | The input | What the pass does |
 |---|---|

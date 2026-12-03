@@ -28,6 +28,54 @@ import (
 // the mirror; answering did not because it read a field. So this test spawns onto a runner that
 // is explicitly NOT the default, and answers.
 func TestGateOnPerSpawnRunnerIsAnswerable(t *testing.T) {
+	g := gateOnRunner(t, "onrunner")
+
+	// The docket spells the runner's question with the run the task's record stands at, and that
+	// is the id an operator answers: viff strips the run again on its way to the runner, whose
+	// registry holds the id it minted (signadot/viff#22).
+	qid := mirror.QualifyID(g.bare, g.run)
+	if qid == g.bare {
+		t.Fatalf("the task's record says no run, so its question %s is not qualified", g.bare)
+	}
+	ans := postTony(t, g.ts.URL+answerPath(qid), map[string]any{
+		"choice": "proceed", "by": tester,
+	})
+	defer ans.Body.Close()
+	if ans.StatusCode == http.StatusNotFound {
+		t.Fatalf("answering a gate on a per-spawn runner = 404 no such question — viff can "+
+			"list it and not answer it (question %s)", qid)
+	}
+	if ans.StatusCode != http.StatusNoContent {
+		t.Fatalf("answer = %s, want 204", ans.Status)
+	}
+	if q := settledQuestion(t, g.srv, qid); q["status"] != mirror.QuestionAnswered {
+		t.Fatalf("the docket's record of %s = %+v, want it answered", qid, q)
+	}
+	// And the runner heard it under its own id: the gate it held is gone.
+	for deadline := time.Now().Add(5 * time.Second); pendingOn(t, g.face.Bare, g.id) == g.bare; {
+		if time.Now().After(deadline) {
+			t.Fatalf("the runner still holds %s: the answer did not reach it under the id it minted", g.bare)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// gated is a task on a per-spawn runner, parked on one gate: viff's server and its test server,
+// the runner's face, the task's id, the run its record stands at, and the gate as the runner
+// spells it.
+type gated struct {
+	srv  *Server
+	ts   *httptest.Server
+	face *face
+	id   string
+	run  int64
+	bare string
+}
+
+// gateOnRunner spawns a task named name onto a runner that is explicitly NOT the default, whose
+// face asks once before it acts, and waits for the gate to be posed there and on viff's docket.
+func gateOnRunner(t *testing.T, name string) gated {
+	t.Helper()
 	// A face that asks before it acts, so there is a real question to answer. Its registry is
 	// the one that must receive the answer, and it is not this viff instance's.
 	build := func(l runner.Launch, reg *task.Registry) *task.Task {
@@ -42,7 +90,7 @@ func TestGateOnPerSpawnRunnerIsAnswerable(t *testing.T) {
 	}
 	srv := testServer(t)
 	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 	face := provenFace(t, ts.URL, offeringAll(runnerd.NewInProcessHandler(build), "fake").HTTPHandler(), func() {})
 	// Cleanups run last-registered-first, so this drains before the face closes. Without it a
 	// FAILING run leaves the gate unanswered, the task parked, and the mirror's stream open —
@@ -67,7 +115,7 @@ func TestGateOnPerSpawnRunnerIsAnswerable(t *testing.T) {
 
 	// Spawned onto that runner BY NAME. The viff instance's own default runner is the in-process one
 	// and knows nothing about this task, which is the condition being tested.
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "onrunner", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "work", "environment": stepEnv}})
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": name, "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "work", "environment": stepEnv}})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("spawn = %s", resp.Status)
 	}
@@ -79,33 +127,32 @@ func TestGateOnPerSpawnRunnerIsAnswerable(t *testing.T) {
 	}
 	spawned = id
 
-	// Wait for the gate to be posed on the far side, then answer it through viff.
-	var qid string
+	// Wait for the gate to be posed on the far side.
+	var bare string
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 		if q := pendingOn(t, face.Bare, id); q != "" {
-			qid = q
+			bare = q
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if qid == "" {
+	if bare == "" {
 		t.Fatal("the runner never posed a gate; nothing to answer")
 	}
 	// And for viff to hold it, as the docket an operator answers from does: the question is
 	// written after the runner poses it, and an answer racing that write is answering nothing.
-	waitQuestionStatus(t, srv, qid, mirror.QuestionPending)
-
-	ans := postTony(t, ts.URL+answerPath(qid), map[string]any{
-		"choice": "proceed", "by": tester,
-	})
-	defer ans.Body.Close()
-	if ans.StatusCode == http.StatusNotFound {
-		t.Fatalf("answering a gate on a per-spawn runner = 404 no such question — viff can "+
-			"list it and not answer it (question %s)", qid)
+	// The run the record stands at, which its first write learns and the next one says.
+	var run int64
+	for deadline := time.Now().Add(5 * time.Second); run == 0; time.Sleep(10 * time.Millisecond) {
+		if e, ok, _ := srv.Store.Get(mirror.Ref(id)); ok {
+			run = mirror.OccurrenceOf(e.Payload)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("task %s's record never said which run it is", id)
+		}
 	}
-	if ans.StatusCode != http.StatusNoContent {
-		t.Fatalf("answer = %s, want 204", ans.Status)
-	}
+	waitQuestionStatus(t, srv, mirror.QualifyID(bare, run), mirror.QuestionPending)
+	return gated{srv: srv, ts: ts, face: face, id: id, run: run, bare: bare}
 }
 
 // pendingOn asks a runner face directly what question it currently has open for a task —

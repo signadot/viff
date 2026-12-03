@@ -133,11 +133,12 @@ func TestASayWhileTheTurnStandsDoesNotBreakTheNextTurn(t *testing.T) {
 			break
 		}
 	}
-	waitFor(t, out, "~t1 kind: pending")
+	// The stream names a turn as the docket does, with the run it was asked in: `<id>~r<run>.t1`.
+	waitFor(t, out, ".t1 kind: pending")
 	if _, err := runCLI(t, "task", "say", id, "hello oob"); err != nil {
 		t.Fatalf("say: %v", err)
 	}
-	waitFor(t, out, "~t2 kind: pending")
+	waitFor(t, out, ".t2 kind: pending")
 	io.WriteString(pw, "anything\n")
 	waitFor(t, out, "→ sent")
 	pw.Close()
@@ -145,7 +146,7 @@ func TestASayWhileTheTurnStandsDoesNotBreakTheNextTurn(t *testing.T) {
 	if strings.Contains(got, "404") || strings.Contains(got, "no such question") {
 		t.Fatalf("the reply at the second turn was refused:\n%s", got)
 	}
-	if !strings.Contains(got, "~t2 kind: decision") {
+	if !strings.Contains(got, ".t2 kind: decision") {
 		t.Fatalf("the second turn was not answered by the typed reply:\n%s", got)
 	}
 	if !strings.Contains(got, "you said: anything") {

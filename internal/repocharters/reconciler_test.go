@@ -129,20 +129,32 @@ func waitEntity(t *testing.T, srv *viffd.Server, ref entity.Ref, want func(entit
 	}
 }
 
-// waitQuestionID waits for the question with id to stand.
-func waitQuestionID(t *testing.T, srv *viffd.Server, id string) {
+// questionOf waits for the task taskID to have a question standing pending, and answers the id
+// of the newest: the question's id carries the run that asked it, so it is found by the task that
+// raised it (`from.task`) and the tool it was raised by, as the github io's `asksOf` finds it.
+func questionOf(t *testing.T, srv *viffd.Server, taskID string) string {
 	t.Helper()
 	deadline := time.After(20 * time.Second) // generous: the full suite runs beside it
 	for {
-		if _, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok {
-			return
+		id, newest := "", ""
+		for _, e := range entity.Below(srv.Store, mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem) {
+			if mirror.TaskFrom(e.Payload) != taskID || entity.Str(e.Payload, "tool") != "question-ask" ||
+				entity.Str(e.Payload, "status") != mirror.QuestionPending {
+				continue
+			}
+			if at := entity.Str(e.Payload, "posedAt"); id == "" || at > newest {
+				id, newest = e.Ref.Name(), at
+			}
+		}
+		if id != "" {
+			return id
 		}
 		select {
 		case <-deadline:
 			for _, e := range entity.Below(srv.Store, mirror.IsTask, 1, entity.ViffRoot, mirror.System, mirror.InstanceKind) {
 				t.Logf("TASKDUMP %s = %v", e.Ref, entity.ToObj(e.Payload))
 			}
-			t.Fatalf("question %s never stood", id)
+			t.Fatalf("task %s never had a question standing", taskID)
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
@@ -315,8 +327,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	mainAt(t, srv, sha(1), treeA)
 	cand := entity.RefAt("repo-charters", "r", "candidate", treeA)
 	waitEntity(t, srv, cand, func(p entity.Payload) bool { return entity.Str(p, "tree") == treeA })
-	qid := repocharters.QuestionID("r", treeA)
-	waitQuestionID(t, srv, qid)
+	qid := questionOf(t, srv, repocharters.ProposeTaskID("r", treeA))
 	if _, ok, _ := srv.Store.Get(installIn(treeA)); ok {
 		t.Fatal("an install was asked for before the question was answered")
 	}
@@ -373,12 +384,11 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// change against what runs, with the status pending on main's commit; nothing installed or
 	// moved until it is answered.
 	mainAt(t, srv, sha(2), treeB)
-	qidB := repocharters.QuestionID("r", treeB)
-	waitQuestionID(t, srv, qidB)
-	issueB := waitEntity(t, srv, ghIn(treeB), func(p entity.Payload) bool { return entity.Str(p, "asks") != "" })
+	qidB := questionOf(t, srv, repocharters.ProposeTaskID("r", treeB))
+	issueB := waitEntity(t, srv, ghIn(treeB), func(p entity.Payload) bool { return entity.Str(p, "asksOf") != "" })
 	if body := entity.Str(entity.Get(issueB, "open"), "body"); entity.Str(issueB, "to") != "issue" ||
 		!strings.Contains(body, treeB) || !strings.Contains(body, "refs/viff/live") || !strings.Contains(body, sha(2)) ||
-		entity.Str(issueB, "asks") != qidB || entity.Str(statusUnder(issueB, "viff"), "state") != "pending" ||
+		entity.Str(issueB, "asksOf") != repocharters.ProposeTaskID("r", treeB) || entity.Str(statusUnder(issueB, "viff"), "state") != "pending" ||
 		entity.Str(statusUnder(issueB, "viff"), "sha") != sha(2) || fmt.Sprint(entity.ToObj(issueB)["closed"]) != "false" {
 		t.Errorf("the candidate's issue input = %v", entity.ToObj(issueB))
 	}
@@ -451,8 +461,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// the candidate's check fails, and what runs stays.
 	const treeC = "cccc3333cccc3333cccc3333cccc3333cccc3333"
 	mainAt(t, srv, sha(7), treeC)
-	qidC := repocharters.QuestionID("r", treeC)
-	waitQuestionID(t, srv, qidC)
+	qidC := questionOf(t, srv, repocharters.ProposeTaskID("r", treeC))
 	// The check finds it would be refused, before anybody answers: an issue, and the check's
 	// status failed.
 	waitEntity(t, srv, entity.RefAt("repo-charters", "r", "check", treeC), func(entity.Payload) bool { return true })
@@ -485,8 +494,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// not appended to for it.
 	const treeD = "dddd4444dddd4444dddd4444dddd4444dddd4444"
 	mainAt(t, srv, sha(8), treeD)
-	qidD := repocharters.QuestionID("r", treeD)
-	waitQuestionID(t, srv, qidD)
+	qidD := questionOf(t, srv, repocharters.ProposeTaskID("r", treeD))
 	answer(qidD, "deny")
 	prD := waitEntity(t, srv, ghIn(treeD), func(p entity.Payload) bool { return entity.Str(statusUnder(p, "viff"), "state") == "failure" })
 	if fmt.Sprint(entity.ToObj(prD)["closed"]) != "true" || !strings.Contains(entity.Str(statusUnder(prD, "viff"), "description"), "denied") {
@@ -501,8 +509,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// mention a no is a yes, and a no whose words mention a yes is a no.
 	const treeE, treeF = "eeee5555eeee5555eeee5555eeee5555eeee5555", "ffff6666ffff6666ffff6666ffff6666ffff6666"
 	mainAt(t, srv, sha(9), treeE)
-	qidE := repocharters.QuestionID("r", treeE)
-	waitQuestionID(t, srv, qidE)
+	qidE := questionOf(t, srv, repocharters.ProposeTaskID("r", treeE))
 	// Main passes: E's check finds it installs, and the issue saying main would be refused is
 	// closed.
 	waitEntity(t, srv, entity.RefAt("repo-charters", "r", "check", treeE), func(entity.Payload) bool { return true })
@@ -516,8 +523,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	installedBy(t, srv, treeE, entry(9), sha(9))
 	waitEntity(t, srv, ghIn("install-failed"), func(p entity.Payload) bool { return fmt.Sprint(entity.ToObj(p)["closed"]) == "true" })
 	mainAt(t, srv, strings.Repeat("a", 40), treeF)
-	qidF := repocharters.QuestionID("r", treeF)
-	waitQuestionID(t, srv, qidF)
+	qidF := questionOf(t, srv, repocharters.ProposeTaskID("r", treeF))
 	answerSaying(qidF, "deny", "they chose proceed: not this time")
 	waitEntity(t, srv, ghIn(treeF), func(p entity.Payload) bool { return fmt.Sprint(entity.ToObj(p)["closed"]) == "true" })
 	time.Sleep(300 * time.Millisecond)
@@ -547,10 +553,9 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	if entity.Str(candH, "sha") != "" {
 		t.Errorf("a tree only a pull request carries has main's commit: %v", entity.ToObj(candH))
 	}
-	qidH := repocharters.QuestionID("r", treeH)
-	waitQuestionID(t, srv, qidH)
-	onPR := waitEntity(t, srv, prIn(7), func(p entity.Payload) bool { return entity.Str(p, "asks") != "" })
-	if entity.Str(onPR, "to") != "pr.7" || entity.Str(onPR, "asks") != qidH || entity.Get(onPR, "review") != nil ||
+	qidH := questionOf(t, srv, repocharters.ProposeTaskID("r", treeH))
+	onPR := waitEntity(t, srv, prIn(7), func(p entity.Payload) bool { return entity.Str(p, "asksOf") != "" })
+	if entity.Str(onPR, "to") != "pr.7" || entity.Str(onPR, "asksOf") != repocharters.ProposeTaskID("r", treeH) || entity.Get(onPR, "review") != nil ||
 		entity.Str(statusUnder(onPR, "viff"), "state") != "pending" || entity.Str(statusUnder(onPR, "viff"), "sha") != headH {
 		t.Errorf("the pull request to main's input = %v", entity.ToObj(onPR))
 	}
@@ -600,8 +605,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	const treeI = "2222cccc2222cccc2222cccc2222cccc2222cccc"
 	headI := strings.Repeat("e", 40)
 	prAt(t, srv, 9, headI, treeI)
-	qidI := repocharters.QuestionID("r", treeI)
-	waitQuestionID(t, srv, qidI)
+	qidI := questionOf(t, srv, repocharters.ProposeTaskID("r", treeI))
 	waitEntity(t, srv, entity.RefAt("repo-charters", "r", "check", treeI), func(entity.Payload) bool { return true })
 	checkedBy(t, srv, treeI, "refused", "stratum \"y\": a pattern overlaps")
 	onPR = waitEntity(t, srv, prIn(9), func(p entity.Payload) bool { return entity.Str(statusUnder(p, "viff/check"), "state") == "failure" })
@@ -619,13 +623,12 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// comment says so and both statuses on its head pass.
 	const treeJ, treeK = "3333dddd3333dddd3333dddd3333dddd3333dddd", "4444eeee4444eeee4444eeee4444eeee4444eeee"
 	prAt(t, srv, 11, strings.Repeat("1", 40), treeJ)
-	qidJ, qidK := repocharters.QuestionID("r", treeJ), repocharters.QuestionID("r", treeK)
-	waitQuestionID(t, srv, qidJ)
-	waitEntity(t, srv, prIn(11), func(p entity.Payload) bool { return entity.Str(p, "asks") == qidJ })
+	qidJ := questionOf(t, srv, repocharters.ProposeTaskID("r", treeJ))
+	waitEntity(t, srv, prIn(11), func(p entity.Payload) bool { return entity.Str(p, "asksOf") == repocharters.ProposeTaskID("r", treeJ) })
 	headK := strings.Repeat("2", 40)
 	prAt(t, srv, 11, headK, treeK)
-	waitQuestionID(t, srv, qidK)
-	onPR = waitEntity(t, srv, prIn(11), func(p entity.Payload) bool { return entity.Str(p, "asks") == qidK })
+	questionOf(t, srv, repocharters.ProposeTaskID("r", treeK))
+	onPR = waitEntity(t, srv, prIn(11), func(p entity.Payload) bool { return entity.Str(p, "asksOf") == repocharters.ProposeTaskID("r", treeK) })
 	if entity.Str(onPR, "tree") != treeK || entity.Get(onPR, "review") != nil ||
 		entity.Str(statusUnder(onPR, "viff"), "sha") != headK || entity.Str(statusUnder(onPR, "viff"), "state") != "pending" {
 		t.Errorf("the pull request moved to another tree = %v", entity.ToObj(onPR))
@@ -642,7 +645,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	prAt(t, srv, 11, headQ, "")
 	onPR = waitEntity(t, srv, prIn(11), func(p entity.Payload) bool { return entity.Str(statusUnder(p, "viff/check"), "sha") == headQ })
 	if entity.Str(onPR, "to") != "pr.11" || !strings.Contains(entity.Str(onPR, "text"), "no longer changes the charters") ||
-		len(entity.ToObj(onPR)["asks"].([]any)) != 0 || entity.Get(onPR, "review") != nil ||
+		entity.Get(onPR, "asksOf") == nil || entity.Str(onPR, "asksOf") != "" || entity.Get(onPR, "review") != nil ||
 		entity.Str(statusUnder(onPR, "viff/check"), "state") != "success" ||
 		entity.Str(statusUnder(onPR, "viff"), "state") != "success" || entity.Str(statusUnder(onPR, "viff"), "sha") != headQ {
 		t.Errorf("the pull request that left the charters alone = %v", entity.ToObj(onPR))
@@ -652,12 +655,13 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// tree, and the question says what that means. Answered yes and merged, it is appended to
 	// viff/live and installed: every charter at the address taken down.
 	prAt(t, srv, 12, strings.Repeat("4", 40), viffio.EmptyTree)
-	qidE0 := repocharters.QuestionID("r", viffio.EmptyTree)
-	waitQuestionID(t, srv, qidE0)
+	qidE0 := questionOf(t, srv, repocharters.ProposeTaskID("r", viffio.EmptyTree))
 	if q, _, _ := srv.Store.Get(mirror.AskRef(qidE0)); !strings.Contains(fmt.Sprint(entity.ToObj(q.Payload)), "Remove every charter at repos.r?") {
 		t.Errorf("the empty tree's question does not say it removes every charter: %v", entity.ToObj(q.Payload))
 	}
-	waitEntity(t, srv, prIn(12), func(p entity.Payload) bool { return entity.Str(p, "asks") == qidE0 })
+	waitEntity(t, srv, prIn(12), func(p entity.Payload) bool {
+		return entity.Str(p, "asksOf") == repocharters.ProposeTaskID("r", viffio.EmptyTree)
+	})
 	// The answer and the check are said apart, and neither waits on the other: a yes with the
 	// check still out, a check that refuses, and one that passes.
 	answer(qidE0, "proceed")
@@ -737,8 +741,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// moves on.
 	const treeM = "5555ffff5555ffff5555ffff5555ffff5555ffff"
 	mainAt(t, srv, sha(12), treeM)
-	qidM := repocharters.QuestionID("r", treeM)
-	waitQuestionID(t, srv, qidM)
+	qidM := questionOf(t, srv, repocharters.ProposeTaskID("r", treeM))
 	answer(qidM, "deny")
 	denied := waitEntity(t, srv, ghIn("main-denied"), func(p entity.Payload) bool {
 		return strings.Contains(entity.Str(entity.Get(p, "open"), "body"), treeM)
@@ -753,8 +756,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// when a pull request proposes the tree again.
 	const treeL = "6666aaaa6666aaaa6666aaaa6666aaaa6666aaaa"
 	prAt(t, srv, 13, strings.Repeat("7", 40), treeL)
-	qidL := repocharters.QuestionID("r", treeL)
-	waitQuestionID(t, srv, qidL)
+	qidL := questionOf(t, srv, repocharters.ProposeTaskID("r", treeL))
 	prAt(t, srv, 13, strings.Repeat("8", 40), "")
 	time.Sleep(200 * time.Millisecond)
 	if resp := postAs(t, "agent:git-iod", ts.URL+answerPath(qidL), "application/tony", "{choice: obsolete}"); resp.StatusCode/100 != 2 {
@@ -763,19 +765,23 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	candL := entity.RefAt("repo-charters", "r", "candidate", treeL)
 	waitEntity(t, srv, candL, func(p entity.Payload) bool { return strings.Contains(entity.Str(p, "answer"), "chose obsolete") })
 	prAt(t, srv, 13, strings.Repeat("9", 40), treeL)
-	waitEntity(t, srv, mirror.AskRef(qidL), func(p entity.Payload) bool { return entity.Str(p, "status") == "pending" })
-	answer(qidL, "proceed")
+	// Asked again by the propose task's next run: a question of its own, the obsolete one left as
+	// it settled.
+	againL := questionOf(t, srv, repocharters.ProposeTaskID("r", treeL))
+	if againL == qidL {
+		t.Fatalf("the question asked again stands at the settled one's id %s", qidL)
+	}
+	answer(againL, "proceed")
 	waitEntity(t, srv, candL, func(p entity.Payload) bool { return strings.Contains(entity.Str(p, "answer"), "chose proceed") })
 
 	// 20. A pull request merged with its question unanswered: nothing held it, and the same
 	// question rides the candidate's issue once main carries the tree; answered there, it installs.
 	const treeN = "7777bbbb7777bbbb7777bbbb7777bbbb7777bbbb"
 	prAt(t, srv, 14, strings.Repeat("5", 40), treeN)
-	qidN := repocharters.QuestionID("r", treeN)
-	waitQuestionID(t, srv, qidN)
+	qidN := questionOf(t, srv, repocharters.ProposeTaskID("r", treeN))
 	mainAt(t, srv, sha(14), treeN)
 	onIssue := waitEntity(t, srv, ghIn(treeN), func(p entity.Payload) bool { return entity.Str(p, "to") == "issue" })
-	if entity.Str(onIssue, "asks") != qidN || entity.Str(statusUnder(onIssue, "viff"), "sha") != sha(14) {
+	if entity.Str(onIssue, "asksOf") != repocharters.ProposeTaskID("r", treeN) || entity.Str(statusUnder(onIssue, "viff"), "sha") != sha(14) {
 		t.Errorf("the candidate's issue for a tree merged unanswered = %v", entity.ToObj(onIssue))
 	}
 	answer(qidN, "proceed")

@@ -144,11 +144,12 @@ func Render(p Params) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// QuestionID is the id of the question a candidate tree raises, as the charter spells it: the
-// propose task's id with the number of the call that asks, its second action after the script
-// itself.
-func QuestionID(repo, tree string) string {
-	return "repo-charters." + repo + ":propose@repo-charters." + repo + ".candidate." + tree + "~2"
+// ProposeTaskID is the id of the task that asks about a candidate tree, as the charter spells it:
+// what the pull request and the candidate's issue name (`asksOf`), so the github io shows the
+// newest question that task raised. The question's own id carries the run that asked it, which
+// nobody knows ahead of the run.
+func ProposeTaskID(repo, tree string) string {
+	return "repo-charters." + repo + ":propose@repo-charters." + repo + ".candidate." + tree
 }
 
 // answererFlags is the ask's answerers as the call tool takes them: one `-answerers` per

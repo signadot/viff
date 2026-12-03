@@ -4339,6 +4339,11 @@ func (s *AskFrom) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["principal"] = ir.FromString(string(s.Principal))
 	}
 
+	// Field: Run
+	if s.Run != 0 {
+		irMap["run"] = ir.FromInt(int64(s.Run))
+	}
+
 	return ir.FromMap(irMap), nil
 }
 
@@ -4396,6 +4401,12 @@ func (s *AskFrom) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected string, got %v", "principal", fieldNodeUnwrapped.Type)
 			}
 			s.Principal = string(fieldNodeUnwrapped.String)
+		case "run":
+			// Field: Run
+			if fieldNodeUnwrapped.Int64 == nil {
+				return fmt.Errorf("field %q: expected number, got %v", "run", fieldNodeUnwrapped.Type)
+			}
+			s.Run = int64(*fieldNodeUnwrapped.Int64)
 		default:
 			if gomap.IsStrict(opts...) {
 				return fmt.Errorf("unknown field %q for AskFrom", fieldName.String)

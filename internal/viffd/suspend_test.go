@@ -3,6 +3,7 @@ package viffd
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -372,8 +373,14 @@ func TestAWithdrawnQuestionKeepsItsBallotsAndIsAskedAgain(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if code := ballot("user:bob@example.com"); code != http.StatusNotFound {
-		t.Fatalf("a ballot on a withdrawn question = %d, want 404", code)
+	// Refused as what it is: settled with nobody's decision, held by the suspension until it is
+	// asked again — not "no such question", and nothing written.
+	resp := postTony(t, ts.URL+answerPath(id), api.Resolve{Choice: "proceed", By: "user:bob@example.com"})
+	refusal, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || !strings.HasPrefix(string(refusal), settledWithoutAnswerSays) ||
+		!strings.Contains(string(refusal), "held by a suspension") {
+		t.Fatalf("a ballot on a withdrawn question = %s %q, want 409 settled without an answer, held by a suspension", resp.Status, refusal)
 	}
 	stays := func() {
 		t.Helper()

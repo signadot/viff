@@ -24,8 +24,10 @@ import (
 // all. Both are the same shape: the record needs somewhere to live, and "whose it is" does not
 // answer that.
 //
-// The id is the question's own (`<task>~d<n>`, where viff minted it), and its `from` says who
-// raised it, so a predicate selects one run's questions by `from: {task: …}` whatever the id.
+// The id is the question's own — a task's is `<task>~r<run>.<n>`, the run it was asked in and the
+// number its runner gave it (QualifyID) — and its `from` says who raised it, so a predicate
+// selects a task's questions by `from: {task: …}`, and one run's by `from: {task: …, run: …}`,
+// whatever the id.
 // QuestionRef addresses one question: the ask it is.
 func QuestionRef(id string) entity.Ref { return AskRef(id) }
 
@@ -102,8 +104,9 @@ func poseRecord(store entity.Store, q task.GateQuestion, taskID string) error {
 // under its own id when the firing comes back to it, so where the question standing is not
 // pending, this is a new asking and the record is rewritten to say who answers it
 // (entity.Reestablish). Where it stands pending it is the same asking reported a second time — a
-// local run posts from the registry and again from the frame — and the record is left as it is:
-// a resolver it has been handed to since keeps it.
+// frame reporting it again, as a replay after the mirror subscribes again, or a re-pose after a
+// pause or a lifted suspension — and the record is left as it is: a resolver it has been handed to
+// since keeps it.
 //
 // AN ASK ABOUT SOMETHING IS READ AND ANSWERED AS THAT THING IS (9ce3bva0, D3): whoever may read
 // its subject reads it, and where it names nobody, whoever may write its subject answers it —
@@ -294,14 +297,25 @@ func FromRule(rule, at string) entity.Obj {
 	return from
 }
 
-// FromTask is a task's question's `from`.
-func FromTask(taskID string) entity.Obj { return entity.Obj{"task": taskID} }
+// FromTask is a task's question's `from`: the task, and the run of it that asked, its record's
+// occurrence, where it has one. A run of 0 is said by leaving it out.
+func FromTask(taskID string, run int64) entity.Obj {
+	from := entity.Obj{"task": taskID}
+	if run != 0 {
+		from["run"] = run
+	}
+	return from
+}
 
 // FromPrincipal is the `from` of an ask, an onward ask or words to a task: who asked or said it.
 func FromPrincipal(principal string) entity.Obj { return entity.Obj{"principal": principal} }
 
 // TaskFrom is the task that raised a question, empty for any other.
 func TaskFrom(p entity.Payload) string { return entity.Str(entity.Get(p, FromField), "task") }
+
+// RunFrom is the run of its task that raised a question (FromTask), 0 where the record says none:
+// a question no task raised, or one raised before runs were recorded.
+func RunFrom(p entity.Payload) int64 { return int64(intField(entity.Get(p, FromField), "run")) }
 
 // PrincipalFrom is who asked or said a question, verbatim, empty for a rule's or a task's.
 func PrincipalFrom(p entity.Payload) string {
@@ -497,7 +511,7 @@ func PostQuestion(store entity.Store, p task.Pending, taskID string) (posed bool
 	}
 	switch {
 	case taskID != "":
-		rec[FromField] = FromTask(taskID)
+		rec[FromField] = FromTask(taskID, 0)
 	case q.Origin != "":
 		rec[FromField] = FromRule(q.Origin, q.At)
 	}
@@ -815,10 +829,14 @@ func anyStrings(ss []string) []any {
 // is the honest one — nobody classified this action WHERE THE RECORD IS BEING WRITTEN, which
 // is different from classifying it to nothing.
 //
-// A local run posts twice, once from each writer. That is not a conflict: a write merges, so
-// the frame's post cannot erase the effects the registry's post already recorded, and every
-// field the two share they agree on.
-func PostFrameQuestion(store entity.Store, ev task.Event, taskID, run, subject string, answerers []string, labels map[string]string) bool {
+// A task's question reaches the docket only as a frame: every task runs on a runner, and viffd's
+// own registry takes only a charter's gates, a person's asks and their edits. The same frame can
+// reach it more than once — replayed after the mirror subscribes again, or re-posed after a pause
+// or a lifted suspension — and a write merges, so every field the two posts share they agree on.
+//
+// occurrence is the run of the task that asked, as its record stands at (FromTask): the id the frame
+// carries is already qualified with it (QualifyID).
+func PostFrameQuestion(store entity.Store, ev task.Event, taskID, run string, occurrence int64, subject string, answerers []string, labels map[string]string) bool {
 	rec := entity.Obj{
 		"id":      ev.ID,
 		"gate":    ev.Gate,
@@ -830,12 +848,12 @@ func PostFrameQuestion(store entity.Store, ev task.Event, taskID, run, subject s
 	}
 	// A QUESTION THAT HAS ALREADY SETTLED IS NOT RE-POSED BY A LATE FRAME.
 	//
-	// A local run posts twice — once from the registry (PostQuestion above) and once from the
-	// frame — and the comment above says every field the two share they agree on. They do not
-	// agree on `status` once an ANSWER lands between them: this write merges `pending` over
-	// `answered` and leaves a record that says both, with a verdict, a `by` and an `answeredAt`
-	// sitting under `status: pending`. A person reading the docket then sees a question to
-	// decide, already stamped with who decided it.
+	// A frame can be replayed — the mirror subscribing again from below a frame it already
+	// wrote — and the comment above says every field the two posts share they agree on. They do
+	// not agree on `status` once an ANSWER lands between the frame and its replay: this write
+	// merges `pending` over `answered` and leaves a record that says both, with a verdict, a `by`
+	// and an `answeredAt` sitting under `status: pending`. A person reading the docket then sees
+	// a question to decide, already stamped with who decided it.
 	//
 	// PostQuestion guards this with clearPriorAnswer, which is the RE-ASK case: a genuinely new
 	// asking clears the old answer and marks `askedAgain`. This is not that — it is the same
@@ -843,7 +861,8 @@ func PostFrameQuestion(store entity.Store, ev task.Event, taskID, run, subject s
 	// contradict it are dropped.
 	//
 	// It surfaced as a flaky test (git-issue nkptp9b3h12ksx3kg9n0): under load the answer lands
-	// inside the window between the two posts, which on an unloaded machine it never does.
+	// inside the window between a frame and its replay, which on an unloaded machine it never
+	// does.
 	//
 	// SO THE TWO FIELDS THAT CAN CONTRADICT ARE WRITTEN CONDITIONALLY, and the rest is not.
 	// `status` and `posedAt` land only while the record does not already say it settled;
@@ -896,7 +915,7 @@ func PostFrameQuestion(store entity.Store, ev task.Event, taskID, run, subject s
 	}
 	// FROM THE TASK, whatever id the worker raised it under: the task is who asked.
 	if taskID != "" {
-		rec[FromField] = FromTask(taskID)
+		rec[FromField] = FromTask(taskID, occurrence)
 	}
 	for k, v := range map[string]string{
 		"step":    ev.Step,
@@ -1086,9 +1105,16 @@ func answerRecord(res task.Resolution) entity.Obj {
 // fact that it was never decided, is the trail. `orphaned` is the same word a restart uses
 // for the same fact — the party who could have answered no longer exists.
 //
+// ONLY THE RUN THAT ENDED. run is its occurrence, and a question another run of the task raised
+// (`from.run`) is that run's to leave open: an earlier run's late end — a lost runner's sweep after
+// the task was launched again under its id — would otherwise settle the live run's question. A
+// question that names no run was raised before runs were recorded and is orphaned by its task as
+// before, and so is every question of a run that never learned its number (run 0). Words said to
+// the task (`to.task`) name no run, and any end of the task leaves them unheard.
+//
 // An ask the task raised for its owner (`viff-ask-create`) is not the task's to leave open: it is
 // the owner's, viffd waits on it, and it stands after the task.
-func OrphanQuestions(store entity.Store, taskID string) {
+func OrphanQuestions(store entity.Store, taskID string, run int64) {
 	for _, ent := range entity.Below(store, func(ref entity.Ref) bool {
 		return IsQuestion(ref)
 	}, 1, entity.ViffRoot, AskSystem) {
@@ -1101,6 +1127,9 @@ func OrphanQuestions(store entity.Store, taskID string) {
 		case TaskFrom(ent.Payload) == taskID && PrincipalFrom(ent.Payload) != "":
 			continue // the owner's ask, raised through the task: it stands
 		case TaskFrom(ent.Payload) == taskID:
+			if asked := RunFrom(ent.Payload); run != 0 && asked != 0 && asked != run {
+				continue // another run's question: it stands for that run
+			}
 		case TaskTo(ent.Payload) == taskID:
 			why = "the task ended before it heard this"
 		default:

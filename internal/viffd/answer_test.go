@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,9 +32,9 @@ func answerable(t *testing.T, srv *Server, id string) chan task.Resolution {
 
 // settledQuestion waits for a question's record to SETTLE, and answers it.
 //
-// The record is written by more than one path — a local run posts it from the registry and again
-// from its frame, and the answer is a third writer — so a read taken the instant an answer's
-// route returns 204 can catch the record between them, saying `status: pending` with a verdict
+// The record is written by more than one path — a task's question by its frame, which may be
+// replayed, a charter's gate by the registry, and the answer by the route — so a read taken the
+// instant an answer's route returns 204 can catch the record between them, saying `status: pending` with a verdict
 // and a `by` already on it. Waiting for the condition is the boundary; a fixed sleep is a margin
 // sized for an unloaded machine, and that is what made two tests here flaky under the full suite
 // (git-issue nkptp9b3h12ksx3kg9n0).
@@ -298,5 +299,79 @@ func TestOneJoinerLeavingKeepsTheQuestion(t *testing.T) {
 	if got := questionDoc(t, srv, id); got["status"] != mirror.QuestionPending {
 		t.Fatalf("status = %v, want still pending — somebody is still blocked on it: %+v",
 			got["status"], got)
+	}
+}
+
+// TestFourRepliesAreToldApart: an answer that is not taken says why, and a client tells the four
+// whys apart by the status and the opening words: somebody answered first, there is no such
+// question, it settled with nobody's decision, or an earlier run of its task asked it while the
+// task is on a later one. The last two write nothing.
+func TestFourRepliesAreToldApart(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+
+	srv := testServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// (a) Answered already.
+	const answered = "mirror.trigger.review.review~1"
+	answerable(t, srv, answered)
+	first := postTony(t, ts.URL+answerPath(answered), api.Resolve{Choice: "deny", By: tester})
+	first.Body.Close()
+	if first.StatusCode != http.StatusNoContent {
+		t.Fatalf("the first answer = %s", first.Status)
+	}
+	// (c) Settled with no decision: withdrawn by its task, and held by a suspension.
+	const withdrawn, held = "mirror.trigger.review.review~2", "mirror.trigger.review.review~3"
+	for _, id := range []string{withdrawn, held} {
+		mirror.PostQuestion(srv.Store, task.Pending{Question: task.GateQuestion{ID: id, Origin: "review", Gate: "review"}}, "")
+	}
+	mirror.DropQuestion(srv.Store, withdrawn, "the task ended")
+	mirror.HoldQuestion(srv.Store, held, "the flow was suspended")
+	// (d) An earlier run's question, its task now on run 2 on a runner that is gone.
+	const earlier = "p~r1.1"
+	mirror.PostFrameQuestion(srv.Store, task.Event{Kind: task.EventPending, ID: earlier, Gate: "write"}, "p", "", 1, "", nil, nil)
+	entitytest.Set(t, srv.Store, mirror.Ref("p"),
+		entity.Obj{"status": "running", "runner": deadURL, "occurrence": int64(2)}.Payload())
+
+	for _, c := range []struct {
+		id, opens string
+		status    int
+		says      []string
+	}{
+		{answered, "already answered by ", http.StatusConflict, nil},
+		{"mirror.trigger.nope.nope~9", "no such question", http.StatusNotFound, nil},
+		{withdrawn, settledWithoutAnswerSays, http.StatusConflict, []string{mirror.QuestionOrphaned, "the task ended"}},
+		{held, settledWithoutAnswerSays, http.StatusConflict, []string{mirror.QuestionOrphaned, "held by a suspension", "the flow was suspended"}},
+		{earlier, askedByEarlierRunSays, http.StatusConflict, []string{"run 1 of p", "now on run 2"}},
+	} {
+		status, body := answerSays(t, ts.URL, c.id)
+		if status != c.status || !strings.HasPrefix(body, c.opens) {
+			t.Errorf("answering %s = %d %q, want %d opening %q", c.id, status, body, c.status, c.opens)
+		}
+		for _, s := range c.says {
+			if !strings.Contains(body, s) {
+				t.Errorf("answering %s says %q, which does not say %q", c.id, body, s)
+			}
+		}
+	}
+	// The openings are four, and none is another's.
+	opens := []string{"already answered by ", "no such question", settledWithoutAnswerSays, askedByEarlierRunSays}
+	for i, a := range opens {
+		for j, b := range opens {
+			if i != j && strings.HasPrefix(a, b) {
+				t.Errorf("the reply opening %q opens with %q too", a, b)
+			}
+		}
+	}
+
+	// A refusal writes nothing: no stale answer, no claim, and the earlier run's question pending.
+	for id, status := range map[string]string{withdrawn: mirror.QuestionOrphaned, held: mirror.QuestionOrphaned, earlier: mirror.QuestionPending} {
+		q := questionDoc(t, srv, id)
+		if q["status"] != status || q["stale"] != nil || q["followed"] != nil || q["ballots"] != nil {
+			t.Errorf("a refused answer wrote on %s: %+v", id, q)
+		}
 	}
 }

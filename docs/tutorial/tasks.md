@@ -75,10 +75,10 @@ END
 viff task run -f write.tony
 viff question
 # - gate: autonomy[0]
-#   id: run-f3e31ed0390f~d1
+#   id: run-f3e31ed0390f~r4821.d1
 #   step: files.write
 #   tool: write_file
-viff question approve run-f3e31ed0390f~d1 --as you@example.com
+viff question approve run-f3e31ed0390f~r4821.d1 --as you@example.com
 ```
 
 The row names nobody to answer, so the question is on the docket, and anyone who may answer it
@@ -108,11 +108,11 @@ END
 viff task run -f shell.tony                                      # run-4e919ce01f99
 viff question
 # - gate: shell
-#   id: run-4e919ce01f99~d1
+#   id: run-4e919ce01f99~r4830.d1
 #   step: commands.run
 #   tool: run_bash
 #   …
-viff question approve run-4e919ce01f99~d1 --as you@example.com   # the command runs
+viff question approve run-4e919ce01f99~r4830.d1 --as you@example.com   # the command runs
 viff task get run-4e919ce01f99                                   # status: done
 ```
 

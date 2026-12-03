@@ -34,10 +34,10 @@
 #
 # THE ASK is a task's: the propose rule spawns a script whose one call is `question-ask`, so the question
 # is on the docket as any ask is, answerable from the CLI, Slack, or the pull request below, and
-# its answer is the task's result, written onto the candidate. Its id is the task's with the
-# number of the call that asks, its second action after the script itself:
-# `repo-charters.{{.Repo}}:propose@repo-charters.{{.Repo}}.candidate.<tree>~2`, which is how the pull
-# request names it.
+# its answer is the task's result, written onto the candidate. Its id carries the run that asked it,
+# which nobody knows ahead of the run, so the pull request and the candidate's issue name the TASK,
+# `repo-charters.{{.Repo}}:propose@repo-charters.{{.Repo}}.candidate.<tree>`, and the github io shows
+# the newest question that task raised (`asksOf`), read again each pass.
 #
 # THE ANSWER is read as text, `<principal> chose <option>` with `: <words>` after it: the option is
 # the word after the principal, so the words never read as a choice (internal/repocharters,
@@ -496,7 +496,7 @@ rules:
         to: "pr.$[subject.value.pr]"
         tree: .[subject.value.tree]
         text: !get-path {at: [repo-charters, {{.Repo}}, verdict, .[subject.value.tree]], path: text}
-        asks: "repo-charters.{{.Repo}}:propose@repo-charters.{{.Repo}}.candidate.$[subject.value.tree]~2"
+        asksOf: "repo-charters.{{.Repo}}:propose@repo-charters.{{.Repo}}.candidate.$[subject.value.tree]"
         commitStatus:
           viff:
             state: !get-path {at: [repo-charters, {{.Repo}}, verdict, .[subject.value.tree]], path: decision.state}
@@ -522,7 +522,7 @@ rules:
       value:
         tree: ""
         text: "This pull request no longer changes the charters viff runs, so viff asks nothing here."
-        asks: []
+        asksOf: ""
         commitStatus:
           viff: {state: success, description: "changes no charters", sha: .[subject.value.head]}
           "viff/check": {state: success, description: "changes no charters", sha: .[subject.value.head]}
@@ -559,7 +559,7 @@ rules:
           title: "charters: $[subject.value.title]"
           body: "{{.Branch}} at $[subject.value.sha] carries the charters tree $[subject.value.tree], which is not what runs at {{.InstallAt}}, and nobody has answered for it yet. An answer here installs it.\n\nWhat it changes, against what runs:\n\n    git fetch origin refs/viff/live\n    git diff FETCH_HEAD $[subject.value.tree]\n\nThis issue closes once the tree is installed, or once {{.Branch}} carries another."
         text: "What is on {{.Branch}} against what runs. An answer here installs it."
-        asks: "repo-charters.{{.Repo}}:propose@repo-charters.{{.Repo}}.candidate.$[subject.value.tree]~2"
+        asksOf: "repo-charters.{{.Repo}}:propose@repo-charters.{{.Repo}}.candidate.$[subject.value.tree]"
         commitStatus: {viff: {state: pending, description: "waiting for an answer to the question on the candidate's issue", sha: .[subject.value.sha]}}
         closed: false
 # The check's verdict on main's commit of a tree main carries, while it is asked about on the

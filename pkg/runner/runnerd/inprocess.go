@@ -157,7 +157,8 @@ func (d *InProcessHandler) lookup(r *http.Request) *hosted {
 	return d.tasks[r.PathValue("id")]
 }
 
-// Lookup returns the live hosted task for id, or nil — the local re-attach path.
+// Lookup returns the live hosted task for id, or nil: the task itself, for a caller in this
+// process (a test's runner cancelling what it hosts at cleanup).
 func (d *InProcessHandler) Lookup(id string) *task.Task {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -453,9 +454,9 @@ func (d *InProcessHandler) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Resolve answers a hosted task's pending decision by id — the Go entry viffd's unified
-// gate surface uses to resolve a task gate (write/shell/delegate) the same way it resolves
-// an engine gate. Reports whether the decision matched.
+// Resolve answers a hosted task's pending decision by id, for a caller in this process; viffd
+// answers one over POST /tasks/{id}/resolve, which reaches the same registry. Reports whether the
+// decision matched.
 func (d *InProcessHandler) Resolve(taskID, decisionID string, res task.Resolution) bool {
 	d.mu.Lock()
 	h := d.tasks[taskID]
