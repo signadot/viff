@@ -690,7 +690,9 @@ func (e *Engine) Derive(id string) (bool, error) {
 	}
 	e.derived[e.derivedKey(r)] = true
 	e.mu.Unlock()
-	return true, nil
+	// Where the mark has nothing to derive, nothing was done, and the walk goes on to the start
+	// in the same look: a step that did nothing is no step.
+	return ds != nil && len(ds.Values) > 0, nil
 }
 
 // Start is the system's commit once a position's patch is marked made and its derives are

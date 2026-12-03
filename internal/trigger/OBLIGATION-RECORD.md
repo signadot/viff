@@ -899,3 +899,66 @@ rules, levels and declaration are now written as data (`queue`, with a test).
 **Not built**: the throttle on a rule that keeps waking itself through the store (today's
 `causal`), which section 1 leaves to memory. `onDenied` reads the refusal through a function
 the asks fill in (`Rules.Denied`).
+
+## 16. The real tasks, as built (2026-12-03)
+
+`obligation.Tasks`, filled by viffd beside the old engine, which still runs. As with the
+rules, the code is carved out of what runs today, so both engines run the same lines.
+
+| Asked | Answered by | Out of |
+|---|---|---|
+| what a position starts, bound | `bind.Rules.Spawn` | `apply.Applier.SpawnBinding` and `Spec`, cut out of the old `applyClaimed` and `Launch` |
+| the task's record as opened, or why it cannot start | `firingTasks.Spec` | `Server.prepare`, cut out of the old spawner (`spawnerFor`), which calls it |
+| the runner it goes to | `firingTasks.Runner` | the same, for its routing |
+| work it | `firingTasks.Work` | launch: `prepare`, then the last lines of `Server.launch`. Attach: `Server.follow`, cut out of the restart's `resumeTasks` |
+| hold, resume, cancel | `firingTasks.Hold`, `Resume`, `Cancel` | the task's handle: the one this process follows, or one attached on the runner the record names |
+| lost | `firingTasks.Lost` | the restart's rule: being worked, on no runner that outlives viff, and not followed here |
+| overdue | `firingTasks.Overdue` | new: the time since the first ask to cancel, kept in memory |
+
+**How it is known to be right** (`internal/viffd/firingtasks_test.go`, over a server's own
+store, routing and runner, which runs the scripts):
+
+- Three real rules with spawns and hooks are walked to their ends by the reconciler: a task
+  that ends done, one that fails, and one no runner takes. Each subject ends where its hook
+  put it and the hook read the task's end. Run with one engine, and with a new engine and new
+  tasks before every single step.
+- A revision cancelled while its task runs: the runner is asked, the record ends cancelled,
+  `onCancelled` is run.
+- A suspension over a running task: the runner is asked to hold, then to go on.
+- viff stopped with a task on its runner: the next server follows nothing, attaches, launches
+  nothing, and the end reaches the record and the hook.
+- A task whose runner is gone by the time it would be asked ends failed with the reason.
+- Which tasks are lost, and when a cancel is overdue, asked directly.
+- Thirteen breakages, each noticed.
+- The old spawner now calls `prepare`, and the restart calls `follow`: viffd's own tests pass
+  unchanged.
+
+**Found here and fixed.**
+
+- A step that made no derives counted as a step (`Derive`). An engine replaced before every
+  step never got past it. It is now no step where the mark has nothing to derive.
+- A hook after a start that was refused had no task to read: no record is made for a task
+  that is not started (section 7). The hook now reads the end the firing's record carries:
+  `status: failed`, and `err` the reason, under the id the task would have had.
+
+**Not as today.** Each is Scott's to change.
+
+- **A task that is refused before it starts has no record.** Today the spawner writes a
+  failed record for it. `onFailed` reads the same `status` and `err`; `viff ps` no longer
+  shows it. The reason is on the firing's record while it stands, and nowhere after.
+- **A rule's task is named by its revision and the commit it matched**
+  (`<charter>.<rule><position>@<subject>@<revision>.<commit>`), not by today's id.
+- **The task's record is the rule revision's**, written as the principal that names the
+  revision. Today a task that acts for somebody (`as: subject`) has a record that is theirs.
+  The task still acts as the pair.
+- **Who holds a task is not on its record** (`heldBy`). The suspensions say it.
+- **A credential (`credential: {audience}`) is minted when the runner is asked**, not when
+  the record is opened, so a task refused at its opening has had none minted. A spawn that
+  cannot be given one is found out only then, and ends failed.
+- **An engine replaced before every step never passes a position that has derives**: derives
+  are made again by a new engine before it starts (section 8), and that is a step. No real
+  restart does this.
+
+**Not tested**: a task that acts for somebody (`as: subject`) through `firingTasks`. The
+spec's `ActsFor` is tested in `bind`; that the pair is formed from it here is three lines
+the old spawner has too, and nothing checks them on this path.

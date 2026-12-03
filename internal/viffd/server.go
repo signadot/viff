@@ -37,6 +37,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/asking"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/api"
@@ -608,84 +609,179 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 			fmt.Fprintf(os.Stderr, "viff: %s\n", why)
 			return task.FailedHandle(why)
 		}
-		// The agent a prompt naming none is for, bound now, so the launch, the routing and the
-		// record name the agent that runs it.
-		spec = s.withDefaultAgent(spec)
-		// The provenance every reflection of this spawn carries, envelope included: what the
-		// launch may do. Built once so the failure path and the running path cannot disagree
-		// about what was attempted. Where it runs is said once it is routed, below.
-		meta := mirror.Meta{
-			Subject: spec.Subject, Lease: spec.Lease,
-			Chain: spec.Chain, Prompt: spec.Prompt, Agent: recordAgent(spec.Agent), Script: spec.Script != "", Occurrence: spec.Occurrence,
-			Git: (&runner.Launch{Environment: spec.Environment}).Repos(), ActsFor: spec.ActsFor,
-			Autonomy:    spec.Autonomy,
-			Environment: &spec.Environment, VirtualKey: spec.VirtualKey, // the address, before it is resolved below
-			HeldBy: func() []string { return eng.HeldBy(id) },
+		p, refused := s.prepare(base, id, spec, spawning{scope: scope, by: by, rule: eng.Principal(spec.Chain), charter: eng.At(), mint: true,
+			taskRule: func() (rules.Trigger, bool) { return eng.Rule(ids.ChainRule(spec.Chain)) },
+			heldBy:   func() []string { return eng.HeldBy(id) }})
+		if refused != "" {
+			return s.refuse(rec, id, p.meta, fmt.Sprintf("spawn %s: %s", id, refused))
 		}
-		// A LAUNCH THE ENGINE REFUSED starts nothing, and is a failed task with the reason like
-		// every refusal below: a reference in its strings reached past what the firing bound
-		// (trigger's launch). Recorded here so the task id says why, with its occurrence.
-		if spec.Refusal != "" {
-			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %s", id, spec.Refusal))
-		}
-		// A RULE A TASK INSTALLED launches within the task, as its record says it was launched,
-		// bound as this firing bound it (chartertask.go).
-		if rule, ok := eng.Rule(ids.ChainRule(spec.Chain)); ok {
-			if err := s.heldByItsTask(rule, spec); err != nil {
-				return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, err))
-			}
-		}
-		// WHICH CREDENTIAL, resolved as the rule that named it — before the launch, so a spawn
-		// that may not spend what it asked for never starts.
-		key, kerr := credentialAt(st, by, spec.VirtualKey)
-		if kerr != nil {
-			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, kerr))
-		}
-		spec.VirtualKey = key
-		// THE LAUNCH AS BOUND, checked before anything is minted for it: its shape, as the runner
-		// will check it (a value the firing bound can make it one the runner refuses), and what
-		// the runner offers (one that described itself since the install may offer less). A
-		// spawn refused here is a failed task with the reason, and no credential went out for it.
-		l, err := launchOf(id, spec, by)
-		if err == nil {
-			err = l.Check()
-		}
-		// WHERE it runs, routed by what the launch asks of a runner (route.go): a spawn that no
-		// runner takes is a failed task with the reason, and runs nowhere else instead.
-		var place placed
-		if err == nil {
-			place, err = s.route(&l, nil)
-		}
-		if err != nil {
-			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, err))
-		}
-		l.Occurrence = spec.Occurrence // which run it is, so the process can say so too
-		// A TASK ACTING FOR SOMEBODY ASKS THEM: `as: subject` runs on the asker's authority, so
-		// its own questions naming nobody are theirs, and a gate naming $principal asks them. A
-		// rule's task acts for nobody, and such a gate is refused rather than left to the docket.
-		// Before the credential, so a refused spawn mints none.
-		actsFor := mirror.ActsFor(by)
-		if err := mirror.CheckPrincipal(spec.Autonomy, actsFor); err != nil {
-			return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, err))
-		}
-		// AND THE GATE'S CREDENTIAL, where the spawn asks for one: minted now, for this task, from
-		// what the firing's gates settled (gatecredential.go). A spawn that asks for one it cannot be
-		// given does not run without it, since the work it names would reach for it and fail later.
-		if spec.Credential != nil {
-			token, minted, cerr := s.mintCredential(base, eng, id, spec, by)
-			if cerr != nil {
-				return s.refuse(rec, id, meta, fmt.Sprintf("spawn %s: %v", id, cerr))
-			}
-			// On the task's record from its first write: what it is good for and until when.
-			l.Credential, meta.Credential = token, minted
-		}
-		ht := hostedTask{scope: scope, subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, meta.VirtualKey}} // where this task's records live, so its questions land there too
-		if actsFor != "" {
-			ht.answerers = []string{task.PrincipalAnswerer}
-			meta.Answerers = ht.answerers
-		}
-		return s.launch(rec, id, ht, place, l, meta)
+		return s.launch(rec, id, p.ht, p.place, p.l, p.meta)
 	}
+}
+
+// follow takes up a run a runner already has, from its record: hosted as at its launch, and
+// reflected with what the record says of that launch, so nothing of it is forgotten. h is the
+// run's handle on its runner, and heldBy who holds the task at its boundary.
+func (s *Server) follow(store entity.Store, scope string, ent entity.Entity, h task.Handle, heldBy func() []string) {
+	run := mirror.RunOf(ent.Payload)
+	runnerRef := entity.Str(ent.Payload, "runner")
+	subject := entity.Str(ent.Payload, "flow")
+	chain := entity.Str(ent.Payload, "chain")
+	recAgent, recScript := mirror.AgentOf(ent.Payload)
+	env := mirror.EnvironmentOf(ent.Payload)
+	// Hosted again, as at its launch, and before it is reflected, as every launch is:
+	// a slide of its autonomy is kept where its questions are posed from, whose it is
+	// reads the same as before the restart, and what it was launched with is read back
+	// off its record.
+	ht := hostedTask{scope: scope, subject: subject, principal: entity.Str(ent.Payload, "actsFor"),
+		answerers: entity.Strs(ent.Payload, "answerers"), autonomy: mirror.AutonomyOf(ent.Payload)}
+	if env != nil {
+		ht.launched = &launched{*env, entity.Str(ent.Payload, "runnerName"), entity.Str(ent.Payload, "virtualKey")}
+	}
+	serial := s.host(ent.Ref.Name(), ht)
+	s.reflect(store, ent.Ref.Name(), serial, h, mirror.Meta{
+		Run:     run,
+		Subject: subject, Runner: runnerRef, Chain: chain,
+		// Carried for the same reason chain is: Reflect REPLACES the payload, so
+		// provenance this does not hand back is provenance the resumed task
+		// forgets. `viff ps --runner <name>` reads this field, and a task
+		// that lost it on restart would drop out of the answer while still
+		// running there.
+		RunnerName: entity.Str(ent.Payload, "runnerName"),
+		// And the subject the door holds a relaying runner to, for the same reason.
+		RunnerSubject: entity.Str(ent.Payload, "runnerSubject"),
+		// And its lease, so its clocks are the ones it was launched with.
+		Lease: entity.Str(ent.Payload, "lease"),
+		// Carried, not re-stamped: a resumed task did not start again.
+		StartedAt: entity.Str(ent.Payload, "startedAt"),
+		Started:   entity.Str(ent.Payload, "started"),
+		// And whose authority it runs with beside its rule: the runner still
+		// holds the pair it launched with, and the record says so across the
+		// restart rather than forgetting on the first re-reflection.
+		ActsFor:   entity.Str(ent.Payload, "actsFor"),
+		Answerers: entity.Strs(ent.Payload, "answerers"),
+		// And the autonomy it runs under, viff's part with it: the questions it
+		// raises from here on are posed under it as they were before.
+		Autonomy: mirror.AutonomyOf(ent.Payload),
+		// And what else the record carries of its launch, which the runner still
+		// holds: the job, the agent, the repositories, the credential minted for it,
+		// and which run it is, so the resumed record is not stamped as a new one.
+		Prompt:     entity.Str(ent.Payload, "prompt"),
+		Agent:      recAgent,
+		Script:     recScript,
+		Git:        mirror.GitOf(ent.Payload),
+		Credential: mirror.CredentialOf(ent.Payload),
+		Occurrence: mirror.OccurrenceOf(ent.Payload),
+		// And its launch, which a `then` it raises is held within.
+		Environment: env, VirtualKey: entity.Str(ent.Payload, "virtualKey"),
+		HeldBy: heldBy,
+	})
+}
+
+// prepared is a spawn made ready: what its record says of it, the launch as a runner is asked,
+// where it was routed, and how its questions are hosted.
+type prepared struct {
+	meta  mirror.Meta
+	l     runner.Launch
+	place placed
+	ht    hostedTask
+}
+
+// spawning is who a spawn is made by, and what preparing it asks of the engine it is made under.
+type spawning struct {
+	scope    string
+	by       string                       // who the task acts as: the rule, or the pair with whoever it acts for
+	rule     string                       // the rule's own principal
+	charter  string                       // the address of the rule's charter, "" for the root's
+	taskRule func() (rules.Trigger, bool) // the rule, where a task installed it
+	heldBy   func() []string              // the suspensions holding the task
+	mint     bool                         // sign the credential the spawn asks for
+}
+
+// prepare makes a bound spawn ready to launch, and starts nothing: the agent it runs, what its
+// record says, the credential it may spend, the launch as its runner will check it, where it is
+// routed, and the gate's credential where it asks for one. refused is why it cannot be started;
+// what was worked out up to there, its record's provenance first, is still answered.
+func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spawning) (p prepared, refused string) {
+	by := sp.by
+	// The agent a prompt naming none is for, bound now, so the launch, the routing and the
+	// record name the agent that runs it.
+	spec = s.withDefaultAgent(spec)
+	// The provenance every reflection of this spawn carries, envelope included: what the
+	// launch may do. Built once so the failure path and the running path cannot disagree
+	// about what was attempted. Where it runs is said once it is routed, below.
+	p.meta = mirror.Meta{
+		Subject: spec.Subject, Lease: spec.Lease,
+		Chain: spec.Chain, Prompt: spec.Prompt, Agent: recordAgent(spec.Agent), Script: spec.Script != "", Occurrence: spec.Occurrence,
+		Git: (&runner.Launch{Environment: spec.Environment}).Repos(), ActsFor: spec.ActsFor,
+		Autonomy:    spec.Autonomy,
+		Environment: &spec.Environment, VirtualKey: spec.VirtualKey, // the address, before it is resolved below
+		HeldBy: sp.heldBy,
+	}
+	// A LAUNCH THE ENGINE REFUSED starts nothing, and is a failed task with the reason like
+	// every refusal below: a reference in its strings reached past what the firing bound
+	// (trigger's launch). Recorded here so the task id says why, with its occurrence.
+	if spec.Refusal != "" {
+		return p, spec.Refusal
+	}
+	// A RULE A TASK INSTALLED launches within the task, as its record says it was launched,
+	// bound as this firing bound it (chartertask.go).
+	if rule, ok := sp.taskRule(); ok {
+		if err := s.heldByItsTask(rule, spec); err != nil {
+			return p, err.Error()
+		}
+	}
+	// WHICH CREDENTIAL, resolved as the rule that named it — before the launch, so a spawn
+	// that may not spend what it asked for never starts.
+	key, kerr := credentialAt(entity.As(base, by), by, spec.VirtualKey)
+	if kerr != nil {
+		return p, kerr.Error()
+	}
+	spec.VirtualKey = key
+	// THE LAUNCH AS BOUND, checked before anything is minted for it: its shape, as the runner
+	// will check it (a value the firing bound can make it one the runner refuses), and what
+	// the runner offers (one that described itself since the install may offer less). A
+	// spawn refused here is a failed task with the reason, and no credential went out for it.
+	l, err := launchOf(id, spec, by)
+	if err == nil {
+		err = l.Check()
+	}
+	// WHERE it runs, routed by what the launch asks of a runner (route.go): a spawn that no
+	// runner takes is a failed task with the reason, and runs nowhere else instead.
+	var place placed
+	if err == nil {
+		place, err = s.route(&l, nil)
+	}
+	if err != nil {
+		return p, err.Error()
+	}
+	l.Occurrence = spec.Occurrence // which run it is, so the process can say so too
+	// A TASK ACTING FOR SOMEBODY ASKS THEM: `as: subject` runs on the asker's authority, so
+	// its own questions naming nobody are theirs, and a gate naming $principal asks them. A
+	// rule's task acts for nobody, and such a gate is refused rather than left to the docket.
+	// Before the credential, so a refused spawn mints none.
+	actsFor := mirror.ActsFor(by)
+	if err := mirror.CheckPrincipal(spec.Autonomy, actsFor); err != nil {
+		return p, err.Error()
+	}
+	// AND THE GATE'S CREDENTIAL, where the spawn asks for one: minted now, for this task, from
+	// what the firing's gates settled (gatecredential.go). A spawn that asks for one it cannot be
+	// given does not run without it, since the work it names would reach for it and fail later.
+	if spec.Credential != nil && sp.mint {
+		token, minted, cerr := s.mintCredential(base, sp.rule, sp.charter, id, spec, by)
+		if cerr != nil {
+			return p, cerr.Error()
+		}
+		// On the task's record from its first write: what it is good for and until when.
+		l.Credential, p.meta.Credential = token, minted
+	}
+	p.ht = hostedTask{scope: sp.scope, subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, p.meta.VirtualKey}} // where this task's records live, so its questions land there too
+	if actsFor != "" {
+		p.ht.answerers = []string{task.PrincipalAnswerer}
+		p.meta.Answerers = p.ht.answerers
+	}
+	p.l, p.place = l, place
+	return p, ""
 }
 
 // credentialAt resolves the ADDRESS a spawn named for its model credential to the credential
@@ -1058,59 +1154,11 @@ func (s *Server) resumeTasks(store entity.Store, scope string, mine func(id stri
 			place := task.Runner(s.dialAt(runnerRef))
 			if h := attachOn(place, ent.Ref.Name()); h != nil {
 				// re-attach: observe
-				recAgent, recScript := mirror.AgentOf(ent.Payload)
-				env := mirror.EnvironmentOf(ent.Payload)
-				// Hosted again, as at its launch, and before it is reflected, as every launch is:
-				// a slide of its autonomy is kept where its questions are posed from, whose it is
-				// reads the same as before the restart, and what it was launched with is read back
-				// off its record.
-				ht := hostedTask{scope: scope, subject: subject, principal: entity.Str(ent.Payload, "actsFor"),
-					answerers: entity.Strs(ent.Payload, "answerers"), autonomy: mirror.AutonomyOf(ent.Payload)}
-				if env != nil {
-					ht.launched = &launched{*env, entity.Str(ent.Payload, "runnerName"), entity.Str(ent.Payload, "virtualKey")}
-				}
-				serial := s.host(ent.Ref.Name(), ht)
-				s.reflect(store, ent.Ref.Name(), serial, h, mirror.Meta{
-					Run:     run,
-					Subject: subject, Runner: runnerRef, Chain: chain,
-					// Carried for the same reason chain is: Reflect REPLACES the payload, so
-					// provenance this does not hand back is provenance the resumed task
-					// forgets. `viff ps --runner <name>` reads this field, and a task
-					// that lost it on restart would drop out of the answer while still
-					// running there.
-					RunnerName: entity.Str(ent.Payload, "runnerName"),
-					// And the subject the door holds a relaying runner to, for the same reason.
-					RunnerSubject: entity.Str(ent.Payload, "runnerSubject"),
-					// And its lease, so its clocks are the ones it was launched with.
-					Lease: entity.Str(ent.Payload, "lease"),
-					// Carried, not re-stamped: a resumed task did not start again.
-					StartedAt: entity.Str(ent.Payload, "startedAt"),
-					Started:   entity.Str(ent.Payload, "started"),
-					// And whose authority it runs with beside its rule: the runner still
-					// holds the pair it launched with, and the record says so across the
-					// restart rather than forgetting on the first re-reflection.
-					ActsFor:   entity.Str(ent.Payload, "actsFor"),
-					Answerers: entity.Strs(ent.Payload, "answerers"),
-					// And the autonomy it runs under, viff's part with it: the questions it
-					// raises from here on are posed under it as they were before.
-					Autonomy: mirror.AutonomyOf(ent.Payload),
-					// And what else the record carries of its launch, which the runner still
-					// holds: the job, the agent, the repositories, the credential minted for it,
-					// and which run it is, so the resumed record is not stamped as a new one.
-					Prompt:     entity.Str(ent.Payload, "prompt"),
-					Agent:      recAgent,
-					Script:     recScript,
-					Git:        mirror.GitOf(ent.Payload),
-					Credential: mirror.CredentialOf(ent.Payload),
-					Occurrence: mirror.OccurrenceOf(ent.Payload),
-					// And its launch, which a `then` it raises is held within.
-					Environment: env, VirtualKey: entity.Str(ent.Payload, "virtualKey"),
-					HeldBy: func() []string {
-						if eng := engineOf(ent.Ref.Name()); eng != nil {
-							return eng.HeldBy(ent.Ref.Name())
-						}
-						return nil
-					},
+				s.follow(store, scope, ent, h, func() []string {
+					if eng := engineOf(ent.Ref.Name()); eng != nil {
+						return eng.HeldBy(ent.Ref.Name())
+					}
+					return nil
 				})
 				resumed = append(resumed, &resumedRun{id: ent.Ref.Name(), subject: subject, chain: chain, h: h})
 				continue
