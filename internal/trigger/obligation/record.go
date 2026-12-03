@@ -28,6 +28,37 @@ var (
 	suspendedAt = entity.ViffRef(charter.System, charter.SuspensionKind)
 )
 
+// taskHoldsAt is where an operator's hold on one task of a firing's stands: a mark by the
+// task's id, which says who placed it. While it stands the reconciler asks the task's runner
+// to hold it and does not ask it to resume; a suspension's lift leaves it. It is removed by
+// its lift, or by the commit in which the firing's record leaves the task.
+var taskHoldsAt = entity.ViffRef(charter.System, "taskhold")
+
+func taskHoldRef(id string) entity.Ref {
+	return entity.RefAt(append(append([]string{}, taskHoldsAt.Segs()...), id)...)
+}
+
+// HoldTask places an operator's hold on one task, as the system, saying who asked.
+func HoldTask(s entity.Store, id, by string) error {
+	_, _, err := s.Write(entity.Write{At: taskHoldRef(id).At(), Value: entity.Obj{"by": by}.Payload()})
+	return err
+}
+
+// ReleaseTask lifts an operator's hold on one task. Lifting one that does not stand is nothing.
+func ReleaseTask(s entity.Store, id string) error {
+	_, _, err := s.Write(entity.Write{At: taskHoldRef(id).At()})
+	return err
+}
+
+// TaskHeld reports whether an operator's hold stands on the task, and who placed it.
+func TaskHeld(r entity.Reader, id string) (by string, held bool, err error) {
+	e, ok, err := r.Get(taskHoldRef(id))
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return entity.Str(e.Payload, "by"), true, nil
+}
+
 // Record is a firing obligation record: where a firing is and what it waits on. If it stands,
 // something is owed; if not, nothing.
 type Record struct {

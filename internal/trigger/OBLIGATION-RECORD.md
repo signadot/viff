@@ -74,7 +74,9 @@ table makes durable:
   restart, so a crash between the change and the take loses the firing (the cursor);
 - a firing that was allowed at its gate, and crashed before acting, asks the question again
   (the record, which starts before the gate);
-- an operator's hold on one task is not read back (a mark).
+- an operator's hold on one task is not read back (a mark: `mirror.trigger.taskhold.<task>`,
+  placed and lifted by the operator's command, read by the reconciler each time it would ask
+  the task to resume, and removed by the commit in which the firing's record leaves the task).
 
 ## 2. Terms
 

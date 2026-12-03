@@ -242,11 +242,17 @@ that exists today on the other, so each can be tested beside the old engine befo
       20 breakages, each noticed (`s5-5c-mutations.log`).
 
       Not built, each a decision or a piece of design that is missing:
-      - **An operator's hold on one task of a firing's.** Section 1 of OBLIGATION-RECORD.md
-        says it is a mark the engine reads; where the mark stands and what the reconciler
-        does with it is not written, and it is not built. Placed on the runner alone, the
-        reconciler resumes the task at its next round (tested: 200ms). With the option the
-        command is refused with 501.
+      - **An operator's hold on one task of a firing's: built 2026-12-03.** A mark by the
+        task's id at `mirror.trigger.taskhold.<id>`, saying who placed it
+        (`obligation.HoldTask`, `ReleaseTask`, `TaskHeld`). While it stands the reconciler
+        asks the task's runner to hold it and does not ask it to resume; a suspension's lift
+        leaves it; lifting it while a suspension covers the firing is refused naming the
+        suspension, as today; and the commit in which the firing's record leaves the task
+        removes it. The listing says `operator` among who holds the task. Tested over HTTP
+        and with an engine started fresh every round
+        (`TestAnOperatorHoldsOneTaskOfAFirings`,
+        `TestAnOperatorsHoldOnATaskIsReadByAnEngineThatJustStarted`); eight breakages,
+        noticed. No command is refused as "not carried as records" any more.
       - **Troubles in the listing.** A firing's record says why a step did not happen (`Why`),
         and a subject says which write was skipped (`TroubleOn`). Today's trouble row also
         has a time and a count, which neither keeps.

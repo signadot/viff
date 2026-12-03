@@ -310,24 +310,16 @@ func holdSelection(w http.ResponseWriter, b api.FlowSelect) (suspend.Suspension,
 // and control over it is held, asked in that order as every control verb asks; a resume of a run
 // a suspension holds is refused naming it, since it would run what the suspension covers. The
 // engine tracking the run marks the hold the operator's, so a suspension's lift leaves it; a run
-// no engine tracks is held through its handle. False means refused, having written the response.
+// no engine tracks is held through its handle. A firing's task, where rules run as records, is
+// held by a mark the reconciler reads (holdFiringTask). False means refused, having written the response.
 func (s *Server) holdTask(w http.ResponseWriter, r *http.Request, id string, hold bool) (api.FlowRow, bool) {
 	holder, ok := s.controlledTask(w, r, id)
 	if !ok {
 		return api.FlowRow{}, false
 	}
 	if s.firings != nil && holder == "" {
-		// A firing's task is held by the reconciler where a suspension covers it and resumed
-		// where none does, so a hold placed on the runner alone would be undone at its next
-		// round. The design has a mark for it, which is not built (PLAN.md, stage 5).
-		mine, err := firingTasksNow(s.Store)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-			return api.FlowRow{}, false
-		}
-		if mine[id] {
-			http.Error(w, errNotAsRecords{"a hold on one task of a firing's (suspend its rule about its subject)"}.Error(), http.StatusNotImplemented)
-			return api.FlowRow{}, false
+		if row, mine, ok := s.holdFiringTask(w, r, id, hold); mine {
+			return row, ok
 		}
 	}
 	engines := s.flowEngines(holder)
