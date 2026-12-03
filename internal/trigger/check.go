@@ -29,6 +29,21 @@ import (
 // against a viff instance whose runners are not up yet.
 func Check(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, strata []strata.Stratum, rules []rules.Trigger,
 	offer func(runner.Launch) error, runners Runners) (held []string, err error) {
+	why, err := CheckHeld(store, confine, reads, as, strata, rules, offer, runners)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range rules {
+		if _, ok := why[t.Name]; ok {
+			held = append(held, t.Name)
+		}
+	}
+	return held, nil
+}
+
+// CheckHeld is Check that also says, for each rule that would be held, what it waits for.
+func CheckHeld(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, strata []strata.Stratum, rules []rules.Trigger,
+	offer func(runner.Launch) error, runners Runners) (held map[string]string, err error) {
 	e := New(store, nil)
 	e.Confine(confine)
 	e.SetOfferCheck(offer)
@@ -38,6 +53,7 @@ func Check(store entity.Store, confine match.Subtree, reads []match.Subtree, as 
 			return nil, fmt.Errorf("stratum %q: %w", st.Name, err)
 		}
 	}
+	held = map[string]string{}
 	seen := map[string]bool{}
 	for _, t := range rules {
 		if seen[t.Name] {
@@ -49,7 +65,7 @@ func Check(store entity.Store, confine match.Subtree, reads []match.Subtree, as 
 			return nil, err
 		}
 		if hold != nil {
-			held = append(held, t.Name)
+			held[t.Name] = hold.why
 		}
 	}
 	return held, nil
