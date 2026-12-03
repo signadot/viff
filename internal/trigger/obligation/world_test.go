@@ -156,7 +156,7 @@ func (w *world) suspend(rev queue.Rev, on bool) {
 		w.must(err)
 		return
 	}
-	s.Held = map[string]suspend.Holder{ben: {Why: "a test"}}
+	s.Held = map[string]suspend.Holder{ben: {Why: "a test", Rules: []string{suspend.RuleKey(rev.At, rev.Rule)}}}
 	entitytest.Set(w.t, w.system, suspend.Ref(s.ID()), s.Payload())
 }
 

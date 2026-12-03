@@ -358,15 +358,16 @@ func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table) e
 	if node.triggers, err = listedAfter(node.triggers, q.rules); err != nil {
 		return fmt.Errorf("charter at %q: %w", at, err)
 	}
-	if segs, err := entity.PathSegs(at); (err == nil || at == "") && susp != nil && node.triggers != nil && node.triggers.Type == ir.ArrayType {
+	if susp != nil && node.triggers != nil && node.triggers.Type == ir.ArrayType {
 		for _, rule := range node.triggers.Values[before:] {
-			_, whole := susp.Covering(segs, entity.Str(rule, "name"), entity.Ref{}, true, false)
-			if len(whole) == 0 || rule.Type != ir.ObjectType {
-				continue
-			}
 			var held []string
-			for _, sus := range whole {
-				held = append(held, sus.ID())
+			for _, sus := range susp.List() {
+				if sus.EverySubject() && sus.Lists(at, entity.Str(rule, "name")) {
+					held = append(held, sus.ID())
+				}
+			}
+			if len(held) == 0 || rule.Type != ir.ObjectType {
+				continue
 			}
 			sort.Strings(held)
 			rule.Fields = append(rule.Fields, ir.FromString("suspended"))

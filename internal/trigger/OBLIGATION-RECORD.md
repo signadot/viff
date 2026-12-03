@@ -1083,8 +1083,10 @@ and the queue waits on a reconciler that is then never caught up. Today's thrott
   nothing after it.
 - **Who may change what stands** was not in either design. As built: a rule revision by its
   owner, as a rule today; a level or a declaration by the owner of the charter's address.
-- **A suspension holds while somebody holds it.** Today it holds only while one of its
-  holders may hold the rule, asked each time.
+- **A hold on a suspension is on the rules standing when it was submitted** that its holder
+  might then suspend, written on the hold; the reconciler reads that list. Today the
+  permission is asked each time a rule is about to act, and a rule installed later is held
+  too. Decided by Scott, 2026-12-03. The subject side is still a pattern.
 - **An uninstall answers when the request is applied**, and its rules' tasks are cancelled
   after. Today it waits for them to end. Accepted by Scott, 2026-12-03.
 - **Not shown**: troubles in the listing, the flow tree, `held` on a rule.

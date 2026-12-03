@@ -350,12 +350,13 @@ func (s suspensions) asRead() entity.Require {
 	return entity.Require{At: suspendedAt.At(), Pattern: entity.Exactly(s.read)}
 }
 
-// cover reports whether a suspension covers the firing: its charter and rule, and its subject.
+// cover reports whether a suspension covers the firing: some holder's hold is on its rule, and
+// the suspension names its subject. The rules a hold is on were worked out when it was
+// submitted (suspend.Holder.Rules), with what its holder might then suspend; nothing of that
+// is asked again here, and a rule installed since is not covered.
 func (s suspensions) cover(r Record) bool {
-	at, _ := entity.PathSegs(r.Rev.At)
 	for _, sus := range s.each {
-		// A suspension stands while anybody holds it.
-		if len(sus.Held) > 0 && sus.CoversCharter(at, r.Rev.Rule) && sus.CoversSubject(r.Subject) {
+		if sus.Lists(r.Rev.At, r.Rev.Rule) && sus.CoversSubject(r.Subject) {
 			return true
 		}
 	}

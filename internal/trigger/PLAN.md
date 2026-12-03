@@ -254,9 +254,22 @@ that exists today on the other, so each can be tested beside the old engine befo
         engine's events.
       - **`held` in the listing and in an install's answer**: a rule written down and not
         armed. A request is applied or rejected whole, so nothing is left held.
-      - **Who may hold.** Today a suspension holds a rule only while one of its holders may
-        hold it (`mayHold`, asked each time). The reconciler asks only that somebody holds
-        the suspension. The permission is asked when the suspension is placed.
+      - **Who may hold: decided by Scott, 2026-12-03, and built.** Today a suspension holds
+        a rule only while one of its holders may hold it, asked each time the rule is about
+        to act. Here that is asked once, when the hold is submitted: a hold is on the rules
+        standing then that the suspension names and its holder may then suspend, written on
+        the hold (`suspend.Holder.Rules`, worked out by `Server.rulesHeld`), and the
+        reconciler reads the list and nothing else of the charter side. So a rule installed
+        later is not held, and time does not move under the suspender. Who may is today's
+        rule (`mayHold`): the system any rule; nobody else a rule the system installed; the
+        controller of a rule's charter; and the controller of the place the suspension's
+        subjects stand under, for the rules whose subjects can be among them. A second
+        holder's hold has its own list, and the suspension holds the rules of both. A
+        suspension that would hold no rule is refused. The subject side is still a pattern:
+        a subject that appears later under it is covered.
+        Not changed: a person's resume lifts the suspension whoever holds it, as today. The
+        old engine is not changed and still asks each time.
+        Tested over HTTP (`TestAHoldIsOnTheRulesStandingWhenItIsPlaced`).
 
    **Found in item 5, and fixed: two rules that kept matching one subject never settled.**
    Each firing's write leaves its mark on the subject (OBLIGATION-RECORD.md, section 4). A

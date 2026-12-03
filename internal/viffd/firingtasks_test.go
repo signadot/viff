@@ -330,7 +330,7 @@ func TestASuspendedRulesRunningTaskIsHeldOnItsRunnerAndResumed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sus.Held = map[string]suspend.Holder{"user:" + tester: {Why: "a test"}}
+			sus.Held = map[string]suspend.Holder{"user:" + tester: {Why: "a test", Rules: []string{suspend.RuleKey("demo", "long")}}}
 			entitytest.Set(t, w.system, suspend.Ref(sus.ID()), sus.Payload())
 			paused := func(want bool) func() bool {
 				return func() bool { return (recordAt(t, w.srv, id)["paused"] == true) == want }

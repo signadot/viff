@@ -70,7 +70,31 @@ type Holder struct {
 	Why        string
 	Since      string
 	Occurrence int64
+	// Rules is the rules this holder's hold is on, each by its key (RuleKey), in order: the
+	// rules the suspension's charter side named that stood when the hold was submitted and
+	// that the holder might then suspend. A server that runs rules as records writes it, and
+	// its reconciler reads nothing else of the charter side (Lists): a rule installed later
+	// is not held, and nobody's permission is asked again. nil on a hold written without it.
+	Rules []string
 }
+
+// RuleKey names a rule for a holder's list: its charter's address and its name. A new revision
+// of the rule has the same key.
+func RuleKey(at, rule string) string { return at + ids.AtSep + rule }
+
+// Lists reports whether some holder's hold is on the rule (Holder.Rules).
+func (s Suspension) Lists(at, rule string) bool {
+	key := RuleKey(at, rule)
+	for _, h := range s.Held {
+		if slices.Contains(h.Rules, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// SubjectMatch is the subjects the suspension names, as a selector.
+func (s Suspension) SubjectMatch() match.Match { return s.subjectM }
 
 // NewSuspension reads the parts of a suspension into their one spelling, so two spellings of one
 // address are one record: addresses are parsed and rendered by segment, never compared as
@@ -201,6 +225,13 @@ func (h Holder) payload() entity.Payload {
 	if h.Occurrence != 0 {
 		o["occurrence"] = h.Occurrence
 	}
+	if h.Rules != nil {
+		rules := make([]any, len(h.Rules))
+		for i, r := range h.Rules {
+			rules[i] = r
+		}
+		o["rules"] = rules
+	}
 	return o.Payload()
 }
 
@@ -217,8 +248,17 @@ func Of(p entity.Payload) (Suspension, error) {
 	s.Scope = entity.Str(p, charter.ScopeField)
 	s.Held = map[string]Holder{}
 	for who, h := range entity.Fields(entity.Get(p, "held")) {
-		s.Held[who] = Holder{Why: entity.Str(h, "why"), Since: entity.Str(h, "since"),
+		hold := Holder{Why: entity.Str(h, "why"), Since: entity.Str(h, "since"),
 			Occurrence: mirror.OccurrenceOf(h)}
+		if list := ir.Uncomment(entity.Get(h, "rules")); list != nil && list.Type == ir.ArrayType {
+			hold.Rules = []string{}
+			for _, v := range list.Values {
+				if v != nil && v.Type == ir.StringType {
+					hold.Rules = append(hold.Rules, v.String)
+				}
+			}
+		}
+		s.Held[who] = hold
 	}
 	return s, nil
 }
