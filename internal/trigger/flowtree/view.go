@@ -131,6 +131,23 @@ type View struct {
 	Holding   func(rule string, subj entity.Ref) []string // the suspensions holding a rule's work about a subject
 	Covering  func(subj entity.Ref) []string              // the suspensions that would hold work about a subject
 	RuleNamed func(name string) (rules.Trigger, bool)     // an armed rule by name
+
+	// The four below are given where rules run as records (viffd), and nil for an engine.
+	//
+	// Minted says whether a mirrored task is one this view's rules started. Where some view
+	// gives it, it is asked first, and Live and Owner only of a task no view claims.
+	Minted func(task entity.Entity) bool
+	// Shown narrows a subject's tasks to those drawn. A rule that fires about a subject a
+	// second time starts tasks of new ids, and the first firing's stay on record, so two
+	// firings' tasks stand at one chain: the tree draws each rule's latest firing.
+	Shown func(tasks []entity.Entity) []entity.Entity
+	// Progress is how far a rule's sequence about a subject has got, in place of the facts
+	// an engine leaves on the subject: the elements before step are over, and done says
+	// the sequence is. has is false where there is nothing to say.
+	Progress func(subject, rule string, shown []entity.Entity) (step int, done, has bool)
+	// Failed is the positions whose writes were not made, by chain, with why, in place of
+	// the `hook` record an engine leaves on a task.
+	Failed func(subject string, shown []entity.Entity) map[string]string
 }
 
 // FlowTreesAcross renders the flow tree of every subject the address selects: one per subject
@@ -178,7 +195,7 @@ func Across(engines []*View, m match.Match, active *bool) []Tree {
 			continue
 		}
 		subj = subjectKey(subj)
-		eng := mintedBy(engines, ent.Ref.Name())
+		eng := mintedBy(engines, ent)
 		at(subj)[eng] = append(at(subj)[eng], ent)
 	}
 	// A live task whose mirror has not landed yet still belongs in the tree: the
@@ -274,9 +291,16 @@ func nodeSuspensions(nodes []Node) []string {
 	return out
 }
 
-// mintedBy is the engine a task belongs to: the one tracking it live, else the one whose id
-// prefix it carries — the longest, since baseline's is empty — else the first.
-func mintedBy(engines []*View, id string) *View {
+// mintedBy is the engine a task belongs to: the one that says it minted it, else the one
+// tracking it live, else the one whose id prefix it carries — the longest, since baseline's is
+// empty — else the first.
+func mintedBy(engines []*View, task entity.Entity) *View {
+	id := task.Ref.Name()
+	for _, eng := range engines {
+		if eng.Minted != nil && eng.Minted(task) {
+			return eng
+		}
+	}
 	for _, eng := range engines {
 		if eng.Live(id) {
 			return eng
@@ -294,6 +318,9 @@ func mintedBy(engines []*View, id string) *View {
 // rootsFor builds one subject's roots from its mirrored tasks, then extends each root
 // with the charter shape it has not reached yet.
 func (tv *View) rootsFor(subject string, ents []entity.Entity) []Node {
+	if tv.Shown != nil {
+		ents = tv.Shown(ents)
+	}
 	// Index the run tasks by chain. A chain is unique per (trigger, subject) by
 	// construction — spawnID derives from exactly that pair — so this cannot collide.
 	run := map[string]entity.Entity{}
@@ -319,25 +346,34 @@ func (tv *View) rootsFor(subject string, ents []entity.Entity) []Node {
 	}
 	sort.Strings(names)
 
+	failed := func(chain string) string { return hookFailedAt(run, chain) }
+	if tv.Failed != nil {
+		said := tv.Failed(subject, ents)
+		failed = func(chain string) string { return said[chain] }
+	}
 	out := make([]Node, 0, len(names)+len(bare))
 	for _, name := range names {
 		t, ok := tv.RuleNamed(name)
 		if !ok {
 			// The trigger was removed after it spawned. The history is still true, so show
 			// what ran; there is simply no shape left to extend it with.
-			out = append(out, tv.node(name, "root", run, nil, ""))
+			out = append(out, tv.node(name, "root", run, failed, nil, ""))
 			continue
 		}
-		root := tv.node(name, "root", run, &t.Action, "")
+		root := tv.node(name, "root", run, failed, &t.Action, "")
 		// A carrier spawns nothing itself, so its own status can only come from the sequence
 		// it holds — otherwise a finished sequence would render under a root marked `pending`,
 		// which is the tree lying about the one thing it is for.
-		applySeqProgress(&root, tv.seqProgressFor(subject, name))
+		progress := tv.seqProgressFor(subject, name)
+		if tv.Progress != nil {
+			progress.step, progress.done, progress.has = tv.Progress(subject, name, ents)
+		}
+		applySeqProgress(&root, progress)
 		// …and the hooks under it were derived against the status it had BEFORE that
 		// correction, which is the same lie one level down: a finished sequence's `onDone`
 		// rendered `pending` while the patch it applied was already on the subject. Re-derive
 		// them against the corrected status rather than restating the inference here.
-		tv.reviseHooks(&root, name, run, &t.Action)
+		tv.reviseHooks(&root, name, run, failed, &t.Action)
 		out = append(out, root)
 	}
 	sort.Slice(bare, func(i, j int) bool { return bare[i].ID < bare[j].ID })
@@ -361,10 +397,10 @@ func (tv *View) markSuspended(nodes []Node, subj entity.Ref) {
 // charter action at this position (nil once the charter runs out — a removed trigger, or a
 // task whose action is gone); parentStatus is the terminal status of the task above,
 // which decides whether an unrun branch is still coming or is dead.
-func (tv *View) node(chain, kind string, run map[string]entity.Entity, act *action.Action, parentStatus string) Node {
+func (tv *View) node(chain, kind string, run map[string]entity.Entity, failedAt func(chain string) string, act *action.Action, parentStatus string) Node {
 	n := Node{Chain: chain, Kind: kind, Status: StatusPending}
 	ent, didRun := run[chain]
-	failed := hookFailedAt(run, chain)
+	failed := failedAt(chain)
 	switch {
 	case didRun:
 		n = tv.nodeFrom(chain, kind, ent)
@@ -399,7 +435,7 @@ func (tv *View) node(chain, kind string, run map[string]entity.Entity, act *acti
 	stopped := false
 	for i := range act.Seq {
 		child := ids.SeqChain(chain, i)
-		el := tv.node(child, "seq", run, &act.Seq[i], n.Status)
+		el := tv.node(child, "seq", run, failedAt, &act.Seq[i], n.Status)
 		if stopped && el.ID == "" {
 			// Everything after an element that ended badly is unreachable, not merely
 			// waiting — the sequence is fail-stop.
@@ -426,7 +462,7 @@ func (tv *View) node(chain, kind string, run map[string]entity.Entity, act *acti
 		if h.act == nil {
 			continue
 		}
-		n.Children = append(n.Children, tv.node(chain+"."+h.field, h.field, run, h.act, n.Status))
+		n.Children = append(n.Children, tv.node(chain+"."+h.field, h.field, run, failedAt, h.act, n.Status))
 	}
 	return n
 }
@@ -436,7 +472,7 @@ func (tv *View) node(chain, kind string, run map[string]entity.Entity, act *acti
 // carrier, whose own status comes from the sequence's progress facts rather than from a
 // task of its own. Rebuilding rather than patching keeps one inference: whatever `node`
 // decides an unrun hook means under a terminal parent is what a carrier's hook means too.
-func (tv *View) reviseHooks(n *Node, chain string, run map[string]entity.Entity, act *action.Action) {
+func (tv *View) reviseHooks(n *Node, chain string, run map[string]entity.Entity, failedAt func(chain string) string, act *action.Action) {
 	if act == nil {
 		return
 	}
@@ -449,7 +485,7 @@ func (tv *View) reviseHooks(n *Node, chain string, run map[string]entity.Entity,
 		if h == nil {
 			continue
 		}
-		*c = tv.node(chain+"."+c.Kind, c.Kind, run, h, n.Status)
+		*c = tv.node(chain+"."+c.Kind, c.Kind, run, failedAt, h, n.Status)
 	}
 }
 
@@ -554,7 +590,14 @@ func applySeqProgress(carrier *Node, p seqProgress) {
 	if carrier.ID == "" { // the carrier itself never spawns
 		switch {
 		case p.done:
+			// Over: done, unless an element ended another way, which is where it stopped.
 			carrier.Status = string(task.Done)
+			for _, c := range carrier.Children {
+				if c.Kind == "seq" && task.TerminalStatus(c.Status) && c.Status != string(task.Done) {
+					carrier.Status = c.Status
+					break
+				}
+			}
 		default:
 			carrier.Status = string(task.Running)
 		}
