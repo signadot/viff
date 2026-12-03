@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
@@ -930,5 +934,63 @@ func TestRunProcessesAndACallerWaits(t *testing.T) {
 	stop()
 	if err := <-ended; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the loop ended with %v", err)
+	}
+}
+
+// A rule's content is stored as it was given: the operators in it are the rule's to say, and
+// the store carries none of them out on the request that holds it. A patch's `!delete` was
+// once executed there, and the rule read back had lost the field.
+func TestARulesContentIsReadBackAsGiven(t *testing.T) {
+	w := newWorld(t)
+	src := "name: tidy\ncondition:\n  subject:\n    path: \"demo.pr.*\"\n    value: {stage: !or [open, merged]}\naction:\n  patch: {tmp: !delete null, list: !replace [1]}\n"
+	given, err := codec.ParseNode([]byte(src), codec.Tony)
+	if err != nil {
+		t.Fatal(err)
+	}
+	level, err := codec.ParseNode([]byte("name: work\nlevel: 10\nmatch:\n- path: \"demo\"\n  value: !not {closed: true}\n"), codec.Tony)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := w.applied(ana, Request{Kind: Apply, At: "demo", Charters: map[string]Charter{"demo": {
+		Rules: map[string]entity.Payload{"tidy": given}, Levels: map[string]entity.Payload{"work": level}, Declare: level}}})
+	got, _, ok, err := Content(w.system, Rev{At: "demo", Rule: "tidy", N: n})
+	if err != nil || !ok {
+		t.Fatalf("no content: ok=%v err=%v", ok, err)
+	}
+	// As one line, an object's fields in order of name, every tag kept.
+	var text func(p entity.Payload) string
+	text = func(p entity.Payload) string {
+		n := ir.Uncomment(p)
+		if n == nil {
+			return "nil"
+		}
+		// How a value was laid out when it was written is not what it says.
+		tag := strings.TrimSuffix(strings.Replace(n.Tag, "!bracket.", "!", 1), "!bracket")
+		var parts []string
+		switch n.Type {
+		case ir.ObjectType:
+			for i, k := range n.Fields {
+				parts = append(parts, k.String+": "+text(n.Values[i]))
+			}
+			slices.Sort(parts)
+			return tag + "{" + strings.Join(parts, ", ") + "}"
+		case ir.ArrayType:
+			for _, v := range n.Values {
+				parts = append(parts, text(v))
+			}
+			return tag + "[" + strings.Join(parts, ", ") + "]"
+		}
+		b, err := codec.Marshal(n, codec.Tony)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	if text(got) != text(given) {
+		t.Errorf("the rule read back is\n%s\nand was given as\n%s", text(got), text(given))
+	}
+	h := w.head("demo")
+	if text(h.Levels["work"]) != text(level) || text(h.Declare) != text(level) {
+		t.Errorf("the level read back is\n%s\nthe declaration\n%s\nand both were given as\n%s", text(h.Levels["work"]), text(h.Declare), text(level))
 	}
 }

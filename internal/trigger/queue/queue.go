@@ -236,7 +236,7 @@ func (r Request) payload() (entity.Payload, error) {
 			}
 			one := entity.Obj{"rules": named(c.Rules), "levels": named(c.Levels)}
 			if c.Declare != nil {
-				one["declare"] = c.Declare
+				one["declare"] = entity.Raw(c.Declare)
 			}
 			cs[key(at)] = one
 		}
@@ -263,10 +263,13 @@ func (r Request) payload() (entity.Payload, error) {
 	return v.Payload(), nil
 }
 
+// named is documents by name, each written as data: a rule's content is full of operators that
+// are the rule's to say, a patch's `!delete` among them, and none is the store's to carry out on
+// the request that holds it.
 func named(m map[string]entity.Payload) entity.Obj {
 	out := entity.Obj{}
 	for name, p := range m {
-		out[name] = p
+		out[name] = entity.Raw(p)
 	}
 	return out
 }

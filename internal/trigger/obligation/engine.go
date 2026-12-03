@@ -37,10 +37,13 @@ type Rules interface {
 
 // Work is a position's writes, worked out.
 type Work struct {
-	Patch   entity.Payload // the patch to the subject; nil writes the mark alone
-	Removes bool           // the patch removes the subject
-	Derives []Derived      // what it derives, each an address that is a function of the rule and the subject
-	Trouble string         // why the patch could not be worked out: it is skipped
+	Patch entity.Payload // what is merged at the subject; nil writes the mark alone
+	// When is what the patch was worked out from, as conditions of the write: the subject as it
+	// was read, where the patch is a function of it. A write they refuse is worked out again.
+	When    []entity.Require
+	Removes bool      // the patch removes the subject
+	Derives []Derived // what it derives, each an address that is a function of the rule and the subject
+	Trouble string    // why the patch could not be worked out: it is skipped
 }
 
 // Derived is one entity a position derives.
@@ -126,6 +129,7 @@ type Engine struct {
 	derived map[string]bool
 	looked  int64 // the last commit looked at with nothing to take there; losing it only means looking again
 	busy    bool  // the last round did something
+	stale   bool  // a write of the last round was refused: what it was worked out from had changed
 }
 
 func (e *Engine) as(rev queue.Rev) entity.Store {
@@ -542,6 +546,10 @@ func (e *Engine) say(r Record, why string) {
 // and on the suspensions as read; an onCancelled's under a cancelled revision, on the first
 // two. Made a second time, by anybody, it writes nothing.
 //
+// A skip also says its trouble at `@sys.charter.<rule>.trouble` on the subject, where it stands
+// after the firing is over, until a later write of the rule's about the subject is made
+// (TroubleOn).
+//
 // A patch that removes the subject carries no mark, and is written only where the subject
 // stands.
 func (e *Engine) Write(id string) (bool, error) {
@@ -578,8 +586,16 @@ func (e *Engine) Write(id string) (bool, error) {
 			holder = entity.Obj{path[i]: holder}
 		}
 		w.Value = withFields(work.Patch, holder.(entity.Obj).Payload())
+		// The trouble is also said where it outlasts the firing: the rule's last trouble about
+		// the subject, until a write of the rule's about it is made.
+		var last any = entity.Removed()
+		if work.Trouble != "" {
+			last = entity.Obj{"at": posKey(r.At), "why": work.Trouble, "firing": r.ID()}
+		}
+		w.Value = withFields(w.Value, entity.Obj{"@sys": entity.Obj{"charter": entity.Obj{ruleToken(r.Rev): entity.Obj{"trouble": last}}}}.Payload())
 		w.When = append(when, entity.Require{At: r.markAt(), Absent: true})
 	}
+	w.When = append(w.When, work.When...)
 	committed, _, err := e.as(r.Rev).Write(w)
 	if errors.Is(err, entity.ErrForbidden) {
 		// The store refuses the rule the write. It is not a failure of the action: the record
@@ -587,18 +603,45 @@ func (e *Engine) Write(id string) (bool, error) {
 		e.say(r, err.Error())
 		return false, nil
 	}
+	if err == nil && !committed {
+		// Something it was conditional on changed since it was read. Nothing is lost: the
+		// record still owes the writes, and they are worked out again.
+		e.mu.Lock()
+		e.stale = true
+		e.mu.Unlock()
+	}
 	return committed && err == nil, err
 }
 
-// withFields is a patch with the fields of extra beside its own.
+// Stale reports whether a write of the last round was refused because what it was worked out
+// from had changed. It is pacing: a round made at once works the write out again.
+func (e *Engine) Stale() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stale
+}
+
+// withFields is a patch with the fields of extra in it: where both have an object at a field,
+// the two are joined the same way, and anywhere else extra's stands.
 func withFields(patch, extra entity.Payload) entity.Payload {
 	p, x := ir.Uncomment(patch), ir.Uncomment(extra)
 	if p == nil {
 		return extra
 	}
+	plain := func(n *ir.Node) bool { return n != nil && n.Type == ir.ObjectType && n.Tag == "" }
+	if !plain(p) || !plain(x) {
+		return extra
+	}
 	out := *p
-	out.Fields = append(slices.Clone(p.Fields), x.Fields...)
-	out.Values = append(slices.Clone(p.Values), x.Values...)
+	out.Fields, out.Values = slices.Clone(p.Fields), slices.Clone(p.Values)
+	for i, k := range x.Fields {
+		at := slices.IndexFunc(out.Fields, func(f *ir.Node) bool { return f != nil && k != nil && f.String == k.String })
+		if at < 0 {
+			out.Fields, out.Values = append(out.Fields, k), append(out.Values, x.Values[i])
+			continue
+		}
+		out.Values[at] = withFields(out.Values[at], x.Values[i])
+	}
 	return &out
 }
 

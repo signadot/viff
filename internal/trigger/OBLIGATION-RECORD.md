@@ -821,8 +821,81 @@ at. The mark is on the subject at `@sys.charter.<rule>.made.<revision>.<commit>.
 - **"End it" is built for tasks only.** Nothing here decides that an ask can no longer be
   carried.
 
-**Not built here**, and owed at the switch: `Rules` over a real charter (matching at a commit,
-a position's patch and derives, `onDenied` reading the refusal), `Tasks` over the runners and
-their limits, `Asks` over the asks' records, with the conditional answer write of section 13
-and `TASK-RECORDS.md` step 4. `Take` asks `Rules.Matched` for every standing rule at every
-commit after the cursor, the engine's own included; how that is made cheap is `Rules`'s.
+**Not built here**, and owed at the switch: `Tasks` over the runners and their limits, and
+`Asks` over the asks' records, with the conditional answer write of section 13 and
+`TASK-RECORDS.md` step 4. `Rules` over a real charter is section 15.
+
+## 15. The real rules, as built (2026-12-03)
+
+`internal/trigger/bind`, type `Rules`: what the reconciler asks of a rule revision, answered
+from the revision's content in the request that carried it, and read from the store as the
+revision reads, which is as whoever it is sealed for. It is not wired into viffd.
+
+| Function | What it answers | From today's code |
+|---|---|---|
+| `Shape(rev)` | the rule's shape for the walk | `ShapeOf` |
+| `Matched(rev, commit)` | the subjects the rule matches at a commit | `edge.Look.At`, carved out of the old engine's `Rises`, which now calls it too |
+| `Standing(rev)` | the same, asked at the head as at the commit that makes a rule stand | the same |
+| `Matches(rev, subject)` | whether `when` holds and the subject is selected, as things stand | `edge.Look.Selects`, the old `SelectsNow` |
+| `Work(record)` | a position's patch and derives, worked out and not made | `apply.Applier.Resolve`, carved out of the old `applyClaimed`, which now calls it too |
+
+The old engine and the new share one evaluation of a condition and one resolution of a patch
+and its derives, so the old engine's tests are tests of both.
+
+**How it is known to be right.**
+
+- **Matching.** A history of 15 commits written out by hand is asked of four rules at every
+  commit number, in both orders, the second time by a `Rules` that has kept nothing; 14 answers
+  name somebody and the rest nobody. It covers the backlog at the commit that makes a rule
+  stand, `on` as an edge and not a level, `when`, a rule's own bookkeeping, what the owner may
+  not read, and a commit made after the others were read. Eleven breakages, each noticed.
+- **Writes.** Four real rules that only write are walked by the reconciler from the take to
+  the end over the real store, and what stands afterwards is compared with what was written
+  down beforehand: a constant, a value read at the firing, a nested merge, a field removed, an
+  entity derived, a patch that would land on an array (trouble, nothing written), two ordered
+  writes, a derive outside the charter's address (trouble). What each kind of position reads
+  is asked of `Work` directly. A subject written by somebody else between the working out and
+  the write is not overwritten. Fourteen breakages, each noticed.
+- **Cost of looking** (a local store, 500 commits): reading the commits from the store, once,
+  83 ms; a commit that touches what the rule reads, 2.3 ms; one that does not, 3 µs. The
+  commits are read whole from the root, which on a large store is the whole document: not
+  measured on a real one.
+
+**A bug of stage 3, found here and fixed.** The queue wrote a request's content as a patch,
+so the store carried out the operators in it: a rule's `patch: {tmp: !delete null}` was read
+back without the field, and a level with `!not` could not be added at all. A request's
+rules, levels and declaration are now written as data (`queue`, with a test).
+
+**Not as the design said, or not as today.** Each is Scott's to change.
+
+- **Matching is today's, not what section 14's interface said.** At a commit that changes
+  anything a rule reads, every subject it selects is named, changed by that commit or not.
+  A rule that does not latch is taken again for every subject at every such commit, as today.
+- **After a gap, a rule with an `on` names nobody** unless its `on` rose at the head: the
+  rule looks at the state standing as a new revision does, and an edge that rose where
+  history no longer reaches is not seen.
+- **A change the owner may not read still wakes the rule** where it is beneath a place the
+  owner reads, as today. The subject is not selected.
+- **A patch makes the whole of the subject, on the condition that the subject is as it was
+  read**, as `entity.Modify` does today. The write of section 4 has that one condition more.
+  Refused, it is worked out again at once (`Engine.Stale`).
+- **The rule's own action reads the state at the firing for every name.** Today
+  `subject.value` reads there, and a bare name (`.[stage]`) reads the subject at the head.
+- **A sequence's element reads the state at the firing, as section 6 says. Today an element
+  that follows a task reads that task** (`result`, `data`). A charter that does that would
+  have the element skipped with trouble. None of the 59 documented rules does.
+- **`onDenied` reads the subject as it stands**, as section 6 says of hooks. Today it reads
+  the state at the firing.
+- **A `patch` beside a `seq` is refused** by the shape: the walk has no position for it.
+  `docs/reference/action.md` says it is allowed. It can be written as the first element.
+- **Trouble outlasts the firing.** Stage 4 kept it on the mark, which goes with the record.
+  A skip now also says it at `@sys.charter.<rule>.trouble` on the subject, until a write of
+  the rule's about that subject is made (`TroubleOn`).
+- **What is derived is merged at its address.** Today it is applied as a patch, so an
+  operator in a derive's content would be carried out; here it is not.
+- **A patch that leaves the subject null removes it.**
+- **A hook whose task's record is gone is skipped with trouble.**
+
+**Not built**: the throttle on a rule that keeps waking itself through the store (today's
+`causal`), which section 1 leaves to memory. `onDenied` reads the refusal through a function
+the asks fill in (`Rules.Denied`).

@@ -181,14 +181,16 @@ in `internal/trigger/bind`, beside it:
   queue. The vetting itself is handed in: it is the old engine's (`trigger.CheckHeld`),
   and has to be moved out of the old engine before that is removed.
 
+- `Rules` (done 2026-12-03): what a rule matches at a commit, and a position's patch and
+  derives, each carved out of the old engine so that both engines run the same code:
+  `OBLIGATION-RECORD.md`, section 15, with what differs from today. It found a bug in stage 3
+  (a request's content was written as a patch), fixed.
+
 Left, in the order to build them. Each is the reconciler's interface on one side and code
 that exists today on the other, so each can be tested beside the old engine before the switch:
 
-1. `Rules.Matched`, `Matches`, `Standing`: a rule's condition at a commit, from the old
-   engine's dispatch (`engine.go`, `stratum.go`, `match`, `condition`), confined and scoped
-   as today. This is also where looking at every commit is made cheap.
-2. `Rules.Work`: a position's patch and derives, `each` included, from `apply.applyClaimed`
-   and `resolveDerives`; `onDenied` reading the refusal from the asks' records.
+1. (Done.) `Rules.Matched`, `Matches`, `Standing`.
+2. (Done, but for `onDenied`'s refusal, which the asks fill in at 4.) `Rules.Work`.
 3. `Tasks`: `Spec` and its refusals from `apply.Launch` and the offer check; `Runner`,
    `Work`, `Hold`, `Resume`, `Cancel` over the runner client; `Lost` and `Overdue`.
 4. `Asks` over the asks' records (`asking`, `gate`), with the conditional answer write of
