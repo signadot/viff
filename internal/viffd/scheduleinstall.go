@@ -70,6 +70,36 @@ func (s *Server) installSchedule(store entity.Store, at string, decl schedule.Sc
 	if err != nil {
 		return err
 	}
+	var standing entity.Payload
+	if had {
+		standing = old.Payload
+	}
+	rec, err := s.scheduleRecord(at, decl, standing)
+	if err != nil {
+		return err
+	}
+	if _, _, err := store.Write(entity.Write{At: ref.At(), Value: rec.Payload()}); err != nil {
+		return fmt.Errorf("schedule %q: writing %s: %w", decl.Name, ref, err)
+	}
+	// THE SYSTEM'S TOO, unlike a package's address: the seed holds `owner` beneath
+	// mirror.schedule out to everyone so that anybody may declare one, and that grant reaches
+	// every record below it until an owner record is crossed. A standard schedule with no
+	// record would be everybody's to backfill.
+	if installer != "" {
+		if err := entity.Claim(store, ref, installer); err != nil {
+			fmt.Fprintf(os.Stderr, "viff: schedule %s: taking %s for %s: %v\n", id, ref, installer, err)
+		}
+	}
+	s.armSchedule(id)
+	return nil
+}
+
+// scheduleRecord is what a declaration writes on its record, over what stands there (nil for
+// nothing): its grid and its address, and `next` stamped afresh where the grid moved or there
+// was none. Otherwise the standing instant is the one to arm against, as a deadline's stamp is
+// (mirror.StampDeadline).
+func (s *Server) scheduleRecord(at string, decl schedule.Schedule, standing entity.Payload) (entity.Obj, error) {
+	had, old := standing != nil, entity.Entity{Payload: standing}
 	rec := entity.Obj{
 		schedule.EveryField: decl.Every,
 		schedule.FromField:  entity.Removed(),
@@ -87,28 +117,15 @@ func (s *Server) installSchedule(store entity.Store, at string, decl schedule.Sc
 	if !sameGrid || entity.Str(old.Payload, schedule.NextField) == "" {
 		every, err := decl.Period()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		from, err := decl.Phase(s.zone())
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rec[schedule.NextField] = schedule.Key(schedule.Next(from, every, s.now()))
 	}
-	if _, _, err := store.Write(entity.Write{At: ref.At(), Value: rec.Payload()}); err != nil {
-		return fmt.Errorf("schedule %q: writing %s: %w", decl.Name, ref, err)
-	}
-	// THE SYSTEM'S TOO, unlike a package's address: the seed holds `owner` beneath
-	// mirror.schedule out to everyone so that anybody may declare one, and that grant reaches
-	// every record below it until an owner record is crossed. A standard schedule with no
-	// record would be everybody's to backfill.
-	if installer != "" {
-		if err := entity.Claim(store, ref, installer); err != nil {
-			fmt.Fprintf(os.Stderr, "viff: schedule %s: taking %s for %s: %v\n", id, ref, installer, err)
-		}
-	}
-	s.armSchedule(id)
-	return nil
+	return rec, nil
 }
 
 // putScheduleRecord puts a record back as it stood, for an undo: a replace, so a field the
