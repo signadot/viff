@@ -1233,3 +1233,36 @@ func TestATasksStampIsBesideTheRevisionsItsRequestCreates(t *testing.T) {
 		t.Errorf("the first revision's stamp became %q", task)
 	}
 }
+
+// A pruning apply that says to cancel cancels every rule revision of a charter it leaves out,
+// and not a rule it takes off a charter it still names; without that it cancels nothing.
+func TestAPruneThatCancelsCancelsTheChartersItLeavesOut(t *testing.T) {
+	cancelled := func(w *world, rev Rev) bool {
+		t.Helper()
+		gone, err := Cancelled(w.q.System, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gone
+	}
+	for _, cancel := range []bool{true, false} {
+		w := newWorld(t)
+		first := w.applied(ana, apply("sdlc", map[string]string{"review": "1", "merge": "1"}))
+		under := w.applied(ana, apply("sdlc.drift", map[string]string{"watch": "1"}))
+		req := apply("sdlc", map[string]string{"review": "1"})
+		req.Prune, req.Cancel = true, cancel
+		w.applied(ana, req)
+		if got, want := w.standing(), []string{"sdlc.review@" + seg(first)}; !slices.Equal(got, want) {
+			t.Fatalf("cancel=%v: standing after the prune = %v, want %v", cancel, got, want)
+		}
+		if got := cancelled(w, Rev{At: "sdlc.drift", Rule: "watch", N: under}); got != cancel {
+			t.Errorf("cancel=%v: the rule of the charter left out is cancelled = %v", cancel, got)
+		}
+		if cancelled(w, Rev{At: "sdlc", Rule: "merge", N: first}) {
+			t.Errorf("cancel=%v: the rule taken off a charter the request names is cancelled", cancel)
+		}
+		if cancelled(w, Rev{At: "sdlc", Rule: "review", N: first}) {
+			t.Errorf("cancel=%v: the rule that stands is cancelled", cancel)
+		}
+	}
+}

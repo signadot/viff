@@ -69,7 +69,10 @@ type Request struct {
 	// Remove: one of them.
 	Rule, Level string
 	// Uninstall.
-	Cancel bool // and every rule revision that stood there is cancelled
+	// Cancel: every rule revision that stood in a charter an uninstall takes down, or that a
+	// pruning apply leaves out, is cancelled. A rule a prune takes off a charter the request
+	// still names is removed and not cancelled, as a removed rule is.
+	Cancel bool
 	// Task is the task whose tools made an apply request, "" for one a person or the system
 	// made, and Within what that task could hand on when it did. The queue reads neither: it
 	// keeps them with the request, which is beside every rule revision the request creates
@@ -262,6 +265,9 @@ func (r Request) payload() (entity.Payload, error) {
 		v["charters"] = cs
 		if r.Prune {
 			v["prune"] = true
+			if r.Cancel {
+				v["cancel"] = true
+			}
 		}
 		if r.Task != "" {
 			v["task"] = r.Task
