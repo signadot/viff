@@ -822,7 +822,7 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 				}
 				landEnd(base, projector, id, st, m)
 				writeRun(base, id, occurrenceOf(st), st)
-				OrphanQuestions(docket, id)
+				OrphanQuestions(docket, id, occurrenceOf(st))
 				if m.Ended != nil {
 					m.Ended()
 				}
@@ -831,6 +831,18 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 			ev := it.ev
 			if ev.Cursor > 0 { // high-water for resume: viff re-subscribes ?since=cursor
 				st["cursor"] = ev.Cursor
+			}
+			// A FRAME THAT NAMES A QUESTION NAMES IT AS THE DOCKET SPELLS IT: with the run it was
+			// asked in (QualifyID), so a later run's `~2` is a question of its own and not the
+			// earlier run's record asked again (signadot/viff#22). Here, once, so the record, the
+			// task's `pending`, the deadline and the Posed callback all carry the one id. Never
+			// bare: a run that does not know its number yet waits for the write that tells it.
+			switch ev.Kind {
+			case task.EventPending, task.EventWithdrawn, task.EventDecision:
+				if !numbered(store, base, id, st, m) {
+					return // viff is stopping; the next one follows the task again
+				}
+				ev.ID = QualifyID(ev.ID, occurrenceOf(st))
 			}
 			switch ev.Kind {
 			case task.EventPending: // now blocked on a gate — visible to other tasks
@@ -845,7 +857,7 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 				var answerers []string
 				var labels map[string]string
 				ev, answerers, labels = asPosed(docket, m, ev)
-				posed := PostFrameQuestion(docket, ev, id, entity.Str(st.Payload(), "startedAt"), subject, answerers, labels)
+				posed := PostFrameQuestion(docket, ev, id, entity.Str(st.Payload(), "startedAt"), occurrenceOf(st), subject, answerers, labels)
 				// The clock, if the frame set one: the question is the worker's, but the
 				// timer that settles it runs where the record is kept.
 				if posed && ev.Deadline != nil && ev.Deadline.Within != "" && m.Arm != nil {
@@ -968,7 +980,7 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 						// A relayed task may end with an EventStatus and no EventDecision, so
 						// nothing else would ever settle those questions and the docket
 						// would keep offering them for a run that is over.
-						OrphanQuestions(docket, id)
+						OrphanQuestions(docket, id, occurrenceOf(st))
 						if m.Ended != nil {
 							m.Ended()
 						}
@@ -998,6 +1010,30 @@ func record(base entity.Store, id string, st entity.Obj, m Meta, h task.Handle, 
 			write() // the payload is cloned on the way out; safe to reuse st
 		}
 	}
+}
+
+// numbered makes sure the record says which run it is about before a question of the run is
+// posed, and reports false only when viff stopped first (Meta.Done). Reflect's first write
+// normally said it (`occurrence`, from the commit it landed at); where that write did not land,
+// the record is written again, with the reflect loop's backoff, until one does, and the run's
+// own record with it. A question posed meanwhile would be posed under a bare id — the earlier
+// run's, if there was one — which is the collision the run in the id is there to prevent.
+func numbered(store, base entity.Store, id string, st entity.Obj, m Meta) bool {
+	for attempt := 0; occurrenceOf(st) == 0; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-time.After(backoff(attempt - 1)):
+			case <-m.Done:
+				return false
+			}
+		}
+		if rev := project(store, id, st, m); rev > 0 {
+			st["occurrence"] = rev
+			project(store, id, st, m)
+			writeRun(base, id, rev, st)
+		}
+	}
+	return true
 }
 
 // write projects the accumulated state onto the task's entity. A failed write is

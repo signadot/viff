@@ -196,6 +196,7 @@ define:
   at: .[string]
   principal: .[string]
   rule: .[string]
+  run: .[int]
   task: .[string]
 signature:
   name: viff-ask-from

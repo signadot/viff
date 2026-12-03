@@ -185,6 +185,10 @@ type AskFrom struct {
 	At        string `tony:"field=at,omitzero"`
 	Task      string `tony:"field=task,omitzero"`
 	Principal string `tony:"field=principal,omitzero"`
+	// Run is the occurrence of the run of Task that asked: its task record's `occurrence`, which
+	// the question's id carries too (`<task>~r<run>.<n>`). Absent for an ask no task raised, and
+	// for one raised before runs were recorded.
+	Run int64 `tony:"field=run,omitzero"`
 }
 
 // AskTo is whom a question is put to: grantees in the grant grammar, or the task words were said

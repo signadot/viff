@@ -61,7 +61,7 @@ func TestAPatternSelectsPendingQuestions(t *testing.T) {
 
 	// By the run that raised it: `from` names it, so one run's questions are selectable without a
 	// second field to join on.
-	if got := ids(t, store, entity.Pattern{Predicate: entity.Obj{FromField: FromTask("run-a")}.Payload()}); len(got) != 2 {
+	if got := ids(t, store, entity.Pattern{Predicate: entity.Obj{FromField: FromTask("run-a", 0)}.Payload()}); len(got) != 2 {
 		t.Fatalf("selected %v, want both of run-a's questions", got)
 	}
 
@@ -362,7 +362,7 @@ func TestAnAnsweredQuestionStaysAnswered(t *testing.T) {
 	ev := task.Event{Kind: task.EventPending, ID: "t1~d1", Gate: "ship"}
 	answered := func() entity.Store {
 		store := docket(t)
-		if !PostFrameQuestion(store, ev, "t1", "", "", []string{ann}, nil) {
+		if !PostFrameQuestion(store, ev, "t1", "", 0, "", []string{ann}, nil) {
 			t.Fatal("not posed")
 		}
 		AnswerQuestion(store, ev.ID, task.Choose(task.Proceed, ann))
@@ -374,7 +374,7 @@ func TestAnAnsweredQuestionStaysAnswered(t *testing.T) {
 	}
 
 	store := answered()
-	PostFrameQuestion(store, ev, "t1", "", "", []string{ann}, nil) // late: the same asking, reported again
+	PostFrameQuestion(store, ev, "t1", "", 0, "", []string{ann}, nil) // late: the same asking, reported again
 	if s := status(store); s != QuestionAnswered {
 		t.Errorf("a late frame left the answered question %s", s)
 	}
@@ -432,7 +432,7 @@ func TestAFramePosedQuestionSaysWhomItWaitsOn(t *testing.T) {
 	store := docket(t)
 	const ann = "user:ann@example.com"
 	ev := task.Event{Kind: task.EventPending, ID: "t1~d1", Gate: "ship"}
-	if !PostFrameQuestion(store, ev, "t1", "", "", []string{ann}, nil) {
+	if !PostFrameQuestion(store, ev, "t1", "", 0, "", []string{ann}, nil) {
 		t.Fatal("not posed")
 	}
 	same(t, waitsOn(t, store, ev.ID), []string{ann})
@@ -458,7 +458,7 @@ func TestAQuestionCarriesTheAction(t *testing.T) {
 
 	// From a remote runner's frame, the same.
 	PostFrameQuestion(store, task.Event{Kind: task.EventPending, ID: "run-b~d1", Gate: "write", Tool: "apply_patch",
-		Action: "update docs/x.md", Text: "verb write"}, "run-b", "", "", nil, nil)
+		Action: "update docs/x.md", Text: "verb write"}, "run-b", "", 0, "", nil, nil)
 	e, ok, _ = store.Get(QuestionRef("run-b~d1"))
 	if !ok {
 		t.Fatal("the frame's question was not posted")
@@ -478,13 +478,17 @@ func TestAQuestionCarriesTheAction(t *testing.T) {
 // run, or by another run of the task under the same id, it stands pending once more, the last
 // round's answer cleared. The same asking replayed (a mirror resuming below a frame it had
 // written) leaves the answer standing.
+//
+// Another run's frame reaches the same record only where the two runs share an occurrence — a
+// rule firing again at the same revision — since the mirror puts the run in the id (QualifyID):
+// this is the backstop for that one case (signadot/viff#22), and the occurrence is 0 here.
 func TestAQuestionAskedAgainByFrameIsPosedAgain(t *testing.T) {
 	const ann = "user:ann@example.com"
 	store := entitytest.Store(t)
 	ask := func(run string, cursor int64) bool {
 		t.Helper()
 		ev := task.Event{Kind: task.EventPending, ID: "t1~d1", Gate: "write", Cursor: cursor}
-		return PostFrameQuestion(store, ev, "t1", run, "", []string{ann}, nil)
+		return PostFrameQuestion(store, ev, "t1", run, 0, "", []string{ann}, nil)
 	}
 	status := func() map[string]any {
 		t.Helper()
@@ -524,7 +528,7 @@ func TestAReplayDoesNotPoseAQuestionAgain(t *testing.T) {
 	ask := func(run string, cursor int64) {
 		t.Helper()
 		ev := task.Event{Kind: task.EventPending, ID: "t1~d1", Gate: "write", Cursor: cursor}
-		PostFrameQuestion(store, ev, "t1", run, "", []string{ann}, nil)
+		PostFrameQuestion(store, ev, "t1", run, 0, "", []string{ann}, nil)
 	}
 	answer := func() {
 		t.Helper()
@@ -556,20 +560,63 @@ func TestAReplayDoesNotPoseAQuestionAgain(t *testing.T) {
 
 // ANOTHER RUN'S QUESTION TAKES NOTHING OF THE LAST RUN'S: its counter started over, so its first
 // question has the old one's id, and the ballots and the claim on the record answered that one.
+// Two runs at one occurrence are the only way there now: any other later run's id carries its own
+// run (QualifyID).
 func TestAnotherRunsQuestionTakesNoAnswerOfTheLast(t *testing.T) {
 	const ann = "user:ann@example.com"
 	store := entitytest.Store(t)
 	ev := task.Event{Kind: task.EventPending, ID: "t1~d1", Gate: "write", Cursor: 3}
-	PostFrameQuestion(store, ev, "t1", "run-1", "", []string{ann}, nil)
+	PostFrameQuestion(store, ev, "t1", "run-1", 0, "", []string{ann}, nil)
 	// The last run's question orphaned with a ballot cast and a claim standing on it.
 	entitytest.Set(t, store, QuestionRef("t1~d1"), entity.Obj{
 		"status": QuestionOrphaned, "ballots": entity.Obj{ann: entity.Obj{"choice": task.Proceed}},
 		"followed": entity.Obj{"verdict": task.Proceed}, "verdict": task.Proceed,
 	}.Payload())
-	PostFrameQuestion(store, ev, "t1", "run-2", "", []string{ann}, nil)
+	PostFrameQuestion(store, ev, "t1", "run-2", 0, "", []string{ann}, nil)
 	e, _, _ := store.Get(QuestionRef("t1~d1"))
 	got := entity.ToObj(e.Payload)
 	if got["status"] != QuestionPending || got["ballots"] != nil || got["followed"] != nil || got["verdict"] != nil {
 		t.Fatalf("the next run's question = %v, want it pending with no ballot, claim or verdict of the last", got)
+	}
+}
+
+// TestOrphanQuestionsOrphansOnlyTheEndingRuns: a run's end settles the questions that run raised
+// and no other run's, so an earlier run's late end leaves the live run's question standing. A
+// record that names no run is orphaned by its task as before, as are words said to the task, and
+// a run that never learned its number orphans every question of its task.
+func TestOrphanQuestionsOrphansOnlyTheEndingRuns(t *testing.T) {
+	store := entitytest.Store(t)
+	put := func(id string, rec entity.Obj) {
+		t.Helper()
+		rec["status"] = QuestionPending
+		entitytest.Set(t, store, QuestionRef(id), rec.Payload())
+	}
+	put("t~r1.1", entity.Obj{FromField: FromTask("t", 1)})
+	put("t~r2.1", entity.Obj{FromField: FromTask("t", 2)})
+	put("t~1", entity.Obj{FromField: FromTask("t", 0)})
+	put("say-1", entity.Obj{FromField: FromPrincipal("user:ann@example.com"), ToField: entity.Obj{"task": "t"}})
+	put("u~r2.1", entity.Obj{FromField: FromTask("u", 2)})
+	status := func(id string) string {
+		t.Helper()
+		e, _, _ := store.Get(QuestionRef(id))
+		return entity.Str(e.Payload, "status")
+	}
+
+	OrphanQuestions(store, "t", 2)
+	for id, want := range map[string]string{
+		"t~r1.1": QuestionPending, "t~r2.1": QuestionOrphaned, "t~1": QuestionOrphaned,
+		"say-1": QuestionOrphaned, "u~r2.1": QuestionPending,
+	} {
+		if got := status(id); got != want {
+			t.Errorf("after run 2 of t ended, %s is %s, want %s", id, got, want)
+		}
+	}
+
+	OrphanQuestions(store, "t", 0)
+	if got := status("t~r1.1"); got != QuestionOrphaned {
+		t.Errorf("after a run of t with no number ended, run 1's question is %s, want it orphaned", got)
+	}
+	if got := status("u~r2.1"); got != QuestionPending {
+		t.Errorf("another task's question is %s, want it pending", got)
 	}
 }
