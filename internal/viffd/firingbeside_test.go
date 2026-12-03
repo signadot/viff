@@ -1,6 +1,7 @@
 package viffd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -486,4 +487,112 @@ func TestAQueuedCharterGoesWhenItsTTLIsOver(t *testing.T) {
 	}
 	clock.Advance(2 * time.Second)
 	gone(bye)
+}
+
+// A system charter the config stops naming is taken down at the next start, where rules run as
+// records: uninstalled by a request as the system, with what it kept at its address; one the
+// config still names stands across a restart; and a charter somebody installed beside it stays.
+func TestAQueuedSystemCharterTheConfigDropsIsOffAfterARestart(t *testing.T) {
+	const reconciler = `at: sys.thing
+rules:
+- name: note
+  condition: {when: {path: "sys.thing.in"}, subject: {path: "sys.thing.out"}}
+  action: {patch: {saw: "yes"}}
+`
+	addr := entitytest.Addr(t)
+	start := func(texts []SystemCharter) (*Server, *httptest.Server, entity.Store, func()) {
+		srv := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr), WithReconciler())
+		srv.SystemCharters = texts
+		ctx, stop := context.WithCancel(t.Context())
+		srv.Start(ctx)
+		ts := httptest.NewServer(srv.Handler())
+		return srv, ts, entity.As(srv.Store, entity.SystemDefault), func() {
+			ts.Close()
+			stop()
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	rules := func(system entity.Store, at string) map[string]int64 {
+		t.Helper()
+		hs, err := queue.Heads(system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hs[at].Rules
+	}
+	kept := entity.RefAt("sys", "thing", "out")
+
+	srv, ts, system, stop := start([]SystemCharter{{Name: "thing", Text: []byte(reconciler)}})
+	first := rules(system, "sys.thing")["note"]
+	if first == 0 {
+		t.Fatal("the configured system charter did not install")
+	}
+	if code, msg := installAt(t, ts.URL, "repos.thing", `{
+		name: keep,
+		condition: {when: {path: "repos.thing.in"}, subject: {path: "repos.thing.out"}},
+		action: {patch: {saw: "yes"}},
+	}`); code != 201 {
+		t.Fatalf("installing a charter beside it = %d: %s", code, msg)
+	}
+	entitytest.Set(t, srv.Store, entity.RefAt("sys", "thing", "in"), entity.Obj{"n": 1}.Payload())
+	eventually(t, "the system charter keeping its state", func() bool {
+		_, ok, _ := srv.Store.Get(kept)
+		return ok
+	})
+	stop()
+
+	_, _, system, stop = start([]SystemCharter{{Name: "thing", Text: []byte(reconciler)}})
+	time.Sleep(300 * time.Millisecond)
+	if got := rules(system, "sys.thing")["note"]; got != first {
+		t.Fatalf("a restart with the config unchanged left the system charter's rule at revision %d, want %d", got, first)
+	}
+	if _, ok, _ := system.Get(kept); !ok {
+		t.Fatal("a restart with the config unchanged lost what the system charter kept")
+	}
+	stop()
+
+	_, _, system, stop = start(nil)
+	defer stop()
+	eventually(t, "the system charter the config dropped uninstalled", func() bool { return len(rules(system, "sys.thing")) == 0 })
+	eventually(t, "what the dropped system charter kept at its address gone", func() bool {
+		_, ok, _ := system.Get(kept)
+		return !ok
+	})
+	if gone, err := queue.Cancelled(system, queue.Rev{At: "sys.thing", Rule: "note", N: first}); err != nil || !gone {
+		t.Errorf("the dropped charter's rule revision is cancelled = %v (%v), want cancelled", gone, err)
+	}
+	if rules(system, "repos.thing")["keep"] == 0 {
+		t.Error("the charter installed beside it was taken down with it")
+	}
+	if len(rules(system, "")) == 0 {
+		t.Error("the base charter was taken down with it")
+	}
+}
+
+// What a dropped system charter kept at its address is not removed while the queue has
+// answered a request since the charters were read: the write is conditional on that.
+func TestTheProcessedConditionRefusesAWriteAfterAnAnswer(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	done, err := queue.Processed(system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := entity.RefAt("demo", "kept")
+	write := func(n int64) bool {
+		t.Helper()
+		ok, _, err := system.Write(entity.Write{At: at.At(), Value: entity.Obj{"n": n}.Payload(), When: []entity.Require{queue.ProcessedIs(n)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !write(done) {
+		t.Fatal("a write conditional on the queue standing where it was read was refused")
+	}
+	if code, body := install(t, ts, "", `{at: demo, reads: [demo], rules: []}`); code != http.StatusCreated {
+		t.Fatalf("install = %d %s", code, body)
+	}
+	if write(done) {
+		t.Fatal("a write conditional on the queue as read landed after a request was answered")
+	}
 }

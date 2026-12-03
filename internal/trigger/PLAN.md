@@ -373,13 +373,20 @@ that exists today on the other, so each can be tested beside the old engine befo
      task acts as whoever wrote its subject (`as: subject`) selects only in a place the
      installer may take; it does now, as an install does today
      (`TestAQueuedRuleActsAsTheSubjectOnlyInItsInstallersPlace`).
-     **Found and not changed:** (1) a spawn the reconciler refuses starts no task: the
-     position ends failed and the reason goes to the rule's `onFailed`; a rule with no
-     `onFailed` leaves no trace of the refusal, where the old engine leaves a failed task
-     record. (2) Measured in this test: with a task whose runner reports about 200 events a
-     second, each a commit, the reconciler looked at about 25 commits a second and fell
-     behind without bound until the task was cancelled. The runner is a test's; the rate
-     of looking is the reconciler's.
+     **A refused spawn leaves a failed task record: decided by Scott, 2026-12-03, and
+     built.** Before the move that ends the position failed, the reconciler leaves the
+     record of the task it would have started, by that task's id, ended failed with the
+     reason (`Tasks.Refuse`), so the refusal is on record whether or not the rule has an
+     `onFailed`. The walk is unchanged, and the full obligation suite with the model
+     replay passes. Tested in `obligation` and over a started server
+     (`TestARefusedTaskLeavesItsRecordWhereTheRuleHasNoOnFailed`,
+     `TestARefusedSpawnLeavesAFailedTaskWhereTheRuleHasNoOnFailed`); five breakages,
+     noticed.
+     **To deal with before the deploy, not before the switch (Scott, 2026-12-03): the
+     rate of looking.** Measured once, in passing: with a task whose runner reports about
+     200 events a second, each a commit, the reconciler looked at about 25 commits a
+     second and fell behind without bound until the task was cancelled. The runner is a
+     test's; the rate of looking is the reconciler's. It has not been measured properly.
    - **Who owns a package's address**, taken at the first install there.
    - **An install is undone whole on a refusal** today, across several charters. A request is
      applied or rejected whole, so this comes for free.
@@ -399,10 +406,14 @@ that exists today on the other, so each can be tested beside the old engine befo
      schedules stand as the system's and a tick is derived into the clock by the reconciler
      (`TestTheBaseCharterIsInstalledThroughTheQueueAtStart`); a system charter that waits for
      its io (`TestASystemCharterRejectedAtStartWaitsForItsIO`); three breakages, noticed.
-     Not built: taking down a system charter the config no longer names
-     (`pruneSystemCharters` reads the old engine's packages, and sees none of these). And a
-     store that already holds the base charter as the old engine's records would have both
-     engines run it: that is the switch's to settle, not this option's.
+     A system charter the config no longer names is taken down at the next start
+     (`pruneQueuedSystemCharters`): uninstalled by a request as the system, its rules
+     cancelled, and then what it kept at its address removed, in a write conditional on the
+     queue having answered nothing since the charters were read
+     (`TestAQueuedSystemCharterTheConfigDropsIsOffAfterARestart`; eight breakages,
+     noticed). Two engines over one store is not part of the end state (Scott,
+     2026-12-03): the switch removes the old engine, and nothing here is built for a store
+     both run over.
    - **`wait`**: an install can wait for its rules to be armed. A request that is applied has
      nothing left to wait for.
 6. The removal, and the end-to-end tests: about a hundred test files in `internal/trigger`
