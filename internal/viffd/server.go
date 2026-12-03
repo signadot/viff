@@ -2298,8 +2298,14 @@ func (s *Server) getAsk(w http.ResponseWriter, r *http.Request) {
 // back (`viff-ask-get`) costs that ask, not every ask they have.
 func (s *Server) listAsks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	waiting, all, named := q.Get("waiting"), q.Get("all") == "true", q.Get("ask")
+	waiting, all, named, raisedBy := q.Get("waiting"), q.Get("all") == "true", q.Get("ask"), q.Get("task")
 	switch {
+	case raisedBy != "" && (waiting != "" || all || named != ""):
+		http.Error(w, "task lists the asks one task raised, and goes with none of waiting, all or ask", http.StatusBadRequest)
+		return
+	case raisedBy != "":
+		s.listRaisedBy(w, r, raisedBy)
+		return
 	case named != "" && (waiting != "" || all):
 		http.Error(w, "ask names one of the caller's own asks, and goes with neither waiting nor all", http.StatusBadRequest)
 		return
@@ -2326,6 +2332,31 @@ func (s *Server) listAsks(w http.ResponseWriter, r *http.Request) {
 		if named != "" && e.Ref.Name() != named && entity.Str(e.Payload, "name") != named {
 			continue
 		}
+		out = append(out, askRowAt(e))
+	}
+	writeOut(w, r, http.StatusOK, out)
+}
+
+// listRaisedBy is GET /asks?task=<id>: every ask the task raised (`from.task`), whatever became of
+// it and whoever it is for, oldest first by when it was posed — what reads a task's question by
+// the task, rather than by an id nobody knows ahead of the run that asks it (the GitHub io's
+// `asksOf`). Only what the caller may read.
+func (s *Server) listRaisedBy(w http.ResponseWriter, r *http.Request, taskID string) {
+	ents, err := entity.BelowErr(s.scopedStore(r), mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem)
+	if unreadable(w, r, err) {
+		return
+	}
+	var raised []entity.Entity
+	for _, e := range ents {
+		if mirror.TaskFrom(e.Payload) == taskID {
+			raised = append(raised, e)
+		}
+	}
+	slices.SortStableFunc(raised, func(a, b entity.Entity) int {
+		return strings.Compare(entity.Str(a.Payload, "posedAt"), entity.Str(b.Payload, "posedAt"))
+	})
+	out := make([]api.AskRow, 0, len(raised))
+	for _, e := range raised {
 		out = append(out, askRowAt(e))
 	}
 	writeOut(w, r, http.StatusOK, out)
@@ -2477,7 +2508,7 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 	// and a question nobody raised would be waited for and then called "still being posed".
 	raised := func() bool {
 		for _, p := range s.Reg.Pending() {
-			if p.Question.ID == body.ID {
+			if p.Question.ID == mirror.RunnerID(body.ID) {
 				return true
 			}
 		}
@@ -2485,6 +2516,20 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 	}
 	q, found, err := s.posed(store, body.ID, raised)
 	if unreadable(w, r, err) {
+		return
+	}
+	// SETTLED WITH NO DECISION: orphaned by its run's end, withdrawn by its task, or held by a
+	// suspension until it is asked again. Nothing waits on an answer to it, and none is taken —
+	// said as what it is, which is neither "no such question" nor somebody else's answer.
+	if entity.Str(q.Payload, "status") == mirror.QuestionOrphaned {
+		http.Error(w, settledWithoutAnswer(body.ID, q.Payload), http.StatusConflict)
+		return
+	}
+	// ASKED BY AN EARLIER RUN, while its task is on a later one: the run that would hear an answer
+	// to it is not the one running, and the live run's question of the same number is a record of
+	// its own (signadot/viff#22). Refused, and the record left standing for its run's end.
+	if earlier, ok := s.earlierRun(holder, body.ID, q.Payload); ok {
+		http.Error(w, earlier, http.StatusConflict)
 		return
 	}
 	if !found {
@@ -2656,6 +2701,50 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 		return
 	}
 	http.Error(w, "no such question", http.StatusNotFound)
+}
+
+// The openings of answerQuestion's refusals, fixed so a client tells them apart by them as well as
+// by status: "no such question" (404), "already answered by " (409), and these two (409).
+const (
+	settledWithoutAnswerSays = "settled without an answer: "
+	askedByEarlierRunSays    = "asked by an earlier run: "
+)
+
+// settledWithoutAnswer is the refusal of an answer to a question that settled with no decision:
+// its status, whether a suspension holds it, and why it settled, where its record says.
+func settledWithoutAnswer(id string, q entity.Payload) string {
+	says := settledWithoutAnswerSays + "question " + id + " is " + entity.Str(q, "status")
+	if held, _ := entity.ToObj(q)[mirror.SuspendedField].(bool); held {
+		says += ", held by a suspension"
+	}
+	if why := entity.Str(q, "why"); why != "" {
+		says += ": " + why
+	}
+	return says
+}
+
+// earlierRun is the refusal of an answer to a pending question its task's earlier run asked, while
+// the task's record, in the question's scope, stands at a later run; false where the question
+// names no run (an old-shape record, answered as before), its task's record names none, or they
+// are the same run.
+func (s *Server) earlierRun(scope, id string, q entity.Payload) (string, bool) {
+	if entity.Str(q, "status") != mirror.QuestionPending {
+		return "", false
+	}
+	asked, taskID := mirror.RunFrom(q), mirror.TaskFrom(q)
+	if asked == 0 || taskID == "" {
+		return "", false
+	}
+	e, ok, err := s.storeForScope(scope).Get(mirror.Ref(taskID))
+	if err != nil || !ok {
+		return "", false
+	}
+	now := mirror.OccurrenceOf(e.Payload)
+	if now == 0 || now == asked {
+		return "", false
+	}
+	return fmt.Sprintf("%squestion %s was asked by run %d of %s, which is now on run %d; it stays pending until that run ends",
+		askedByEarlierRunSays, id, asked, taskID, now), true
 }
 
 // settle delivers a resolution to whatever is waiting on a question and records it. It is the
@@ -3661,6 +3750,13 @@ func (s *Server) isTask(id string) bool {
 // still existing, which is what keeps removing a runner from orphaning work that is running
 // perfectly well (see reconcileTasks, and docs/runners.md on what a restart does).
 func (s *Server) placeOf(id string) task.Runner {
+	p, _ := s.placeAndRunOf(id)
+	return p
+}
+
+// placeAndRunOf is placeOf, and the run the task's record stands at (its occurrence, 0 where it
+// says none): what the docket's spelling of the task's questions carries (mirror.QualifyID).
+func (s *Server) placeAndRunOf(id string) (task.Runner, int64) {
 	// In the scope the task lives in, where viff launched it: a scoped task's record is in its
 	// scope's overlay, and baseline holds none.
 	store := s.Store
@@ -3669,25 +3765,30 @@ func (s *Server) placeOf(id string) task.Runner {
 	}
 	e, ok, err := store.Get(mirror.Ref(id))
 	if err != nil || !ok {
-		return nil
+		return nil, 0
 	}
 	ref := entity.Str(e.Payload, "runner")
 	if ref == "" {
-		return nil
+		return nil, 0
 	}
-	return s.dialAt(ref)
+	return s.dialAt(ref), mirror.OccurrenceOf(e.Payload)
 }
 
 // taskHoldsGate is whether the task a gate id names, by its owner prefix, is waiting on that gate,
 // as its runner says now. A runner's frame reaches whoever follows the task's events as soon as
 // the mirror does, and a person answering from the stream can be faster than the mirror's record
 // of the question: the runner is asked, rather than the answer refused as no such question.
+//
+// AS THE DOCKET SPELLS IT: the runner's id qualified with the run the task's record stands at
+// (mirror.QualifyID), and compared whole. A bare id, or an earlier run's, is no question the task
+// is asking now, and is not waited on as one still being posed.
 func (s *Server) taskHoldsGate(questionID string) bool {
 	owner, _, ok := strings.Cut(questionID, task.GateSep)
 	if !ok {
 		return false
 	}
-	l, isLister := s.placeOf(owner).(taskLister)
+	place, run := s.placeAndRunOf(owner)
+	l, isLister := place.(taskLister)
 	if !isLister {
 		return false
 	}
@@ -3696,7 +3797,7 @@ func (s *Server) taskHoldsGate(questionID string) bool {
 		return false
 	}
 	for _, pg := range snap.Pending {
-		if pg.ID == questionID {
+		if mirror.QualifyID(pg.ID, run) == questionID {
 			return true
 		}
 	}
@@ -3704,13 +3805,14 @@ func (s *Server) taskHoldsGate(questionID string) bool {
 }
 
 // resolveTaskDecision answers a task's pending gate (write/shell/delegate), through the handle of
-// the runner hosting it.
+// the runner hosting it. The runner holds the id it minted, so the run the docket's spelling
+// carries is stripped here (mirror.RunnerID), on every delivery to a runner.
 func (s *Server) resolveTaskDecision(taskID, decisionID string, res task.Resolution) error {
 	if h := s.attach(taskID); h != nil {
 		// by is carried across this seam, not dropped: a gate that lost the answerer would be
 		// recorded as answered by nobody.
 		if rh, ok := h.(gateResolver); ok {
-			return rh.Resolve(decisionID, res.Chosen(), strings.Join(res.Steer, " "), res.By)
+			return rh.Resolve(mirror.RunnerID(decisionID), res.Chosen(), strings.Join(res.Steer, " "), res.By)
 		}
 		return task.ErrUnsupported
 	}
@@ -3821,11 +3923,38 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, id string)
 	ch, unsub := subscribeAt(h, r.URL.Query().Get("since"))
 	defer unsub()
 	sse.Flush()
+	// THE DOCKET'S SPELLING of every question a frame names, with the run the task's record stands
+	// at (mirror.QualifyID), so a client answering from the stream — `viff task attach` echoes the
+	// frame's id — answers the record, and an answer read off one run's prompt never lands on
+	// another's. Read when the stream opens; a record that does not say its run yet is read again
+	// when a question frame comes, and the frame waits for it rather than go out bare.
+	store := s.scopedStore(r)
+	runOf := func() int64 {
+		if e, ok, err := store.Get(mirror.Ref(id)); err == nil && ok {
+			return mirror.OccurrenceOf(e.Payload)
+		}
+		return 0
+	}
+	run := runOf()
 	for {
 		select {
 		case ev, ok := <-ch:
 			if !ok {
 				return
+			}
+			switch ev.Kind {
+			case task.EventPending, task.EventWithdrawn, task.EventDecision:
+				for run == 0 {
+					if run = runOf(); run != 0 {
+						break
+					}
+					select {
+					case <-time.After(250 * time.Millisecond):
+					case <-r.Context().Done():
+						return
+					}
+				}
+				ev.ID = mirror.QualifyID(ev.ID, run)
 			}
 			_ = sse.Send(ev)
 		case <-r.Context().Done():

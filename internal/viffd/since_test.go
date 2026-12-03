@@ -222,8 +222,10 @@ func TestBelowTheWatermarkResyncs(t *testing.T) {
 		pol.Launch(runner.Launch{ID: "p", Script: "true", Environment: openNet})
 
 		srv := serverWith(t, runnerdtest.Scripted, entitytest.Store(t))
-		// The task's record says where it runs, as a launch through viff would have left it.
-		entitytest.Set(t, srv.Store, mirror.Ref("p"), entity.Obj{"status": "running", "runner": remote.URL}.Payload())
+		// The task's record says where it runs, and which run it is, as a launch through viff would
+		// have left it: the stream names a question with the run (mirror.QualifyID), and holds a
+		// frame naming one until the record says it.
+		entitytest.Set(t, srv.Store, mirror.Ref("p"), entity.Obj{"status": "running", "runner": remote.URL, "occurrence": int64(1)}.Payload())
 		ts := httptest.NewServer(srv.Handler())
 		defer ts.Close()
 		assertGap(t, ts.URL+"/tasks/p/events")
