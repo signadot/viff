@@ -96,6 +96,14 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 				rows = append(rows, taskRow(eng, lt))
 			}
 		}
+		if s.firings != nil && scope == "" {
+			more, err := s.firingFlows(suspend.Suspension{}, sel.Task)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			rows = append(rows, more...)
+		}
 		writeOut(w, r, http.StatusOK, rows)
 		return
 	}
@@ -108,6 +116,14 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 		for _, lt := range eng.SelectFlow(narrow) {
 			rows = append(rows, taskRow(eng, lt))
 		}
+	}
+	if s.firings != nil && scope == "" {
+		more, err := s.firingFlows(narrow, "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		rows = append(rows, more...)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Task < rows[j].Task })
 	if tbl := s.suspensionsOf(scope); tbl != nil {
@@ -279,6 +295,20 @@ func (s *Server) holdTask(w http.ResponseWriter, r *http.Request, id string, hol
 	holder, ok := s.controlledTask(w, r, id)
 	if !ok {
 		return api.FlowRow{}, false
+	}
+	if s.firings != nil && holder == "" {
+		// A firing's task is held by the reconciler where a suspension covers it and resumed
+		// where none does, so a hold placed on the runner alone would be undone at its next
+		// round. The design has a mark for it, which is not built (PLAN.md, stage 5).
+		mine, err := firingTasksNow(s.Store)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return api.FlowRow{}, false
+		}
+		if mine[id] {
+			http.Error(w, errNotAsRecords{"a hold on one task of a firing's (suspend its rule about its subject)"}.Error(), http.StatusNotImplemented)
+			return api.FlowRow{}, false
+		}
 	}
 	engines := s.flowEngines(holder)
 	if !hold {
