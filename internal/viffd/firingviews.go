@@ -2,8 +2,11 @@ package viffd
 
 import (
 	"fmt"
+	"net/http"
+	"slices"
 	"sort"
 
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/internal/trigger/queue"
@@ -53,8 +56,12 @@ func (s *Server) firingFlows(sel suspend.Suspension, task string) ([]api.FlowRow
 			if task != "" && id != task {
 				continue
 			}
+			held, err := s.firingTaskHeldBy(all, r, id)
+			if err != nil {
+				return nil, err
+			}
 			rows = append(rows, api.FlowRow{Kind: api.FlowRowTask, Task: id, Subject: r.Subject.String(),
-				Charter: r.Rev.At + ids.AtSep + r.Rev.Rule, HeldBy: covering(all, r)})
+				Charter: r.Rev.At + ids.AtSep + r.Rev.Rule, HeldBy: held})
 		}
 	}
 	return rows, nil
@@ -166,4 +173,56 @@ func (s *Server) rulesHeld(sus suspend.Suspension, by string) ([]string, error) 
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// firingTaskHeldBy is who holds one task of a firing's: the operator, where their hold stands
+// on it, and the suspensions that cover its firing.
+func (s *Server) firingTaskHeldBy(all []suspend.Suspension, r obligation.Record, id string) ([]string, error) {
+	var held []string
+	if _, yes, err := obligation.TaskHeld(s.firings.system, id); err != nil {
+		return nil, err
+	} else if yes {
+		held = append(held, flow.HeldByOperator)
+	}
+	return append(held, covering(all, r)...), nil
+}
+
+// holdFiringTask takes or lifts the operator's hold on one task of a firing's, where rules run
+// as records: a mark by the task's id, which the reconciler reads. While it stands the task is
+// held on its runner, and a suspension's lift leaves it; lifting it while a suspension covers
+// the firing is refused naming the suspension, as a resume is today. mine is false where no
+// firing waits on the task, and nothing was written or answered.
+func (s *Server) holdFiringTask(w http.ResponseWriter, r *http.Request, id string, hold bool) (row api.FlowRow, mine, ok bool) {
+	recs, err := obligation.Records(s.firings.system)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return row, true, false
+	}
+	for _, rec := range recs {
+		if rec.At == obligation.Gate || !slices.Contains(rec.Outside, id) {
+			continue
+		}
+		all := s.susp.List()
+		if by := covering(all, rec); !hold && len(by) > 0 {
+			heldBySuspension(w, r, "task "+id, by)
+			return row, true, false
+		}
+		if hold {
+			err = obligation.HoldTask(s.firings.system, id, principalOf(r))
+		} else {
+			err = obligation.ReleaseTask(s.firings.system, id)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return row, true, false
+		}
+		held, err := s.firingTaskHeldBy(all, rec, id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return row, true, false
+		}
+		return api.FlowRow{Kind: api.FlowRowTask, Task: id, Subject: rec.Subject.String(),
+			Charter: rec.Rev.At + ids.AtSep + rec.Rev.Rule, HeldBy: held}, true, true
+	}
+	return row, false, false
 }

@@ -30,14 +30,6 @@ import (
 // (RULE-REVISIONS.md). A request is applied whole or rejected whole, so there is nothing to
 // undo here, and nothing to wait for once it is applied.
 
-// errNotAsRecords is a part of a charter command that has no home yet where rules run as
-// records (PLAN.md, stage 5, item 5): refused, saying which, and nothing is changed.
-type errNotAsRecords struct{ what string }
-
-func (e errNotAsRecords) Error() string {
-	return e.what + " is not carried by a server that runs rules as records yet; nothing was changed"
-}
-
 // scopeRefused refuses a charter command about a scope where rules run as records, having
 // answered it: there is one queue and one reconciler, for the tree, and a scope has no
 // charter there (Scott's decision, 2026-12-03: scopes are not kept up, and are to be thought
@@ -191,11 +183,6 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 		return
 	}
 	req, err := requestOf(groups, at, prune, s.now())
-	var not errNotAsRecords
-	if errors.As(err, &not) {
-		http.Error(w, err.Error(), http.StatusNotImplemented)
-		return
-	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

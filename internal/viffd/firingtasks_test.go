@@ -444,3 +444,25 @@ func TestATaskThatCanNoLongerBeStartedEndsFailedWithTheReason(t *testing.T) {
 		t.Errorf("onFailed read %q, want the task's own reason %q", why, got["err"])
 	}
 }
+
+// An operator's hold on one task is a record, so an engine that has just started holds the
+// task as one that saw the hold placed does, and lets it go on when the hold is lifted.
+func TestAnOperatorsHoldOnATaskIsReadByAnEngineThatJustStarted(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a new engine every round: %v", fresh), func(t *testing.T) {
+			w := newFiringWorld(t)
+			id := started(t, w, fresh)
+			paused := func(want bool) func() bool {
+				return func() bool { return (recordAt(t, w.srv, id)["paused"] == true) == want }
+			}
+			if err := obligation.HoldTask(w.system, id, "user:"+tester); err != nil {
+				t.Fatal(err)
+			}
+			w.until(fresh, 0, "the task paused", paused(true))
+			if err := obligation.ReleaseTask(w.system, id); err != nil {
+				t.Fatal(err)
+			}
+			w.until(fresh, 0, "the task going on", paused(false))
+		})
+	}
+}

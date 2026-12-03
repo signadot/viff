@@ -264,8 +264,28 @@ func (t *tx) move(r Record, next Pos, ended string, how Ended, why string) {
 // where it has it.
 func (e *Engine) remove(t *tx, r Record) error {
 	t.put(r.Ref().At(), entity.Removed())
+	if err := e.dropTaskHolds(t, r); err != nil {
+		return err
+	}
 	if r.Holding {
 		return e.giveUp(t, r)
+	}
+	return nil
+}
+
+// dropTaskHolds adds to a commit in which a record leaves its position the removal of an
+// operator's hold on the position's task, where one stands: the hold is on the task, and goes
+// with the firing's wait on it.
+func (e *Engine) dropTaskHolds(t *tx, r Record) error {
+	if r.At == Gate {
+		return nil
+	}
+	for _, id := range r.Outside {
+		if _, held, err := TaskHeld(e.System, id); err != nil {
+			return err
+		} else if held {
+			t.put(taskHoldRef(id).At(), entity.Removed())
+		}
 	}
 	return nil
 }
@@ -504,6 +524,9 @@ func (e *Engine) Step(id string) (bool, error) {
 	ended := ""
 	if r.At != Gate && len(r.Outside) > 0 {
 		ended = r.Outside[0]
+	}
+	if err := e.dropTaskHolds(t, r); err != nil {
+		return false, err
 	}
 	t.move(r, next, ended, how, "")
 	return e.commit(t)
@@ -945,6 +968,9 @@ func (e *Engine) FinishCancel(id string) (bool, error) {
 			if len(r.Outside) > 0 {
 				ended = r.Outside[0]
 			}
+			if err := e.dropTaskHolds(t, r); err != nil {
+				return false, err
+			}
 			t.move(r, next, ended, Cancelled, "")
 			return e.commit(t)
 		}
@@ -1024,7 +1050,8 @@ func (e *Engine) Reconcile(id string) (string, error) {
 
 // askOnce is Ask for the reconciler's loop: asking changes no record, so it is not a step that
 // was taken, and is not said to be. A task in hand is also asked to resume, which a runner
-// that does not hold it for a suspension ignores.
+// that does not hold it for a suspension ignores; or, where an operator's hold stands on it,
+// asked to hold.
 func (e *Engine) askOnce(id string, i int) (bool, error) {
 	if _, err := e.Ask(id, i); err != nil {
 		return false, err
@@ -1033,6 +1060,11 @@ func (e *Engine) askOnce(id string, i int) (bool, error) {
 		return false, err
 	} else if st, err := taskState(e.System, r.Outside[i]); err != nil || st.Out != InHand {
 		return false, err
+	} else if _, held, err := TaskHeld(e.System, r.Outside[i]); err != nil {
+		return false, err
+	} else if held {
+		// An operator's hold on this one task: held on its runner, and not resumed.
+		return false, e.Tasks.Hold(r.Outside[i])
 	} else {
 		return false, e.Tasks.Resume(r.Outside[i])
 	}

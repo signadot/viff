@@ -5,11 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/suspend"
@@ -161,21 +163,95 @@ func TestAnOperatorCancelsAFiringsTask(t *testing.T) {
 	}
 }
 
-// An operator's hold on one task of a firing's is refused, saying so, and the task is left
-// running: the reconciler would resume it at its next round, and the mark the design has for
-// it is not built.
-func TestAnOperatorsHoldOnOneTaskOfAFiringsIsRefused(t *testing.T) {
-	srv, ts, _, id := running(t)
-	for _, verb := range []string{"suspend", "resume"} {
-		if code, body := flowDo(t, ts, verb, "{task: '"+id+"'}"); code != http.StatusNotImplemented || !strings.Contains(body, "a hold on one task") {
-			t.Errorf("%s of the one task answered %d: %s; want 501 saying it is not carried", verb, code, body)
+// An operator's hold on one task of a firing's is a mark the reconciler reads: the task is
+// held on its runner and the listing says the operator holds it; a suspension placed and lifted
+// over it leaves it held, and while the suspension stands the task's resume is refused naming
+// it; the operator's resume lets it go on; and a hold goes with the firing's wait on the task.
+func TestAnOperatorHoldsOneTaskOfAFirings(t *testing.T) {
+	srv, ts, system, id := running(t)
+	paused := func(want bool) func() bool {
+		return func() bool { return (recordAt(t, srv, id)["paused"] == true) == want }
+	}
+	heldBy := func() []string {
+		t.Helper()
+		rows := flows(t, ts, "")
+		for _, row := range rows {
+			if row.Kind == api.FlowRowTask && row.Task == id {
+				return row.HeldBy
+			}
+		}
+		t.Fatalf("flows has no row for the task: %+v", rows)
+		return nil
+	}
+	marked := func() bool {
+		t.Helper()
+		_, held, err := obligation.TaskHeld(system, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	stays := func(what string) {
+		t.Helper()
+		for i := 0; i < 10; i++ {
+			time.Sleep(100 * time.Millisecond)
+			if recordAt(t, srv, id)["paused"] != true {
+				t.Fatalf("the task went on %s", what)
+			}
 		}
 	}
-	for i := 0; i < 10; i++ {
-		time.Sleep(100 * time.Millisecond)
-		if recordAt(t, srv, id)["paused"] == true {
-			t.Fatalf("the task was paused")
-		}
+	if code, body := flowDo(t, ts, "suspend", "{task: '"+id+"'}"); code != http.StatusOK || !strings.Contains(body, flow.HeldByOperator) {
+		t.Fatalf("the hold answered %d: %s; want the task's row, held by the operator", code, body)
+	}
+	eventually(t, "the task paused", paused(true))
+	stays("under the operator's hold")
+	if by, held, err := obligation.TaskHeld(system, id); err != nil || !held || by != "user:"+ali {
+		t.Errorf("the hold's mark: by %q held=%v err=%v, want it placed by ali", by, held, err)
+	}
+	if got := heldBy(); !slices.Equal(got, []string{flow.HeldByOperator}) {
+		t.Errorf("the task is held by %v, want the operator", got)
+	}
+
+	// A suspension over it, and its lift: the operator's hold is not the suspension's to lift.
+	if code, body := flowDo(t, ts, "suspend", `{charter: "demo:long", why: "a test"}`); code != http.StatusOK {
+		t.Fatalf("the suspension answered %d: %s", code, body)
+	}
+	if got := heldBy(); len(got) != 2 || got[0] != flow.HeldByOperator {
+		t.Errorf("under the suspension the task is held by %v, want the operator and the suspension", got)
+	}
+	if code, body := flowDo(t, ts, "resume", "{task: '"+id+"'}"); code != http.StatusConflict || !strings.Contains(body, "is held by") {
+		t.Errorf("the task's resume under the suspension answered %d: %s; want 409 naming the suspension", code, body)
+	}
+	if !marked() {
+		t.Fatal("the refused resume lifted the operator's hold")
+	}
+	if code, body := flowDo(t, ts, "resume", `{charter: "demo:long"}`); code != http.StatusOK {
+		t.Fatalf("the suspension's lift answered %d: %s", code, body)
+	}
+	stays("when the suspension over it was lifted")
+
+	if code, body := flowDo(t, ts, "resume", "{task: '"+id+"'}"); code != http.StatusOK {
+		t.Fatalf("the resume answered %d: %s", code, body)
+	}
+	eventually(t, "the task going on", paused(false))
+	if marked() || len(heldBy()) != 0 {
+		t.Errorf("after the resume: marked=%v held by %v, want neither", marked(), heldBy())
+	}
+
+	// Held again and cancelled: the hold goes with the firing's wait on the task.
+	if code, body := flowDo(t, ts, "suspend", "{task: '"+id+"'}"); code != http.StatusOK {
+		t.Fatalf("the second hold answered %d: %s", code, body)
+	}
+	eventually(t, "the task paused again", paused(true))
+	if code, body := flowDo(t, ts, "cancel", "{task: '"+id+"'}"); code != http.StatusOK {
+		t.Fatalf("the cancel answered %d: %s", code, body)
+	}
+	eventually(t, "the firing gone", func() bool {
+		recs, err := obligation.Records(system)
+		return err == nil && len(recs) == 0
+	})
+	if marked() {
+		t.Error("the hold's mark outlived the firing's wait on the task")
 	}
 }
 
