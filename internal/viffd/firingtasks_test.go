@@ -21,8 +21,8 @@ import (
 )
 
 // firingWorld is a server's store with the queue's and the reconciler's places, real rules
-// (bind.Rules) and the server's own runner behind the reconciler's Tasks. No rule here has a
-// gate, so the asks are never asked.
+// (bind.Rules), the server's own runner behind the reconciler's Tasks, and its docket behind the
+// reconciler's Asks.
 type firingWorld struct {
 	t      *testing.T
 	srv    *Server
@@ -50,10 +50,12 @@ func newFiringWorld(t *testing.T) *firingWorld {
 // start is, but for the runs this process still follows.
 func (w *firingWorld) engine() *obligation.Engine {
 	rules := &bind.Rules{System: w.system}
+	asks := &firingAsks{s: w.srv, store: w.system, rules: rules}
+	rules.Denied, rules.Passed = asks.Denied, asks.Passed
 	return &obligation.Engine{System: w.system, Rules: rules,
 		// A cancel is given an hour here, so that a task asked to cancel ends by its runner alone.
 		Tasks: &firingTasks{s: w.srv, store: w.system, rules: rules, cancelWithin: time.Hour},
-		Asks:  struct{ obligation.Asks }{}}
+		Asks:  asks}
 }
 
 func (w *firingWorld) apply(at string, rules map[string]string) int64 {

@@ -962,3 +962,75 @@ store, routing and runner, which runs the scripts):
 **Not tested**: a task that acts for somebody (`as: subject`) through `firingTasks`. The
 spec's `ActsFor` is tested in `bind`; that the pair is formed from it here is three lines
 the old spawner has too, and nothing checks them on this path.
+
+## 17. The real asks, as built (2026-12-03)
+
+`obligation.Asks`, filled by viffd beside the old engine. An ask of a firing is the record
+every ask is, on the docket, with one field more: `firing`, the firing obligation record that
+poses it. Nothing waits on it in memory.
+
+| Asked | Answered by | Out of |
+|---|---|---|
+| the question of a gate | `bind.Rules.Question` | `asking.Asker.Question`, cut out of the old `Ask`, which calls it |
+| its id | `firingAsks.Name` | today's ids (`ids.GateID`, `ids.AskingName`) |
+| how it stands | `firingAsks.State` | the record: a claim (`followed`) is the verdict; `orphaned` is withdrawn, to be put again where it says `suspended` |
+| create it | `firingAsks.Create` | `mirror.PostQuestion`, as the registry's post does today |
+| put it | `firingAsks.Put` | the clock armed (`Server.armQuestion`) |
+| withdraw it | `firingAsks.Withdraw` | the write `mirror.DropQuestion` and `HoldQuestion` make, as a value for the reconciler's own commit |
+| put it again | `firingAsks.Repose` | `mirror.ResumeDeadline`, then posted again |
+| the answer | `Server.settle` → `settleFiringAsk` → `mirror.SettleFiringAsk` | new: the one conditional write of section 13 |
+| what the gates passed, and what refused | `firingAsks.Passed`, `Denied` → `bind.Rules.PassedOf`, `DeniedOf` | `asking.PassedBy`, `firing.DeniedRecord` |
+
+**The answer.** `POST /asks/{id}/answer` reaches `Server.settle` as today. Where nobody waits
+on the ask in memory and its record names a firing, the answer is one write: the claim and
+`status: answered` together, on the condition that the ask is pending and has no claim. A
+withdrawn ask refuses it, and a second answer is told whose stands. The deadline's timer
+settles through the same write.
+
+**How it is known to be right** (`internal/viffd/firingasks_test.go`, over a server's own
+store and its answer route):
+
+- A gate asked, answered yes and answered no, with one engine and with a new engine at every
+  round: the ask's record, that nothing waits in memory, the claim, a second answer refused,
+  and the subject as the action or `onDenied` left it, `denied.gate`, `denied.by` and
+  `denied.option` read.
+- Two gates: one refusal does not end the firing while the other ask is open, and `onDenied`
+  is told of the first gate in the rule's order.
+- A subject that leaves while its ask stands: the ask withdrawn in the commit that removes
+  the firing, and an answer afterwards refused.
+- A suspension: the ask withdrawn as the suspension's, an answer meanwhile refused, the ask
+  put again under the same id with the time it had left, and its answer then read.
+- A deadline settling an ask by its default.
+- A gate that reads whom it asks from the subject, which names nobody: nothing runs.
+- What a firing passed and what refused it, read from its own asks and not another firing's;
+  the next ask's number; an ask naming its firing from its creation.
+- Settling asked directly: not a firing's ask, the first answer, the same again, another, and
+  an answer on a withdrawn ask.
+- A start leaves a firing's ask pending, and its answer is then read.
+- Twenty-one breakages, each noticed.
+- The old asker now calls `Question`: the old engine's tests pass unchanged.
+
+**Not as the design said, or not as today.** Each is Scott's to change.
+
+- **The ask's record is the docket's**, written as the system, as every question is today.
+  Section 7 has the rule create it.
+- **Creating an ask is several writes**, as posing one is today (who may answer it, the
+  record, then `firing`). An engine stopped between them leaves an ask that is on the docket
+  and names no firing; an answer then is refused as today's is when nobody waits. The next
+  engine's first look writes `firing` (`Put`).
+- **A gate that does not block is not an ask.** The walk's shape leaves it out, and it is on
+  the firing's account as passed without asking, as today.
+- **An ask withdrawn for good is over**, and the next firing asks under the next number.
+  Today a firing that comes back to an ask orphaned at a restart takes it up under the same
+  id. Here the record names the ask, and the start leaves a firing's ask standing
+  (`reconcileQuestions`; it orphaned every rule's ask, which the walk would have read as
+  withdrawn for good).
+- **A date a gate reads from its subject (`deadline.atFrom`) is read when the ask is
+  created and when its clock is armed.** Today it is also followed while the ask stands: an
+  edit of the date moves the clock. Not built.
+- **A `pose` that does not expand** leaves the ask without its words, as today, and says so
+  nowhere. Today it is a trouble on the rule.
+- **`need` above one, and options of a gate's own**, go through the ballot code that runs
+  before `settle`, which is not changed. Not tested on this path.
+- **The clock after a restart** is armed by the start as today (`armDeadlines`), and by the
+  first look of an engine at each open ask. Not tested across a restart here.
