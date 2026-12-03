@@ -6,15 +6,18 @@ import (
 
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
 
 // matchAt is a match over the nodes at a kinded path, narrowed by a payload predicate when value
 // is non-nil — the Go spelling of `{path: "demo.pr.*", value: {stage: open}}`.
-func matchAt(path string, value map[string]any) trigger.Match {
-	m, err := trigger.ParseExpr(path)
+func matchAt(path string, value map[string]any) match.Match {
+	m, err := match.ParseExpr(path)
 	if err != nil {
 		panic(err)
 	}
@@ -32,12 +35,12 @@ func matchAt(path string, value map[string]any) trigger.Match {
 func TestStartRestoresTheCharter(t *testing.T) {
 	addr := entitytest.Addr(t)
 	first := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr))
-	if err := first.Eng.AddTrigger(trigger.Trigger{
+	if err := first.Eng.AddTrigger(rules.Trigger{
 		Name: "review",
-		Condition: trigger.Condition{
+		Condition: condition.Condition{
 			Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"}),
 		},
-		Action: trigger.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

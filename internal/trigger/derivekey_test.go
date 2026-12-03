@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -17,7 +19,7 @@ import (
 // A derive's address is a function of (rule, subject), and a gate's id is a function of (trigger,
 // gate, subject) — so a rule deriving a batch from a moving tip writes ONE entity, and the second
 // batch inherits the first one's answer without anybody being asked. That is the merge train in
-// .viff/charters/comment-drift/merge.tony: main moves, the proposals change, and the motion that decided
+// docs/reference/examples/comment-drift/merge.tony: main moves, the proposals change, and the motion that decided
 // the previous batch is already settled at the address the new batch lands on.
 //
 // `key:` is the fix, and it is `!each`'s key without the fan-out: the address carries the value,
@@ -26,9 +28,9 @@ func TestAKeyedDeriveIsOneEntityPerValue(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
 
-	for _, st := range []Stratum{
-		{Name: "reflected", Level: 0, Match: []Match{mm("git")}},
-		{Name: "batches", Level: 10, Match: []Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
+	for _, st := range []strata.Stratum{
+		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
+		{Name: "batches", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
 	} {
 		if err := eng.AddStratum(st); err != nil {
 			t.Fatalf("stratum %q: %v", st.Name, err)
@@ -99,12 +101,12 @@ func TestAKeyedDeriveRefusesAKeyThatIsNotAnAddress(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng := New(entitytest.Store(t), task.AutoResolver{})
-			if err := eng.AddStratum(Stratum{Name: "reflected", Level: 0,
-				Match: []Match{mm("git")}}); err != nil {
+			if err := eng.AddStratum(strata.Stratum{Name: "reflected", Level: 0,
+				Match: []match.Match{mm("git")}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := eng.AddStratum(Stratum{Name: "batches", Level: 10,
-				Match: []Match{mustPathMatch(t, `{path: "demo.batch"}`)}}); err != nil {
+			if err := eng.AddStratum(strata.Stratum{Name: "batches", Level: 10,
+				Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}}); err != nil {
 				t.Fatal(err)
 			}
 			err := eng.AddTrigger(mustParseCharter(t, `
@@ -141,9 +143,9 @@ func TestAKeyedDeriveRefusesAKeyThatIsNotAnAddress(t *testing.T) {
 func TestANamedDeriveIsAddressedByItsValue(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	for _, st := range []Stratum{
-		{Name: "reflected", Level: 0, Match: []Match{mm("git")}},
-		{Name: "batches", Level: 10, Match: []Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
+	for _, st := range []strata.Stratum{
+		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
+		{Name: "batches", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
 	} {
 		if err := eng.AddStratum(st); err != nil {
 			t.Fatalf("stratum %q: %v", st.Name, err)
@@ -186,7 +188,7 @@ func TestANamedDeriveIsAddressedByItsValue(t *testing.T) {
 func TestADeriveRefusesBothKeyAndID(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddStratum(Stratum{Name: "reflected", Level: 0, Match: []Match{mm("git")}}); err != nil {
+	if err := eng.AddStratum(strata.Stratum{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}}); err != nil {
 		t.Fatal(err)
 	}
 	err := eng.AddTrigger(mustParseCharter(t, `
@@ -216,9 +218,9 @@ func TestADeriveRefusesBothKeyAndID(t *testing.T) {
 func TestANamedFanOutLandsOnAnotherRulesEntities(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	for _, st := range []Stratum{
-		{Name: "reflected", Level: 0, Match: []Match{mm("git")}},
-		{Name: "batches", Level: 10, Match: []Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
+	for _, st := range []strata.Stratum{
+		{Name: "reflected", Level: 0, Match: []match.Match{mm("git")}},
+		{Name: "batches", Level: 10, Match: []match.Match{mustPathMatch(t, `{path: "demo.batch"}`)}},
 	} {
 		if err := eng.AddStratum(st); err != nil {
 			t.Fatalf("stratum %q: %v", st.Name, err)

@@ -4,6 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -30,7 +34,7 @@ func hookResultEngine(t *testing.T, answer string) (*Engine, entity.Store) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, answering{r: answer}, noExec{})
 		mirror.Reflect(store, id, p, mirror.Meta{
-			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt,
+			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt, Occurrence: spec.Occurrence,
 		})
 		go p.Run(context.Background())
 		return p
@@ -54,19 +58,19 @@ func TestHookBindsTerminalStatusAndResult(t *testing.T) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, answering{r: "SHIPIT"}, noExec{})
 		mirror.Reflect(store, id, p, mirror.Meta{
-			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt,
+			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt, Occurrence: spec.Occurrence,
 		})
 		go p.Run(context.Background())
 		return p
 	})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "s=$[status] r=$[result] f=$[flow]"},
 			},
 		},
@@ -91,13 +95,13 @@ func TestHookBindsTerminalStatusAndResult(t *testing.T) {
 func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 	eng, store := hookResultEngine(t, "high")
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				// the task's finding becomes a field on the subject
 				Patch: entity.Obj{"stage": "reviewed", "severity": ".[result]"}.Payload(),
 			},
@@ -106,13 +110,13 @@ func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 		t.Fatalf("AddTrigger review: %v", err)
 	}
 	// an ordinary trigger matching that finding — no knowledge of tasks at all
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "escalate",
-		Condition: Condition{Subject: Match{
+		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "reviewed", "severity": "high"},
 		}},
-		Action: Action{Patch: entity.Obj{"escalated": true}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"escalated": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger escalate: %v", err)
 	}
@@ -128,13 +132,13 @@ func TestHookResultPatchesSubjectAndDrivesNextTrigger(t *testing.T) {
 func TestHookUnresolvedReferenceFailsTheFiring(t *testing.T) {
 	eng, store := hookResultEngine(t, "SHIPIT")
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Patch: entity.Obj{"stage": "reviewed", "sev": ".[nosuchfield]"}.Payload(),
 			},
 		},

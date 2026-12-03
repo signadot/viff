@@ -21,6 +21,8 @@ func TestTheDataGrammarSaysWhichWordIsWrong(t *testing.T) {
 		misuse bool
 	}{
 		{"a read at no address", third(StateQuery("demo..[", "", "", false, entity.Unbounded, codec.Tony)), "at", true},
+		{"an if with no wildcard to pick among", third(StateQuery("demo.pr", "{stage: open}", "", false, entity.Unbounded, codec.Tony)), "if", true},
+		{"an if at the root", third(StateQuery("", "{stage: open}", "", true, 1, codec.Tony)), "if", true},
 		{"if-at alone", FilterQuery(url.Values{}, "", "labels", codec.Tony), "if_at", true},
 		{"an if that does not read", FilterQuery(url.Values{}, "{stage: ", "", codec.Tony), "if", false},
 		{"a write at nowhere", second(DataWrite{Payload: "1"}.Body(nil, codec.Tony)), "at", true},
@@ -40,3 +42,13 @@ func TestTheDataGrammarSaysWhichWordIsWrong(t *testing.T) {
 
 func second[A any](_ A, err error) error        { return err }
 func third[A, B any](_ A, _ B, err error) error { return err }
+
+// AN IF PICKS AMONG WHAT A WILDCARD REACHES, in any of the wildcard's spellings: it is refused
+// only where the address names one node (signadot/viff#26), never where it opens a position.
+func TestAnIfIsTakenBesideAWildcard(t *testing.T) {
+	for _, at := range []string{"demo.pr.*", "demo.pr.*.stage", "demo..", "demo.votes[*]"} {
+		if _, _, err := StateQuery(at, "{stage: open}", "", false, entity.Unbounded, codec.Tony); err != nil {
+			t.Errorf("%s --if: %v", at, err)
+		}
+	}
+}

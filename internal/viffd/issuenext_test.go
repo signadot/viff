@@ -43,7 +43,7 @@ func TestIssueNextProposesOnTheTick(t *testing.T) {
 	put("bbb", "open", "t1")
 	put("ccc", "closed", "t1")
 
-	src, err := os.ReadFile(repoCharters + "/issue-next.tony")
+	src, err := os.ReadFile(issueNextCharter)
 	if err != nil {
 		t.Fatal(err)
 	}

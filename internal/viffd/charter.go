@@ -14,7 +14,12 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/send"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -53,7 +58,7 @@ import (
 // at the address or under it, which the handler reports as a 404 — a question about a place, and
 // "nothing is there" is worth saying rather than answering with an empty document.
 func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
-	want, err := trigger.ParseAt(at)
+	want, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}
@@ -112,10 +117,10 @@ func (s *Server) fillCharter(node *charterNode, at string, rows []api.ScheduleRo
 	node.writes = "anywhere"
 	if at != "" {
 		node.writes = at + ".*"
-		node.reads = trigger.StampReads(eng.Reads())
+		node.reads = match.StampReads(eng.Reads())
 		// The declaration once, for what it sends and when it goes.
 		if decl, had, err := s.packageDecl(at); err == nil && had {
-			if sends := trigger.SendsOf(decl); len(sends) > 0 {
+			if sends := send.Of(decl); len(sends) > 0 {
 				node.sends = relativeSends(sends, at)
 			}
 			node.ttl, node.expires = entity.Str(decl, charterTTLField), entity.Str(decl, charterExpiresField)
@@ -176,7 +181,7 @@ type charterNode struct {
 	here   bool // a charter is installed AT this address, rather than only under it
 	writes string
 	reads  []string
-	sends  []trigger.Send // `from` relative to the package's address, as the charter wrote it
+	sends  []send.Send // `from` relative to the package's address, as the charter wrote it
 	// ttl is how long the charter stands, as its file wrote it, and expires the instant it goes
 	// at; both empty for one with no ttl (charterttl.go).
 	ttl, expires string
@@ -238,7 +243,7 @@ func (n *charterNode) node() *ir.Node {
 		add("reads", strNodes(n.reads))
 	}
 	if len(n.sends) > 0 {
-		add(trigger.SendsField, sendNodes(n.sends))
+		add(send.SendsField, sendNodes(n.sends))
 	}
 	if n.ttl != "" {
 		add(charterTTLField, ir.FromString(n.ttl))
@@ -426,7 +431,7 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if eng.Closing() {
-		charterError(w, trigger.ErrClosing.Error(), http.StatusTooManyRequests)
+		charterError(w, apply.ErrClosing.Error(), http.StatusTooManyRequests)
 		return
 	}
 	who := entity.PrincipalOf(s.scopedStore(r))
@@ -873,7 +878,7 @@ func (g charterGroup) empty() bool {
 
 // fileKeys are the keys of a fielded charter, and the only ones it may carry. The file is the
 // node `viff c` prints for one address, so what the install reads is what the listing wrote.
-var fileKeys = []string{"at", charter.ReadsField, trigger.SendsField, charterTTLField, "rules", "schedules", "strata"}
+var fileKeys = []string{"at", charter.ReadsField, send.SendsField, charterTTLField, "rules", "schedules", "strata"}
 
 // charterFiles splits a request into the charters it installs, in request order.
 //
@@ -987,7 +992,7 @@ func fieldedCharter(doc *ir.Node, at string) (charterGroup, error) {
 			declared = v.String
 		case charter.ReadsField:
 			hasReads = true
-		case trigger.SendsField:
+		case send.SendsField:
 			hasSends = true
 		case charterTTLField:
 			ttl = v
@@ -1155,7 +1160,7 @@ type charterTx struct {
 type placedRule struct {
 	at   string
 	eng  *trigger.Engine
-	rule trigger.Trigger
+	rule rules.Trigger
 }
 
 // ruleNotes is what one rule's install has to say (trigger.Notes).
@@ -1194,7 +1199,7 @@ func (tx *charterTx) as() string { return entity.PrincipalOf(tx.store) }
 
 // imports installs a package's declaration of what it reads, remembering the one it replaced.
 func (tx *charterTx) imports(def *ir.Node) (int, error) {
-	subs, err := trigger.ReadsFromNode(def)
+	subs, err := match.ReadsFromNode(def)
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
@@ -1207,11 +1212,11 @@ func (tx *charterTx) imports(def *ir.Node) (int, error) {
 	if err != nil {
 		return http.StatusServiceUnavailable, err
 	}
-	sends, err := trigger.SendsFromNode(def, at)
+	sends, err := send.FromNode(def, at)
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
-	was := trigger.SendsOf(prev)
+	was := send.Of(prev)
 	if err := tx.s.setPackageImports(tx.store, at, subs); err != nil {
 		if entity.IsUnread(err) {
 			return http.StatusServiceUnavailable, err
@@ -1237,7 +1242,7 @@ func (tx *charterTx) imports(def *ir.Node) (int, error) {
 
 // stratum installs one level, remembering the one it replaced.
 func (tx *charterTx) stratum(def *ir.Node) (int, error) {
-	var st trigger.Stratum
+	var st strata.Stratum
 	if err := codec.FromNode(def, &st); err != nil {
 		return http.StatusBadRequest, err
 	}
@@ -1270,10 +1275,10 @@ func (tx *charterTx) stratum(def *ir.Node) (int, error) {
 // rule installs one rule, remembering the one it replaced — held or installed, since either
 // occupies the name.
 func (tx *charterTx) rule(def *ir.Node) (int, error) {
-	if err := trigger.CheckFields(def); err != nil {
+	if err := rules.CheckFields(def); err != nil {
 		return http.StatusBadRequest, err
 	}
-	var t trigger.Trigger
+	var t rules.Trigger
 	if err := codec.FromNode(def, &t); err != nil {
 		return http.StatusBadRequest, err
 	}
@@ -1314,7 +1319,7 @@ func (tx *charterTx) rule(def *ir.Node) (int, error) {
 	//
 	// Decided before anything is read from the store: whose a rule stands as is the perms
 	// mirror's (ActsAs), and the record snapshot below is only for undoing an install.
-	if had && tx.as() == entity.SystemCharter && before == tx.as() && trigger.SameText(old, t) {
+	if had && tx.as() == entity.SystemCharter && before == tx.as() && match.SameText(old, t.Detached()) {
 		return http.StatusCreated, nil
 	}
 	// AND WHOSE IT STOOD AS, which is its perms record and not anything in the rule. An install
@@ -1501,7 +1506,7 @@ func (s *Server) deleteCharterAt(w http.ResponseWriter, r *http.Request, at stri
 		return
 	}
 	if eng.Closing() {
-		charterError(w, at+": "+trigger.ErrClosing.Error(), http.StatusTooManyRequests)
+		charterError(w, at+": "+apply.ErrClosing.Error(), http.StatusTooManyRequests)
 		return
 	}
 	who := entity.PrincipalOf(s.scopedStore(r)) // see deleteCharterItem: the engine refuses for them
@@ -1536,7 +1541,7 @@ func (s *Server) engineAt(r *http.Request, at string) (*trigger.Engine, error) {
 	if at == "" {
 		return s.engFor(r.URL.Query().Get("scope")), nil
 	}
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}
@@ -1611,7 +1616,7 @@ func charterCode(err error) int {
 	// The package is being uninstalled, or the one that was here is still being stopped, and
 	// the same request is taken once it is: the refusals here that asking again mends, and the
 	// status an iod asks again on.
-	if errors.Is(err, trigger.ErrClosing) || errors.Is(err, errStopping) {
+	if errors.Is(err, apply.ErrClosing) || errors.Is(err, errStopping) {
 		return http.StatusTooManyRequests
 	}
 	if errors.Is(err, trigger.ErrCharter) || errors.Is(err, errCharterBusy) {

@@ -6,6 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
@@ -17,7 +23,7 @@ import (
 // a withdrawal — the firing joins it; where it was answered, the firing asks a new question
 // under an id of its own, the number after the highest standing.
 func TestAnAskingJoinsTheOpenAskAndOtherwiseAsksANewOne(t *testing.T) {
-	base := gateID("", "land", "ok", []entity.Ref{entity.RefAt("demo", "pr", "1")})
+	base := ids.GateID("", "land", "ok", []entity.Ref{entity.RefAt("demo", "pr", "1")})
 	answered := entity.Obj{"status": mirror.QuestionAnswered, "verdict": "proceed"}
 	pending := entity.Obj{"status": mirror.QuestionPending}
 	orphaned := entity.Obj{"status": mirror.QuestionOrphaned}
@@ -48,7 +54,7 @@ func TestAnAskingJoinsTheOpenAskAndOtherwiseAsksANewOne(t *testing.T) {
 				entitytest.Set(t, store, mirror.QuestionRef(id), rec.Payload())
 			}
 			eng := New(store, task.AutoResolver{})
-			got, err := eng.askingID(base)
+			got, err := eng.gates.ID(base)
 			if err != nil {
 				t.Fatalf("askingID: %v", err)
 			}
@@ -70,16 +76,16 @@ func TestAnAskingJoinsTheOpenAskAndOtherwiseAsksANewOne(t *testing.T) {
 func TestAFiringAsksTheOpenQuestionAndANewOneAfterAnAnswer(t *testing.T) {
 	store := entitytest.Store(t)
 	subj := entity.RefAt("demo", "pr", "1")
-	base := gateID("", "ship", "ok", []entity.Ref{subj})
+	base := ids.GateID("", "ship", "ok", []entity.Ref{subj})
 	entitytest.Set(t, store, mirror.QuestionRef(base), entity.Obj{"status": mirror.QuestionPending}.Payload())
 
 	asked := make(chan task.GateQuestion, 8)
 	eng := New(store, countingResolver{asked})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ship",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Gates:     []Gate{{Name: "ok", Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Gates:     []gate.Gate{{Name: "ok", Mode: "ask"}},
+		Action:    action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

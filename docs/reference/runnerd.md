@@ -153,7 +153,8 @@ agents:
           fetch: {}
           push: [{ref: !regexp "^refs/heads/viff/"}, {ref: !glob "refs/heads/release/*", force: false}]
       git-issue: {ceiling: {repo: !regexp "^github\\.com/acme/"}}
-      linear-issue: {ceiling: {create: {team: ENG}, comment: {}, close: {}}}   # closed without LINEAR_API_KEY
+      linear-issue:                        # closed without LINEAR_API_KEY
+        ceiling: {create: {team: ENG}, update: {}, list: {team: ENG}, read: {}, comment: {}, close: {}}
       secret:                              # one command with one secret of the store (secrets.dir)
         ceiling:
         - name: npm-token                  # left out where the store has no npm-token
@@ -299,7 +300,7 @@ offers:
     git-issue: {ceiling: {repo: !regexp "^github\\.com/acme/", close: {}, comment: {}, create: {}, pull: {}, push: {}}}
     github: {}
     github-issue: {}
-    linear-issue: {ceiling: {close: {}, comment: {}, create: {team: ENG}}}
+    linear-issue: {ceiling: {close: {}, comment: {}, create: {team: ENG}, list: {team: ENG}, read: {}, update: {}}}
     slack: {ceiling: {post: {channel: deploys}, read: {channel: deploys}}}
     secret: {ceiling: {name: npm-token, as: NPM_TOKEN, exec: {argv: !regexp "^npm (publish --ignore-scripts|view )", dir: !glob "packages/*"}}}
     viff: {}
@@ -320,7 +321,7 @@ offers:
     git-issue: {ceiling: {repo: !regexp "^github\\.com/acme/", close: {}, comment: {}, create: {}, pull: {}, push: {}}}
     github: {}
     github-issue: {}
-    linear-issue: {ceiling: {close: {}, comment: {}, create: {team: ENG}}}
+    linear-issue: {ceiling: {close: {}, comment: {}, create: {team: ENG}, list: {team: ENG}, read: {}, update: {}}}
     slack: {ceiling: {post: {channel: deploys}, read: {channel: deploys}}}
     secret: {ceiling: {name: npm-token, as: NPM_TOKEN, exec: {argv: !regexp "^npm (publish --ignore-scripts|view )", dir: !glob "packages/*"}}}
     viff: {}

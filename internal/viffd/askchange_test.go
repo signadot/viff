@@ -46,7 +46,7 @@ const (
 // A NEW DATE MOVES THE CLOCK AND ASKS NOTHING AGAIN: the edit stands, the deadline is the new
 // date, and silence by then settles on what it did before — no, where the asker never said.
 func TestAnAsksDateMovesWithoutAskingAgain(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	in24 := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	for body, want := range map[string]string{
 		`{name: land, question: "Merge?", to: [oscar@example.com]}`:                                          task.Deny,
@@ -82,7 +82,7 @@ func mustTime(t *testing.T, s string) time.Time {
 // A NEW THEN ASKS AGAIN: an answer to the edit before is refused, and a yes to the edit asked runs
 // what it says now.
 func TestAChangedThenAsksAgain(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	id := askID(t, ask(t, chAsker, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com], on: [{match: {verdict: proceed}, then: {spawn: {prompt: "merge it", environment: {systems: {network: {mode: open}}}}}}]}`))
 	ref := mirror.AskRef(id)
 	posed(t, srv, ref)
@@ -105,7 +105,7 @@ func TestAChangedThenAsksAgain(t *testing.T) {
 // NEW ANSWERERS ASK AGAIN, OF THEM: whom it asked before no longer answers, whom it asks now does,
 // and it waits on them.
 func TestChangedAnswerersAreAskedInstead(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	id := askID(t, ask(t, chAsker, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	ref := mirror.AskRef(id)
 	posed(t, srv, ref)
@@ -131,7 +131,7 @@ func TestChangedAnswerersAreAskedInstead(t *testing.T) {
 // ONLY ITS ASKER CHANGES AN ASK, though whom it asks may write its record; and nobody changes one
 // that has settled.
 func TestAnAskIsChangedByItsAskerWhileItWaits(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	id := askID(t, ask(t, chAsker, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	ref := mirror.AskRef(id)
 	posed(t, srv, ref)

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -12,8 +14,8 @@ import (
 func installAll(t *testing.T, eng *Engine, src string) {
 	t.Helper()
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("git")}},
-		Stratum{Name: "high", Level: 1, Match: []Match{mm("notes")}})
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("git")}},
+		strata.Stratum{Name: "high", Level: 1, Match: []match.Match{mm("notes")}})
 	trigs, _, _, _, ok := parseBlock(src)
 	if !ok || len(trigs) == 0 {
 		t.Fatalf("did not parse as a charter:\n%s", src)

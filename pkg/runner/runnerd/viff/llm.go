@@ -384,7 +384,7 @@ func (d *llmDriver) Next(ctx context.Context, prev task.StepResult) (task.ToolUs
 			//
 			// It raises the floor; it is not a guarantee. A model can still stop without
 			// calling it. What does not depend on the model's honesty is the charter naming
-			// what it expects (see the deref in internal/trigger/deref.go): an agent that failed
+			// what it expects (see the deref in internal/trigger/refs/deref.go): an agent that failed
 			// cannot produce the value, so the firing fails whether or not it admitted
 			// anything.
 			if tc.Function.Name == yieldTool {

@@ -3,6 +3,9 @@ package trigger
 import (
 	"fmt"
 
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/runner"
 )
@@ -24,7 +27,7 @@ import (
 // of a spawn no runner offers at all: RunnersChecked refuses it, as an install does;
 // RunnersToCome holds it, as a restore places a rule before the runners are known, for a check
 // against a viff instance whose runners are not up yet.
-func Check(store entity.Store, confine Subtree, reads []Subtree, as string, strata []Stratum, rules []Trigger,
+func Check(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, strata []strata.Stratum, rules []rules.Trigger,
 	offer func(runner.Launch) error, runners Runners) (held []string, err error) {
 	e := New(store, nil)
 	e.Confine(confine)

@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/firing"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -80,7 +84,7 @@ func TestEachInstallsInEitherLayout(t *testing.T) {
 				t.Fatalf("rule %q does not install: %v", tr.Name, err)
 			}
 			// …and the target was READ as a fan-out rather than as a payload.
-			ds := tr.Action.allDerives()
+			ds := tr.Action.AllDerives()
 			if len(ds) != 1 || ds[0].Each == nil {
 				t.Fatalf("derive read as %+v, want one target carrying an Each", ds)
 			}
@@ -178,12 +182,12 @@ func TestPlainDeriveIsUnchanged(t *testing.T) {
 	if err := eng.addTrigger(trigs[0], "", RunnersChecked); err != nil {
 		t.Fatalf("does not install: %v", err)
 	}
-	ds := trigs[0].Action.allDerives()
+	ds := trigs[0].Action.AllDerives()
 	if len(ds) != 1 || ds[0].Each != nil || ds[0].Payload == nil {
 		t.Fatalf("plain derive read as %+v, want a payload and no Each", ds)
 	}
-	if ds[0].addr() != "signadot.feature" {
-		t.Errorf("address = %q", ds[0].addr())
+	if ds[0].Addr() != "signadot.feature" {
+		t.Errorf("address = %q", ds[0].Addr())
 	}
 }
 
@@ -269,8 +273,8 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 		if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 			t.Fatal(err)
 		}
-		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-		_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, fromSubject)
+		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
+		_, err = eng.apply.ApplyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 	// AT THE DEPTH A FAN-OUT LANDS: the target `drift.finding`, the rule that derived, the
@@ -301,7 +305,7 @@ func TestEachDerivesOnePerElement(t *testing.T) {
 		// The ADDRESS carries (rule, subject) — a segment each, verbatim, rather than one id with
 		// them flattened into it. Flattening makes `viff/abc` into `viff_abc`; a segment holds
 		// the slash, so the subject reads back as itself.
-		want := append([]string{"drift", "finding"}, deriveSegs("fan", subj)...)
+		want := append([]string{"drift", "finding"}, ids.DeriveSegs("fan", subj)...)
 		if got := e.Ref.Segs(); len(got) != len(want)+1 {
 			t.Errorf("%s is %d segments, want the target, the rule, the subject and a key", e.Ref, len(got))
 			continue
@@ -392,8 +396,8 @@ func TestEachRefusesAnElementWithNoKey(t *testing.T) {
 	if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 		t.Fatal(err)
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-	_, err = trigs[0].Action.applyOne("fan", oc, subj, eng, fromSubject)
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
+	_, err = eng.apply.ApplyOne(trigs[0].Action, "fan", oc, subj, refs.FromSubject)
 	if err == nil {
 		t.Fatal("the firing succeeded; an element with no key must fail it")
 	}
@@ -419,7 +423,7 @@ func TestEachSegsSeparatesKeysThatWouldFlattenAlike(t *testing.T) {
 		"a b",
 		"a_b",
 	} {
-		at := entity.RefAt(eachSegs("fan", subj, key)...).String()
+		at := entity.RefAt(apply.EachSegs("fan", subj, key)...).String()
 		if prev, dup := seen[at]; dup {
 			t.Errorf("keys %q and %q share the address %q", prev, key, at)
 		}
@@ -427,7 +431,7 @@ func TestEachSegsSeparatesKeysThatWouldFlattenAlike(t *testing.T) {
 	}
 	// And the key is carried WHOLE: the address of a derivation says what it is about, where a
 	// flattened id could only carry a lossy trace of it.
-	segs := eachSegs("fan", subj, "source/github.Reflect")
+	segs := apply.EachSegs("fan", subj, "source/github.Reflect")
 	if got := segs[len(segs)-1]; got != "source/github.Reflect" {
 		t.Errorf("the key segment = %q, want it verbatim", got)
 	}
@@ -493,7 +497,7 @@ func TestEachOverATaskAnswer(t *testing.T) {
 	}
 	subj := entity.RefAt("git", "commit", "viff/abc")
 	hook := trigs[0].Action.OnDone
-	if _, err := hook.applyOne("review.onDone", occasion{ev: entity.Event{Ref: subj, To: answer}}, subj, eng, fromCause); err != nil {
+	if _, err := eng.apply.ApplyOne(*hook, "review.onDone", firing.Occasion{Event: entity.Event{Ref: subj, To: answer}}, subj, refs.FromCause); err != nil {
 		t.Fatalf("the hook failed: %v", err)
 	}
 
@@ -586,8 +590,8 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 	if _, _, err := store.Write(entity.Write{At: subj.At(), Value: head}); err != nil {
 		t.Fatal(err)
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: head}}
-	if _, err := trigs[0].Action.applyOne("gather", oc, subj, eng, fromSubject); err != nil {
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: head}}
+	if _, err := eng.apply.ApplyOne(trigs[0].Action, "gather", oc, subj, refs.FromSubject); err != nil {
 		t.Fatalf("gather failed: %v", err)
 	}
 
@@ -596,7 +600,7 @@ func TestLedgerReachesThePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the NEXT rule's spawn would interpolate.
-	outstanding := bound(t, launch.Spec{Prompt: "$[outstanding]"}, bindingFor(got.Payload, subj, got.Payload)).Prompt
+	outstanding := bound(t, launch.Spec{Prompt: "$[outstanding]"}, refs.BindingFor(got.Payload, subj, got.Payload)).Prompt
 	if !strings.Contains(outstanding, "entity.nodeToPayload") {
 		t.Errorf("$[outstanding] does not carry the open finding:\n%s", outstanding)
 	}

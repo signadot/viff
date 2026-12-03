@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -40,7 +43,7 @@ func structuredEngine(t *testing.T, d task.Driver) (*Engine, entity.Store) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, d, noExec{})
 		mirror.Reflect(store, id, p, mirror.Meta{
-			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt,
+			Subject: spec.Subject, Runner: "local", Chain: spec.Chain, Prompt: spec.Prompt, Occurrence: spec.Occurrence,
 		})
 		go p.Run(context.Background())
 		return p
@@ -54,13 +57,13 @@ func structuredEngine(t *testing.T, d task.Driver) (*Engine, entity.Store) {
 func TestDerefIntoTaskData(t *testing.T) {
 	eng, store := structuredEngine(t, structured{r: `{severity: high, findings: [{id: "f1"}]}`})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{
+			OnDone: &action.Action{Patch: entity.Obj{
 				"stage":    "reviewed",
 				"severity": ".[data.severity]",
 				"first":    ".[data.findings[0].id]",
@@ -81,13 +84,13 @@ func TestDerefIntoTaskData(t *testing.T) {
 func TestProseAnswerCannotSatisfyADeref(t *testing.T) {
 	eng, store := structuredEngine(t, structured{r: "Error could not open file"})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed", "severity": ".[data.severity]"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed", "severity": ".[data.severity]"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -124,10 +127,10 @@ func TestProseAnswerCannotSatisfyADeref(t *testing.T) {
 func TestDriverErrorIsProjectedAsErr(t *testing.T) {
 	eng, store := structuredEngine(t, erroring{msg: "driver error: no credentials"})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
 		},
@@ -171,13 +174,13 @@ func TestDerefReadsAFencedAnswer(t *testing.T) {
 	eng, store := structuredEngine(t, structured{r: "I read the handler and both callers.\n\n" +
 		"```tony\n{severity: high, findings: [{id: \"f1\"}]}\n```\n\nHappy to write the patch."})
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{
+			OnDone: &action.Action{Patch: entity.Obj{
 				"stage":    "reviewed",
 				"severity": ".[data.severity]",
 				"first":    ".[data.findings[0].id]",

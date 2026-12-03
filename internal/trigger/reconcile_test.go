@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/runner"
@@ -70,7 +73,7 @@ func TestARuleHeldForARunnerArmsWhenOneRegisters(t *testing.T) {
 }
 
 // scriptRule is a rule whose one spawn is a script.
-func scriptRule(t *testing.T) Trigger {
+func scriptRule(t *testing.T) rules.Trigger {
 	t.Helper()
 	return mustParseCharter(t, `
 - name: run
@@ -81,7 +84,7 @@ func scriptRule(t *testing.T) Trigger {
 
 // placeRecord writes a rule's record with no install, as a restore finds one: the follow places
 // it, vetted as the engine places a rule (RunnersToCome).
-func placeRecord(t *testing.T, eng *Engine, rule Trigger) {
+func placeRecord(t *testing.T, eng *Engine, rule rules.Trigger) {
 	t.Helper()
 	if _, err := eng.persist(rule, "", true); err != nil {
 		t.Fatalf("writing the record of %s: %v", rule.Name, err)
@@ -96,15 +99,15 @@ func TestAnInstallAnswersOnceAcceptedAndArmsBehindIt(t *testing.T) {
 	store.Set(entity.WatchRefused, errors.New("context deadline exceeded"))
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("a store that did not open the watch refused the install: %v", err)
 	}
 	waitArmingSays(t, eng, "review", "the store refused its watch, and is asked again: ")
-	if n := eng.NotesOn(Trigger{Name: "review"}); n.Waits == "" || !n.Arming {
+	if n := eng.NotesOn(rules.Trigger{Name: "review"}); n.Waits == "" || !n.Arming {
 		t.Fatalf("notes = %+v; want the rule arming", n)
 	}
 	store.Set(entity.WatchOpen, nil)

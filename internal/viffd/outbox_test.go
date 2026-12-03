@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -57,7 +57,7 @@ func TestAPackageDeclaresAnOutbox(t *testing.T) {
 		t.Fatalf("install: %s: %s", resp.Status, bodyOf(t, resp))
 	}
 	decl, ok, _ := srv.Store.Get(charter.PackageRef("demo.announce"))
-	if got := trigger.SendsOf(decl.Payload); !ok || len(got) != 1 ||
+	if got := send.Of(decl.Payload); !ok || len(got) != 1 ||
 		got[0].From != "demo.announce.out.slack" || got[0].To != slackOut {
 		t.Fatalf("the declaration records %v, want demo.announce.out.slack → %s", got, slackOut)
 	}

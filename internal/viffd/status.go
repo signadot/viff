@@ -8,6 +8,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -294,7 +295,7 @@ func (c *charterCensus) node() *ir.Node {
 
 // strataNames is the installed levels, low to high — Strata() already sorts, and the order is
 // what a reader is after: which level a derive may land in, relative to the rest.
-func strataNames(ss []trigger.Stratum) []string {
+func strataNames(ss []strata.Stratum) []string {
 	out := make([]string, 0, len(ss))
 	for _, s := range ss {
 		out = append(out, s.Name)

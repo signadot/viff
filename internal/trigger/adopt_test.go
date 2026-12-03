@@ -44,7 +44,7 @@ func TestAdoptMakesResumedTaskSteerable(t *testing.T) {
 	if n := len(eng.SelectFlow(mustSelect(t, "*", `demo.pr."1"`))); n != 1 {
 		t.Fatalf("the selection reached %d tasks, want 1 (adopted task not tracked)", n)
 	}
-	eng.HoldTask("review-demo.pr.1", true)
+	eng.tasks.HoldTask("review-demo.pr.1", true)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.paused {

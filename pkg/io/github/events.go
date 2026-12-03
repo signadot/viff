@@ -236,7 +236,7 @@ func (g *GitHub) targetComment(ref entity.Ref) (repo string, number int, id int6
 	return repo, n, i, true
 }
 
-// reflectComment answers for ONE comment, and covers exactly it.
+// reflectComment answers for ONE comment, and covers exactly it and the item it is on.
 //
 // It asks both endpoints, because a delivery says which kind of comment it was and this ref does
 // not — and inventing a `kind` segment in the address to carry that would put GitHub's plumbing
@@ -253,7 +253,22 @@ func (g *GitHub) reflectComment(ctx context.Context, repo string, number int, id
 		err := g.api.get(ctx, "/repos/"+repo+"/"+where.path+"/comments/"+strconv.FormatInt(id, 10), &c)
 		switch {
 		case err == nil:
-			rn.Add(g.CommentRef(repo, number, c.ID), commentPayload(repo, c, where.kind))
+			// WITH THE ITEM IT IS ON, AND AFTER IT, as a repository pass has it (reflectRepo):
+			// a rule about a comment reads its pull request, and a delivery about a comment can
+			// arrive before any pass has written that. So the item is read too and written
+			// first, under its own cover.
+			item, err := g.commentedItem(ctx, repo, number, where.kind, nil)
+			if err != nil {
+				return viffio.Reflection{}, err
+			}
+			if len(item.Entities) > 0 {
+				rn.Covers = append(rn.Covers, item.Covers...)
+				rn.Entities = append(rn.Entities, item.Entities...)
+				rn.Add(g.CommentRef(repo, number, c.ID), commentPayload(repo, c, where.kind))
+				return rn, nil
+			}
+			// GitHub has the comment and no item for it: left out, and so gone, as a comment
+			// whose item a pass does not carry is.
 			return rn, nil
 		case NotFound(err):
 			continue

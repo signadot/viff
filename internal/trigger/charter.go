@@ -21,6 +21,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/systems"
 )
@@ -30,7 +31,7 @@ import (
 func (e *Engine) record(doc *ir.Node) entity.Payload { return e.recordObj(doc).Payload() }
 
 func (e *Engine) recordObj(doc *ir.Node) entity.Obj {
-	return charter.Payload(doc, e.scope, e.confine.stamp())
+	return charter.Payload(doc, e.scope, e.confine.Stamp())
 }
 
 // installer is who an install acting as `as` is by: `as`, or the principal the engine's own
@@ -44,10 +45,10 @@ func (e *Engine) installer(as string) string {
 
 // RuleRef is where the rule of this name stands in this engine's charter, and StratumRef a
 // level: the address its content is at, and the one its perms record is about.
-func (e *Engine) RuleRef(name string) entity.Ref { return charter.RuleRef(e.confine.stamp(), name) }
+func (e *Engine) RuleRef(name string) entity.Ref { return charter.RuleRef(e.confine.Stamp(), name) }
 
 func (e *Engine) StratumRef(name string) entity.Ref {
-	return charter.StratumRef(e.confine.stamp(), name)
+	return charter.StratumRef(e.confine.Stamp(), name)
 }
 
 // OwnerOf is whose the rule of this name is, and so who it fires as: the owner on its record
@@ -101,12 +102,13 @@ var ErrCharter = errors.New("the charter could not be written")
 // Its failure is RETURNED rather than logged, unlike the engine's reactive writes: this one
 // is on a request path (`viff c -a`), and the record is the rule, so a trigger that did not
 // persist is one the engine never runs. The installer hears that at install time.
-func (e *Engine) persist(t Trigger, as string, take bool) (int64, error) {
-	doc, err := t.ToTonyIR()
+func (e *Engine) persist(t rules.Trigger, as string, take bool) (int64, error) {
+	d := t.Detached() // t is, or is about to be, the engine's own (rules.Trigger.Detached)
+	doc, err := d.ToTonyIR()
 	if err != nil {
 		return 0, fmt.Errorf("trigger %q: encoding it for the charter: %w", t.Name, err)
 	}
-	ref := charter.RuleRef(e.confine.stamp(), t.Name)
+	ref := charter.RuleRef(e.confine.Stamp(), t.Name)
 	// The installing task is written with the rule, or taken off: a write merges, and a rule a
 	// person installs over a task's is theirs, held by nothing the task was.
 	rec := e.recordObj(doc)
@@ -160,7 +162,7 @@ func (e *Engine) takeForTheSystem(ref entity.Ref, as string) error {
 // name nothing holds take this same path, with no second one. Its failure is returned: the
 // record is the rule, so a delete that did not land is a removal that did not happen.
 func (e *Engine) forget(name string) (int64, error) {
-	ref := charter.RuleRef(e.confine.stamp(), name)
+	ref := charter.RuleRef(e.confine.Stamp(), name)
 	_, rev, err := e.store.Write(entity.Write{At: ref.At()})
 	if err != nil {
 		return 0, fmt.Errorf("%w: trigger %q: deleting %s: %w", ErrCharter, name, ref, err)
@@ -175,19 +177,19 @@ func (e *Engine) forget(name string) (int64, error) {
 // name is what a spawn id and a chain are built from, while the address is what a removal
 // deletes — so installing under one and deleting under the other would leave a rule nothing
 // can get rid of.
-func ruleOf(rec charter.Record) (Trigger, error) {
+func ruleOf(rec charter.Record) (rules.Trigger, error) {
 	if rec.Spec == nil {
-		return Trigger{}, fmt.Errorf("charter %s: no %s field", rec.Ref, charter.SpecField)
+		return rules.Trigger{}, fmt.Errorf("charter %s: no %s field", rec.Ref, charter.SpecField)
 	}
-	var t Trigger
+	var t rules.Trigger
 	if err := t.FromTonyIR(rec.Spec); err != nil {
-		return Trigger{}, fmt.Errorf("charter %s: %w", rec.Ref, err)
+		return rules.Trigger{}, fmt.Errorf("charter %s: %w", rec.Ref, err)
 	}
 	t.Task = rec.Task
 	if rec.TaskEnvironment != nil && t.Task != "" {
 		var env systems.Environment
 		if err := env.FromTonyIR(rec.TaskEnvironment); err != nil {
-			return Trigger{}, fmt.Errorf("charter %s: %s: %w", rec.Ref, charter.TaskEnvironmentField, err)
+			return rules.Trigger{}, fmt.Errorf("charter %s: %s: %w", rec.Ref, charter.TaskEnvironmentField, err)
 		}
 		t.TaskEnvironment = &env
 	}
@@ -195,7 +197,7 @@ func ruleOf(rec charter.Record) (Trigger, error) {
 	// the check is against the tail: what has to agree is the NAME, and the package half of the
 	// address is not part of it.
 	if t.Name != rec.Name {
-		return Trigger{}, fmt.Errorf("charter %s: the rule names itself %q; a rule is addressed by its "+
+		return rules.Trigger{}, fmt.Errorf("charter %s: the rule names itself %q; a rule is addressed by its "+
 			"name, so it would install as one trigger and be removed as another", rec.Ref, t.Name)
 	}
 	return t, nil

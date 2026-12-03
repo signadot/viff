@@ -39,7 +39,7 @@
 //
 //	Charters and schedules
 //	GET    /charter?at=                       -                     the charter tree
-//	GET    /charter/{name}?at=                -                     trigger.Trigger
+//	GET    /charter/{name}?at=                -                     rules.Trigger
 //	POST   /charter?at=&prune=                -                     Installed                    charter.go
 //	POST   /charter/check?at=                 -                     CharterCheck                 charter.go
 //	DELETE /charter/{name}?at=                -                     204
@@ -49,7 +49,7 @@
 //
 //	Flows
 //	GET    /flows                             -                     []FlowRow                    flows.go
-//	GET    /flow/tree                         -                     []trigger.FlowTree
+//	GET    /flow/tree                         -                     []flowtree.Tree
 //	POST   /flow/suspend                      FlowSelect            FlowRow                      flows.go
 //	POST   /flow/resume                       FlowSelect            FlowRow                      flows.go
 //	POST   /flow/say                          FlowSelect            Steered                      flows.go
@@ -170,7 +170,7 @@
 // Some acts still answer differently from their neighbours, and are listed here until they are
 // made to agree:
 //   - GET /state answers entity.Paths with `?paths`, GET /charter/{name} answers a
-//     trigger.Stratum for a level's name, and GET /asks answers the docket's DocketRows with
+//     strata.Stratum for a level's name, and GET /asks answers the docket's DocketRows with
 //     `?waiting=me`, `?all=true` or `?served=true`.
 //   - POST /tasks answers 200 where the Runner API answers 201.
 //   - GET /runners/{name}/check writes what the runner described; POST /runners/hello is the

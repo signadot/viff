@@ -6,6 +6,11 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/firing"
+	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -51,7 +56,7 @@ func TestTheOldSpellingIsRefusedInADerive(t *testing.T) {
 // out null names no address, so the firing is refused rather than writing every such element to
 // one place called "null".
 func TestEachKeyComposesAndRefusesNull(t *testing.T) {
-	engineFor := func(t *testing.T, key string) (*Engine, entity.Store, Trigger) {
+	engineFor := func(t *testing.T, key string) (*Engine, entity.Store, rules.Trigger) {
 		t.Helper()
 		trigs, _, strata, _, ok := parseBlock(`
 - name: reflected
@@ -85,7 +90,7 @@ func TestEachKeyComposesAndRefusesNull(t *testing.T) {
 		return eng, store, trigs[0]
 	}
 	subj := entity.RefAt("git", "commit", "viff/abc")
-	fire := func(t *testing.T, eng *Engine, store entity.Store, tr Trigger, findings string) error {
+	fire := func(t *testing.T, eng *Engine, store entity.Store, tr rules.Trigger, findings string) error {
 		t.Helper()
 		payload, err := codec.ParseNode([]byte(`{reviewed: pending, f: `+findings+`}`), codec.Tony)
 		if err != nil {
@@ -94,8 +99,8 @@ func TestEachKeyComposesAndRefusesNull(t *testing.T) {
 		if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 			t.Fatal(err)
 		}
-		oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-		_, err = tr.Action.applyOne("fan", oc, subj, eng, fromSubject)
+		oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
+		_, err = eng.apply.ApplyOne(tr.Action, "fan", oc, subj, refs.FromSubject)
 		return err
 	}
 
@@ -137,13 +142,13 @@ func TestEachKeyComposesAndRefusesNull(t *testing.T) {
 // writes null — the task said nothing structured — where reading into it would be a refusal.
 func TestAHookWritesNullDataForATaskWithNoDocument(t *testing.T) {
 	eng, store := hookResultEngine(t, "SHIPIT")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Patch: entity.Obj{"stage": "reviewed", "report": ".[data]", "said": ".[result]"}.Payload(),
 			},
 		},
@@ -172,10 +177,10 @@ func TestAnExpressionThatDoesNotParseIsRefusedAtInstall(t *testing.T) {
 		"in a list item": entity.Obj{"x": []any{"ok", ".[)]"}}.Payload(),
 	} {
 		eng, _ := newEng(t)
-		err := eng.AddTrigger(Trigger{
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "unparsed",
-			Condition: Condition{Subject: prSubject("open")},
-			Action:    Action{Patch: patch},
+			Condition: condition.Condition{Subject: prSubject("open")},
+			Action:    action.Action{Patch: patch},
 		})
 		if err == nil || !strings.Contains(err.Error(), "does not parse") {
 			t.Errorf("%s: install = %v, want it refused as not parsing", why, err)
@@ -243,10 +248,10 @@ func TestAWholeMapOrListLiteralIsRefusedAtInstall(t *testing.T) {
 func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "absent",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "done",
 			"f":     entity.Obj{"findings": ".[subject.value.missing]"}.Payload(),
 		}.Payload()},
@@ -259,8 +264,8 @@ func TestAFieldThatIsNotThereRefusesTheFiring(t *testing.T) {
 	if _, _, err := store.Write(entity.Write{At: subj.At(), Value: payload}); err != nil {
 		t.Fatal(err)
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}, ev: entity.Event{Ref: subj, To: payload}}
-	_, err := tr.Action.applyOne("absent", oc, subj, eng, fromSubject)
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}, Event: entity.Event{Ref: subj, To: payload}}
+	_, err := eng.apply.ApplyOne(tr.Action, "absent", oc, subj, refs.FromSubject)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("firing = %v, want it refused for the absent field", err)
 	}

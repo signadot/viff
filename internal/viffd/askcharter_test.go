@@ -15,9 +15,9 @@ import (
 	"go.viff.dev/viff/pkg/mirror"
 )
 
-// asking is a started viff, which asks as every viff instance does: the verb writes an ask and viffd
+// askingViff is a started viff, which asks as every viff instance does: the verb writes an ask and viffd
 // poses it, and the seed holds out creating an ask to everyone.
-func asking(t *testing.T) (*Server, *httptest.Server) {
+func askingViff(t *testing.T) (*Server, *httptest.Server) {
 	t.Helper()
 	return askingOn(t, testServer(t))
 }
@@ -86,7 +86,7 @@ func thenTaskOf(t *testing.T, srv *Server, ref entity.Ref) entity.Entity {
 // AN ASK, END TO END: victor asks oscar, with what follows a yes; the ask is posed to oscar
 // alone, oscar's yes is recorded on it, and its then runs as a task that is victor's.
 func TestAnAskIsAnsweredAndItsThenRunsForTheAsker(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Review viff/ask?", to: [oscar@example.com], on: [{match: {verdict: proceed}, then: {spawn: {prompt: "merge viff/ask to main", environment: {systems: {network: {mode: open}}}}}}]}`))
 	land := mirror.AskRef(id)
@@ -122,7 +122,7 @@ func TestAnAskIsAnsweredAndItsThenRunsForTheAsker(t *testing.T) {
 // A THEN'S RECORD SAYS WHAT IT RUNS UNDER: the policy its asker wrote beside the script, as a
 // spawn's is.
 func TestAThenRunsRecordCarriesItsPolicy(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: tag, question: "Tag v1?", to: [oscar@example.com],
 		on: [{match: {verdict: proceed}, then: {spawn: {script: "true", environment: {systems: {network: {mode: open}, question: {ask: {}}}}, autonomy: [{match: {system: question}, then: allow}, {then: deny}]}}}]}`))
@@ -143,7 +143,7 @@ func TestAThenRunsRecordCarriesItsPolicy(t *testing.T) {
 // A THEN'S AUTONOMY IS CHECKED WHEN IT IS ASKED, as a run's is when it is started: a row that is no
 // row, or an autonomy beside an answer, which runs nothing, is refused and no ask stands.
 func TestAThensAutonomyIsCheckedWhenAsked(t *testing.T) {
-	_, ts := asking(t)
+	_, ts := askingViff(t)
 	for _, then := range []string{
 		`{spawn: {prompt: "go", environment: {systems: {network: {mode: open}}}, autonomy: [{then: sometimes}]}}`,
 		`{spawn: {prompt: "go", environment: {systems: {network: {mode: open}}}, autonomy: [{match: {verb: push}, then: allow}, {then: deny}]}}`,
@@ -160,7 +160,7 @@ func TestAThensAutonomyIsCheckedWhenAsked(t *testing.T) {
 // AN ASK WITHOUT A THEN IS A VOTE: open to anyone where it names nobody, and the answer is all it
 // leaves.
 func TestAnAskWithoutAThenIsAVote(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	id := askID(t, ask(t, "user:victor@example.com", ts.URL, `{name: name, question: "Call it runviff?"}`))
 	name := mirror.AskRef(id)
 	posed(t, srv, name)
@@ -174,7 +174,7 @@ func TestAnAskWithoutAThenIsAVote(t *testing.T) {
 
 // A NO IS RECORDED AND RUNS NOTHING: the ask records `answer: no`, and its then is never a task.
 func TestANoToAnAskIsRecordedAndRunsNothing(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge viff/ask?", to: [oscar@example.com], on: [{match: {verdict: proceed}, then: {spawn: {prompt: "merge viff/ask to main", environment: {systems: {network: {mode: open}}}}}}]}`))
 	land := mirror.AskRef(id)
@@ -195,7 +195,7 @@ func TestANoToAnAskIsRecordedAndRunsNothing(t *testing.T) {
 // AN ASK IS NOT ANSWERED BY ITS ASKER: the asker owns the record, and answering it is still whom
 // it asks'.
 func TestAnAskIsNotAnsweredByItsAsker(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor = "user:victor@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	posed(t, srv, mirror.AskRef(id))

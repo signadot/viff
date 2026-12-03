@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -23,7 +24,7 @@ func TestACharterRuleFiresOnAPendingQuestion(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	eng.Start(t.Context())
 
-	var trig Trigger
+	var trig rules.Trigger
 	if err := codec.Unmarshal([]byte(`{
 		name: escalate-writes,
 		condition: {

@@ -6,6 +6,9 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"go.viff.dev/viff/internal/trigger/advise"
+	"go.viff.dev/viff/internal/trigger/rules"
 )
 
 // A RULE OF THE CHARTER IS ARMED OR PENDING. Armed, it is in e.triggers with its watches
@@ -95,7 +98,7 @@ func (c cause) String() string {
 // and installed again under the same name while a pass was opening the first one's watches is
 // not the rule that pass vetted, and arm answers no to it (git-issue wv2pp5j0).
 type held struct {
-	Trigger
+	rules.Trigger
 	cause cause
 	gen   uint64
 	// settled is closed once a pass has answered for this entry: it armed, it was removed, or
@@ -106,7 +109,7 @@ type held struct {
 }
 
 // hold puts a rule among the pending ones with this cause. Called with trigMu HELD.
-func (e *Engine) hold(t Trigger, c cause) {
+func (e *Engine) hold(t rules.Trigger, c cause) {
 	e.placed++
 	e.pending = append(e.pending, held{Trigger: t, cause: c, gen: e.placed, settled: make(chan struct{})})
 }
@@ -236,7 +239,7 @@ func (e *Engine) try(h held) {
 	}
 	if !h.cause.passing() {
 		// Advised as it arms: what a rule held for its stratum crosses is not known until then.
-		for _, w := range append(advise(h.Trigger), e.adviseDeriveClobber(h.Trigger)...) {
+		for _, w := range append(advise.On(h.Trigger), e.adviseDeriveClobber(h.Trigger)...) {
 			e.logger.Warn("charter", "trigger", h.Name, "note", w)
 		}
 		e.logger.Info("pending rule armed: what it waited for is here", "trigger", h.Name, "waited", h.cause.String())
@@ -324,16 +327,20 @@ func (e *Engine) Arming() []Pending {
 
 // Held returns the pending rules: each is written down, occupies its name and fires on nothing
 // until what it waits for is here (Pendings says what).
-func (e *Engine) Held() []Trigger {
+func (e *Engine) Held() []rules.Trigger {
 	e.trigMu.Lock()
 	defer e.trigMu.Unlock()
-	return e.pendingTriggers()
+	out := e.pendingTriggers()
+	for i, t := range out {
+		out[i] = t.Detached() // handed out, so the caller may encode it
+	}
+	return out
 }
 
 // pendingTriggers is the pending rules without their causes, for the walks over the charter
 // whole. Called with trigMu HELD.
-func (e *Engine) pendingTriggers() []Trigger {
-	out := make([]Trigger, 0, len(e.pending))
+func (e *Engine) pendingTriggers() []rules.Trigger {
+	out := make([]rules.Trigger, 0, len(e.pending))
 	for _, h := range e.pending {
 		out = append(out, h.Trigger)
 	}

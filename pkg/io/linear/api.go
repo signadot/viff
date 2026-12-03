@@ -116,9 +116,10 @@ func (a *api) query(ctx context.Context, q string, vars map[string]any, out any)
 		}
 		err := fmt.Errorf("linear: %s", strings.Join(msgs, "; "))
 		// A REFUSAL, where Linear says the error is the request's (`userError`); one it does not
-		// say that of is asked again, as before.
+		// say that of is asked again, as before. It is marked as the request's by type too
+		// (requestError), for a caller that looks a name up (lookup).
 		if refused {
-			return viffio.Permanent(err)
+			return viffio.Permanent(requestError{err})
 		}
 		return err
 	}
@@ -211,6 +212,12 @@ type pageInfo struct {
 	HasNextPage bool   `json:"hasNextPage"`
 	EndCursor   string `json:"endCursor"`
 }
+
+// requestError is an error Linear says is the request's own (`userError`): an issue that is not
+// there, an argument it will not take, an act the credential may not perform.
+type requestError struct{ error }
+
+func (r requestError) Unwrap() error { return r.error }
 
 // ── the two queries ──────────────────────────────────────────────────────────
 

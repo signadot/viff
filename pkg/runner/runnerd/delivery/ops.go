@@ -92,13 +92,20 @@ var ops = map[string]op{
 
 	OpGitHubCommentPR:    named(OpGitHubCommentPR, (*Server).githubComment, "repo", "pr").withBody(),
 	OpGitHubReplyComment: named(OpGitHubReplyComment, (*Server).githubComment, "repo", "pr", "comment").withBody(),
+	OpGitHubClosePR:      named(OpGitHubClosePR, (*Server).githubComment, "repo", "pr"),
 
 	OpGitIssuePull:       named(OpGitIssuePull, (*Server).gitIssuePull, "repo"),
 	OpGitIssuePush:       named(OpGitIssuePush, (*Server).gitIssuePush, "repo"),
 	OpGitHubIssueCreate:  named(OpGitHubIssueCreate, (*Server).githubIssue, "repo", "title").withBody(),
+	OpGitHubIssueUpdate:  named(OpGitHubIssueUpdate, (*Server).githubIssue, "repo", "issue", "title").withBody(),
+	OpGitHubIssueList:    named(OpGitHubIssueList, (*Server).githubIssue, "repo"),
+	OpGitHubIssueRead:    named(OpGitHubIssueRead, (*Server).githubIssue, "repo", "issue"),
 	OpGitHubIssueComment: named(OpGitHubIssueComment, (*Server).githubIssue, "repo", "issue").withBody(),
 	OpGitHubIssueClose:   named(OpGitHubIssueClose, (*Server).githubIssue, "repo", "issue"),
 	OpLinearIssueCreate:  named(OpLinearIssueCreate, (*Server).linearIssue, "team", "title").withBody(),
+	OpLinearIssueUpdate:  named(OpLinearIssueUpdate, (*Server).linearIssue, "issue", "title").withBody(),
+	OpLinearIssueList:    named(OpLinearIssueList, (*Server).linearIssue, "team"),
+	OpLinearIssueRead:    named(OpLinearIssueRead, (*Server).linearIssue, "issue"),
 	OpLinearIssueComment: named(OpLinearIssueComment, (*Server).linearIssue, "issue").withBody(),
 	OpLinearIssueClose:   named(OpLinearIssueClose, (*Server).linearIssue, "issue"),
 

@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -63,13 +66,13 @@ func TestCancelLiveCancelsWithoutHooks(t *testing.T) {
 		mirror.Reflect(store, id, h, mirror.Meta{Subject: spec.Subject, Chain: spec.Chain, Occurrence: spec.Occurrence})
 		return h
 	})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch:       entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:       &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnCancelled: &Action{Patch: entity.Obj{"stage": "hooked"}.Payload()},
+			OnCancelled: &action.Action{Patch: entity.Obj{"stage": "hooked"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatal(err)

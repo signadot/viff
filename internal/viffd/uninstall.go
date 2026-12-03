@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -53,7 +55,7 @@ func (s *Server) uninstall(ctx context.Context, store entity.Store, at string) e
 // beginUninstall starts the uninstall of the package at an address, or joins the one under way:
 // from its return the package is locked (lockedAt).
 func (s *Server) beginUninstall(store entity.Store, at string) (*uninstalling, error) {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +101,7 @@ func (s *Server) lockedAt(scope, at string) error {
 	if scope != "" || at == "" {
 		return nil
 	}
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil // no address: whoever resolves it says so
 	}
@@ -108,7 +110,7 @@ func (s *Server) lockedAt(scope, at string) error {
 	if s.uninstalls["at:"+confine.Stamp()] == nil {
 		return nil
 	}
-	return fmt.Errorf("%s: %w", confine.Stamp(), trigger.ErrClosing)
+	return fmt.Errorf("%s: %w", confine.Stamp(), apply.ErrClosing)
 }
 
 // stopAndTakeDown is one uninstall, start to end.

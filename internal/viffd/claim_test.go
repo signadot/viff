@@ -40,7 +40,7 @@ func claimAsk(t *testing.T, srv *Server, ref entity.Ref, res task.Resolution) {
 // and the yes's `then` never starts. bob's no again is that answer's own retry, and is told it
 // took.
 func TestTheClaimSettlesAQuestion(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const alice, bob, carol, dave = "user:alice@example.com", "user:bob@example.com", "user:carol@example.com", "user:dave@example.com"
 	id := askID(t, ask(t, alice, ts.URL, `{name: ship, question: "Ship?", to: [bob@example.com, carol@example.com, dave@example.com],
 		on: [{match: {verdict: proceed}, then: {spawn: {prompt: "announce it", environment: {systems: {network: {mode: open}}}}}}]}`))

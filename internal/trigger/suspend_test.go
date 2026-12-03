@@ -6,7 +6,17 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/parking"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -17,29 +27,29 @@ import (
 
 // suspending is an engine over store with a loaded table of its own and the given suspensions in
 // it, each held by holder.
-func suspending(t *testing.T, store entity.Store, holder string, shapes ...[3]string) (*Engine, *Suspensions) {
+func suspending(t *testing.T, store entity.Store, holder string, shapes ...[3]string) (*Engine, *suspend.Table) {
 	t.Helper()
 	eng := New(store, task.NewRegistry())
-	tbl := NewSuspensions()
+	tbl := suspend.NewTable()
 	tbl.Load(nil)
 	eng.SetSuspensions(tbl)
 	for _, sh := range shapes {
-		s, err := NewSuspension(sh[0], sh[1], sh[2], false)
+		s, err := suspend.New(sh[0], sh[1], sh[2], false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.Held = map[string]Holder{holder: {Why: "testing"}}
+		s.Held = map[string]suspend.Holder{holder: {Why: "testing"}}
 		tbl.Put(s)
 	}
 	return eng, tbl
 }
 
 // reviewRule is a level rule: every open PR is patched with what it is given.
-func reviewRule(name string, patch entity.Obj) Trigger {
-	return Trigger{
+func reviewRule(name string, patch entity.Obj) rules.Trigger {
+	return rules.Trigger{
 		Name:      name,
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: patch.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action:    action.Action{Patch: patch.Payload()},
 	}
 }
 
@@ -59,9 +69,9 @@ func stays(t *testing.T, s entity.Store, ref entity.Ref, field, want string) {
 // part: an empty subject is refused rather than read as every one. A subject is a path, so work
 // about no subject stands under none, `*` included.
 func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
-	sus := func(charter, rule, subject string, recursive bool) Suspension {
+	sus := func(charter, rule, subject string, recursive bool) suspend.Suspension {
 		t.Helper()
-		s, err := NewSuspension(charter, rule, subject, recursive)
+		s, err := suspend.New(charter, rule, subject, recursive)
 		if err != nil {
 			t.Fatalf("NewSuspension(%q, %q, %q, %v): %v", charter, rule, subject, recursive, err)
 		}
@@ -119,7 +129,7 @@ func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
 	if drift.CoversCharter([]string{"viff-dev"}, "claim") || sus("viff-dev.drift", "", "*", false).CoversCharter([]string{"viff-dev", "drift", "x"}, "claim") {
 		t.Error("a charter covers what stands above it, or a charter not recursive covers what is beneath it")
 	}
-	back, err := SuspensionOf(drift.Payload())
+	back, err := suspend.Of(drift.Payload())
 	if err != nil || back.ID() != drift.ID() {
 		t.Errorf("the record read back as %s (%v), want %s", back.ID(), err, drift.ID())
 	}
@@ -132,7 +142,7 @@ func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
 
 	// A row's charter, printed as --charter, reads back as the suspension it came from.
 	for _, flag := range []string{"viff-dev.drift", "viff-dev.drift:claim", ":review", ":", "*", "*:review"} {
-		address, rule := ParseCharterFlag(flag)
+		address, rule := suspend.ParseCharterFlag(flag)
 		if got := sus(address, rule, "*", false).CharterFlag(); got != flag {
 			t.Errorf("--charter %s reads back as %s", flag, got)
 		}
@@ -156,7 +166,7 @@ func TestASuspensionIsAddressedAsAFlowIs(t *testing.T) {
 		{"*", "demo.pr.1[0]", false},            // an element of a payload is not a subject
 		{"*", "demo.pr.1 {stage: open}", false}, // nor is a predicate over one
 	} {
-		if s, err := NewSuspension(bad.charter, "", bad.subject, bad.recursive); err == nil {
+		if s, err := suspend.New(bad.charter, "", bad.subject, bad.recursive); err == nil {
 			t.Errorf("NewSuspension(%q, %q, recursive %v) accepted as %s", bad.charter, bad.subject, bad.recursive, s.ID())
 		}
 	}
@@ -186,18 +196,13 @@ func TestASuspendedRuleIsSkippedBeforeItsWatermark(t *testing.T) {
 	stays(t, store, pr1, "triaged", "")
 	stays(t, store, pr1, "stage", "open")
 	stays(t, store, pr2, "stage", "open")
-	eng.seenMu.Lock()
-	var seen int64
-	if s := eng.seen["review"]; s != nil {
-		seen = s.high
-	}
-	eng.seenMu.Unlock()
+	seen := eng.edge.Highest("review")
 	if seen != 0 {
 		t.Fatalf("review's watermark moved to %d while it was suspended whole", seen)
 	}
-	s, _ := NewSuspension("", "review", "*", false)
+	s, _ := suspend.New("", "review", "*", false)
 	tbl.Lift(s.ID())
-	if first, _ := eng.firstSight("review", store.Rev()); !first {
+	if first, _ := eng.edge.FirstSight("review", store.Rev()); !first {
 		t.Fatal("the head is not a first sight for review once lifted: its replay would be refused")
 	}
 }
@@ -220,14 +225,10 @@ func TestASuspendedFiringCountsNoTrip(t *testing.T) {
 		}
 		// A commit this engine wrote deep in a chain, about the subject.
 		rev := int64(99)
-		eng.chainMu.Lock()
-		eng.causes[rev] = link{depth: 5, chain: "review", parent: 98}
-		eng.chainMu.Unlock()
+		eng.causal.Seed(rev, causal.Link{Depth: 5, Chain: "review", Parent: 98})
 		c := entity.Commit{Rev: rev, Changes: []entity.Event{{Ref: pr1}}}
 		eng.fireSubjects(context.Background(), trig, c, []entity.Ref{pr1})
-		eng.chainMu.Lock()
-		trips := eng.trips
-		eng.chainMu.Unlock()
+		trips := eng.causal.TripCount()
 		if suspended && trips != 0 {
 			t.Fatalf("a suspended firing counted %d trips", trips)
 		}
@@ -248,7 +249,7 @@ func TestASuspendedSubjectRefusesAFiringsWriteAndTakesAHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, chain := range []string{"review", "review.approval.onDenied"} {
-		if err := eng.patchEntity(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err == nil {
+		if err := eng.writer.PatchSubject(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err == nil {
 			t.Fatalf("a write by %s about a suspended subject landed", chain)
 		}
 	}
@@ -256,7 +257,7 @@ func TestASuspendedSubjectRefusesAFiringsWriteAndTakesAHooks(t *testing.T) {
 		t.Fatal("a refused write left the subject written")
 	}
 	for _, chain := range []string{"review.onDone", "review.seq.1"} {
-		if err := eng.patchEntity(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err != nil {
+		if err := eng.writer.PatchSubject(chain, 0, pr1, pr1, entity.Obj{"stage": chain}.Payload()); err != nil {
 			t.Fatalf("%s's write about a suspended subject was refused: %v", chain, err)
 		}
 	}
@@ -332,8 +333,8 @@ func TestOnlyTheSystemSuspendsTheSystemsRule(t *testing.T) {
 	if held := eng.holding("review", pr2); len(held) != 0 {
 		t.Fatalf("bob's suspension holds the system's rule: %v", held)
 	}
-	s, _ := NewSuspension("*", "", "demo.pr.2", false)
-	s.Held = map[string]Holder{"user:bob@example.com": {Why: "mine"}, "system:throttle": {Why: "the system's"}}
+	s, _ := suspend.New("*", "", "demo.pr.2", false)
+	s.Held = map[string]suspend.Holder{"user:bob@example.com": {Why: "mine"}, "system:throttle": {Why: "the system's"}}
 	tbl.Put(s)
 	if held := eng.holding("review", pr2); len(held) != 1 {
 		t.Fatalf("the system's suspension does not hold the system's rule: %v", held)
@@ -370,6 +371,7 @@ func (h *heldHandle) finish() {
 type spawned struct {
 	mu    sync.Mutex
 	by    map[string]*heldHandle
+	occ   map[string]int64 // the run each id was last spawned for (launch.Spec's Occurrence)
 	store entity.Store
 }
 
@@ -377,11 +379,24 @@ func (s *spawned) spawn(id string, spec launch.Spec) task.Handle {
 	h := &heldHandle{ch: make(chan task.Event, 1)}
 	s.mu.Lock()
 	s.by[id] = h
+	if s.occ == nil {
+		s.occ = map[string]int64{}
+	}
+	s.occ[id] = spec.Occurrence
 	s.mu.Unlock()
 	if s.store != nil {
 		mirror.Reflect(s.store, id, h, mirror.Meta{Subject: spec.Subject, Chain: spec.Chain, Occurrence: spec.Occurrence})
 	}
 	return h
+}
+
+// ended is the terminal record of id's last spawn, for a test that ends a task by hand: status,
+// and the run it is about, which every write the mirror makes names (the engine retires a task
+// only for a record of its own run).
+func (s *spawned) ended(id string, status task.Status) entity.Payload {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return entity.Obj{"status": string(status), "occurrence": s.occ[id]}.Payload()
 }
 
 func (s *spawned) get(id string) *heldHandle {
@@ -417,14 +432,14 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.ObserveScoped(ctx)
-	for _, trig := range []Trigger{
+	for _, trig := range []rules.Trigger{
 		{
 			Name:      "review",
-			Condition: Condition{Subject: prSubject("open")},
-			Action: Action{
+			Condition: condition.Condition{Subject: prSubject("open")},
+			Action: action.Action{
 				Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-				OnDone: &Action{
+				OnDone: &action.Action{
 					Patch: entity.Obj{"stage": "reviewed"}.Payload(),
 					Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge"},
 				},
@@ -432,11 +447,11 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		},
 		{
 			Name:      "pick",
-			Condition: Condition{Subject: prSubject("picking")},
-			Action: Action{
+			Condition: condition.Condition{Subject: prSubject("picking")},
+			Action: action.Action{
 				Patch: entity.Obj{"stage": "picked"}.Payload(),
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "pick"},
-				OnDone: &Action{
+				OnDone: &action.Action{
 					Patch: entity.Obj{"stage": "chosen"}.Payload(),
 					Spawn: &launch.Spec{Prompt: "act", Agent: &runner.Agent{Name: "viff"}},
 				},
@@ -444,11 +459,11 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		},
 		{
 			Name:      "triage",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
-			Action: Action{
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
+			Action: action.Action{
 				Patch:  entity.Obj{"stage": "triaging"}.Payload(),
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "triage"},
-				OnDone: &Action{Patch: entity.Obj{"stage": "triaged"}.Payload()},
+				OnDone: &action.Action{Patch: entity.Obj{"stage": "triaged"}.Payload()},
 			},
 		},
 	} {
@@ -463,8 +478,8 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 	pick := sp.wait(t, "pick@demo.pr.2")
 
 	for _, subj := range []string{"demo.pr.1", "demo.pr.2"} {
-		s, _ := NewSuspension("*", "", subj, false)
-		s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+		s, _ := suspend.New("*", "", subj, false)
+		s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 		tbl.Put(s)
 	}
 	review.finish()
@@ -486,7 +501,7 @@ func TestAHookLandsAndItsLaunchParks(t *testing.T) {
 		t.Fatalf("a hook under a suspension posed a selection: %+v", p)
 	}
 
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
 	tbl.Lift(s.ID())
 	sp.wait(t, "review.onDone@demo.pr.1")
 	if n := eng.Parked(); n != 1 {
@@ -521,20 +536,20 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.ObserveScoped(ctx)
-	for _, trig := range []Trigger{
+	for _, trig := range []rules.Trigger{
 		{
 			Name:      "review",
-			Condition: Condition{Subject: prSubject("open")},
-			Action: Action{
+			Condition: condition.Condition{Subject: prSubject("open")},
+			Action: action.Action{
 				Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-				OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "notify"}},
+				OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "notify"}},
 			},
 		},
 		{
 			Name:      "merge",
-			Condition: Condition{Subject: prSubject("reviewed")},
-			Action:    Action{Patch: entity.Obj{"stage": "merging"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge"}},
+			Condition: condition.Condition{Subject: prSubject("reviewed")},
+			Action:    action.Action{Patch: entity.Obj{"stage": "merging"}.Payload(), Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge"}},
 		},
 	} {
 		if err := eng.AddTrigger(trig); err != nil {
@@ -544,12 +559,12 @@ func TestDrainingRefusesAFiringWhileAParkedLaunchStarts(t *testing.T) {
 
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	sp.wait(t, "review@demo.pr.1")
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
-	s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 	tbl.Put(s)
 	// Ended on its record, which is what ends a task for the engine. By hand: these tasks have
 	// no mirror, whose own writes during the lift would move the head the lift arms at.
-	entitytest.Set(t, store, mirror.Ref("review@demo.pr.1"), entity.Obj{"status": string(task.Done)}.Payload())
+	entitytest.Set(t, store, mirror.Ref("review@demo.pr.1"), sp.ended("review@demo.pr.1", task.Done))
 	waitStage(t, store, prRef("1"), "reviewed")
 	stays(t, store, prRef("1"), "stage", "reviewed") // merge is refused about it while suspended
 
@@ -582,11 +597,11 @@ func TestAPoseIsWithdrawnByEitherAndAskedAgainAfterOne(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.ObserveScoped(ctx)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ship",
-		Condition: Condition{Subject: prSubject("open")},
-		Gates:     []Gate{{Name: "ok", Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Gates:     []gate.Gate{{Name: "ok", Mode: "ask"}},
+		Action:    action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -613,8 +628,8 @@ func TestAPoseIsWithdrawnByEitherAndAskedAgainAfterOne(t *testing.T) {
 	}
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	asked := waitPending(1)[0]
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
-	s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 
 	tbl.Put(s)
 	waitPending(0)
@@ -649,15 +664,15 @@ func TestALiftActsOnTheWorldAsItStands(t *testing.T) {
 	rel := entity.RefAt("ci", "status", "release")
 	job := entity.RefAt("demo", "job", "1")
 	entitytest.Set(t, store, rel, entity.Obj{"state": "red"}.Payload())
-	for _, trig := range []Trigger{
+	for _, trig := range []rules.Trigger{
 		reviewRule("review", entity.Obj{"stage": "reviewed"}),
 		{
 			Name: "start",
-			Condition: Condition{
-				On:      MatchWhen(Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
-				Subject: Match{"path": pathOf("demo", "job", "*"), "value": map[string]any{"stage": "waiting"}},
+			Condition: condition.Condition{
+				On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
+				Subject: match.Match{"path": pathOf("demo", "job", "*"), "value": map[string]any{"stage": "waiting"}},
 			},
-			Action: Action{Patch: entity.Obj{"stage": "started"}.Payload()},
+			Action: action.Action{Patch: entity.Obj{"stage": "started"}.Payload()},
 		},
 	} {
 		if err := eng.AddTrigger(trig); err != nil {
@@ -673,7 +688,7 @@ func TestALiftActsOnTheWorldAsItStands(t *testing.T) {
 	stays(t, store, prRef("1"), "stage", "open")
 
 	for _, rule := range []string{"review", "start"} {
-		s, _ := NewSuspension("", rule, "*", false)
+		s, _ := suspend.New("", rule, "*", false)
 		tbl.Lift(s.ID())
 	}
 	waitStage(t, store, prRef("1"), "reviewed")
@@ -735,9 +750,9 @@ func TestARulePatchesARowThatHoldsSomebodyElsesPlace(t *testing.T) {
 	}
 }
 
-// parking is a deploy run under way in an engine with a suspension table: its first element's
+// parkingEngine is a deploy run under way in an engine with a suspension table: its first element's
 // task running, about demo.pr.1.
-func parking(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *Suspensions, entity.Store, *spawned, *heldHandle) {
+func parkingEngine(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *suspend.Table, entity.Store, *spawned, *heldHandle) {
 	t.Helper()
 	store := entitytest.Store(t)
 	eng, tbl, sp, _ := deploying(t, store, deploy(), spawn)
@@ -747,7 +762,7 @@ func parking(t *testing.T, spawn func(*spawned) Spawner) (*Engine, *Suspensions,
 
 // deploying is an engine with a suspension table holding shapes, a rule and a spawner, observing
 // a store: one viff instance over it. The func it answers ends it.
-func deploying(t *testing.T, store entity.Store, rule Trigger, spawn func(*spawned) Spawner, shapes ...[3]string) (*Engine, *Suspensions, *spawned, func()) {
+func deploying(t *testing.T, store entity.Store, rule rules.Trigger, spawn func(*spawned) Spawner, shapes ...[3]string) (*Engine, *suspend.Table, *spawned, func()) {
 	t.Helper()
 	eng, tbl := suspending(t, store, "user:tester", shapes...)
 	sp := &spawned{by: map[string]*heldHandle{}, store: store}
@@ -766,13 +781,13 @@ func deploying(t *testing.T, store entity.Store, rule Trigger, spawn func(*spawn
 	return eng, tbl, sp, cancel
 }
 
-func suspendPR1(t *testing.T, tbl *Suspensions) Suspension {
+func suspendPR1(t *testing.T, tbl *suspend.Table) suspend.Suspension {
 	t.Helper()
-	s, err := NewSuspension("*", "", "demo.pr.1", false)
+	s, err := suspend.New("*", "", "demo.pr.1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Held = map[string]Holder{"user:tester": {Why: "hold"}}
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "hold"}}
 	tbl.Put(s)
 	return s
 }
@@ -793,12 +808,12 @@ func waitFacts(t *testing.T, store entity.Store, what string, ok func(map[string
 // that would start a task is parked, and the run holds there, its claim standing and its onDone
 // not run. The lift starts the task, and its end finishes the run.
 func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
-	eng, tbl, store, sp, build := parking(t, func(sp *spawned) Spawner { return sp.spawn })
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	eng, tbl, store, sp, build := parkingEngine(t, func(sp *spawned) Spawner { return sp.spawn })
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	s := suspendPR1(t, tbl)
 	build.finish()
 	waitField(t, store, prRef("1"), "built", "yes")
-	waitFacts(t, store, "step 2", func(f map[string]any) bool { return f[seqStep] == int64(2) })
+	waitFacts(t, store, "step 2", func(f map[string]any) bool { return f[apply.SeqStep] == int64(2) })
 	stays(t, store, prRef("1"), "stage", "open")
 	if sp.get(elementID(eng, 2)) != nil {
 		t.Fatal("an element's task started about a suspended subject")
@@ -806,14 +821,14 @@ func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
 	if n := eng.Parked(); n != 1 {
 		t.Fatalf("%d launches parked, want the third element's", n)
 	}
-	if f := charterFacts(t, store); f[seqDone] != nil || !claimStands(t, store, runID) {
+	if f := charterFacts(t, store); f[apply.SeqDone] != nil || !claimStands(t, store, runID) {
 		t.Fatalf("the run did not wait at its parked element: facts %v, claim stands %v", f, claimStands(t, store, runID))
 	}
 
 	tbl.Lift(s.ID())
 	sp.wait(t, elementID(eng, 2)).finish()
 	waitStage(t, store, prRef("1"), "shipped")
-	waitFacts(t, store, "done", func(f map[string]any) bool { return f[seqDone] == true && f[seqStep] == int64(3) })
+	waitFacts(t, store, "done", func(f map[string]any) bool { return f[apply.SeqDone] == true && f[apply.SeqStep] == int64(3) })
 	waitUntilGone(t, store, runID)
 }
 
@@ -821,7 +836,7 @@ func TestASequenceWaitsAtAnElementASuspensionParks(t *testing.T) {
 // its run on: the run ends there, saying why, and lets go of the subject.
 func TestAParkedElementThatDoesNotStartEndsItsRun(t *testing.T) {
 	var eng *Engine
-	eng, tbl, store, _, build := parking(t, func(sp *spawned) Spawner {
+	eng, tbl, store, _, build := parkingEngine(t, func(sp *spawned) Spawner {
 		return func(id string, spec launch.Spec) task.Handle {
 			if eng != nil && id == elementID(eng, 2) {
 				return nil
@@ -829,14 +844,14 @@ func TestAParkedElementThatDoesNotStartEndsItsRun(t *testing.T) {
 			return sp.spawn(id, spec)
 		}
 	})
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	s := suspendPR1(t, tbl)
 	build.finish()
 	// Parked, and not only at step 2: the step is written before its next element is tried.
 	waitFacts(t, store, "its third element parked", func(map[string]any) bool { return eng.Parked() == 1 })
 	tbl.Lift(s.ID())
-	waitFacts(t, store, "ended", func(f map[string]any) bool { return f[seqEnded] == seqEndedError })
-	if f := charterFacts(t, store); f[seqReason] != errNotStarted.Error() {
+	waitFacts(t, store, "ended", func(f map[string]any) bool { return f[apply.SeqEnded] == apply.SeqEndedError })
+	if f := charterFacts(t, store); f[apply.SeqReason] != parking.ErrNotStarted.Error() {
 		t.Fatalf("run facts = %v, want the reason its element did not start", f)
 	}
 	waitUntilGone(t, store, runID)
@@ -865,12 +880,12 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 	eng, tbl, first, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	build := first.wait(t, elementID(eng, 0))
-	runID := spawnID(eng.idOwner(), chainID("deploy"), prRef("1"))
+	runID := ids.SpawnID(eng.idOwner(), ids.ChainID("deploy"), prRef("1"))
 	suspendPR1(t, tbl)
 	build.finish()
 	// Parked and recorded: the launch is listed a moment ahead of its record (park).
 	waitFacts(t, store, "its third element parked", func(map[string]any) bool {
-		recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parkedKind))
+		recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind))
 		return eng.Parked() == 1 && err == nil && len(entity.Fields(recs)) == 1
 	})
 	stop() // viff goes down
@@ -885,14 +900,14 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 	// Once the engine has looked its parked launches over, which it does as it opens and takes
 	// them off its list to do (releaseLaunches).
 	waitFacts(t, store, "the third element's launch parked after the restart", func(map[string]any) bool { return next.Parked() == 1 })
-	if f := charterFacts(t, store); f[seqEnded] != nil || f[seqDone] != nil || !claimStands(t, store, runID) {
+	if f := charterFacts(t, store); f[apply.SeqEnded] != nil || f[apply.SeqDone] != nil || !claimStands(t, store, runID) {
 		t.Fatalf("the run did not wait across the restart: facts %v, claim stands %v", f, claimStands(t, store, runID))
 	}
 	if sp.get(elementID(next, 2)) != nil {
 		t.Fatal("the parked element's task started about a suspended subject")
 	}
 
-	s, _ := NewSuspension("*", "", "demo.pr.1", false)
+	s, _ := suspend.New("*", "", "demo.pr.1", false)
 	nextTbl.Lift(s.ID())
 	ship := sp.wait(t, elementID(next, 2))
 	if spec := <-specs; spec.Prompt != "ship after done" {
@@ -901,7 +916,7 @@ func TestAParkedLaunchOutlivesARestart(t *testing.T) {
 	ship.finish()
 	waitStage(t, store, prRef("1"), "shipped")
 	waitUntilGone(t, store, runID)
-	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
+	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
 		t.Fatalf("the launch's record stands after it started: %v (err %v)", recs, err)
 	}
 }
@@ -922,9 +937,9 @@ func TestAShutEngineStartsNoParkedLaunch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	eng.ObserveScoped(ctx)
-	eng.park(parkedLaunch{a: rule.Action.Seq[2], chain: seqChain("deploy", 2), subj: prRef("1"), binding: launch.Binding{}})
+	eng.lot.Park(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Binding: launch.Binding{}})
 
-	eng.releaseLaunches() // what a lift does, with nothing holding the launch
+	eng.lot.Release() // what a lift does, with nothing holding the launch
 	if n := eng.Parked(); n != 1 || sp.get(elementID(eng, 2)) != nil {
 		t.Fatalf("a shut engine took up its parked launch: %d parked, started = %v", n, sp.get(elementID(eng, 2)) != nil)
 	}
@@ -943,7 +958,7 @@ func TestAParkedRecordWhoseTaskStartedIsRemoved(t *testing.T) {
 	rule := deploy()
 	first, _, _, stop := deploying(t, store, rule, func(sp *spawned) Spawner { return sp.spawn })
 	id := elementID(first, 2)
-	first.recordParked(parkedLaunch{a: rule.Action.Seq[2], chain: seqChain("deploy", 2), subj: prRef("1"), occurrence: 7, binding: launch.Binding{}})
+	first.lot.RecordParked(apply.Parked{Action: rule.Action.Seq[2], Chain: ids.SeqChain("deploy", 2), Subject: prRef("1"), Occurrence: 7, Binding: launch.Binding{}})
 	entitytest.Set(t, store, mirror.Ref(id), entity.Obj{"status": string(task.Done), "occurrence": 7}.Payload())
 	stop()
 
@@ -951,7 +966,7 @@ func TestAParkedRecordWhoseTaskStartedIsRemoved(t *testing.T) {
 	if n := next.Parked(); n != 0 || sp.get(id) != nil {
 		t.Fatalf("a launch whose task started was parked again: %d parked, started = %v", n, sp.get(id) != nil)
 	}
-	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
+	if recs, err := store.ScratchRead(entity.ViffRef(mirror.System, parking.ParkedKind)); err != nil || len(entity.Fields(recs)) != 0 {
 		t.Fatalf("the record of a launch whose task started stands: %v (err %v)", recs, err)
 	}
 }

@@ -11,6 +11,11 @@ import (
 	"github.com/signadot/tony-format/go-tony/mergeop"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -48,7 +53,7 @@ func restored(t *testing.T, eng *Engine) {
 }
 
 // charterOf is every rule standing in the engine's charter, armed or pending.
-func charterOf(eng *Engine) []Trigger { return append(eng.Triggers(), eng.Held()...) }
+func charterOf(eng *Engine) []rules.Trigger { return append(eng.Triggers(), eng.Held()...) }
 
 // logging gives an engine a logger whose lines the test can read.
 func logging(eng *Engine) *bytes.Buffer {
@@ -64,9 +69,9 @@ func TestCharterSurvivesARestart(t *testing.T) {
 	addr := entitytest.Addr(t)
 	first := entitytest.StoreAt(t, addr)
 	eng := New(first, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -87,9 +92,9 @@ func TestARulesTaskSurvivesARestart(t *testing.T) {
 	env := systems.Environment{Systems: systems.Systems{"git": {{
 		Attributes: map[string]string{"repo": "github.com/acme/app"}, Verbs: map[string][]systems.Shape{"fetch": {{}}},
 	}}}}
-	rule := Trigger{
+	rule := rules.Trigger{
 		Name:            "review",
-		Condition:       Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition:       condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:          setStage("reviewed"),
 		Task:            "installer",
 		TaskEnvironment: &env,
@@ -118,9 +123,9 @@ func TestRestoredTriggerActsOnWhatArrivedWhileDown(t *testing.T) {
 	addr := entitytest.Addr(t)
 	first := entitytest.StoreAt(t, addr)
 	eng := New(first, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -139,9 +144,9 @@ func TestRemovedTriggerStaysRemoved(t *testing.T) {
 	addr := entitytest.Addr(t)
 	first := entitytest.StoreAt(t, addr)
 	eng := New(first, task.AutoResolver{})
-	trig := Trigger{
+	trig := rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}
 	if err := eng.AddTrigger(trig); err != nil {
@@ -172,7 +177,7 @@ func TestCharterRoundTripsOperators(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
 	// Written the way a charter is, so the operators are the real thing.
-	var trig Trigger
+	var trig rules.Trigger
 	if err := codec.Unmarshal([]byte(`{
 		name: hotfix,
 		condition: {
@@ -261,10 +266,10 @@ func TestCharterRoundTripsOperators(t *testing.T) {
 func TestReinstallReplacesTheRule(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	trig := Trigger{
+	trig := rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: mm("demo.pr.*")},
-		Gates:     []Gate{{Name: "approval", Mode: "ask"}},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
+		Gates:     []gate.Gate{{Name: "approval", Mode: "ask"}},
 		Action:    setStage("reviewed"),
 	}
 	if err := eng.AddTrigger(trig); err != nil {
@@ -294,9 +299,9 @@ func TestUnreadableRuleIsReportedAndSkipped(t *testing.T) {
 	addr := entitytest.Addr(t)
 	first := entitytest.StoreAt(t, addr)
 	eng := New(first, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -322,9 +327,9 @@ func TestUnreadableRuleIsReportedAndSkipped(t *testing.T) {
 func TestRuleNameMustMatchItsAddress(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	trig := Trigger{
+	trig := rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: mm("demo.pr.*")},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
 		Action:    setStage("reviewed"),
 	}
 	doc, err := trig.ToTonyIR()
@@ -432,7 +437,7 @@ func TestARuleKeepsItsComments(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 
-	var installed Trigger
+	var installed rules.Trigger
 	if err := installed.FromTonyIR(node); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -504,14 +509,14 @@ func TestARuleKeepsEveryCommentItWasWrittenWith(t *testing.T) {
 		"  # the patch\n" +
 		"  patch: # merged into the subject\n" +
 		"    stage: reviewing # the new stage\n"
-	if err := eng.AddStratum(Stratum{Name: "base", Level: 1, Match: []Match{mm("demo")}}); err != nil {
+	if err := eng.AddStratum(strata.Stratum{Name: "base", Level: 1, Match: []match.Match{mm("demo")}}); err != nil {
 		t.Fatalf("AddStratum: %v", err)
 	}
 	node, err := codec.ParseNode([]byte(src), codec.Tony)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	var installed Trigger
+	var installed rules.Trigger
 	if err := installed.FromTonyIR(node); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -575,7 +580,7 @@ func TestAConditionKeepsItsFieldComments(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse: %v", err)
 		}
-		var tr Trigger
+		var tr rules.Trigger
 		if err := tr.FromTonyIR(node); err != nil {
 			t.Fatalf("decode: %v", err)
 		}

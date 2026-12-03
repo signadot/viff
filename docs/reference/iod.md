@@ -937,6 +937,17 @@ less than a minute, and one reflection often holds all three as one write.
 `-comments` with the most recent updates, and tombstones what leaves the window. A
 conversation is a stream with no bound, and a store that holds all of one is an archive.
 
+**A comment is written after its issue or pull request, and an item lasts as long as its
+comments are still arriving.** A pass writes the issues and pull requests before the
+comments, so a rule about a comment can read the item it is on. Where a comment in the window
+is on an item no listing returned (a pull request closed and past the settled window, or
+opened while the pass was reading), and the comment was updated no earlier than the oldest
+closed item the pass listed, the iod reads that item by its number and keeps it, at one
+request per such item per pass. A comment that is older than that, on an item past the
+settled window, is not kept: `-settled` bounds the comments on closed items as it bounds the
+closed items. A pass about one comment, which a delivery asks for, reads and writes the
+comment's item first too. A comment GitHub has no item for is not kept.
+
 The iod reads two listings of the whole repository:
 
 - conversation comments, which an issue has, and which the discussion of a pull request *is*;

@@ -6,6 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -42,7 +48,7 @@ func seqFacts(t *testing.T, store entity.Store, ref entity.Ref, trig string) ent
 	if !ok {
 		return nil
 	}
-	return entity.Get(entity.Get(entity.Get(e.Payload, ViffRoot), CharterKey), trig)
+	return entity.Get(entity.Get(entity.Get(e.Payload, apply.ViffRoot), apply.CharterKey), trig)
 }
 
 // The elements run IN ORDER, one task at a time, each id naming its position in the
@@ -51,11 +57,11 @@ func TestSeqRunsInOrder(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "lint $[subject.ref]"}},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"}},
 				{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
@@ -85,10 +91,10 @@ func TestSeqRunsInOrder(t *testing.T) {
 func TestSeqSetOnlyElementDoesNotStall(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "marks",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{Seq: []action.Action{
 			{Patch: entity.Obj{"a": 1}.Payload()},
 			{Patch: entity.Obj{"b": 2}.Payload()},
 			{Patch: entity.Obj{"stage": "through"}.Payload()},
@@ -106,10 +112,10 @@ func TestSeqSetOnlyElementDoesNotStall(t *testing.T) {
 func TestSeqPublishesProgress(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{Seq: []action.Action{
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}},
 		}},
@@ -119,19 +125,19 @@ func TestSeqPublishesProgress(t *testing.T) {
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 
 	waitFor(t, store, prRef("1"), func(p entity.Payload) bool {
-		f := entity.Get(entity.Get(entity.Get(p, ViffRoot), CharterKey), "review")
-		d := entity.Get(f, seqDone)
+		f := entity.Get(entity.Get(entity.Get(p, apply.ViffRoot), apply.CharterKey), "review")
+		d := entity.Get(f, apply.SeqDone)
 		return d != nil && d.Bool
 	}, "viff.review.done latched")
 
 	f := seqFacts(t, store, prRef("1"), "review")
-	if got := entity.Get(f, seqSteps); got == nil || got.Int64 == nil || *got.Int64 != 2 {
+	if got := entity.Get(f, apply.SeqSteps); got == nil || got.Int64 == nil || *got.Int64 != 2 {
 		t.Errorf("steps = %v; want 2 (len(seq), known at install)", got)
 	}
-	if got := entity.Get(f, seqStep); got == nil || got.Int64 == nil || *got.Int64 != 2 {
+	if got := entity.Get(f, apply.SeqStep); got == nil || got.Int64 == nil || *got.Int64 != 2 {
 		t.Errorf("step = %v; want 2", got)
 	}
-	if entity.Str(f, seqShape) == "" {
+	if entity.Str(f, apply.SeqShape) == "" {
 		t.Error("no shape hash published; a charter edit under a running sequence would go unnoticed")
 	}
 	// the author's own fields are untouched — the reserved root is a sibling, not a takeover
@@ -145,15 +151,15 @@ func TestSeqPublishesProgress(t *testing.T) {
 func TestSeqCarrierOnDoneFiresAfterAll(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}},
 			},
-			OnDone: &Action{Patch: entity.Obj{"stage": "sequence-done"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "sequence-done"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -172,18 +178,18 @@ func TestSeqCarrierOnDoneFiresAfterAll(t *testing.T) {
 func TestSeqFailStops(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
-			Seq: []Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
+			Seq: []action.Action{
 				{
 					Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "this will fail"},
-					OnFailed: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
+					OnFailed: &action.Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 				},
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "must not run"}},
 			},
-			OnDone: &Action{Patch: entity.Obj{"stage": "must-not-reach"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "must-not-reach"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -210,18 +216,18 @@ func TestSeqClaimExcludesOverlap(t *testing.T) {
 	eng, _ := seqEngine(t, store)
 	ref := prRef("1")
 
-	if !eng.claimRun("review", ref, nil) {
+	if !eng.claims.Take("review", ref, nil) {
 		t.Fatal("first claim lost; nothing else holds it")
 	}
-	if eng.claimRun("review", ref, nil) {
+	if eng.claims.Take("review", ref, nil) {
 		t.Error("a second claim on a held run won — overlap is possible")
 	}
 	// a different subject is a different run
-	if !eng.claimRun("review", prRef("2"), nil) {
+	if !eng.claims.Take("review", prRef("2"), nil) {
 		t.Error("a claim on another subject was refused")
 	}
-	eng.releaseRun("review", ref)
-	if !eng.claimRun("review", ref, nil) {
+	eng.claims.Release("review", ref)
+	if !eng.claims.Take("review", ref, nil) {
 		t.Error("the claim was not released when the run ended")
 	}
 }
@@ -237,17 +243,17 @@ func TestSeqClaimIsNotReactiveFuel(t *testing.T) {
 	// A `when` of {} matches every change it is ALLOWED to — it names no path, so the guard
 	// is what decides. The subject is one named entity, since the question here is only whether
 	// a claim write wakes anything at all.
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "watchall",
-		Condition: Condition{Subject: mm(`demo.pr."1"`), When: MatchWhen(Match{})},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Condition: condition.Condition{Subject: mm(`demo.pr."1"`), When: match.MatchWhen(match.Match{})},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
-	eng.claimRun("review", prRef("1"), nil)
+	eng.claims.Take("review", prRef("1"), nil)
 	time.Sleep(150 * time.Millisecond) // give a dispatch, if one were coming, time to arrive
 	// the claim entity exists…
-	if _, ok, _ := store.Get(mirror.ClaimRef(spawnID("", "review", prRef("1")))); !ok {
+	if _, ok, _ := store.Get(mirror.ClaimRef(ids.SpawnID("", "review", prRef("1")))); !ok {
 		t.Fatal("claim not written")
 	}
 	// …and nothing reacted to it
@@ -263,31 +269,31 @@ func TestSeqDoneIsARepeatPolicy(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
 	ref := prRef("1")
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{Seq: []action.Action{
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"}},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "two"}},
-		}, OnDone: &Action{Patch: entity.Obj{"stage": "done"}.Payload()}},
+		}, OnDone: &action.Action{Patch: entity.Obj{"stage": "done"}.Payload()}},
 	}
 	if err := eng.AddTrigger(tr); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
-	shape := seqShapeHash(tr.Action.Seq)
+	shape := apply.SeqShapeHash(tr.Action.Seq)
 
-	if eng.seqConcluded("review", ref, shape) {
+	if eng.apply.SeqConcluded("review", ref, shape) {
 		t.Error("an untouched subject reads as already done")
 	}
-	if err := eng.patchEntity("review", 0, ref, ref, entity.Obj{
-		ViffRoot: entity.Obj{CharterKey: entity.Obj{"review": entity.Obj{seqStep: 2, seqDone: true, seqShape: shape}}},
+	if err := eng.writer.PatchSubject("review", 0, ref, ref, entity.Obj{
+		apply.ViffRoot: entity.Obj{apply.CharterKey: entity.Obj{"review": entity.Obj{apply.SeqStep: 2, apply.SeqDone: true, apply.SeqShape: shape}}},
 	}.Payload()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if !eng.seqConcluded("review", ref, shape) {
+	if !eng.apply.SeqConcluded("review", ref, shape) {
 		t.Error("a completed sequence does not read as done")
 	}
-	if eng.seqConcluded("review", ref, "a-different-shape") {
+	if eng.apply.SeqConcluded("review", ref, "a-different-shape") {
 		t.Error("a completed run still settles a DIFFERENT sequence; an edit should free it")
 	}
 }
@@ -300,15 +306,15 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, spawned := seqEngine(t, store)
 	ref := prRef("1")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{Seq: []Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{Seq: []action.Action{
 			{
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "this will fail"},
 				// An off-ramp that does NOT advance the subject, so nothing but the run's own
 				// record can be what stops it running again.
-				OnFailed: &Action{Patch: entity.Obj{"note": "failed"}.Payload()},
+				OnFailed: &action.Action{Patch: entity.Obj{"note": "failed"}.Payload()},
 			},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "must not run"}},
 		}},
@@ -322,7 +328,7 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	// Every later firing on the subject (the off-ramp's own writes fire it) takes the claim for
 	// the moment it decides under it, as startSeq must, and gives it back; so it is free at some
 	// instant rather than stably free, and what a leak looks like is a claim that never is.
-	claim := mirror.ClaimRef(spawnID("", "review", ref))
+	claim := mirror.ClaimRef(ids.SpawnID("", "review", ref))
 	held := true
 	for range 100 {
 		if _, held, _ = store.Get(claim); !held {
@@ -335,8 +341,8 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 			"restart would free it", claim)
 	}
 	// And the conclusion is a FACT, which is what stops the re-run now.
-	if got := entity.Str(seqFacts(t, store, ref, "review"), seqEnded); got != string(task.Failed) {
-		t.Errorf("@sys.charter.review.%s = %q, want %q", seqEnded, got, task.Failed)
+	if got := entity.Str(seqFacts(t, store, ref, "review"), apply.SeqEnded); got != string(task.Failed) {
+		t.Errorf("@sys.charter.review.%s = %q, want %q", apply.SeqEnded, got, task.Failed)
 	}
 
 	// Stir the subject: it still matches, the claim is free, and it must still not re-run.
@@ -348,7 +354,7 @@ func TestSeqStoppedRunReleasesItsClaim(t *testing.T) {
 	}
 	// Editing the sequence is the one thing that frees it — the same escape hatch a completed
 	// run has, and the only one that does not involve restarting anything.
-	if eng.seqConcluded("review", ref, "a-different-shape") {
+	if eng.apply.SeqConcluded("review", ref, "a-different-shape") {
 		t.Error("a stopped run still settles a DIFFERENT sequence")
 	}
 }
@@ -360,10 +366,10 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
 	for _, name := range []string{"alpha", "beta"} {
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name:      name,
-			Condition: Condition{Subject: prSubject("open")},
-			Action:    Action{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
+			Condition: condition.Condition{Subject: prSubject("open")},
+			Action:    action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
 		}); err != nil {
 			t.Fatalf("AddTrigger %s: %v", name, err)
 		}
@@ -371,9 +377,9 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 
 	waitFor(t, store, prRef("1"), func(p entity.Payload) bool {
-		v := entity.Get(entity.Get(p, ViffRoot), CharterKey)
+		v := entity.Get(entity.Get(p, apply.ViffRoot), apply.CharterKey)
 		for _, n := range []string{"alpha", "beta"} {
-			d := entity.Get(entity.Get(v, n), seqDone)
+			d := entity.Get(entity.Get(v, n), apply.SeqDone)
 			if d == nil || !d.Bool {
 				return false
 			}
@@ -385,17 +391,17 @@ func TestSeqProgressPerTriggerDoesNotClobber(t *testing.T) {
 // navigate is what makes a chain a lookup key into the charter rather than a label — the
 // property both sequence-advance and (later) finding a resumed task's hooks rest on.
 func TestNavigate(t *testing.T) {
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name: "review",
-		Action: Action{
-			Seq: []Action{
+		Action: action.Action{
+			Seq: []action.Action{
 				{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "zero"}},
 				{
 					Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one"},
-					OnFailed: &Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one-failed"}},
+					OnFailed: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "one-failed"}},
 				},
 			},
-			OnDone: &Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "after"}},
+			OnDone: &action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "after"}},
 		},
 	}
 	for chain, want := range map[string]string{
@@ -405,7 +411,7 @@ func TestNavigate(t *testing.T) {
 		"review.seq[1].onFailed": "one-failed",
 		"review.onDone":          "after",
 	} {
-		got, ok := navigate(tr, chain)
+		got, ok := rules.Navigate(tr, chain)
 		if !ok {
 			t.Errorf("navigate(%q) failed", chain)
 			continue
@@ -424,7 +430,7 @@ func TestNavigate(t *testing.T) {
 		"review.onCancelled", // a hook that is not declared
 		"review[0]",          // an index with no seq before it
 	} {
-		if _, ok := navigate(tr, bad); ok {
+		if _, ok := rules.Navigate(tr, bad); ok {
 			t.Errorf("navigate(%q) resolved; want a miss", bad)
 		}
 	}
@@ -441,8 +447,8 @@ func TestChainRenderingsRoundTrip(t *testing.T) {
 		"review.seq[12].onFailed",
 		"review.onDone.onFailed",
 	} {
-		id := chainID(canonical)
-		if back := chainKPath(id); back != canonical {
+		id := ids.ChainID(canonical)
+		if back := ids.ChainKPath(id); back != canonical {
 			t.Errorf("chainKPath(chainID(%q)) = %q", canonical, back)
 		}
 		if got := seqChainSegments(id); got {
@@ -452,7 +458,7 @@ func TestChainRenderingsRoundTrip(t *testing.T) {
 	// the id form is paste-safe, which is the reason it exists at all
 	const globs = `*?[]{}()~!$&;'"<>|`
 	for _, canonical := range []string{"review.seq[0]", "review.seq[12].onFailed"} {
-		id := chainID(canonical)
+		id := ids.ChainID(canonical)
 		for _, r := range globs {
 			if containsRune(id, r) {
 				t.Errorf("id %q carries %q, which a shell reads as punctuation", id, r)
@@ -464,14 +470,14 @@ func TestChainRenderingsRoundTrip(t *testing.T) {
 // seqIndexOf reads an element chain back into (carrier, index) — the step completion needs to
 // know which sequence it belonged to and how far along it was.
 func TestSeqIndexOf(t *testing.T) {
-	if c, i, ok := seqIndexOf("review.seq[2]"); !ok || c != "review" || i != 2 {
+	if c, i, ok := ids.SeqIndexOf("review.seq[2]"); !ok || c != "review" || i != 2 {
 		t.Errorf(`seqIndexOf("review.seq[2]") = (%q, %d, %v)`, c, i, ok)
 	}
-	if c, i, ok := seqIndexOf("review.onDone.seq[0]"); !ok || c != "review.onDone" || i != 0 {
+	if c, i, ok := ids.SeqIndexOf("review.onDone.seq[0]"); !ok || c != "review.onDone" || i != 0 {
 		t.Errorf(`nested carrier = (%q, %d, %v)`, c, i, ok)
 	}
 	for _, bad := range []string{"review", "review.onDone", "review.seq"} {
-		if _, _, ok := seqIndexOf(bad); ok {
+		if _, _, ok := ids.SeqIndexOf(bad); ok {
 			t.Errorf("seqIndexOf(%q) claimed an element", bad)
 		}
 	}
@@ -482,43 +488,43 @@ func TestSeqValidation(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	// A subject the action can advance past: these cases are about seq validation, and a
 	// charter that would re-spawn forever is a poor example to make them from.
-	cond := Condition{Subject: Match{"path": pathOf("demo", "pr", "*"),
+	cond := condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 		"value": map[string]any{"stage": "open"}}}
 	cases := []struct {
 		name string
-		act  Action
+		act  action.Action
 	}{
-		{"spawn and seq together", Action{
+		{"spawn and seq together", action.Action{
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"},
-			Seq:   []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "y"}}},
+			Seq:   []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "y"}}},
 		}},
-		{"onDone on a non-last element", Action{Seq: []Action{
-			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}, OnDone: &Action{Patch: entity.Obj{"a": 1}.Payload()}},
+		{"onDone on a non-last element", action.Action{Seq: []action.Action{
+			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}, OnDone: &action.Action{Patch: entity.Obj{"a": 1}.Payload()}},
 			{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "y"}},
 		}}},
-		{"nested seq via an element", Action{Seq: []Action{
-			{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
+		{"nested seq via an element", action.Action{Seq: []action.Action{
+			{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
 		}}},
-		{"nested seq via an element's hook", Action{Seq: []Action{
+		{"nested seq via an element's hook", action.Action{Seq: []action.Action{
 			{
 				Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"},
-				OnFailed: &Action{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
+				OnFailed: &action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "inner"}}}},
 			},
 		}}},
 	}
 	for i, c := range cases {
-		err := eng.AddTrigger(Trigger{Name: "t" + string(rune('a'+i)), Condition: cond, Action: c.act})
+		err := eng.AddTrigger(rules.Trigger{Name: "t" + string(rune('a'+i)), Condition: cond, Action: c.act})
 		if err == nil {
 			t.Errorf("%s: installed; want rejection", c.name)
 		}
 	}
 	// and a hook on a seq-carrying action is fine — a sequence is something that completes
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ok",
 		Condition: cond,
-		Action: Action{
-			Seq:    []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}}},
-			OnDone: &Action{Patch: entity.Obj{"stage": "done"}.Payload()},
+		Action: action.Action{
+			Seq:    []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "x"}}},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "done"}.Payload()},
 		},
 	}); err != nil {
 		t.Errorf("onDone with a seq and no spawn was rejected: %v", err)
@@ -530,10 +536,10 @@ func TestSeqValidation(t *testing.T) {
 func TestSeqMirrorsCanonicalChain(t *testing.T) {
 	store := entitytest.Store(t)
 	eng, _ := seqEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Seq: []Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action:    action.Action{Seq: []action.Action{{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "work"}}}},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

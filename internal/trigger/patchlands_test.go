@@ -5,6 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -20,13 +24,13 @@ import (
 func TestAPatchDoesNotReplaceTheContainerItLandsOn(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "tally",
-		Condition: Condition{Subject: Match{
+		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "counting"},
 		}},
-		Action: Action{Patch: entity.Obj{
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "counted",
 			"votes": entity.Obj{"bo": "yes"},
 		}.Payload()},
@@ -75,13 +79,13 @@ func TestAPatchDoesNotReplaceTheContainerItLandsOn(t *testing.T) {
 func TestAPatchStillCreatesANestedKey(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "note",
-		Condition: Condition{Subject: Match{
+		Condition: condition.Condition{Subject: match.Match{
 			"path":  pathOf("demo", "pr", "*"),
 			"value": map[string]any{"stage": "shipping"},
 		}},
-		Action: Action{Patch: entity.Obj{
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "shipped",
 			"notes": entity.Obj{"release": entity.Obj{"shipped": "v1"}},
 		}.Payload()},

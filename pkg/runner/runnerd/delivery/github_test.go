@@ -173,6 +173,20 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`[{"user": {"login": "bo"}, "state": "CHANGES_REQUESTED", "submitted_at": "2026-10-21T10:00:00Z", "body": "one thing\nand another"},
 				{"user": {"login": "zed"}, "state": "COMMENTED", "submitted_at": "2026-10-21T11:00:00Z", "body": ""}]`))
+		case path == "/repos/acme/app/issues/7/comments":
+			if r.URL.Query().Get("page") != "1" {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id": 800, "user": {"login": "bo"}, "created_at": "2026-10-21T09:00:00Z", "body": "is this the\nright base?"}]`))
+		case path == "/repos/acme/app/pulls/7/comments":
+			if r.URL.Query().Get("page") != "1" {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id": 900, "user": {"login": "bo"}, "created_at": "2026-10-21T10:00:00Z", "body": "rename this", "path": "a/b.go", "line": 12},
+				{"id": 902, "user": {"login": "ana"}, "created_at": "2026-10-21T12:00:00Z", "body": "done", "path": "a/b.go", "line": 12, "in_reply_to_id": 900},
+				{"id": 903, "user": {"login": "zed"}, "created_at": "2026-10-21T13:00:00Z", "body": "and this", "path": "a/old.go", "line": null, "original_line": 40}]`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message": "Not Found"}`))
@@ -209,7 +223,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			t.Errorf("asked %d pages, want %d: the read stops at its most", len(pages), prsMost/prsPerPage)
 		}
 	})
-	t.Run("one pull request with its reviews", func(t *testing.T) {
+	t.Run("one pull request with its reviews and its comments", func(t *testing.T) {
 		rep := ask(Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7"}})
 		want := "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
 			"by ana, main <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
@@ -217,7 +231,13 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			"2 review(s), oldest first\n" +
 			"2026-10-21T10:00:00Z bo CHANGES_REQUESTED: one thing\n    and another\n" +
 			"2026-10-21T11:00:00Z zed COMMENTED\n" +
-			"The description, as its author wrote it:\nwhy\nand how"
+			"The description, as its author wrote it:\n    why\n    and how\n" +
+			"1 comment(s) on the conversation, oldest first\n" +
+			"2026-10-21T09:00:00Z bo (comment 800): is this the\n    right base?\n" +
+			"3 comment(s) on the diff, oldest first\n" +
+			"2026-10-21T10:00:00Z bo (comment 900, on a/b.go:12): rename this\n" +
+			"2026-10-21T12:00:00Z ana (comment 902, on a/b.go:12, in reply to 900): done\n" +
+			"2026-10-21T13:00:00Z zed (comment 903, on a/old.go, outdated: line 40 when it was made): and this"
 		if !rep.OK || rep.Out != want {
 			t.Fatalf("reply: %+v\nwant:\n%s", rep, want)
 		}
@@ -295,7 +315,7 @@ func TestReadGitHubPRSaysItsHeadsChecks(t *testing.T) {
 		case "/repos/acme/app/pulls/9":
 			w.Write([]byte(`{"number": 9, "title": "sso", "state": "open", "draft": true, "html_url": "u",
 				"user": {"login": "ana"}, "base": {"ref": "master"}, "head": {"ref": "viff/deliver/sso", "sha": "abcdef1234567"}}`))
-		case "/repos/acme/app/pulls/9/reviews":
+		case "/repos/acme/app/pulls/9/reviews", "/repos/acme/app/issues/9/comments", "/repos/acme/app/pulls/9/comments":
 			w.Write([]byte(`[]`))
 		case "/repos/acme/app/commits/abcdef1234567/check-runs":
 			w.Write([]byte(`{"check_runs": [

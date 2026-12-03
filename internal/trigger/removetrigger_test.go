@@ -4,6 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -17,9 +20,9 @@ import (
 func TestRemovedTriggerStopsFiring(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	})
 
@@ -54,14 +57,14 @@ func TestRemovedTriggerStopsFiring(t *testing.T) {
 func TestRemovingOneTriggerLeavesTheOthersObserving(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "triage",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "issue", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("triaged"),
 	})
 
@@ -88,9 +91,9 @@ func TestRemovingOneTriggerLeavesTheOthersObserving(t *testing.T) {
 func TestReAddedTriggerObservesAgain(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	trig := Trigger{
+	trig := rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}
 	eng.AddTrigger(trig)

@@ -13,6 +13,8 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/suspend"
+	"go.viff.dev/viff/internal/trigger/trouble"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -33,7 +35,7 @@ var errNoSuspension = errors.New("no such suspension")
 
 // suspensionsOf is a scope's table: baseline's for the empty scope, the scope's own when its
 // engine is open, and nil for a scope nobody has opened — a listing never brings one into being.
-func (s *Server) suspensionsOf(scope string) *trigger.Suspensions {
+func (s *Server) suspensionsOf(scope string) *suspend.Table {
 	if scope == "" {
 		return s.susp
 	}
@@ -47,7 +49,7 @@ func (s *Server) suspensionsOf(scope string) *trigger.Suspensions {
 
 // suspensionsFor is suspensionsOf for a write, which opens the scope's engine when nobody has:
 // a suspension is a control write in its scope, and the scope's table is where it stands.
-func (s *Server) suspensionsFor(scope string) *trigger.Suspensions {
+func (s *Server) suspensionsFor(scope string) *suspend.Table {
 	if scope != "" {
 		s.scopeEngine(scope)
 	}
@@ -57,17 +59,17 @@ func (s *Server) suspensionsFor(scope string) *trigger.Suspensions {
 // readSuspensions reads a scope's records. A scoped store reads baseline's through the overlay,
 // so a record is the scope's only when its stamp says so, as a rule record is. A read that did
 // not happen is reported as one, so whatever loads the table asks again.
-func readSuspensions(store entity.Store, scope string) ([]trigger.Suspension, error) {
-	ents, err := entity.BelowErr(store, trigger.IsSuspension, 1, entity.ViffRoot, charter.System, trigger.SuspensionKind)
+func readSuspensions(store entity.Store, scope string) ([]suspend.Suspension, error) {
+	ents, err := entity.BelowErr(store, suspend.Is, 1, entity.ViffRoot, charter.System, charter.SuspensionKind)
 	if err != nil {
 		return nil, entity.Unread(fmt.Errorf("the suspensions could not be read, so everything stays held: %w", err))
 	}
-	var out []trigger.Suspension
+	var out []suspend.Suspension
 	for _, ent := range ents {
 		if entity.Str(ent.Payload, "scope") != scope {
 			continue
 		}
-		sus, err := trigger.SuspensionOf(ent.Payload)
+		sus, err := suspend.Of(ent.Payload)
 		if err != nil {
 			// Not dropped silently, and not fatal: the rest are still suspensions somebody made.
 			fmt.Fprintf(os.Stderr, "viff: suspension %s: %v\n", ent.Ref, err)
@@ -128,30 +130,30 @@ func (s *Server) loadScopeSuspensions(se *scopeEngine, scope string) {
 // hold makes by a holder of the suspension in scope, writing its record and then its table under
 // the one lock. The record is the system's; who holds it is what `held` says. Engine code holding
 // a suspension of its own calls this with a system principal.
-func (s *Server) hold(scope string, sus trigger.Suspension, by, why string) (trigger.Suspension, error) {
+func (s *Server) hold(scope string, sus suspend.Suspension, by, why string) (suspend.Suspension, error) {
 	s.suspMu.Lock()
 	defer s.suspMu.Unlock()
 	tbl := s.suspensionsFor(scope)
 	if tbl == nil || !tbl.Loaded() {
-		return trigger.Suspension{}, errSuspensionsLoading
+		return suspend.Suspension{}, errSuspensionsLoading
 	}
 	store := s.storeForScope(scope)
-	ref := trigger.SuspensionRef(sus.ID())
-	h := trigger.Holder{Why: why, Since: s.now().UTC().Format(time.RFC3339)}
-	held := map[string]trigger.Holder{}
+	ref := suspend.Ref(sus.ID())
+	h := suspend.Holder{Why: why, Since: s.now().UTC().Format(time.RFC3339)}
+	held := map[string]suspend.Holder{}
 	cur, standing := tbl.Get(sus.ID())
 	for who, was := range cur.Held {
 		held[who] = was
 	}
 	sus.Scope = scope
-	w := entity.Write{At: ref.At("held", by), Value: trigger.HolderPayload(h)}
+	w := entity.Write{At: ref.At("held", by), Value: suspend.HolderPayload(h)}
 	if !standing {
-		sus.Held = map[string]trigger.Holder{by: h}
+		sus.Held = map[string]suspend.Holder{by: h}
 		w = entity.Write{At: ref.At(), Value: sus.Payload()}
 	}
 	_, rev, err := store.Write(w)
 	if err != nil {
-		return trigger.Suspension{}, err
+		return suspend.Suspension{}, err
 	}
 	// The revision the hold landed at, which the write has just told us: what the listing
 	// measures movement under the cover from.
@@ -169,27 +171,27 @@ func (s *Server) hold(scope string, sus trigger.Suspension, by, why string) (tri
 // whoever held it; the system's removes only the system's own hold, so an automatic suspension
 // lifting itself never lifts a person's. lifted says which happened; rest is the suspension as it
 // stands after a hold was removed.
-func (s *Server) release(scope, id, by string) (rest trigger.Suspension, lifted bool, err error) {
+func (s *Server) release(scope, id, by string) (rest suspend.Suspension, lifted bool, err error) {
 	s.suspMu.Lock()
 	defer s.suspMu.Unlock()
 	tbl := s.suspensionsOf(scope)
 	if tbl == nil || !tbl.Loaded() {
-		return trigger.Suspension{}, false, errSuspensionsLoading
+		return suspend.Suspension{}, false, errSuspensionsLoading
 	}
 	cur, ok := tbl.Get(id)
 	if !ok {
-		return trigger.Suspension{}, false, errNoSuspension
+		return suspend.Suspension{}, false, errNoSuspension
 	}
 	store := s.storeForScope(scope)
-	ref := trigger.SuspensionRef(id)
+	ref := suspend.Ref(id)
 	if entity.IsSystem(by) && len(cur.Held) > 1 {
 		if _, holds := cur.Held[by]; !holds {
 			return cur, false, nil
 		}
 		if _, _, err := store.Write(entity.Write{At: ref.At("held", by), Value: nil}); err != nil {
-			return trigger.Suspension{}, false, err
+			return suspend.Suspension{}, false, err
 		}
-		held := map[string]trigger.Holder{}
+		held := map[string]suspend.Holder{}
 		for who, h := range cur.Held {
 			if who != by {
 				held[who] = h
@@ -205,7 +207,7 @@ func (s *Server) release(scope, id, by string) (rest trigger.Suspension, lifted 
 		}
 	}
 	if _, _, err := store.Write(entity.Write{At: ref.At(), Value: nil}); err != nil {
-		return trigger.Suspension{}, false, err
+		return suspend.Suspension{}, false, err
 	}
 	tbl.Lift(id)
 	return cur, true, nil
@@ -214,16 +216,16 @@ func (s *Server) release(scope, id, by string) (rest trigger.Suspension, lifted 
 // suspensionOwnHere is the ownership check a suspension makes before control is asked: a charter
 // named by address is baseline's, since packages are, and a rule named in the unaddressed charter
 // is the scope's whose engine holds it. Refused (inherited) otherwise, having written the response.
-func (s *Server) suspensionOwnHere(w http.ResponseWriter, r *http.Request, sus trigger.Suspension) bool {
+func (s *Server) suspensionOwnHere(w http.ResponseWriter, r *http.Request, sus suspend.Suspension) bool {
 	asked := r.URL.Query().Get("scope")
-	if sus.Charter != "" && sus.Charter != trigger.Every {
+	if sus.Charter != "" && sus.Charter != suspend.Every {
 		if asked != "" {
 			inherited(w, r, "the charter at "+sus.Charter, asked, []string{""})
 			return false
 		}
 		return true
 	}
-	if sus.Charter == "" && sus.Rule != trigger.Every {
+	if sus.Charter == "" && sus.Rule != suspend.Every {
 		if eng := s.engFor(asked); eng == nil || !eng.Knows(sus.Rule) {
 			if holders := s.charterHolders(asked, sus.Rule); len(holders) > 0 {
 				inherited(w, r, "the rule "+sus.Rule, asked, holders)
@@ -238,7 +240,7 @@ func (s *Server) suspensionOwnHere(w http.ResponseWriter, r *http.Request, sus t
 // charter it names or over the subject it names, either. What it covers is decided again each
 // time it applies (docs/perms.md#suspending); this refuses a record its writer has no standing for
 // at all.
-func (s *Server) maySuspend(w http.ResponseWriter, r *http.Request, sus trigger.Suspension, act string) bool {
+func (s *Server) maySuspend(w http.ResponseWriter, r *http.Request, sus suspend.Suspension, act string) bool {
 	store := s.scopedStore(r)
 	principal := principalOf(r)
 	charter, hasCharter := sus.CharterPlace()
@@ -295,7 +297,7 @@ func (s *Server) suspensionHolders(asked, id string) []string {
 
 // suspensionRow is a suspension as the wire carries it: named by the flags that reach it, with
 // who holds it and why, and what it holds now across the engines of its scope.
-func (s *Server) suspensionRow(sus trigger.Suspension) api.FlowRow {
+func (s *Server) suspensionRow(sus suspend.Suspension) api.FlowRow {
 	out := api.FlowRow{Kind: api.FlowRowSuspension, ID: sus.ID(), Charter: sus.CharterFlag(),
 		Recursive: sus.Recursive, Subject: sus.Subject, Scope: sus.Scope, Held: []api.SuspensionHolder{},
 		Holding: &api.SuspensionHolding{}}
@@ -377,7 +379,7 @@ func markTroubledRules(eng *trigger.Engine, rules *ir.Node) error {
 	if rules == nil || rules.Type != ir.ArrayType {
 		return nil
 	}
-	byRule := map[string][]trigger.Trouble{}
+	byRule := map[string][]trouble.Record{}
 	for _, t := range eng.Troubles() {
 		byRule[t.Rule] = append(byRule[t.Rule], t)
 	}

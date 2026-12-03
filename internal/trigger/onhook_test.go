@@ -8,6 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -53,8 +57,8 @@ func prRef(id string) entity.Ref { return entity.RefAt("demo", "pr", id) }
 // prSubject is a demo:pr at a specific stage — the subject of most of these triggers, and
 // with no `when` beside it, their cause too. A field predicate rather than a bare kind, so
 // advancing the stage does not re-fire the trigger.
-func prSubject(stage string) Match {
-	return Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": stage}}
+func prSubject(stage string) match.Match {
+	return match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": stage}}
 }
 
 // waitField polls until store[ref].Payload[key] == want, or fails after a deadline.
@@ -87,13 +91,13 @@ func TestOnDoneFiresUnderScoped(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch:  entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -120,19 +124,19 @@ func TestOnDoneChains(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-			OnDone: &Action{
+			OnDone: &action.Action{
 				Patch: entity.Obj{"stage": "reviewed"}.Payload(),
 				Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "merge $[subject.ref]"},
-				OnDone: &Action{
+				OnDone: &action.Action{
 					Patch: entity.Obj{"stage": "merged"}.Payload(),
 					Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "approve $[subject.ref]"},
-					OnDone: &Action{
+					OnDone: &action.Action{
 						Patch: entity.Obj{"stage": "approved"}.Payload(),
 					},
 				},
@@ -178,14 +182,14 @@ func TestOnFailed(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch:    entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review and fail $[subject.ref]"},
-			OnDone:   &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-			OnFailed: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
+			OnDone:   &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnFailed: &action.Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -213,9 +217,9 @@ func TestOnHookPerTask(t *testing.T) {
 	entitytest.Set(t, store, prRef("1"), entity.Obj{"stage": "open"}.Payload())
 	subj := prRef("1").String()
 	eng.spawnHooked("pa", launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: subj, Prompt: "a"},
-		&Action{OnDone: &Action{Patch: entity.Obj{"a": "1"}.Payload()}}, "pa")
+		&action.Action{OnDone: &action.Action{Patch: entity.Obj{"a": "1"}.Payload()}}, "pa")
 	eng.spawnHooked("pb", launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: subj, Prompt: "b"},
-		&Action{OnDone: &Action{Patch: entity.Obj{"b": "1"}.Payload()}}, "pb")
+		&action.Action{OnDone: &action.Action{Patch: entity.Obj{"b": "1"}.Payload()}}, "pb")
 
 	waitField(t, store, prRef("1"), "a", "1")
 	waitField(t, store, prRef("1"), "b", "1")
@@ -226,29 +230,29 @@ func TestOnHookValidation(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	// A subject the action can advance past: these cases are about onX validation, and a
 	// charter that would re-spawn forever is a poor example to make them from.
-	cond := Condition{Subject: Match{"path": pathOf("demo", "pr", "*"),
+	cond := condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"),
 		"value": map[string]any{"stage": "open"}}}
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "a", Condition: cond,
-		Action: Action{OnDone: &Action{Patch: entity.Obj{"x": "1"}.Payload()}},
+		Action: action.Action{OnDone: &action.Action{Patch: entity.Obj{"x": "1"}.Payload()}},
 	}); err == nil {
 		t.Fatal("expected error: onDone without a spawn")
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "b", Condition: cond,
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "t"},
-			OnDone: &Action{OnFailed: &Action{Patch: entity.Obj{"x": "1"}.Payload()}}, // nested hook, no nested spawn
+			OnDone: &action.Action{OnFailed: &action.Action{Patch: entity.Obj{"x": "1"}.Payload()}}, // nested hook, no nested spawn
 		},
 	}); err == nil {
 		t.Fatal("expected error: nested onFailed without a spawn")
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "c", Condition: cond,
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "t"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "done"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "done"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("valid onDone rejected: %v", err)
@@ -257,10 +261,10 @@ func TestOnHookValidation(t *testing.T) {
 
 // The onX hooks round-trip through the tony codec under their canonical field names.
 func TestOnHookTonyRoundTrip(t *testing.T) {
-	a := Action{
+	a := action.Action{
 		Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-		OnDone:   &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
-		OnFailed: &Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
+		OnDone:   &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		OnFailed: &action.Action{Patch: entity.Obj{"stage": "rejected"}.Payload()},
 	}
 	b, err := a.ToTony()
 	if err != nil {
@@ -269,7 +273,7 @@ func TestOnHookTonyRoundTrip(t *testing.T) {
 	if !strings.Contains(string(b), "onDone") || !strings.Contains(string(b), "onFailed") {
 		t.Fatalf("encoded form missing hook keys:\n%s", b)
 	}
-	var got Action
+	var got action.Action
 	if err := got.FromTony(b); err != nil {
 		t.Fatalf("FromTony: %v", err)
 	}
@@ -315,12 +319,12 @@ func TestAdoptChainRehydratesHooks(t *testing.T) {
 	defer cancel()
 	eng.ObserveScoped(ctx)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("never")}, // installed for its shape, not to fire
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("never")}, // installed for its shape, not to fire
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -334,7 +338,7 @@ func TestAdoptChainRehydratesHooks(t *testing.T) {
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask("review@demo.pr.1", sup, immediate{}, noExec{})
 	mirror.Reflect(store, p.ID, p, mirror.Meta{Subject: prRef("1").String(), Runner: "local", Chain: "review"})
-	eng.AdoptChain(prRef("1").String(), p.ID, "review", p)
+	eng.tasks.AdoptChain(prRef("1").String(), p.ID, "review", p)
 	go p.Run(context.Background())
 
 	waitField(t, store, prRef("1"), "stage", "reviewed")
@@ -348,7 +352,7 @@ func TestAdoptChainSurvivesAMissingCharter(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask("gone@demo.pr.1", sup, immediate{}, noExec{})
-	eng.AdoptChain(prRef("1").String(), p.ID, "gone.onDone", p)
+	eng.tasks.AdoptChain(prRef("1").String(), p.ID, "gone.onDone", p)
 	if got := eng.SubjectOf("gone@demo.pr.1"); got != prRef("1").String() {
 		t.Errorf("task not adopted when its chain did not resolve: subject = %q", got)
 	}
@@ -376,9 +380,9 @@ func TestOnHookDoesNotCrossSubjects(t *testing.T) {
 	entitytest.Set(t, store, prRef("2"), entity.Obj{"stage": "open"}.Payload())
 
 	eng.spawnHooked("pa", launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: prRef("1").String(), Prompt: "a"},
-		&Action{OnDone: &Action{Patch: entity.Obj{"from": "a"}.Payload()}}, "pa")
+		&action.Action{OnDone: &action.Action{Patch: entity.Obj{"from": "a"}.Payload()}}, "pa")
 	eng.spawnHooked("pb", launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: prRef("2").String(), Prompt: "b"},
-		&Action{OnDone: &Action{Patch: entity.Obj{"from": "b"}.Payload()}}, "pb")
+		&action.Action{OnDone: &action.Action{Patch: entity.Obj{"from": "b"}.Payload()}}, "pb")
 
 	waitField(t, store, prRef("1"), "from", "a")
 	waitField(t, store, prRef("2"), "from", "b")

@@ -4,6 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -20,13 +23,13 @@ func TestOnFailedReadsWhetherTheTaskWasOrphaned(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 	sp := &spawned{by: map[string]*heldHandle{}, store: store}
 	eng.SetSpawner(sp.spawn)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch:    entity.Obj{"stage": "reviewing"}.Payload(),
 			Spawn:    &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review"},
-			OnFailed: &Action{Patch: entity.Obj{"stage": "failed", "lost": ".[orphaned]", "why": ".[err]"}.Payload()},
+			OnFailed: &action.Action{Patch: entity.Obj{"stage": "failed", "lost": ".[orphaned]", "why": ".[err]"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatal(err)

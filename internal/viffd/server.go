@@ -34,6 +34,10 @@ import (
 
 	"go.viff.dev/viff/internal/resolver"
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/asking"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -222,7 +226,7 @@ type Server struct {
 	// susp is baseline's suspension table, which baseline's engine and every package's ask; a
 	// scope's is beside its engine. suspMu is the one writer's lock: a suspension's record and
 	// its table change under it, in that order (suspend.go).
-	susp   *trigger.Suspensions
+	susp   *suspend.Table
 	suspMu sync.Mutex
 }
 
@@ -256,7 +260,7 @@ type scopeEngine struct {
 	// scope lock — see scopeEngine (the method).
 	restore sync.Once
 	// susp is the scope's suspension table; nil for a package's engine, which asks baseline's.
-	susp *trigger.Suspensions
+	susp *suspend.Table
 }
 
 // Option is a deployment's say in how the server is assembled. Variadic because what a
@@ -264,12 +268,19 @@ type scopeEngine struct {
 // viff the check describes on its own.
 type Option func(*options)
 
-type options struct{ perms Perms }
+type options struct {
+	perms Perms
+	clock Clock
+}
 
 // WithPerms carries the permission policy a deployment set — the root's default and its admins.
 // It is read BEFORE the seed runs, since the seed writes the records it describes; a viff instance
 // assembled without it is the open one.
 func WithPerms(p Perms) Option { return func(o *options) { o.perms = p } }
+
+// WithClock has the server read the time and set its timers on c in place of the wall clock:
+// for a test outside the package, which moves the clock rather than waiting on it (Clock).
+func WithClock(c Clock) Option { return func(o *options) { o.clock = c } }
 
 // NewWithStore assembles the server over a store. The engine resolves trigger gates through the
 // shared registry, so a human answers them out-of-band via POST /asks/{id}/answer; a trigger's
@@ -315,10 +326,14 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 	// Baseline's suspensions. A server that has not begun its restore has none to restore, so
 	// the table starts empty and loaded; Start unloads it before anything else and its first
 	// phase reads it back, and until then it holds everything this engine would start.
-	susp := trigger.NewSuspensions()
+	susp := suspend.NewTable()
 	susp.Load(nil)
 	eng.SetSuspensions(susp)
-	s := &Server{Store: store, Reg: reg, Eng: eng, susp: susp, clock: wallClock{},
+	clock := Clock(wallClock{})
+	if o.clock != nil {
+		clock = o.clock
+	}
+	s := &Server{Store: store, Reg: reg, Eng: eng, susp: susp, clock: clock,
 		seedErr:   seedErr,
 		leftIn:    make(chan struct{}),
 		scopeEngs: map[string]*scopeEngine{}, stopping: map[string]*stopState{}, uninstalls: map[string]*uninstalling{}, stopWait: stopWait, ioRuns: map[string]*sourceRun{},
@@ -615,7 +630,7 @@ func (s *Server) spawnerFor(st entity.Store, scope string, eng *trigger.Engine) 
 		}
 		// A RULE A TASK INSTALLED launches within the task, as its record says it was launched,
 		// bound as this firing bound it (chartertask.go).
-		if rule, ok := eng.Rule(trigger.ChainRule(spec.Chain)); ok {
+		if rule, ok := eng.Rule(ids.ChainRule(spec.Chain)); ok {
 			if err := s.heldByItsTask(rule, spec); err != nil {
 				h := task.FailedHandle(fmt.Sprintf("spawn %s: %v", id, err))
 				s.reflect(rec, id, 0, h, meta)
@@ -843,7 +858,7 @@ func (s *Server) handTasks(eng *trigger.Engine) {
 		if r.eng != nil || r.stopped {
 			continue
 		}
-		if r.chain == "" && eng != s.Eng || r.chain != "" && trigger.OwnerOf(r.id) != eng.Owner() {
+		if r.chain == "" && eng != s.Eng || r.chain != "" && ids.OwnerOf(r.id) != eng.Owner() {
 			continue
 		}
 		r.adopt(eng)
@@ -867,7 +882,7 @@ func (r *resumedRun) adopt(eng *trigger.Engine) {
 // packages of baseline: the one whose owner prefix its id carries, the root package's being
 // empty. nil where the id names a package that has no engine.
 func (s *Server) packageOf(id string) *trigger.Engine {
-	owner := trigger.OwnerOf(id)
+	owner := ids.OwnerOf(id)
 	if s.Eng.Owner() == owner {
 		return s.Eng
 	}
@@ -910,7 +925,7 @@ func (s *Server) settleTasks() error {
 	}
 	s.leftMu.Lock()
 	for _, r := range s.left {
-		owner := trigger.OwnerOf(r.id)
+		owner := ids.OwnerOf(r.id)
 		switch {
 		case r.eng != nil || r.stopped:
 		case r.chain == "" || has[owner]:
@@ -946,7 +961,7 @@ func (s *Server) settleTasks() error {
 		return entity.Unread(fmt.Errorf("claims could not be read, so none of a package that is gone were removed: %w", err))
 	}
 	for _, claim := range claims {
-		if stopping[trigger.OwnerOf(claim.Ref.Name())] || s.packageOf(claim.Ref.Name()) != nil {
+		if stopping[ids.OwnerOf(claim.Ref.Name())] || s.packageOf(claim.Ref.Name()) != nil {
 			continue // the stop's to remove, or its engine's to settle
 		}
 		fmt.Fprintf(os.Stderr, "viff: claim %s is removed: its charter package has no engine\n", claim.Ref.Name())
@@ -971,7 +986,7 @@ const noPackage = "the charter package of the rule that started this task could 
 // apart: a task run by hand in the scope carries none, and is not resumed.
 func (s *Server) resumeScope(ctx context.Context, eng *trigger.Engine, scope string) {
 	own := func(id string) *trigger.Engine {
-		if trigger.OwnerOf(id) == eng.Owner() {
+		if ids.OwnerOf(id) == eng.Owner() {
 			return eng
 		}
 		return nil
@@ -1230,7 +1245,7 @@ func (s *Server) scopeEngine(scope string) *trigger.Engine {
 		eng.SetScope(scope) // before anything is installed: it is stamped on what this engine writes
 		// The scope's own suspensions, which hold the scope's work and nobody else's, loaded
 		// below with the charter and before it arms anything.
-		susp := trigger.NewSuspensions()
+		susp := suspend.NewTable()
 		eng.SetSuspensions(susp)
 		if s.tripPaceSet { // same throttle policy as the baseline it overlays (see SetTripPace)
 			eng.SetTripPace(s.tripPace)
@@ -2804,7 +2819,7 @@ func (s *Server) armQuestion(store entity.Store, q task.GateQuestion) {
 	if d.AtFrom != "" && q.Subject != "" {
 		if ref, perr := entity.ParseAddr(q.Subject); perr == nil {
 			if e, ok, gerr := store.Get(ref); gerr == nil && ok {
-				if at, derr := trigger.DateAt(e.Payload, d.AtFrom); derr == nil {
+				if at, derr := asking.DateAt(e.Payload, d.AtFrom); derr == nil {
 					want = at
 				}
 			}
@@ -3263,7 +3278,7 @@ func (s *Server) engForRequest(r *http.Request) (*trigger.Engine, error) {
 	if at == "" {
 		return s.engFor(r.URL.Query().Get("scope")), nil
 	}
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}
@@ -4008,7 +4023,7 @@ func (s *Server) flowTree(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subject required (an entity address, e.g. demo.pr.1 or demo.pr.*)", http.StatusBadRequest)
 		return
 	}
-	m, err := trigger.ParseExpr(addr)
+	m, err := match.ParseExpr(addr)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

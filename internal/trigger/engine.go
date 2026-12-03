@@ -1,20 +1,30 @@
 package trigger
 
-//go:generate go tool tony-codegen -dir .
-
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	tony "github.com/signadot/tony-format/go-tony"
-	"github.com/signadot/tony-format/go-tony/ir"
-
+	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/asking"
+	"go.viff.dev/viff/internal/trigger/causal"
+	"go.viff.dev/viff/internal/trigger/claims"
+	"go.viff.dev/viff/internal/trigger/edge"
+	"go.viff.dev/viff/internal/trigger/firing"
+	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/flowtree"
+	"go.viff.dev/viff/internal/trigger/hook"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/parking"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/suspend"
+	"go.viff.dev/viff/internal/trigger/trouble"
+	"go.viff.dev/viff/internal/trigger/writes"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -57,12 +67,9 @@ type Engine struct {
 	store    entity.Store
 	resolver task.Resolver // answers trigger ASK gates
 	// elsewhere answers whether a rule name is installed in another engine of this viff.
-	spawn Spawner // optional: how actions spawn tasks
-	// moveDeadline moves a standing question's deadline (SetDeadlineMover); nil leaves a date a
-	// question reads from its subject fixed at the instant it was posed with.
-	moveDeadline func(scope, id string, at time.Time) error
-	offerCheck   func(l runner.Launch) error // optional: whether some runner offers what the spawn asks
-	triggers     []Trigger
+	spawn      Spawner                     // optional: how actions spawn tasks
+	offerCheck func(l runner.Launch) error // optional: whether some runner offers what the spawn asks
+	triggers   []rules.Trigger
 	// logger carries both the running dispatch commentary (Debug) and anything an
 	// operator has to act on (Warn). One channel with levels, rather than a verbose
 	// io.Writer that defaulted to io.Discard and that nothing ever wired up — which meant
@@ -73,44 +80,26 @@ type Engine struct {
 
 	mu    sync.Mutex
 	fired int // entities acted on, for the trace and for tests; see countFire
-	// troubles is what went wrong at each rule's firings, the latest of each kind (trouble.go).
-	troubles map[string]Trouble
+	// troubles is what went wrong at each rule's firings, the latest of each kind (internal/trigger/trouble/trouble.go).
+	troubles trouble.Log
 
-	// seen is the commits each trigger has been evaluated at, which makes one verdict per
-	// (trigger, commit). See firstSight.
-	seenMu sync.Mutex
-	seen   map[string]*sight
+	// edge is the condition's half of a firing: the subjects a rule names at a commit (edge.go).
+	edge *edge.Evaluator
 
-	// causes places the commits this engine wrote in their causal chains: revision → how far
-	// it stands from the external write that started it, and what wrote it. A commit that is
-	// not here was caused by somebody else, which is the answer for a person, a task, a
-	// mirror, a peer, and a restart alike. Written by a firing's store (see causal.go), read
-	// per commit on the dispatch path — so it is guarded on its own rather than behind the
-	// loop, which firings do not run on.
 	// confine is the subtree this engine's charter may write in — zero for a baseline engine,
 	// which may write anywhere. See confine.go.
-	confine Subtree
+	confine match.Subtree
 	// reads is what this engine's charter declares it READS outside its confinement. Empty on
 	// a package means it reads only inside its own address; meaningless on baseline, which is
-	// unconfined. See reads.go.
-	reads   []Subtree
-	chainMu sync.Mutex
-	causes  map[int64]link
-	trips   int // firings refused for running past the depth bound (see throttled)
-	// reported holds the chain roots already named in a report, so a runaway that keeps being
-	// re-ignited from the same origin is described once rather than at the rate the store
-	// accepts writes. Keyed by root and not by trigger: it is the CHAIN that has been
-	// explained, and the same pair of rules looping from a different origin is news again.
-	reported map[int64]bool
+	// unconfined. See readscheck.go.
+	reads []match.Subtree
+	// readsMu guards reads: a host sets it while the charter's follower is vetting against it.
+	readsMu sync.Mutex
+	// causal is the chain of causes behind each write, and the throttle that reads it (internal/trigger/causal/causal.go).
+	causal causal.Tracker
 	// tripPace is D: how long a tripped firing waits before proceeding. 0 refuses it outright.
 	// Set once at startup (SetTripPace) and read on the firing path.
 	tripPace time.Duration
-
-	// pacing holds the subjects with a tripped firing waiting out D, so a write to one of them
-	// can tell it the chain broke. It holds only what is WAITING — entries are removed as each
-	// firing gives up or proceeds — so it does not grow with the viff.
-	pacingMu sync.Mutex
-	pacing   map[entity.Ref][]chan struct{}
 
 	// inflight holds the (trigger, subject) firings currently under way. A firing takes time
 	// — a gate is answered by a person, a spawn runs — and every commit meanwhile re-evaluates
@@ -125,16 +114,12 @@ type Engine struct {
 	//
 	// Each carries what the firing is asking (flight), so a suspension can withdraw a question
 	// from in front of people while the firing keeps its place and waits to ask it again.
-	flightMu sync.Mutex
-	inflight map[string]*flight
+	inflight firing.Flights
 
-	// refused holds the (trigger, subject) pairs a HOLD refused a firing of: a hooked task running
-	// (working), or standing between its end and its hook's write (heldForHook). The subject is
-	// owed one evaluation at the head once the hold is off (reconsider), so a change made while it
-	// was held is not lost. refusedMu covers the check that records (heldOff) and the release
-	// that takes (released), so neither slips between the other's two halves. See edge.go.
-	refusedMu sync.Mutex
-	refused   map[string]bool
+	// pay pays what a rule's firing owes on a task's end (internal/trigger/hook/payer.go).
+	pay *hook.Payer
+	// tasks registers live tasks and takes their ends (flows.go).
+	tasks *flow.Tracker
 
 	// opened is closed once the engine is open: its charter is restored, the tasks the last
 	// viff left it are in, and its claims are settled (open). Until then no rule arms and no
@@ -147,20 +132,14 @@ type Engine struct {
 	// handed over ahead of the start waits on before it reads that context (awaitOpen).
 	started     chan struct{}
 	startedOnce sync.Once
-	// settleUnread says a claim was left unsettled because the store did not answer: the
-	// settle's own, read and written by its one goroutine (settleLeft).
-	settleUnread bool
 
-	// parked is the launches a suspension stopped at launchSpawn, in the order they arrived —
-	// a hook's or a sequence step's spawn about suspended work — each started when nothing
-	// holds it. Each is recorded, and the next viff parks it again (parked.go). Guarded by parkMu.
-	parkMu sync.Mutex
-	parked []parkedLaunch
+	// lot holds the launches a suspension stopped (internal/trigger/parking/lot.go).
+	lot *parking.Lot
+	// tree is what this engine answers about its tasks for a flow tree (internal/trigger/flowtree/view.go).
+	tree *flowtree.View
 
-	// lifted is closed and replaced whenever a suspension lifts, so a firing waiting on one
-	// wakes and asks whether it is still held (awaitLift). Guarded by liftMu.
-	liftMu sync.Mutex
-	lifted chan struct{}
+	// gates puts a rule's gates to their answerers (internal/trigger/asking/asking.go).
+	gates *asking.Asker
 
 	// Control plane — steering, serviced with strict priority over observation
 	// (see docs/deployment-and-steering.md). Closures run on the loop goroutine, so
@@ -171,29 +150,12 @@ type Engine struct {
 	paused  bool
 	cursor  int64 // highest processed store revision (the catch-up cursor)
 
-	// Live tasks, keyed by task id. A FLOW IS NOT STORED HERE: it is a QUERY over
-	// these tasks' subjects (see matchFlow), so "the tasks of demo:pr:1" and "…of
-	// every demo:pr" are the same operation at two settings — relational steering falls out
-	// of the selector rather than needing a second index. Keying by id also makes reap a
-	// delete and spawn-dedupe a lookup. Guarded independently of the loop.
-	liveMu sync.Mutex
-	live   map[string]flowTask
-	// closing says the engine's charter is being taken down (Close): nothing is launched, and
-	// the ends of the tasks that are running are still taken. halted says the engine was stopped
-	// (Stop): nothing of its own begins. work counts what may launch and is in progress (begin),
-	// hooks the ends being taken (beginHook), and ends the tasks retired whose end is not taken
-	// yet. closeCtx ends when the engine closes: a firing waits under it. All guarded by liveMu,
-	// which work and hooks are added to under.
-	closing  bool
-	halted   bool
-	work     sync.WaitGroup
-	hooks    sync.WaitGroup
-	ends     int
-	closeCtx context.Context
-	closeNow context.CancelFunc
-	// dropped is why this engine's live work was cancelled whole (CancelLive), "" until it is:
-	// a task tracked after that is cancelled as it arrives rather than run with nothing to own it.
-	dropped string
+	// flow is the live tasks and the account of the engine's own work (flows.go).
+	flow *flow.Registry
+	// claims is the claims this engine takes in the store (internal/trigger/claims/claims.go).
+	claims *claims.Book
+	// writer is the writes a rule's firing makes (internal/trigger/writes/writer.go).
+	writer *writes.Writer
 
 	// the charter (e.triggers, declared above). Guarded because triggers can be
 	// added/removed at runtime (over the wire) while the loop dispatches.
@@ -203,7 +165,7 @@ type Engine struct {
 	// change often. Guarded by trigMu with the charter it orders, because every level check
 	// reads both and a check split across two locks would be answering about two different
 	// charters. See stratum.go.
-	strata []Stratum
+	strata []strata.Stratum
 
 	// Per-trigger (subtree) observation mode. A scoped engine opens NO root watch; instead each trigger added gets a watch on exactly
 	// the (system,kind) subtree it matches. bgctx bounds those watchers.
@@ -231,15 +193,12 @@ type Engine struct {
 	reconciling atomic.Bool
 	every       time.Duration
 
-	// susp is the scope's suspension table (suspend.go), asked wherever work would make
+	// susp is the scope's suspension table (internal/trigger/suspend/suspend.go), asked wherever work would make
 	// progress; nil suspends nothing. Set once, before anything is installed.
-	susp *Suspensions
+	susp *suspend.Table
 
-	// shapes fingerprints each installed sequence by its carrier's chain, so a running
-	// sequence can tell that the charter moved under it. Recorded at install (see
-	// recordShapes) because hashing an action mutates its nodes.
-	shapeMu sync.Mutex
-	shapes  map[string]string
+	// apply applies a rule's action (internal/trigger/apply/apply.go, apply/seq.go).
+	apply *apply.Applier
 
 	// following is the engine's watch over its own records, from which the charter is derived
 	// (follow.go); nil before the engine starts. badRecords is the revision each record that
@@ -254,14 +213,14 @@ type Engine struct {
 
 // New builds an engine over store, using resolver for trigger gates.
 func New(store entity.Store, resolver task.Resolver) *Engine {
-	return &Engine{
+	e := &Engine{
 		store: store, resolver: resolver, logger: slog.Default(),
+		troubles: trouble.Log{Logger: slog.Default()},
+		causal:   causal.Tracker{Logger: slog.Default()},
 		control:  make(chan func(), 64),
 		stopped:  make(chan struct{}),
-		live:     map[string]flowTask{},
-		causes:   map[int64]link{},
-		tripPace: DefaultTripPace,
-		shapes:   map[string]string{},
+		flow:     flow.NewRegistry(),
+		tripPace: causal.DefaultTripPace,
 		watches:  map[string]*ruleWatches{},
 		kicks:    make(chan struct{}, 1),
 		every:    reconcileEvery,
@@ -270,6 +229,38 @@ func New(store entity.Store, resolver task.Resolver) *Engine {
 		followWait:  followWait,
 		followRetry: followRetry,
 	}
+	e.causal.Trace = e.tracef
+	e.writer = &writes.Writer{Store: store, Causal: &e.causal,
+		Confine: func() match.Subtree { return e.confine },
+		Holding: e.holding, OwnerOf: e.OwnerOf,
+		Ctx:    func() context.Context { return e.bgctx },
+		Logger: e.logger, Trace: e.tracef}
+	e.claims = &claims.Book{Store: store, Owner: e.idOwner, Ctx: func() context.Context { return e.bgctx },
+		Logger: e.logger, Trace: e.tracef}
+	e.edge = &edge.Evaluator{Store: store, Troubles: &e.troubles, Trace: e.tracef, Reader: e.reader, HoldingRule: e.holdingRule}
+	e.gates = &asking.Asker{Store: store, Resolver: resolver, Troubles: &e.troubles, Logger: e.logger, Trace: e.tracef,
+		Owner: e.idOwner, Scope: func() string { return e.scope }, At: e.At,
+		Selects: e.edge.StillSelects, Settled: e.settled, CheckAnswerers: e.checkGateAnswerers}
+	e.apply = &apply.Applier{Shapes: map[string]string{}, Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Troubles: &e.troubles,
+		Logger: e.logger, Trace: e.tracef,
+		Owner: e.idOwner, Rule: e.rule, Reader: e.reader, Settled: e.settled, Park: func(l apply.Parked) { e.lot.Park(l) },
+		Spawn:       func(id string, spec launch.Spec) task.Handle { return e.spawn(id, spec) },
+		StartHooked: e.startHooked}
+	e.lot = &parking.Lot{Store: store, Flow: e.flow, Apply: e.apply, Claims: e.claims, Logger: e.logger, Trace: e.tracef,
+		Owner: e.idOwner, Rule: e.rule, Settled: e.settled, IsOpen: e.isOpen}
+	e.pay = &hook.Payer{Store: store, Writer: e.writer, Claims: e.claims, Flow: e.flow, Apply: e.apply,
+		Logger: e.logger, Trace: e.tracef,
+		Owner: e.idOwner, Rule: e.rule, Reader: e.reader, Reconsider: e.reconsider,
+		ParkedAt: func(c string, s entity.Ref) bool { return e.lot.At(c, s) },
+		ParkedIn: func(c string, s entity.Ref) bool { return e.lot.In(c, s) }}
+	e.tasks = &flow.Tracker{Flow: e.flow, Store: store, Pay: e.pay.Pay, Settled: e.settled, RecordHold: e.recordHold,
+		IsOpen: e.isOpen, AwaitOpen: e.awaitOpen, Ctx: func() context.Context { return e.bgctx }}
+	e.tree = &flowtree.View{Store: store, Logger: func() *slog.Logger { return e.logger },
+		At: e.At, Owner: e.idOwner, MatchFlow: e.tasks.MatchFlow,
+		Live:   func(id string) bool { _, ok := e.flow.Live(id); return ok },
+		HeldBy: e.flow.HeldBy, Holding: e.holding, Covering: e.Covering, RuleNamed: e.triggerNamed}
+	e.causal.Cap = e.chainCap
+	return e
 }
 
 func (e *Engine) SetSpawner(s Spawner) { e.spawn = s }
@@ -277,7 +268,9 @@ func (e *Engine) SetSpawner(s Spawner) { e.spawn = s }
 // SetDeadlineMover installs what moves a standing question's deadline, which is viffd's: the
 // instant is stamped on the question's record and a timer settles it, and both are kept where
 // the record is. A gate reading its date from the subject calls it when the date is edited.
-func (e *Engine) SetDeadlineMover(m func(scope, id string, at time.Time) error) { e.moveDeadline = m }
+func (e *Engine) SetDeadlineMover(m func(scope, id string, at time.Time) error) {
+	e.gates.MoveDeadline = m
+}
 
 // SetOfferCheck sets what an install checks a spawn against: whether some runner offers its doer
 // and holds its environment, as the runners described themselves. The launch is the spawn as
@@ -305,8 +298,24 @@ func (e *Engine) Scope() string { return e.scope }
 
 // SetLogger redirects engine logging. Debug carries dispatch detail (off by default),
 // Warn carries misconfiguration an operator must act on.
-func (e *Engine) SetLogger(l *slog.Logger) { e.logger = l }
-func (e *Engine) Store() entity.Store      { return e.store }
+func (e *Engine) SetLogger(l *slog.Logger) {
+	e.logger = l
+	e.troubles.Logger = l
+	e.causal.Logger = l
+	e.claims.Logger = l
+	e.writer.Logger = l
+	e.apply.Logger = l
+	e.gates.Logger = l
+	e.pay.Logger = l
+	e.lot.Logger = l
+}
+
+// Troubles is what went wrong at each rule's firings, the latest of each kind.
+func (e *Engine) Troubles() []trouble.Record { return e.troubles.List() }
+
+// TroubleCounts is how many firings failed and how many commits went unread.
+func (e *Engine) TroubleCounts() (failed, unread int) { return e.troubles.Counts() }
+func (e *Engine) Store() entity.Store                 { return e.store }
 
 // Fired reports how many entities triggers have acted on — the trace counter. It only ever
 // rises: countFire increments per firing that proceeds and nothing decrements or persists it,
@@ -390,7 +399,7 @@ func (e *Engine) watchTaskRecords(ctx context.Context) {
 	at := mirror.Ref("").Segs() // mirror.task.instance.<id>, without the id
 	at = at[:len(at)-1]         // …and without the kind: a run record is taskish too
 	if ch, unsub, err := e.store.WatchSubtree(len(at)+2, at...); err == nil {
-		go e.reapLoop(ctx, ch, unsub)
+		go e.tasks.ReapLoop(ctx, ch, unsub)
 	} else {
 		// A task's record reaching its end is what retires the task and runs its hook, and this
 		// watch is where the engine sees that.
@@ -527,16 +536,16 @@ func (e *Engine) Do(fn func()) { e.do(fn) }
 // own watch now (watchTaskRecords), so this asks every trigger and nothing else.
 func (e *Engine) dispatch(ctx context.Context, c entity.Commit) {
 	e.trigMu.Lock()
-	trigs := make([]Trigger, len(e.triggers))
+	trigs := make([]rules.Trigger, len(e.triggers))
 	copy(trigs, e.triggers)
 	e.trigMu.Unlock()
-	e.subjectsMoved(c) // a paced firing about an entity this commit wrote is stale; let it go
+	e.causal.SubjectsMoved(c) // a paced firing about an entity this commit wrote is stale; let it go
 	for i := range trigs {
 		// AS THE RULE'S OWNER SEES IT: a change to what the owner may not read is not a
 		// change this rule is woken by, and the skip is asked of the narrowed commit so a
 		// rule whose only visible change was withheld does not evaluate on it either.
 		seen := e.visibleTo(trigs[i], c)
-		if !trigs[i].touches(seen) {
+		if !trigs[i].Touches(seen) {
 			continue // nothing it reads changed; the verdict cannot have (see touches)
 		}
 		e.evaluate(ctx, trigs[i], seen)
@@ -550,11 +559,11 @@ func (e *Engine) reader(name string) entity.Store {
 	if entity.PolicyOf(e.store) == nil {
 		return e.store
 	}
-	return entity.As(e.store, e.Principal(name))
+	return entity.As(e.store, e.writer.Principal(name))
 }
 
 // visibleTo is a commit as the rule's owner may see it.
-func (e *Engine) visibleTo(t Trigger, c entity.Commit) entity.Commit {
+func (e *Engine) visibleTo(t rules.Trigger, c entity.Commit) entity.Commit {
 	r := e.reader(t.Name)
 	if r == e.store {
 		return c
@@ -565,65 +574,6 @@ func (e *Engine) visibleTo(t Trigger, c entity.Commit) entity.Commit {
 	})
 }
 
-// modify read-modify-writes an entity under compare-and-swap, bounded so a losing writer
-// cannot spin forever. Like write, a failure is logged rather than returned: the engine is
-// reacting, and there is nobody to hand an error to.
-func (e *Engine) modify(ref entity.Ref, fn func(entity.Payload) entity.Payload) {
-	if err := e.modifyErr(ref, fn); err != nil {
-		e.logger.Warn("read-modify-write failed; the reaction did not land", "ref", ref.String(), "err", err)
-	}
-}
-
-// modifyErr is modify with the failure RETURNED. A reaction has nobody to return one to, so
-// modify logs; a request does (an install), and a caller that can refuse the whole operation
-// should not have to read the log to find out that it half-happened.
-func (e *Engine) modifyErr(ref entity.Ref, fn func(entity.Payload) entity.Payload) error {
-	return e.modifyOn(e.store, ref, fn)
-}
-
-// modifyOn is modifyErr through a NAMED store rather than the engine's own — which is how an
-// action's write reaches the store that stamps its causal chain (see caused). The engine's
-// machinery keeps passing e.store and so stays outside every chain, deliberately: a motion
-// ledger, a charter record and a reaped status are bookkeeping about a firing, not the state
-// transition the firing exists to make, and only the latter can wake the rule that closes a loop.
-func (e *Engine) modifyOn(s entity.Store, ref entity.Ref, fn func(entity.Payload) entity.Payload) error {
-	parent := e.bgctx
-	if parent == nil {
-		parent = context.Background() // not started (a direct call in a test)
-	}
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
-	defer cancel()
-	// READ AS WHOEVER WRITES. A firing's store reads as the engine, which is the system and sees
-	// everything, and writes as the rule; a patch reads the node, changes it and writes the
-	// whole of it back — so read as the system, what it writes back carries every place inside
-	// the node, somebody else's included, and the write is refused for reaching into them: no
-	// rule patches a row that holds another party's place. Read as the rule, the node comes
-	// back without what the rule may not read, and what is written is the rule's.
-	if c, ok := s.(causal); ok && entity.PolicyOf(c.Store) != nil {
-		s = readsAs{Store: c, reader: entity.As(c.Store, c.principal)}
-	}
-	return entity.Modify(ctx, s, ref, fn)
-}
-
-// readsAs is a store whose Get is made through another view of it: the firing's store, reading
-// as the rule it writes as.
-type readsAs struct {
-	entity.Store
-	reader entity.Store
-}
-
-func (r readsAs) Get(ref entity.Ref) (entity.Entity, bool, error) { return r.reader.Get(ref) }
-
-// write applies a value at a path. A failed write is LOGGED, at Warn: the engine is
-// reacting, not being called, so there is nobody to return an error to — and a reaction
-// that did not land is exactly the thing an operator must not have to infer from the
-// absence of what should have happened next.
-func (e *Engine) write(at entity.Path, v entity.Payload) {
-	if _, _, err := e.store.Write(entity.Write{At: at, Value: v}); err != nil {
-		e.logger.Warn("write failed; the reaction did not land", "at", at.String(), "err", err)
-	}
-}
-
 // tracef is the engine's running commentary on what it is doing — every dispatch, gate
 // and flow decision. It is Debug, so it costs nothing until someone turns it on.
 func (e *Engine) tracef(format string, a ...any) {
@@ -631,92 +581,4 @@ func (e *Engine) tracef(format string, a ...any) {
 		return // the Sprintf is the expensive part; skip it when nobody is listening
 	}
 	e.logger.Debug(fmt.Sprintf(format, a...))
-}
-
-func proceedWord(ok bool) string {
-	if ok {
-		return "proceed"
-	}
-	return "deny"
-}
-
-// patchEntity applies a tony patch to an entity's payload, atomically.
-//
-// Via Modify (compare-and-swap) so two triggers advancing the same entity cannot lose each
-// other's writes — and now at DEPTH, since a patch merges subtrees where the old field
-// overlay replaced whichever top-level key it touched. The error is captured out of the
-// closure because Modify's fn cannot fail; fn may run more than once under retry, so the last
-// run's verdict is the one that stands.
-//
-// THIS IS THE ACTION'S WRITE, and so the one place a causal chain is carried forward. chain
-// names the firing (its trigger, then any hook or sequence descent) and parent is the revision
-// of the commit that woke it — 0 when nothing this engine wrote did, which is how a chain
-// begins. Every other write the engine makes goes through e.store and stays outside every
-// chain; see modifyOn for why that is the right cut rather than an omission.
-func (e *Engine) patchEntity(chain string, parent int64, subj, ref entity.Ref, patch entity.Payload) error {
-	// THE OTHER BACKSTOP: every charter-authored write passes here, so a firing's write about a
-	// suspended subject is refused even when the firing began before the suspension landed. A
-	// completion hook's writes and a sequence step's are not: they record what a task did, and
-	// recording is not progress — what they wake is itself held.
-	if !recordsCompletion(chain) {
-		if held := e.holding(mirror.TriggerOf(chain), subj); len(held) > 0 {
-			err := fmt.Errorf("%s is suspended (%s)", subj, strings.Join(held, ", "))
-			e.tracef("%s: write to %s refused: %v", chain, ref, err)
-			return err
-		}
-	}
-	return e.patchRecord(chain, parent, ref, patch)
-}
-
-// patchRecord is patchEntity past the suspension: the write of what records, which lands whatever
-// holds the subject. A completion hook's writes and a sequence step's come here through
-// patchEntity; a run's own facts come here directly (publishSeq).
-func (e *Engine) patchRecord(chain string, parent int64, ref entity.Ref, patch entity.Payload) error {
-	// THE CONFINEMENT, at the moment of the write. A static check at install cannot be the
-	// whole answer while a derive's address can be templated, and this is the one place every
-	// charter-authored write passes through — which is what lets it be a promise rather than a
-	// convention each action keeps.
-	if err := e.mayWrite(ref); err != nil {
-		e.logger.Warn("a charter write was refused: it is outside what this charter may write",
-			"chain", chain, "ref", ref.String(), "err", err)
-		return err
-	}
-	// AND VIFF'S OWN HALF, for the same reason at the same moment (reservedWrite).
-	if err := e.reservedWrite(chain, ref); err != nil {
-		e.logger.Warn("a charter write was refused: viff's half is not a rule's to write",
-			"chain", chain, "ref", ref.String(), "err", err)
-		return err
-	}
-	var perr error
-	if err := e.modifyOn(e.caused(chain, parent), ref, func(cur entity.Payload) entity.Payload {
-		// An ABSENT entity is a null document, not a nil one — tony.Patch panics on a nil
-		// doc, and null is what "nothing there yet" means in tony anyway. This is what keeps
-		// a named subject's patch CREATING the entity, as the old `set` did.
-		if cur == nil {
-			cur = ir.Null()
-		}
-		// WHERE THE PATCH WOULD LAND ON A VALUE, refuse instead. A nested object in a patch
-		// merges into an object and REPLACES anything else, so a rule patching a field under a
-		// subject whose field holds an array took the array away and reported success. The
-		// question is asked here because this is where the current payload is in hand — see
-		// entity.PatchLands, and git-issue mbjpdr6sh12ksa5zgsn0.
-		if err := entity.PatchLands(cur, patch); err != nil {
-			perr = err
-			return cur // leave it exactly as it was
-		}
-		out, err := tony.Patch(cur, patch)
-		if err != nil {
-			perr = err
-			return cur // leave it exactly as it was
-		}
-		return out
-	}); err != nil {
-		// The store failing is not the patch failing, and only the second is returned (a firing
-		// stops on a patch it could not resolve). Reported here rather than swallowed, and named
-		// by chain, because a state transition that did not land is the thing an operator would
-		// otherwise have to infer from the absence of whatever it was supposed to wake.
-		e.logger.Warn("patch did not land; the firing's state transition was lost",
-			"chain", chain, "ref", ref.String(), "err", err)
-	}
-	return perr
 }

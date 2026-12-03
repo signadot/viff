@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/charter"
@@ -20,29 +21,29 @@ import (
 // read exceeds the session budget and List answers nil.
 type failReads struct {
 	entity.Store
-	on bool
+	on atomic.Bool // set by the test while the server's own goroutines read
 }
 
 func (f *failReads) List(pred func(entity.Ref) bool) []entity.Entity {
-	if f.on {
+	if f.on.Load() {
 		return nil
 	}
 	return f.Store.List(pred)
 }
 func (f *failReads) ListAt(at []string, depth int, pred func(entity.Ref) bool) []entity.Entity {
-	if f.on {
+	if f.on.Load() {
 		return nil
 	}
 	return f.Store.ListAt(at, depth, pred)
 }
 func (f *failReads) ReadAt(at []string) (*ir.Node, bool, error) {
-	if f.on {
+	if f.on.Load() {
 		return nil, false, errFor("context deadline exceeded")
 	}
 	return f.Store.ReadAt(at)
 }
 func (f *failReads) ReadError() error {
-	if f.on {
+	if f.on.Load() {
 		return errFor("context deadline exceeded")
 	}
 	return nil
@@ -61,7 +62,7 @@ func TestAListingRefusesRatherThanAnsweringEmpty(t *testing.T) {
 	defer ts.Close()
 
 	for _, path := range []string{"/iods", "/runners", "/resolvers", "/asks", "/asks?all=true", "/state"} {
-		fs.on = false
+		fs.on.Store(false)
 		resp, err := http.Get(ts.URL + path)
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)
@@ -71,7 +72,7 @@ func TestAListingRefusesRatherThanAnsweringEmpty(t *testing.T) {
 			t.Fatalf("%s on a healthy store = %s", path, resp.Status)
 		}
 
-		fs.on = true
+		fs.on.Store(true)
 		resp, err = http.Get(ts.URL + path)
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)

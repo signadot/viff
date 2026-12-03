@@ -69,3 +69,18 @@ func readBody(t *testing.T, resp *http.Response) string {
 	}
 	return string(b)
 }
+
+// status is the instance's census, which carries `firings` only where a rule's firing has gone
+// wrong.
+func status(t *testing.T, ts *httptest.Server) string {
+	t.Helper()
+	resp, err := http.Get(ts.URL + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /status = %s", resp.Status)
+	}
+	return readBody(t, resp)
+}

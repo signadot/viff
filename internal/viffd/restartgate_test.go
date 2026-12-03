@@ -8,7 +8,10 @@ import (
 
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -123,11 +126,11 @@ func TestARestartOrphansAFiringsQuestion(t *testing.T) {
 // id buys and what makes settling the stale one safe.
 func TestARestartReposesAFiringsQuestion(t *testing.T) {
 	addr := entitytest.Addr(t)
-	rule := trigger.Trigger{
+	rule := rules.Trigger{
 		Name:      "guard",
-		Condition: trigger.Condition{Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"})},
-		Gates:     []trigger.Gate{{Name: "approval", Mode: "ask"}},
-		Action:    trigger.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Condition: condition.Condition{Subject: matchAt("demo.pr.*", map[string]any{"stage": "open"})},
+		Gates:     []gate.Gate{{Name: "approval", Mode: "ask"}},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}
 
 	first := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr))

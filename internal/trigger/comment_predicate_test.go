@@ -8,6 +8,10 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/edge"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -43,13 +47,13 @@ func TestACommentDoesNotHideAReadFromTheWalks(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		specs, err := readTargets(n)
+		specs, err := refs.ReadTargets(n)
 		if err != nil || len(specs) != 1 {
 			t.Errorf("%s: the walk found %d reads (err %v) — the rule's snapshot would not hold "+
 				"what it reads", tc.name, len(specs), err)
 		}
 		out := n.DeepCopy()
-		err = answerReads(out, conditionEnv(),
+		err = refs.AnswerReads(out, edge.ConditionEnv(),
 			func(*ir.Node, launch.Binding) (entity.Payload, error) { return ir.FromString("aaa111"), nil })
 		if err != nil {
 			t.Errorf("%s: expand: %v", tc.name, err)
@@ -127,7 +131,7 @@ func TestACommentDoesNotHideAReference(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		if got := readsOnly(n, true, refSubject); !strings.Contains(got, "subject.commit") {
+		if got := action.ReadsOnly(n, true, refs.RefSubject); !strings.Contains(got, "subject.commit") {
 			t.Errorf("%s: the content check found %q, so a derive carrying the firing's occasion "+
 				"would install", tc.name, got)
 		}
@@ -149,7 +153,7 @@ func TestACommentDoesNotHideAScalar(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
 		}
-		got, ok := scalarText(ir.Get(ir.Uncomment(n), "a"))
+		got, ok := match.ScalarText(ir.Get(ir.Uncomment(n), "a"))
 		if !ok || got != tc.want {
 			t.Errorf("%s: scalarText = %q, %v — a firing that needs this text fails", tc.name, got, ok)
 		}

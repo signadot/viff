@@ -10,6 +10,14 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/firing"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -19,8 +27,8 @@ import (
 // get / list build the two tags. The tag is the whole of the spelling — a plain `{get-path: …}`
 // key is ORDINARY DATA and stays that way, which is deliberate: a magic key turns a payload
 // somebody wrote into a lookup nobody asked for.
-func get(addr any) entity.Payload  { return entity.Val(addr).WithTag("!" + GetPathTag) }
-func list(addr any) entity.Payload { return entity.Val(addr).WithTag("!" + ListPathsTag) }
+func get(addr any) entity.Payload  { return entity.Val(addr).WithTag("!" + match.GetPathTag) }
+func list(addr any) entity.Payload { return entity.Val(addr).WithTag("!" + match.ListPathsTag) }
 
 // readOf is a path read written as tony — `!get-path {at: "git.repo.abc", path: branch}`.
 func readOf(src string) entity.Payload {
@@ -31,8 +39,8 @@ func readOf(src string) entity.Payload {
 	return n
 }
 
-func readAction(read entity.Payload) Action {
-	return Action{Patch: entity.Obj{"why": read}.Payload()}
+func readAction(read entity.Payload) action.Action {
+	return action.Action{Patch: entity.Obj{"why": read}.Payload()}
 }
 
 // `!get-path` names ONE node: a place and something in it, no predicate, and nothing that could
@@ -52,9 +60,9 @@ func TestGetPathMustNameOneNode(t *testing.T) {
 		"the positional keys": readOf(`!get-path {system: git, kind: repo, id: abc}`),
 	}
 	for why, read := range bad {
-		err := eng.AddTrigger(Trigger{
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "bad-" + strings.ReplaceAll(strings.ReplaceAll(why, " ", "-"), ",", ""),
-			Condition: Condition{Subject: mm("demo.pr.*")},
+			Condition: condition.Condition{Subject: mm("demo.pr.*")},
 			Action:    readAction(read),
 		})
 		if err == nil {
@@ -72,9 +80,9 @@ func TestGetPathMustNameOneNode(t *testing.T) {
 		"a short address": get("git.repo"),
 	}
 	for why, read := range ok {
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name:      "ok-" + strings.ReplaceAll(why, " ", "-"),
-			Condition: Condition{Subject: mm("demo.pr.*")},
+			Condition: condition.Condition{Subject: mm("demo.pr.*")},
 			Action:    readAction(read),
 		}); err != nil {
 			t.Errorf("%s was refused: %v", why, err)
@@ -86,10 +94,10 @@ func TestGetPathMustNameOneNode(t *testing.T) {
 // refused rather than ignored, so a charter carrying it says what to write instead.
 func TestAReadRefusesViffPath(t *testing.T) {
 	eng, _ := newEng(t)
-	for _, tag := range []string{GetPathTag, ListPathsTag} {
-		err := eng.AddTrigger(Trigger{
+	for _, tag := range []string{match.GetPathTag, match.ListPathsTag} {
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "viff-path-" + tag,
-			Condition: Condition{Subject: mm("demo.pr.*")},
+			Condition: condition.Condition{Subject: mm("demo.pr.*")},
 			Action:    readAction(readOf(`!` + tag + ` {at: !viff-path [git, repo, abc]}`)),
 		})
 		if err == nil {
@@ -103,10 +111,10 @@ func TestReadCopiesAnotherEntity(t *testing.T) {
 	eng, store := newEng(t)
 	entitytest.Set(t, store, entity.RefAt("git", "repo", "abc"),
 		entity.Obj{"branch": "main", "clean": true}.Payload())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "copy",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "read",
 			// The id is a reference, which is the whole reason a read is worth having: the
 			// address is as dynamic as anyone needs, while what is checked at install stays put.
@@ -134,10 +142,10 @@ func TestReadCopiesAnotherEntity(t *testing.T) {
 // a difference the store records and a match can ask about.
 func TestReadOfSomethingAbsentFailsTheFiring(t *testing.T) {
 	eng, store := newEng(t)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "copy-missing",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "read",
 			"repo":  get("git.repo.nope"),
 		}.Payload()},
@@ -166,11 +174,11 @@ func TestReadAnswersAtTheCausingCommit(t *testing.T) {
 	eng := New(store, blockingResolver{release: release})
 	entitytest.Set(t, store, entity.RefAt("git", "repo", "abc"),
 		entity.Obj{"branch": "main"}.Payload())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "gated-read",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Gates:     []Gate{{Mode: "ask"}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Gates:     []gate.Gate{{Mode: "ask"}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "read",
 			"repo":  get("git.repo.abc"),
 		}.Payload()},
@@ -205,14 +213,14 @@ func TestReadAnswersAtTheCausingCommit(t *testing.T) {
 func TestReadInADeriveMustBeAtOrBelow(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "mid", Level: 10, Match: []Match{mm("signadot")}},
-		Stratum{Name: "high", Level: 100, Match: []Match{mm("do")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "mid", Level: 10, Match: []match.Match{mm("signadot")}},
+		strata.Stratum{Name: "high", Level: 100, Match: []match.Match{mm("do")}},
 	)
-	derivingRead := func(name, stratum, subjAt string, addr string) Trigger {
-		return Trigger{
+	derivingRead := func(name, stratum, subjAt string, addr string) rules.Trigger {
+		return rules.Trigger{
 			Name: name, Stratum: stratum,
-			Condition: Condition{Subject: mustSteps(t, subjAt, "thing", "*")},
+			Condition: condition.Condition{Subject: mustSteps(t, subjAt, "thing", "*")},
 			Action:    deriveAction("do.approve", entity.Obj{"why": get(addr)}),
 		}
 	}
@@ -240,14 +248,14 @@ func TestReadInADeriveMustBeAtOrBelow(t *testing.T) {
 func TestReadInAPatchIsUnconstrained(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "reads-up",
 		Stratum:   "low",
-		Condition: Condition{Subject: mm("gh.issue.*")},
-		Action:    Action{Patch: entity.Obj{"why": get("signadot.feature.1")}.Payload()},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
+		Action:    action.Action{Patch: entity.Obj{"why": get("signadot.feature.1")}.Payload()},
 	}); err != nil {
 		t.Fatalf("a patch reading a higher level was refused: %v", err)
 	}
@@ -262,8 +270,8 @@ func TestReadInAPatchIsUnconstrained(t *testing.T) {
 // no record says — a task the charter did not start.
 func TestReadWithNoCauseHasNoCommit(t *testing.T) {
 	eng, _ := newEng(t)
-	oc := occasion{} // no cause: nothing to be as of
-	_, err := eng.resolveRead(get("git.repo.abc"), nil, oc)
+	oc := firing.Occasion{} // no cause: nothing to be as of
+	_, err := firing.ResolveRead(eng.store, get("git.repo.abc"), nil, oc)
 	if err == nil {
 		t.Fatal("a read resolved with no causing commit")
 	}
@@ -286,14 +294,14 @@ func TestOneSnapshotPerFiring(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		entitytest.Set(t, store, entity.RefAt("git", "repo", id), entity.Obj{"n": id}.Payload())
 	}
-	oc := occasion{commit: entity.Commit{Rev: store.Rev()}, snap: &snapCache{}}
+	oc := firing.Occasion{Commit: entity.Commit{Rev: store.Rev()}, Snap: &firing.SnapCache{}}
 	patch := entity.Obj{
 		"a": get("git.repo.a"),
 		"b": get("git.repo.b"),
 		"c": get("git.repo.c"),
 	}.Payload()
-	out, err := expandPatch(patch, refEnv(nil, subjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), fromSubject),
-		eng.readerFor(oc))
+	out, err := refs.ExpandPatch(patch, refs.RefEnv(nil, refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromSubject),
+		firing.ReaderFor(eng.store, oc))
 	if err != nil {
 		t.Fatalf("expanding three reads: %v", err)
 	}
@@ -316,6 +324,7 @@ type countingStore struct {
 	n       int
 	whole   int
 	withins [][][]string
+	revs    []int64
 }
 
 func (c *countingStore) AsOf(rev int64, within ...[]string) (entity.Snapshot, error) {
@@ -325,6 +334,7 @@ func (c *countingStore) AsOf(rev int64, within ...[]string) (entity.Snapshot, er
 		c.whole++
 	}
 	c.withins = append(c.withins, append([][]string(nil), within...))
+	c.revs = append(c.revs, rev)
 	c.mu.Unlock()
 	return c.Store.AsOf(rev, within...)
 }
@@ -333,6 +343,19 @@ func (c *countingStore) asOf() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.n
+}
+
+// asOfAt is how many snapshots were taken at one revision.
+func (c *countingStore) asOfAt(rev int64) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, r := range c.revs {
+		if r == rev {
+			n++
+		}
+	}
+	return n
 }
 
 // wholeViff is how many of those snapshots were of the whole viff.
@@ -363,10 +386,10 @@ func TestGetPathReachesIntoThePayload(t *testing.T) {
 	eng, store := newEng(t)
 	entitytest.Set(t, store, entity.RefAt("git", "repo", "abc"),
 		entity.Obj{"branch": "main", "meta": entity.Obj{"tags": []any{"v1", "v2"}}}.Payload())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "deep",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage":  "read",
 			"branch": readOf(`!get-path {at: "git.repo.abc", path: branch}`),
 			"second": readOf(`!get-path {at: "git.repo.abc", path: "meta.tags[1]"}`),
@@ -400,10 +423,10 @@ func TestListPathsCollects(t *testing.T) {
 	}
 	entitytest.Set(t, store, entity.RefAt("git", "other", "x"),
 		entity.Obj{"branch": "not-a-repo"}.Payload())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "collect",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage":    "read",
 			"branches": readOf(`!list-paths {at: "git.repo.*", path: branch}`),
 			"nothing":  readOf(`!list-paths {at: [git, repo, !glob "zz-*"], path: branch}`),
@@ -450,10 +473,10 @@ func TestListPathsWildcardPath(t *testing.T) {
 	eng, store := newEng(t)
 	entitytest.Set(t, store, entity.RefAt("git", "repo", "abc"),
 		entity.Obj{"labels": entity.Obj{"a": "one", "b": "two"}}.Payload())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "labels",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "read",
 			"all":   readOf(`!list-paths {at: "git.repo.abc", path: "labels.*"}`),
 		}.Payload()},
@@ -477,12 +500,12 @@ func TestListPathsWildcardPath(t *testing.T) {
 func TestListPathsInADeriveMustBeAtOrBelow(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
-	err := eng.AddTrigger(Trigger{
+	err := eng.AddTrigger(rules.Trigger{
 		Name: "lists-up", Stratum: "low",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    deriveAction("signadot.feature", entity.Obj{"why": list("signadot.other.*")}),
 	})
 	if err == nil {
@@ -504,10 +527,10 @@ func TestListPathsNarrowsByPredicate(t *testing.T) {
 		entitytest.Set(t, store, entity.RefAt("git", "repo", r.id),
 			entity.Obj{"branch": r.branch, "state": r.state}.Payload())
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "narrow",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage": "read",
 			"green": readOf(`!list-paths {at: "git.repo.*", value: {state: green}, path: branch}`),
 			// A predicate nothing satisfies is an empty list, exactly as a glob that selects
@@ -547,15 +570,15 @@ func TestListPathsNarrowsByPredicate(t *testing.T) {
 // doing its job, not a leftover.
 func TestGetPathStillRefusesAPredicate(t *testing.T) {
 	eng, _ := newEng(t)
-	err := eng.AddTrigger(Trigger{
+	err := eng.AddTrigger(rules.Trigger{
 		Name:      "refused",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    readAction(readOf(`!get-path {at: "git.repo.abc", value: {state: green}}`)),
 	})
 	if err == nil {
 		t.Fatal("!get-path accepted a payload predicate, which can name several entities")
 	}
-	if !strings.Contains(err.Error(), ListPathsTag) {
+	if !strings.Contains(err.Error(), match.ListPathsTag) {
 		t.Fatalf("the refusal does not name the tag that answers instead: %v", err)
 	}
 }
@@ -572,10 +595,10 @@ func TestListPathsPredicateExpandsAReference(t *testing.T) {
 		entitytest.Set(t, store, entity.RefAt("tr", "trace", r.id),
 			entity.Obj{"pr": r.pr, "target": r.target}.Payload())
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "picks",
-		Condition: Condition{Subject: Match{"path": pathOf("rel", "tag", "*"), "value": map[string]any{"stage": "cut"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("rel", "tag", "*"), "value": map[string]any{"stage": "cut"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage":  "shipped",
 			"picked": readOf(`!list-paths {at: "tr.trace.*", value: {target: .[subject.value.target]}, path: pr}`),
 		}.Payload()},
@@ -612,10 +635,10 @@ func TestGetPathTakesOneAddress(t *testing.T) {
 	entitytest.Set(t, store, entity.RefAt("git", "repo", "a.b"),
 		entity.Obj{"branch": "dotted"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "oneaddress",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage":  "read",
 			"whole":  get("git.repo.abc"),          // a ref: the entity, whole
 			"branch": get("git.repo.abc.branch"),   // …continued into the payload
@@ -657,10 +680,10 @@ func TestGetPathStringFormIndexesIntoAnArray(t *testing.T) {
 	eng, store := newEng(t)
 	entitytest.Set(t, store, entity.RefAt("git", "repo", "abc"),
 		entity.Obj{"meta": entity.Obj{"tags": []any{"v1", "v2"}}}.Payload())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "index",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action: Action{Patch: entity.Obj{
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action: action.Action{Patch: entity.Obj{
 			"stage":  "read",
 			"second": get("git.repo.abc.meta.tags[1]"),
 		}.Payload()},
@@ -691,9 +714,9 @@ func TestADottedAddressSaysToQuoteItsExpression(t *testing.T) {
 		"after a quoted one":  get(`git."$[a]".$[b]`),
 		"after an apostrophe": get(`git.repo.don't$[b]`),
 	} {
-		err := eng.AddTrigger(Trigger{
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "dotted-" + strings.ReplaceAll(strings.ReplaceAll(why, " ", "-"), ",", ""),
-			Condition: Condition{Subject: mm("demo.pr.*")},
+			Condition: condition.Condition{Subject: mm("demo.pr.*")},
 			Action:    readAction(read),
 		})
 		if err == nil || !strings.Contains(err.Error(), "quote the segment") {

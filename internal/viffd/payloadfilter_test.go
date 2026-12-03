@@ -258,8 +258,8 @@ func worldsHalf(refs []string) []string {
 // is only WHEN the question is asked — of the state as it stands here, of each change as it
 // happens there — which is why both faces are pinned against one fixture.
 //
-// THE FILTER IS ASKED OF WHAT THE PATH REACHED: `demo.pr.*` reaches each pr, and `demo.pr` the
-// one node holding them.
+// THE FILTER IS ASKED OF WHAT THE PATH REACHED: `demo.pr.*` reaches each pr. `demo.pr` reaches
+// the one node holding them, and a filter there is refused (TestStateAsksThePredicateOfWhatThePathReached).
 func TestStateFiltersOnThePayload(t *testing.T) {
 	prs := url.Values{"at": {"demo.pr.*"}}
 	with := func(kv ...string) url.Values {
@@ -290,23 +290,28 @@ func TestStateFiltersOnThePayload(t *testing.T) {
 	// git-issue 7e5gv3n9h12krd10jhn0 is about: `other` is not a node holding no matches, it is
 	// not a node. An empty document is what a path that DOES stand answers when the predicate
 	// keeps none of what it reached.
-	if code := listStatus(t, url.Values{"at": {"other"}, "if": {"{stage: open}"}}); code != http.StatusNotFound {
-		t.Errorf("?at other -> %d, want 404: no such path", code)
+	if code := listStatus(t, url.Values{"at": {"other.*"}, "if": {"{stage: open}"}}); code != http.StatusNotFound {
+		t.Errorf("?at other.* -> %d, want 404: no such path", code)
 	}
 }
 
-// A predicate over a path naming ONE node asks that node, and a wildcard reaching nothing names
-// nothing: `demo.pr` holds prs and is not itself open, `demo.pr.1` is, and `demo.pr.1.stage.*`
-// reaches no node at all.
+// A predicate over a path naming ONE node is refused (signadot/viff#26) — it could only keep that
+// node whole or drop it, which at `demo.pr` read as a filter every pr passed — and a wildcard
+// reaching nothing names nothing: `demo.pr.1.stage.*` reaches no node at all. The refusal comes
+// before the store is asked, so a path nothing stands at is refused the same way.
 func TestStateAsksThePredicateOfWhatThePathReached(t *testing.T) {
 	for _, tc := range []struct {
 		q    url.Values
 		code int
 		body string
 	}{
-		{url.Values{"at": {"demo.pr"}, "if": {"{stage: open}"}}, http.StatusOK, "{}"},
+		{url.Values{"at": {"demo.pr"}, "if": {"{stage: open}"}}, http.StatusBadRequest, "wildcard"},
+		{url.Values{"at": {"demo.pr"}, "if": {"{stage: open}"}, "paths": {"1"}, "depth": {"1"}}, http.StatusBadRequest, "wildcard"},
+		{url.Values{"at": {"demo.pr.1"}, "if": {"{stage: open}"}}, http.StatusBadRequest, "wildcard"},
+		{url.Values{"if": {"{stage: open}"}}, http.StatusBadRequest, "wildcard"},
+		{url.Values{"at": {"nosuch"}, "if": {"{stage: open}"}}, http.StatusBadRequest, "wildcard"},
 		{url.Values{"at": {"demo.pr.*"}, "if": {"{stage: closed}"}}, http.StatusOK, "{}"},
-		{url.Values{"at": {"demo.pr.1"}, "if": {"{stage: open}"}}, http.StatusOK, "stage: open"},
+		{url.Values{"at": {"demo.pr.*"}, "if": {"{stage: open}"}}, http.StatusOK, "stage: open"},
 		{url.Values{"at": {"demo.pr.1.stage.*"}}, http.StatusNotFound, "nothing stands at"},
 		{url.Values{"at": {"demo.pr.*.nosuch"}}, http.StatusNotFound, "nothing stands at"},
 	} {

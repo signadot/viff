@@ -2,7 +2,7 @@
   "_note": "Generated from pkg/systems/documents/*.tony by scripts/gensystems — do not edit. Run: make generate",
   "counts": {
     "systems": 15,
-    "verbs": 41
+    "verbs": 48
   },
   "systems": [
     {
@@ -93,7 +93,7 @@
     },
     {
       "name": "github",
-      "description": "GitHub as the forge of a repository the task checked out: pull requests, which are the forge's and not git's, opened, updated, read and commented on. The runner acts with its credential for the repository.",
+      "description": "GitHub as the forge of a repository the task checked out: pull requests, which are the forge's and not git's, opened, updated, read, commented on and closed. The runner acts with its credential for the repository.",
       "attributes": [
         {
           "name": "repo",
@@ -101,6 +101,10 @@
         }
       ],
       "verbs": [
+        {
+          "name": "close-pr",
+          "description": "Close a pull request without merging it, by its number. A number that is an issue, or nothing, is refused, and so is a merged pull request; one already closed is left as it is."
+        },
         {
           "name": "comment-pr",
           "description": "Comment on a pull request's conversation, by its number. A number that is an issue, or nothing, is refused."
@@ -115,7 +119,7 @@
         },
         {
           "name": "read-pr",
-          "description": "Read one pull request by its number: its fields, whom a review is waiting on, the reviews given so far, and its description. What its author and reviewers wrote comes into the task as they wrote it."
+          "description": "Read one pull request by its number: its fields, whom a review is waiting on, the reviews given so far, what CI says of its head, its description, and its comments, those on its conversation and those on lines of its diff, each with its id. What its author and reviewers wrote comes into the task as they wrote it."
         },
         {
           "name": "reply-comment",
@@ -139,7 +143,7 @@
       "verbs": [
         {
           "name": "close",
-          "description": "Close an issue at the repository, by its number. A pull request's number is refused: this system closes no pull request."
+          "description": "Close an issue at the repository, by its number. A pull request's number is refused: github's close-pr closes a pull request."
         },
         {
           "name": "comment",
@@ -148,6 +152,18 @@
         {
           "name": "create",
           "description": "Open an issue at the repository, with a title and body."
+        },
+        {
+          "name": "list",
+          "description": "Read the repository's open issues: each one's number, title, author, labels, assignees, how many comments it has, and when it last changed. A read: nothing at the forge changes."
+        },
+        {
+          "name": "read",
+          "description": "Read one issue by its number: its fields, its description and its comments. What its author and commenters wrote comes into the task as they wrote it. A pull request's number is refused: github's read-pr reads a pull request."
+        },
+        {
+          "name": "update",
+          "description": "Change an issue at the repository, by its number: its title or body. What the update does not name stays as it is. A pull request's number is refused: github's update-pr changes a pull request."
         }
       ]
     },
@@ -166,6 +182,18 @@
         {
           "name": "create",
           "description": "Create an issue in a team, named by its key, with a title and description."
+        },
+        {
+          "name": "list",
+          "description": "Read a team's open issues, those in no completed or canceled state: each one's identifier, title, state, priority, assignee, labels, and when it last changed. A read: nothing at Linear changes."
+        },
+        {
+          "name": "read",
+          "description": "Read one issue by its identifier: its fields, its description and its comments. What its author and commenters wrote comes into the task as they wrote it."
+        },
+        {
+          "name": "update",
+          "description": "Change an issue, by its identifier: its title or description. What the update does not name stays as it is."
         }
       ]
     },

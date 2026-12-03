@@ -153,7 +153,7 @@ A rule is one entry of a charter: a name, a [condition](#condition), a list of
 passes, the action fires. An installed rule is data at `mirror.trigger.rule.<name>`, or
 `mirror.trigger.rule."<address>:<name>"` for a rule of a package.
 
-Also written: trigger (the Go type `trigger.Trigger`, and the output of an install).
+Also written: trigger (the Go type `rules.Trigger`, and the output of an install).
 
 See [The charter reference](trigger-model.md#the-rule).
 
@@ -297,7 +297,8 @@ See [The action of a rule](reference/action.md#seq-sequence-along-the-chain-para
 ### hook
 
 A hook is an action that fires when the task of a `spawn`, or a `seq`, ends, such as
-`onDone`. `onDenied` is a field of a gate: it fires when somebody answers no.
+`onDone`. `onDenied` is not a hook. It is a field of a rule, beside `action`: it runs when the rule's gates
+refuse.
 
 See [The action of a rule](reference/action.md#completion-hooks-one-trigger-chaining-visible)
 and [The gates of a rule](reference/gates.md#ondenied-what-a-no-means).

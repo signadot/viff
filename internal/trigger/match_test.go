@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 
@@ -27,7 +28,7 @@ func TestMatchJSONRoundTrip(t *testing.T) {
 		`{"path":"mirror.task.instance.*","value":{"status":"done"}}`,
 		`{}`,
 	} {
-		var m Match
+		var m match.Match
 		if err := codec.Unmarshal([]byte(in), &m, codec.JSON); err != nil {
 			t.Fatalf("unmarshal %s: %v", in, err)
 		}
@@ -35,7 +36,7 @@ func TestMatchJSONRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshal %s: %v", in, err)
 		}
-		var back Match
+		var back match.Match
 		if err := codec.Unmarshal(out, &back, codec.Tony); err != nil {
 			t.Fatalf("re-unmarshal %s → %s: %v", in, out, err)
 		}
@@ -59,8 +60,8 @@ func sameFields(a, b *ir.Node) bool {
 }
 
 // mm parses an address into a Match — the test spelling of the string sugar.
-func mm(s string) Match {
-	m, err := ParseExpr(s)
+func mm(s string) match.Match {
+	m, err := match.ParseExpr(s)
 	if err != nil {
 		panic(err)
 	}
@@ -79,7 +80,7 @@ func pathOf(segs ...string) []*ir.Node {
 
 // isPath reports whether a match's path is the one an address string spells, operators read as
 // `*` (Segs).
-func isPath(m Match, addr string) bool { return reflect.DeepEqual(m.Segs(), mm(addr).Segs()) }
+func isPath(m match.Match, addr string) bool { return reflect.DeepEqual(m.Segs(), mm(addr).Segs()) }
 
 // Selects() reports a set anchored at a place: a path whose first segment is a literal. A path
 // opening on `*` is a sweep from the root rather than a selection.
@@ -109,7 +110,7 @@ func TestStringFormIsAnAddress(t *testing.T) {
 	}
 	for in, want := range cases {
 		t.Run(in, func(t *testing.T) {
-			var m Match
+			var m match.Match
 			if err := codec.Unmarshal([]byte(in), &m, codec.JSON); err != nil {
 				t.Fatalf("unmarshal: %v", err)
 			}
@@ -126,7 +127,7 @@ func TestStringFormIsAnAddress(t *testing.T) {
 	// An empty or half-written address, or a leftover $var, is a typo, not a wildcard: it must
 	// fail at install rather than silently matching nothing (or, for a subject, creating "*").
 	for _, bad := range []string{`""`, `".pr.1"`, `"$flow"`, `"demo:pr:$id"`} {
-		var m Match
+		var m match.Match
 		if err := codec.Unmarshal([]byte(bad), &m, codec.JSON); err == nil {
 			t.Errorf("accepted %s (parsed as %#v)", bad, m)
 		}
@@ -137,7 +138,7 @@ func TestStringFormIsAnAddress(t *testing.T) {
 // reads — so `"when": "demo.pr.1"` was an unconstrained match that fired on EVERY event in
 // the viff. It must now constrain exactly the address it names.
 func TestStringFormWhenConstrains(t *testing.T) {
-	var m Match
+	var m match.Match
 	if err := codec.Unmarshal([]byte(`"demo.pr.1"`), &m, codec.JSON); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestMatchNames(t *testing.T) {
 		`{path: "mirror.task.instance.abc"}`: entity.RefAt("mirror", "task", "instance", "abc"),
 	}
 	for in, want := range yes {
-		var m Match
+		var m match.Match
 		if err := codec.Unmarshal([]byte(in), &m, codec.Tony); err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +182,7 @@ func TestMatchNames(t *testing.T) {
 		`{path: 'demo.pr."1"', value: {stage: open}}`,
 	}
 	for _, in := range no {
-		var m Match
+		var m match.Match
 		if err := codec.Unmarshal([]byte(in), &m, codec.Tony); err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +204,7 @@ func TestMatchRejectsBadShape(t *testing.T) {
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
-			var m Match
+			var m match.Match
 			if err := codec.Unmarshal([]byte(in), &m, codec.JSON); err == nil {
 				t.Fatalf("accepted %s (parsed as %#v) — a bad match must not parse", in, m)
 			}
@@ -221,7 +222,7 @@ func TestDoubleStarIsRefused(t *testing.T) {
 		`{path: "demo.**.stage"}`,
 		`"demo.reflex.**"`,
 	} {
-		var m Match
+		var m match.Match
 		err := codec.Unmarshal([]byte(src), &m, codec.Tony)
 		if err == nil || !strings.Contains(err.Error(), "demo.") {
 			t.Errorf("%s: %v, want a refusal naming the address", src, err)
@@ -232,7 +233,7 @@ func TestDoubleStarIsRefused(t *testing.T) {
 		`{path: "demo.reflex.."}`,
 		`{path: 'demo."*"'}`,
 	} {
-		var m Match
+		var m match.Match
 		if err := codec.Unmarshal([]byte(src), &m, codec.Tony); err != nil {
 			t.Errorf("%s: %v, want it taken", src, err)
 		}
@@ -246,7 +247,7 @@ func TestAnAddressIsAPath(t *testing.T) {
 		`"mirror.ask.*"`,
 		`{path: "mirror.ask.*"}`,
 	} {
-		var m Match
+		var m match.Match
 		if err := codec.Unmarshal([]byte(src), &m, codec.Tony); err != nil {
 			t.Errorf("%s: %v", src, err)
 			continue
@@ -272,7 +273,7 @@ func TestPositionalAddressSpellingsAreRefused(t *testing.T) {
 		`!viff-path [demo pr 1]`,
 		`[demo, pr, 1]`,
 	} {
-		var m Match
+		var m match.Match
 		err := codec.Unmarshal([]byte(src), &m, codec.Tony)
 		if err == nil {
 			t.Errorf("%s installed as %v, want a refusal", src, m)
@@ -283,7 +284,7 @@ func TestPositionalAddressSpellingsAreRefused(t *testing.T) {
 		}
 	}
 	// A Go literal carrying a dimension key fails Validate the same way.
-	if err := (Match{"system": "demo", "kind": "pr"}).Validate(); err == nil {
+	if err := (match.Match{"system": "demo", "kind": "pr"}).Validate(); err == nil {
 		t.Error("Validate accepted a match carrying system/kind")
 	}
 }
@@ -293,14 +294,14 @@ func TestPositionalAddressSpellingsAreRefused(t *testing.T) {
 // is not a record has no key to read, and an operator has no single value behind it, so both
 // answer "" rather than a guess.
 func TestMatchFieldString(t *testing.T) {
-	m := Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}
+	m := match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}
 	if got := m.FieldString("stage"); got != "open" {
 		t.Errorf("FieldString(stage) = %q, want open", got)
 	}
 	if got := m.FieldString("absent"); got != "" {
 		t.Errorf("FieldString of an absent key = %q, want empty", got)
 	}
-	scalar := Match{"path": pathOf("demo", "*", "*"), "value": "open"}
+	scalar := match.Match{"path": pathOf("demo", "*", "*"), "value": "open"}
 	if got := scalar.FieldString("stage"); got != "" {
 		t.Errorf("FieldString of a scalar predicate = %q, want empty", got)
 	}
@@ -313,7 +314,7 @@ func TestMatchEventPath(t *testing.T) {
 		Ref: entity.RefAt("demo", "pr", "1"),
 		Op:  entity.Set, To: entity.Obj{"stage": "open"}.Payload(),
 	}
-	yes := []Match{
+	yes := []match.Match{
 		{},
 		mm("demo.*.*"),
 		mm("demo.pr.*"),
@@ -321,7 +322,7 @@ func TestMatchEventPath(t *testing.T) {
 		mm("*.pr.*"),
 		{"value": map[string]any{"stage": "open"}},
 	}
-	no := []Match{
+	no := []match.Match{
 		mm("other.*.*"),
 		mm("*.issue.*"),
 		mm("*.*.2"),
@@ -349,7 +350,7 @@ func TestMatchSelect(t *testing.T) {
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "3"), entity.Obj{"stage": "open"}.Payload())
 	entitytest.Set(t, store, entity.RefAt("other", "pr", "1"), entity.Obj{"stage": "open"}.Payload())
 
-	count := func(m Match) int { return len(m.Select(store)) }
+	count := func(m match.Match) int { return len(m.Select(store)) }
 
 	if n := count(mm("demo.pr.*")); n != 3 {
 		t.Errorf("the prs: %d, want 3", n)
@@ -357,16 +358,16 @@ func TestMatchSelect(t *testing.T) {
 	if n := count(mm("demo.pr.2")); n != 1 {
 		t.Errorf("one node: %d, want 1", n)
 	}
-	if n := count(Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}); n != 2 {
+	if n := count(match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}); n != 2 {
 		t.Errorf("payload predicate: %d, want 2", n)
 	}
 	// The path pins the slice: a same-named node under another first segment is not picked.
-	refs := Match{"path": pathOf("demo", "pr", "1"), "value": map[string]any{"stage": "open"}}.Select(store)
+	refs := match.Match{"path": pathOf("demo", "pr", "1"), "value": map[string]any{"stage": "open"}}.Select(store)
 	if len(refs) != 1 || refs[0] != entity.RefAt("demo", "pr", "1") {
 		t.Errorf("selection crossed first segments: %v", refs)
 	}
 	// An invalid match selects nothing rather than everything — fail closed.
-	if n := count(Match{"sytem": "demo"}); n != 0 {
+	if n := count(match.Match{"sytem": "demo"}); n != 0 {
 		t.Errorf("invalid match selected %d entities; must fail closed", n)
 	}
 }
@@ -376,8 +377,8 @@ func TestMatchSelect(t *testing.T) {
 // key that shared a name with one would be refused as a formula instead of read.
 func TestMatchKeysDisjointFromFormulaTags(t *testing.T) {
 	var overlap []string
-	for k := range matchKeys {
-		if retiredFormulaTags[k] {
+	for k := range match.Keys {
+		if match.RetiredFormulaTags[k] {
 			overlap = append(overlap, k)
 		}
 	}

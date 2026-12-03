@@ -1,0 +1,271 @@
+package match
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/pkg/entity"
+)
+
+// WHAT A PACKAGE READS, DECLARED — and with it the thing confinement alone could not give:
+// isolation from INTERFERENCE, not only from damage.
+//
+// A confinement bounds what a package may write (confine.go). Two packages that write different
+// places are still free to read each other, and two of those are a feedback loop neither
+// charter's author can see in their own file:
+//
+//	package a   reads b:*   writes a:*
+//	package b   reads a:*   writes b:*
+//
+// Nothing catches that today: the level discipline is per package, so a cross-package derive has
+// no ordering to violate, and the cycle throttle bounds a chain within one engine. It was filed
+// as the limit of what packages promise (git-issue dpz3jxzdh12ksb6mg5n0), and this is the answer
+// that issue names: a package DECLARES what it reads, and the graph over packages is required to
+// be acyclic at install.
+//
+//	reads: [ !viff-path [git], drift ]
+//	---
+//	- name: proposal-says
+//	  condition: {subject: {path: "merge.proposal.*"}}
+//	  action: {patch: {says: !get-path {at: "drift.head.…", path: result.report}}}
+//
+// THREE THINGS AT ONCE, which is why it is a declaration rather than an inference. A cycle is
+// refused rather than throttled; a reader sees a package's dependencies without reading its
+// rules; and "what does changing this affect" becomes a question about the graph.
+//
+// AN ABSENT `reads:` IS NOT "EVERYTHING", it is nothing: a package with no declaration reads
+// only inside its own address. The other default would leave every package's edges undeclared,
+// which is the state this replaces — and a package that reads nothing outside itself is exactly
+// the one that cannot interfere, so the safe default is also the strict one. The refusal names
+// the line to add.
+//
+// WHAT IT DOES NOT COVER, stated rather than implied:
+//
+//   - BASELINE. The unpackaged charter may write anywhere, so a loop through baseline is not a
+//     loop between packages and this cannot see it. Baseline is the operator's own charter,
+//     which is the same reason it is unconfined.
+//   - A SPAWNED TASK. Its reads are its own, under its grant; store reads are what this bounds.
+//   - THE WORLD OUTSIDE ANY PACKAGE. Importing `git` when no package is installed at `git` adds
+//     a node nothing writes, so it adds no edge — and if somebody later installs a package
+//     there, THAT install is where the cycle appears, and it is checked then too.
+//
+// The check is STATIC and complete at the granularity it checks, which is the address prefix. A
+// read's system and kind are always literal — an expression or a glob reaches the id and no
+// further (path.go: "System, Kind string // always literal") — so where a read LANDS is knowable
+// at install even when which entity it lands on is not. That is what lets this be an install-time
+// refusal with no run-time half, unlike the write confinement, whose derive targets are templated.
+
+// readsHint says what is declared already, so a refusal does not send somebody to look it up.
+func ReadsHint(in []Subtree) string {
+	if len(in) == 0 {
+		return " (this package reads nothing)"
+	}
+	var names []string
+	for _, im := range in {
+		names = append(names, im.Stamp())
+	}
+	sort.Strings(names)
+	return " (it reads " + strings.Join(names, ", ") + ")"
+}
+
+// ParseReads reads the `reads:` declaration — a list of addresses in either spelling, the
+// dotted one an operator types (`drift`, `demo.pr`) or the steps one a path prints
+// (`!viff-path [demo pr]`), which trigger.Match already takes for the same reason.
+//
+// A READ MAY NAME VIFF'S OWN HALF (`mirror.gate.question`), where a charter may not be INSTALLED:
+// installing there would let a charter write the records viff keeps about its own running, and a
+// read writes nothing. What a package's rules see there is still what their installer may read.
+// It used to be parsed as an install address and refused with that address's reason.
+func ParseReads(in []string) ([]Subtree, error) {
+	out := make([]Subtree, 0, len(in))
+	for _, s := range in {
+		st, err := parseRead(s)
+		if err != nil {
+			return nil, fmt.Errorf("reads: %w", err)
+		}
+		if !st.Confined() {
+			return nil, fmt.Errorf("reads: an empty address reads the whole viff instance, which is "+
+				"what having a declaration is for; name a system (`git`) or a system and a kind "+
+				"(`demo.pr`) — got %q", s)
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// parseRead is ParseAt for an address a package reads: the same spelling, viff's half allowed.
+func parseRead(at string) (Subtree, error) {
+	if at == "" {
+		return Subtree{}, nil
+	}
+	segs, err := entity.PathSegs(at)
+	if err != nil {
+		return Subtree{}, fmt.Errorf("an address %q: %w", at, err)
+	}
+	for _, sg := range segs {
+		if sg == "" {
+			return Subtree{}, fmt.Errorf("an address has an empty segment: %q", at)
+		}
+	}
+	return SubtreeAt(segs...), nil
+}
+
+// StampReads renders the declaration the way a record stores them: the dotted address each, in the
+// order they were declared.
+func StampReads(in []Subtree) []string {
+	out := make([]string, 0, len(in))
+	for _, st := range in {
+		out = append(out, st.Stamp())
+	}
+	return out
+}
+
+// ── the reads graph ─────────────────────────────────────────────────────────
+
+// Cycle reports the cycle a package's reads would close, or "" for none.
+//
+// THE GRAPH IS OVER PACKAGES and its edges are dependencies: P → Q when what P READS meets what
+// Q may WRITE, which is Q's address, because a package writes nowhere else. So a read of an
+// address no package is installed at adds no edge at all — `git` is a source's slice, and
+// reading a source is not depending on a package.
+//
+// A CYCLE IS THE FEEDBACK LOOP, exactly: P reads what Q writes and Q reads what P writes, so a
+// write on either side can wake the other, and round. Refusing it at install is what makes
+// packages compose — the alternative is the cycle throttle noticing later, in a chain that
+// crosses two engines and belongs to neither charter's author.
+//
+// It is asked of the WHOLE graph rather than of the new package's neighbours, because an install
+// changes one node's edges and a cycle is a property of the graph — and it is asked on every
+// install, including a re-install that narrows what it reads, since the graph moves either way.
+func Cycle(pkgs map[string][]Subtree) string {
+	// The nodes, in one order, so two runs report the same cycle out of several.
+	names := make([]string, 0, len(pkgs))
+	for at := range pkgs {
+		names = append(names, at)
+	}
+	sort.Strings(names)
+	at := map[string]Subtree{}
+	for _, n := range names {
+		st, err := ParseAt(n)
+		if err != nil {
+			continue // a record nobody can parse is not an edge; the restore reports it
+		}
+		at[n] = st
+	}
+	edges := map[string][]string{}
+	for _, p := range names {
+		for _, im := range pkgs[p] {
+			for _, q := range names {
+				if q == p {
+					continue
+				}
+				if im.Overlaps(at[q]) {
+					edges[p] = append(edges[p], q)
+				}
+			}
+		}
+	}
+	// Depth-first, keeping the path so the refusal can SHOW the loop: "a → b → a" is the whole
+	// explanation, and a bare "there is a cycle" would send somebody to draw it by hand.
+	const (
+		white = 0
+		grey  = 1
+		black = 2
+	)
+	colour := map[string]int{}
+	var path []string
+	var walk func(string) string
+	walk = func(n string) string {
+		colour[n] = grey
+		path = append(path, n)
+		for _, m := range edges[n] {
+			switch colour[m] {
+			case grey:
+				// The loop is the tail of the path from m onward, closed back onto m.
+				for i, x := range path {
+					if x == m {
+						return strings.Join(append(append([]string{}, path[i:]...), m), " → ")
+					}
+				}
+			case white:
+				if c := walk(m); c != "" {
+					return c
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		colour[n] = black
+		return ""
+	}
+	for _, n := range names {
+		if colour[n] == white {
+			if c := walk(n); c != "" {
+				return c
+			}
+		}
+	}
+	return ""
+}
+
+// ReadsFromNode reads the `reads:` declaration out of the document it was written in,
+// taking either spelling of an address per element:
+//
+//	reads: [drift, "demo.pr"]              the dotted path an operator types
+//	reads: [!viff-path [demo pr], drift]  an address as a list of segments
+//
+// The second is why this exists rather than a `[]string` decode: `!viff-path` is how an
+// address is written as steps everywhere else in a charter (match/subtree.go), and a declaration
+// that took only the dotted form would be the one place in the grammar where the printed form
+// of an address cannot be pasted back.
+func ReadsFromNode(node *ir.Node) ([]Subtree, error) {
+	node = ir.Uncomment(node)
+	if node == nil {
+		return nil, nil
+	}
+	var field *ir.Node
+	if node.Type == ir.ObjectType {
+		for i, key := range node.Fields {
+			if key != nil && key.Type == ir.StringType && key.String == charter.ReadsField {
+				field = node.Values[i]
+			}
+		}
+	}
+	field = ir.Uncomment(field)
+	if field == nil {
+		return nil, nil
+	}
+	if field.Type != ir.ArrayType {
+		return nil, fmt.Errorf("reads: a list of addresses (`reads: [git, drift]`), not %v",
+			field.Type)
+	}
+	out := make([]Subtree, 0, len(field.Values))
+	for _, v := range field.Values {
+		st, err := importSubtree(v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// importSubtree reads one element of the list: a place, as a kinded path.
+func importSubtree(v *ir.Node) (Subtree, error) {
+	if TagName(v) == ViffPathTag {
+		return Subtree{}, fmt.Errorf("reads: !%s is not a spelling of an address — write the "+
+			"kinded path (`git`, `demo.pr`)", ViffPathTag)
+	}
+	text, ok := StepText(ir.Uncomment(v))
+	if !ok {
+		return Subtree{}, fmt.Errorf("reads: an address is a kinded path; got %v", v.Type)
+	}
+	sts, err := ParseReads([]string{text})
+	if err != nil {
+		return Subtree{}, err
+	}
+	return sts[0], nil
+}

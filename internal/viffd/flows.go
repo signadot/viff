@@ -7,6 +7,9 @@ import (
 	"sort"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -36,20 +39,20 @@ const (
 // selectionOf reads a selection's charter and subject into the suspension that spells them,
 // every charter and every subject standing in for an absent one: what a listing narrows by, and
 // what a say or a suspension names once it has named something (holdSelection).
-func selectionOf(sel api.FlowSelect) (trigger.Suspension, error) {
+func selectionOf(sel api.FlowSelect) (suspend.Suspension, error) {
 	charter, subject := sel.Charter, sel.Subject
 	if charter == "" {
 		if sel.Recursive {
-			return trigger.Suspension{}, fmt.Errorf("recursive names the charter at an address and "+
+			return suspend.Suspension{}, fmt.Errorf("recursive names the charter at an address and "+
 				"every charter beneath it, so it wants --charter: %s", usageHold)
 		}
-		charter = trigger.Every
+		charter = suspend.Every
 	}
 	if subject == "" {
-		subject = trigger.Every
+		subject = suspend.Every
 	}
-	address, rule := trigger.ParseCharterFlag(charter)
-	return trigger.NewSuspension(address, rule, subject, sel.Recursive)
+	address, rule := suspend.ParseCharterFlag(charter)
+	return suspend.New(address, rule, subject, sel.Recursive)
 }
 
 // selectionQuery reads a listing's selection off its query string.
@@ -129,10 +132,10 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 }
 
 // taskRow is a live task as a row: named by its id, and by the charter and rule that spawned it.
-func taskRow(eng *trigger.Engine, lt trigger.LiveTask) api.FlowRow {
+func taskRow(eng *trigger.Engine, lt flow.LiveTask) api.FlowRow {
 	row := api.FlowRow{Kind: api.FlowRowTask, Task: lt.ID, Subject: lt.Subject, HeldBy: lt.HeldBy}
 	if lt.Rule != "" {
-		row.Charter = eng.At() + trigger.AtSep + lt.Rule
+		row.Charter = eng.At() + ids.AtSep + lt.Rule
 	}
 	return row
 }
@@ -154,7 +157,7 @@ func (s *Server) flowCount(scope string) api.FlowCount {
 }
 
 // everything is the selection naming every charter about every subject.
-var everything, _ = trigger.NewSuspension(trigger.Every, trigger.Every, trigger.Every, false)
+var everything, _ = suspend.New(suspend.Every, suspend.Every, suspend.Every, false)
 
 // flowSuspend is `POST /flow/suspend`: a run held at its next boundary until `flow resume
 // --task`, or the durable suspension a charter and a subject name.
@@ -253,15 +256,15 @@ func (s *Server) flowResume(w http.ResponseWriter, r *http.Request) {
 // holdSelection reads the suspension an act that holds or lifts names: a charter, a subject, or
 // both, the one left out being every charter or every subject; naming neither is refused with the
 // usage. False means refused, having written the response.
-func holdSelection(w http.ResponseWriter, b api.FlowSelect) (trigger.Suspension, bool) {
+func holdSelection(w http.ResponseWriter, b api.FlowSelect) (suspend.Suspension, bool) {
 	if b.Charter == "" && b.Subject == "" {
 		http.Error(w, usageHold, http.StatusBadRequest)
-		return trigger.Suspension{}, false
+		return suspend.Suspension{}, false
 	}
 	sus, err := selectionOf(b)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return trigger.Suspension{}, false
+		return suspend.Suspension{}, false
 	}
 	return sus, true
 }

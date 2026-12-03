@@ -10,6 +10,8 @@ import (
 
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/schedule"
 )
@@ -35,7 +37,7 @@ import (
 // packageEngine returns the engine for the charter package at an address, creating and starting
 // it on first use. The address is the kinded path a rule was installed at (`demo`, `demo.pr`).
 func (s *Server) packageEngine(at string) (*trigger.Engine, error) {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +55,7 @@ var errStopping = errors.New("the charter package that was here is being stopped
 // builds several in one pass — and reads what the package declares it reads, for an engine made
 // here: set before the engine observes, since its rules are placed from their records the
 // moment it does and each is checked against the declaration as it is placed.
-func (s *Server) packageEngineLocked(confine trigger.Subtree, reads []trigger.Subtree) (*trigger.Engine, error) {
+func (s *Server) packageEngineLocked(confine match.Subtree, reads []match.Subtree) (*trigger.Engine, error) {
 	key := "at:" + confine.Stamp()
 	if pe, ok := s.scopeEngs[key]; ok {
 		return pe.eng, nil
@@ -61,7 +63,7 @@ func (s *Server) packageEngineLocked(confine trigger.Subtree, reads []trigger.Su
 	if s.ctx == nil {
 		return nil, fmt.Errorf("engine not started")
 	}
-	if st := s.stopping[trigger.OwnerAt(confine)]; st != nil {
+	if st := s.stopping[ids.OwnerAt(confine)]; st != nil {
 		return nil, fmt.Errorf("%s: %w, and its tasks have not ended yet (%s): a charter is "+
 			"installed here once they have", confine.Stamp(), errStopping, strings.Join(st.ids, ", "))
 	}
@@ -105,7 +107,7 @@ func (s *Server) packageEngineLocked(confine trigger.Subtree, reads []trigger.Su
 // was refused, or one seen before its restore — and the honest answer about it is that nothing
 // is running, not a fresh engine holding nothing.
 func (s *Server) packageEngineIfRunning(at string) *trigger.Engine {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil
 	}
@@ -210,7 +212,7 @@ func (s *Server) restorePackages() error {
 	s.scopeMu.Lock()
 	engs := make([]*trigger.Engine, 0, len(names))
 	for _, at := range names {
-		confine, err := trigger.ParseAt(at)
+		confine, err := match.ParseAt(at)
 		if err != nil {
 			logPackage("charter package %q: %v", at, err)
 			continue
@@ -321,7 +323,7 @@ func logPackage(format string, a ...any) {
 // ── what a package IMPORTS ───────────────────────────────────────────────────
 
 // setPackageImports installs a package's `reads:` declaration: what its rules may read
-// outside their own address (internal/trigger/reads.go).
+// outside their own address (internal/trigger/match/reads.go).
 //
 // THREE CHECKS, in the order that gives the most specific answer first:
 //
@@ -334,8 +336,8 @@ func logPackage(format string, a ...any) {
 //
 // Then the engine is told, and the record is written — in that order, so a declaration the
 // engine refuses is not one a restart brings back.
-func (s *Server) setPackageImports(store entity.Store, at string, subs []trigger.Subtree) error {
-	confine, err := trigger.ParseAt(at)
+func (s *Server) setPackageImports(store entity.Store, at string, subs []match.Subtree) error {
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return err
 	}
@@ -350,7 +352,7 @@ func (s *Server) setPackageImports(store entity.Store, at string, subs []trigger
 			"closes a cycle cannot be said: %w", err)
 	}
 	graph[confine.Stamp()] = subs
-	if c := trigger.Cycle(graph); c != "" {
+	if c := match.Cycle(graph); c != "" {
 		return fmt.Errorf("reads: this would close a cycle between packages: %s — one reads "+
 			"what the next writes, all the way round, so a write on any of them can wake the "+
 			"others and come back. A package graph is acyclic: break the loop, or fold the two "+
@@ -368,7 +370,7 @@ func (s *Server) setPackageImports(store entity.Store, at string, subs []trigger
 	}
 	p := entity.Obj{charter.AtField: confine.Stamp()}
 	if len(subs) > 0 {
-		p[charter.ReadsField] = trigger.StampReads(subs)
+		p[charter.ReadsField] = match.StampReads(subs)
 	}
 	if _, _, err := store.Write(entity.Write{
 		At:    entity.Path{Ref: charter.PackageRef(confine.Stamp())},
@@ -384,7 +386,7 @@ func (s *Server) setPackageImports(store entity.Store, at string, subs []trigger
 // undone can put back exactly what was there — including nothing, which is what a package that
 // never declared anything has and is a different state from one that declared it reads nothing.
 func (s *Server) packageDecl(at string) (entity.Payload, bool, error) {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return nil, false, err
 	}
@@ -416,7 +418,7 @@ func (s *Server) removeDecl(store entity.Store, ref entity.Ref) error {
 // standing, and the next restart would restore a package reading where its charter says it does
 // not (restorePackageImports).
 func (s *Server) putPackageDecl(store entity.Store, at string, was entity.Payload, had bool) error {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return err
 	}
@@ -436,7 +438,7 @@ func (s *Server) putPackageDecl(store entity.Store, at string, was entity.Payloa
 // packageImports reads the declared graph out of the store, reporting the read that did not
 // happen: a graph read as empty is one where every package reads nothing, which is the opposite
 // fact.
-func (s *Server) packageImports() (map[string][]trigger.Subtree, error) {
+func (s *Server) packageImports() (map[string][]match.Subtree, error) {
 	charter, err := entity.BelowErr(s.Store, isCharterRecord, 2, entity.ViffRoot, charter.System)
 	if err != nil {
 		return nil, entity.Unread(err)
@@ -451,8 +453,8 @@ func (s *Server) packageImports() (map[string][]trigger.Subtree, error) {
 // importsIn is the declared graph in a listing of the charter: every package named, and what it
 // declares it reads. A package with rules and no declaration reads nothing, which is the default
 // the declaration replaces.
-func importsIn(records []entity.Entity, names []string) map[string][]trigger.Subtree {
-	out := map[string][]trigger.Subtree{}
+func importsIn(records []entity.Entity, names []string) map[string][]match.Subtree {
+	out := map[string][]match.Subtree{}
 	for _, at := range names {
 		out[at] = nil
 	}
@@ -464,7 +466,7 @@ func importsIn(records []entity.Entity, names []string) map[string][]trigger.Sub
 		if at == "" {
 			at = ent.Ref.Name()
 		}
-		subs, err := trigger.ParseReads(entity.Strs(ent.Payload, charter.ReadsField))
+		subs, err := match.ParseReads(entity.Strs(ent.Payload, charter.ReadsField))
 		if err != nil {
 			logPackage("records package %q: %v", at, err)
 			continue
@@ -477,7 +479,7 @@ func importsIn(records []entity.Entity, names []string) map[string][]trigger.Sub
 // restorePackageImports gives each package engine its declaration back, BEFORE the rules are
 // loaded — a rule is checked against the reads declaration as it installs, so a restore that loaded the
 // charter first would refuse the very rules it is bringing back.
-func (s *Server) restorePackageImports(imports map[string][]trigger.Subtree) {
+func (s *Server) restorePackageImports(imports map[string][]match.Subtree) {
 	for at, subs := range imports {
 		if len(subs) == 0 {
 			continue
@@ -509,7 +511,7 @@ func (s *Server) restorePackageImports(imports map[string][]trigger.Subtree) {
 // packages and somebody removing the first did not necessarily mean the second. The refusal
 // names them; `recurse` is the operator saying they did mean it.
 func (s *Server) removePackage(ctx context.Context, store entity.Store, at string, recurse bool) error {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return err
 	}
@@ -602,7 +604,7 @@ func (s *Server) startUninstall(store entity.Store, at string) (*uninstalling, e
 // mayUninstall asks whether the requester may take down every part of the package at an address,
 // and changes nothing.
 func (s *Server) mayUninstall(store entity.Store, at string) error {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return err
 	}
@@ -652,7 +654,7 @@ func (s *Server) mayUninstall(store entity.Store, at string) error {
 // asks), under the charter lock. It is the removal alone: uninstall ends the package's work
 // ahead of it.
 func (s *Server) takeDown(store entity.Store, at string, eng *trigger.Engine) error {
-	confine, err := trigger.ParseAt(at)
+	confine, err := match.ParseAt(at)
 	if err != nil {
 		return err
 	}

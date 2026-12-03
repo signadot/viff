@@ -1,0 +1,322 @@
+package trigger
+
+import (
+	"slices"
+	"sort"
+
+	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/suspend"
+	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/mirror"
+)
+
+// SetSuspensions gives the engine its scope's table, which it asks wherever work would make
+// progress. An engine with none suspends nothing.
+func (e *Engine) SetSuspensions(t *suspend.Table) {
+	e.susp = t
+	if t == nil {
+		return
+	}
+	t.Attach(e)
+}
+
+func (e *Engine) SuspensionsLoaded() {
+	e.releaseTasks()
+	e.lot.Release()
+	e.gates.SignalLift()
+	e.reArm(func(string) bool { return true })
+}
+
+func (e *Engine) Suspended() {
+	e.withdrawHeld()
+	e.holdTasks()
+}
+
+func (e *Engine) Lifting() {
+	e.releaseTasks()
+	e.lot.Release()
+	e.gates.SignalLift()
+}
+
+func (e *Engine) Lifted(s suspend.Suspension) {
+	at := e.atSegs()
+	e.reArm(func(rule string) bool { return s.CoversCharter(at, rule) })
+}
+
+// holding is the ids of the suspensions holding the work a rule does about a subject in this
+// engine now — rule "" for work no rule started, a zero subject for work about none. Empty is
+// "not suspended". Asked wherever work would make progress; never in subject selection, which is
+// what decides a question has gone moot, so a suspension there would moot work rather than hold it.
+//
+// A suspension being lifted still counts here: until the lift has released what it held, a new
+// firing about its work would run beside the launch a hook parked rather than after it.
+func (e *Engine) holding(rule string, subj entity.Ref) []string {
+	return e.held(rule, subj, false, false)
+}
+
+// holdingRule is holding for the rule about every subject: what the top of evaluate asks, before
+// firstSight records the commit, since no subject has been selected there to ask about.
+func (e *Engine) holdingRule(rule string) []string {
+	return e.held(rule, entity.Ref{}, true, false)
+}
+
+// settled is holding without the suspensions being lifted: what the paths a lift releases ask —
+// a paused task resuming, a parked launch starting, a withdrawn question asked again — so they
+// go ahead while new firings are still refused.
+func (e *Engine) settled(rule string, subj entity.Ref) []string {
+	return e.held(rule, subj, false, true)
+}
+
+func (e *Engine) held(rule string, subj entity.Ref, whole, settled bool) []string {
+	if e.susp == nil {
+		return nil
+	}
+	loaded, cands := e.susp.Covering(e.atSegs(), rule, subj, whole, settled)
+	if !loaded {
+		return []string{suspend.NotLoaded}
+	}
+	var out []string
+	for _, s := range cands {
+		for _, who := range s.Holders() {
+			if e.mayHold(who, rule, subj) {
+				out = append(out, s.ID())
+				break
+			}
+		}
+	}
+	sort.Strings(out) // one order, so a task's holders compare and its record does not churn
+	return out
+}
+
+// mayHold reports whether a holder's suspension covers this work, asked NOW rather than when the
+// suspension was written, so a wildcard's reach does not grow as owners appear beneath it: from
+// the charter side, control over the charter; from the subject side, control at the subject. A
+// rule the system installed is the system's to suspend, from either side. A check the mirror
+// cannot answer covers, as a perms check that cannot be answered refuses: the work stays held.
+func (e *Engine) mayHold(holder, rule string, subj entity.Ref) bool {
+	if entity.IsSystem(holder) {
+		return true
+	}
+	if rule != "" && entity.IsSystem(e.OwnerOf(rule)) {
+		return false
+	}
+	if entity.PolicyOf(e.store) == nil {
+		return true // a store that attributes nothing has nobody to refuse
+	}
+	holds := func(ref entity.Ref) bool {
+		ok, err := entity.Holds(e.store, holder, entity.Control, ref)
+		return err != nil || ok
+	}
+	if rule != "" && holds(e.charterPlace(rule)) {
+		return true
+	}
+	return subj != (entity.Ref{}) && holds(subj)
+}
+
+// charterPlace is the node control over a rule's charter is held at: a package's address, or a
+// baseline or scope rule's own record.
+func (e *Engine) charterPlace(rule string) entity.Ref {
+	if e.confine.Confined() {
+		return entity.RefAt(e.confine.Path()...)
+	}
+	return charter.RuleRef("", rule)
+}
+
+// atSegs is this engine's charter address as segments, none for an unaddressed charter.
+func (e *Engine) atSegs() []string {
+	if !e.confine.Confined() {
+		return nil
+	}
+	return e.confine.Path()
+}
+
+// withdrawHeld withdraws every question a firing of this engine is asking about work now held.
+func (e *Engine) withdrawHeld() {
+	for _, f := range e.inflight.All() {
+		if held := e.settled(f.Rule, f.Subject); len(held) > 0 {
+			f.Withdraw(suspend.Error{IDs: held})
+		}
+	}
+}
+
+// recordHold writes who holds a task onto its record, and removes it when nothing does. Only onto
+// a record that exists: a task this engine adopted with no record gets none invented for it.
+func (e *Engine) recordHold(fp flow.Task) {
+	ref := mirror.Ref(fp.ID)
+	var v entity.Payload
+	if by := fp.HeldBy(); len(by) > 0 {
+		v = entity.Val(by)
+	}
+	_, _, _ = e.store.Write(entity.Write{
+		At:    ref.At(mirror.HeldByField),
+		Value: v,
+		When:  []entity.Require{{At: ref.At(), Pattern: entity.Present()}},
+	})
+}
+
+// holdTasks has every live task say which suspensions hold it now, and holds at its next boundary
+// the ones nothing held before. A task already held — by the operator, or by another suspension —
+// is not paused again, but a suspension that also covers it is named on it, so its record and a
+// listing count what each suspension holds.
+func (e *Engine) holdTasks() {
+	for _, fp := range e.flow.Tasks() {
+		held := e.settled(mirror.TriggerOf(fp.Chain), flow.SubjectRef(fp.Subject))
+		if len(held) == 0 || slices.Equal(held, fp.Suspended) {
+			continue
+		}
+		var was bool
+		fp, ok := e.flow.SetHold(fp.ID, func(fp *flow.Task) {
+			was = fp.Operator || len(fp.Suspended) > 0
+			fp.Suspended = held
+		})
+		if !ok {
+			continue
+		}
+		if !was {
+			fp.Handle.Pause(flow.Actor)
+		}
+		e.recordHold(fp)
+	}
+}
+
+// releaseTasks resumes every live task a suspension held that none holds now, unless an operator
+// holds it too: a lift resumes only what the suspension paused.
+func (e *Engine) releaseTasks() {
+	for _, fp := range e.flow.Tasks() {
+		if len(fp.Suspended) == 0 {
+			continue
+		}
+		held := e.settled(mirror.TriggerOf(fp.Chain), flow.SubjectRef(fp.Subject))
+		fp, ok := e.flow.SetHold(fp.ID, func(fp *flow.Task) { fp.Suspended = held })
+		if !ok || len(held) > 0 {
+			continue
+		}
+		if !fp.Operator {
+			fp.Handle.Resume(flow.Actor)
+		}
+		e.recordHold(fp)
+	}
+}
+
+// reArm arms again every installed rule covers names, so each replays the world as it stands:
+// a subtree watch opened again replays its opening state as a commit, and a root-loop engine
+// evaluates the rule at the head.
+//
+// What the rule has been evaluated at from the head on is first forgotten. A skip before
+// firstSight records nothing for a rule suspended whole, but a rule suspended about some subjects
+// goes on evaluating the others, and a sibling's commit landing while a lift drains records the
+// head the replay would arrive at — refusing the one evaluation that sees the subject it skipped.
+func (e *Engine) reArm(covers func(rule string) bool) {
+	e.trigMu.Lock()
+	trigs := make([]rules.Trigger, 0, len(e.triggers))
+	for _, t := range e.triggers {
+		if covers(t.Name) {
+			trigs = append(trigs, t)
+		}
+	}
+	e.trigMu.Unlock()
+	if len(trigs) == 0 || e.bgctx == nil {
+		return // not observing yet: arming the rule is what starting does
+	}
+	head := e.store.Rev()
+	for _, t := range trigs {
+		e.edge.ForgetFrom(t.Name, head)
+		if e.subtree {
+			// Back to pending, its watches stopped, for the reconciler to open again: the
+			// opening state they replay is the world as it stands (reconcile.go).
+			e.disarm(t.Name, "armed again after a lift")
+			continue
+		}
+		go e.evaluate(e.bgctx, t, entity.Commit{Rev: head})
+	}
+	if e.subtree {
+		e.kick()
+	}
+}
+
+// disarm takes an armed rule back to pending with its watches stopped, for the reconciler to
+// arm again; a rule not armed is left as it is.
+func (e *Engine) disarm(name, why string) {
+	e.trigMu.Lock()
+	defer e.trigMu.Unlock()
+	for i, t := range e.triggers {
+		if t.Name != name {
+			continue
+		}
+		e.triggers = slices.Delete(slices.Clone(e.triggers), i, i+1)
+		e.stopWatchers(name)
+		e.hold(t, cause{causePass, why})
+		return
+	}
+}
+
+// HeldNow is everything this engine holds under suspensions now, each piece once however many
+// suspensions cover it: the live tasks a suspension holds, and how many questions are withdrawn
+// and launches parked.
+func (e *Engine) HeldNow() (tasks []flow.LiveTask, questions, launches int) {
+	for _, fp := range e.flow.Tasks() {
+		if len(fp.Suspended) > 0 {
+			tasks = append(tasks, fp.Listing())
+		}
+	}
+	for _, f := range e.inflight.All() {
+		if len(f.WithdrawnBy()) > 0 {
+			questions++
+		}
+	}
+	return tasks, questions, e.Parked()
+}
+
+// Holds is what this engine holds for one suspension now: live tasks it paused, questions it has
+// withdrawn, and launches parked that it covers.
+func (e *Engine) Holds(id string) (tasks, questions, launches int) {
+	for _, fp := range e.flow.Tasks() {
+		if slices.Contains(fp.Suspended, id) {
+			tasks++
+		}
+	}
+	for _, f := range e.inflight.All() {
+		if slices.Contains(f.WithdrawnBy(), id) {
+			questions++
+		}
+	}
+	parked := e.lot.All()
+	for _, l := range parked {
+		if slices.Contains(e.settled(mirror.TriggerOf(l.Chain), l.Subject), id) {
+			launches++
+		}
+	}
+	return tasks, questions, launches
+}
+
+// Names reports whether a suspension names anything this engine runs: an installed rule of its
+// charter, or — for every rule of every charter — the work no rule started too. A suspension that
+// names nothing anywhere holds nothing, and its listing says so; a package moved or a rule renamed
+// leaves one behind.
+func (e *Engine) Names(s suspend.Suspension) bool {
+	if s.EveryCharter() && s.Rule == suspend.Every {
+		return true
+	}
+	at := e.atSegs()
+	e.trigMu.Lock()
+	defer e.trigMu.Unlock()
+	for _, set := range [][]rules.Trigger{e.triggers, e.pendingTriggers()} {
+		for _, t := range set {
+			if s.CoversCharter(at, t.Name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SuspendedWhole is what holds a rule about every subject, when something does: what the charter
+// listing marks a rule with.
+func (e *Engine) SuspendedWhole(rule string) []string {
+	return e.holdingRule(rule)
+}
+
+// Parked is how many launches this engine is holding.
+func (e *Engine) Parked() int { return e.lot.Len() }

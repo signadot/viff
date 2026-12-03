@@ -8,6 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/causal"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -24,16 +30,16 @@ import (
 func TestCausalDepthClimbsWithEachHop(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "onward",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "c"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "c"}.Payload()},
 		},
 	} {
 		if err := eng.AddTrigger(tr); err != nil {
@@ -53,7 +59,7 @@ func TestCausalDepthClimbsWithEachHop(t *testing.T) {
 
 	// The write nobody in this engine made begins the chain, and must stay unattributed: it is
 	// what makes a person's write, a restart, and a peer's write all read the same way.
-	if got := eng.depthOf(external); got != 0 {
+	if got := eng.causal.DepthOf(external); got != 0 {
 		t.Errorf("the external write reads at depth %d; a commit the engine did not cause is depth 0", got)
 	}
 
@@ -61,18 +67,18 @@ func TestCausalDepthClimbsWithEachHop(t *testing.T) {
 	if !ok {
 		t.Fatal("no commit recorded for fwd; the action's write carried no chain")
 	}
-	if fwd.depth != 1 || fwd.parent != external {
+	if fwd.Depth != 1 || fwd.Parent != external {
 		t.Errorf("fwd wrote {depth %d, parent %d}, want depth 1 off the external commit %d",
-			fwd.depth, fwd.parent, external)
+			fwd.Depth, fwd.Parent, external)
 	}
 	onward, ok := awaitCause(eng, "onward")
 	if !ok {
 		t.Fatal("no commit recorded for onward; the second hop carried no chain")
 	}
-	if onward.depth != 2 {
-		t.Errorf("onward wrote at depth %d, want 2 — it fired off a commit the engine made", onward.depth)
+	if onward.Depth != 2 {
+		t.Errorf("onward wrote at depth %d, want 2 — it fired off a commit the engine made", onward.Depth)
 	}
-	if _, isFwds := eng.causeOf(onward.parent); !isFwds {
+	if _, isFwds := eng.causal.CauseOf(onward.Parent); !isFwds {
 		t.Error("onward's parent is not a commit this engine caused; the hop was not inherited")
 	}
 }
@@ -86,10 +92,10 @@ func TestMachineryWritesCarryNoChain(t *testing.T) {
 
 	ch, unsub := store.Observe(entity.PrefixPattern(nil, 3), entity.PrefixPattern(nil, 4))
 	defer unsub()
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "ship",
-		Condition: Condition{Subject: mm("demo.pr.*")},
-		Action:    Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
+		Action:    action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,10 +103,10 @@ func TestMachineryWritesCarryNoChain(t *testing.T) {
 	// The charter write is the only commit this can be, since the engine is not started.
 	select {
 	case c := <-ch:
-		if got := eng.depthOf(c.Rev); got != 0 {
+		if got := eng.causal.DepthOf(c.Rev); got != 0 {
 			t.Errorf("the charter record landed at depth %d; installing a rule is not a firing", got)
 		}
-		if _, ok := eng.causeOf(c.Rev); ok {
+		if _, ok := eng.causal.CauseOf(c.Rev); ok {
 			t.Error("the charter record was placed in a causal chain")
 		}
 	case <-time.After(3 * time.Second):
@@ -115,18 +121,18 @@ func TestMachineryWritesCarryNoChain(t *testing.T) {
 func TestUncausedFiringStartsAFreshChain(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 
-	eng.recordCause(100, "hook", 0)
-	if got := eng.depthOf(100); got != 1 {
+	eng.causal.Record(100, "hook", 0)
+	if got := eng.causal.DepthOf(100); got != 1 {
 		t.Errorf("a write off no cause landed at depth %d, want 1", got)
 	}
 	// A parent this engine never recorded is external too — an eviction, a restart, a peer.
-	eng.recordCause(200, "later", 199)
-	if got := eng.depthOf(200); got != 1 {
+	eng.causal.Record(200, "later", 199)
+	if got := eng.causal.DepthOf(200); got != 1 {
 		t.Errorf("a write off an unknown parent landed at depth %d, want 1", got)
 	}
 	// And a known parent is inherited from.
-	eng.recordCause(300, "deeper", 100)
-	if got := eng.depthOf(300); got != 2 {
+	eng.causal.Record(300, "deeper", 100)
+	if got := eng.causal.DepthOf(300); got != 2 {
 		t.Errorf("a write off a depth-1 parent landed at depth %d, want 2", got)
 	}
 }
@@ -149,7 +155,7 @@ func TestChangedInFindsAViffHalfSubjectWithoutADelta(t *testing.T) {
 	}
 	select {
 	case c := <-ch:
-		if !changedIn(c, ref) {
+		if !causal.ChangedIn(c, ref) {
 			t.Fatalf("changedIn(%s) = false over Changes %+v", ref, c.Changes)
 		}
 	case <-time.After(3 * time.Second):
@@ -163,7 +169,7 @@ func TestChangedInFindsAViffHalfSubjectWithoutADelta(t *testing.T) {
 func TestRefusedWriteRecordsNothing(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	w := eng.caused("claimer", 0)
+	w := eng.writer.Caused("claimer", 0)
 
 	claim := entity.RefAt("run", "claim", "review@demo.pr.1")
 	won, rev, err := w.Write(entity.Write{
@@ -172,7 +178,7 @@ func TestRefusedWriteRecordsNothing(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("first claim: won=%v err=%v", won, err)
 	}
-	if got := eng.depthOf(rev); got != 1 {
+	if got := eng.causal.DepthOf(rev); got != 1 {
 		t.Fatalf("the committed write landed at depth %d, want 1", got)
 	}
 	lost, lostRev, err := w.Write(entity.Write{
@@ -184,7 +190,7 @@ func TestRefusedWriteRecordsNothing(t *testing.T) {
 	if lostRev != 0 {
 		t.Fatalf("a refused write reported rev %d", lostRev)
 	}
-	if _, ok := eng.causeOf(0); ok {
+	if _, ok := eng.causal.CauseOf(0); ok {
 		t.Error("a refused write was recorded, under revision 0")
 	}
 }
@@ -192,7 +198,7 @@ func TestRefusedWriteRecordsNothing(t *testing.T) {
 // awaitCause is findCause, waited for: the store shows a write the instant it commits, and the
 // chain is recorded when the write RETURNS, so a test that has just seen the value may be a
 // goroutine ahead of the bookkeeping.
-func awaitCause(e *Engine, chain string) (link, bool) {
+func awaitCause(e *Engine, chain string) (causal.Link, bool) {
 	deadline := time.After(3 * time.Second)
 	for {
 		if l, ok := findCause(e, chain); ok {
@@ -200,22 +206,20 @@ func awaitCause(e *Engine, chain string) (link, bool) {
 		}
 		select {
 		case <-deadline:
-			return link{}, false
+			return causal.Link{}, false
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
 }
 
 // findCause returns the recorded link written by the named chain, if any.
-func findCause(e *Engine, chain string) (link, bool) {
-	e.chainMu.Lock()
-	defer e.chainMu.Unlock()
-	for _, l := range e.causes {
-		if l.chain == chain {
+func findCause(e *Engine, chain string) (causal.Link, bool) {
+	for _, l := range e.causal.Links() {
+		if l.Chain == chain {
 			return l, true
 		}
 	}
-	return link{}, false
+	return causal.Link{}, false
 }
 
 // waitForStage blocks until the entity reaches a stage, so a test asserts on a settled viff
@@ -249,16 +253,16 @@ func TestRunawayCycleStopsAtTheTriggerCount(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
 	eng.SetTripPace(0) // refuse rather than pace: this test is about the chain ENDING
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
 	} {
 		if err := eng.AddTrigger(tr); err != nil {
@@ -276,7 +280,7 @@ func TestRunawayCycleStopsAtTheTriggerCount(t *testing.T) {
 
 	// Wait for the trip, then check it stays stopped rather than merely being slow.
 	deadline := time.After(20 * time.Second)
-	for eng.tripCount() == 0 {
+	for eng.causal.TripCount() == 0 {
 		select {
 		case <-deadline:
 			t.Fatalf("the cycle never tripped; it fired %d times and is still going", eng.Fired())
@@ -309,18 +313,18 @@ func TestPacedCycleNeverTrips(t *testing.T) {
 	store := entitytest.Store(t)
 	const laps = 8 // comfortably past the cap of 2, where an unpaced cycle would have tripped
 	eng := New(store, &budgetedResolver{allow: laps})
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
-			Gates:     []Gate{{Name: "go", Mode: "ask"}},
-			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Gates:     []gate.Gate{{Name: "go", Mode: "ask"}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
-			Gates:     []Gate{{Name: "go", Mode: "ask"}},
-			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Gates:     []gate.Gate{{Name: "go", Mode: "ask"}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
 	} {
 		if err := eng.AddTrigger(tr); err != nil {
@@ -339,11 +343,11 @@ func TestPacedCycleNeverTrips(t *testing.T) {
 	for eng.Fired() < laps {
 		select {
 		case <-deadline:
-			t.Fatalf("only %d of %d laps ran (trips: %d)", eng.Fired(), laps, eng.tripCount())
+			t.Fatalf("only %d of %d laps ran (trips: %d)", eng.Fired(), laps, eng.causal.TripCount())
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	if n := eng.tripCount(); n != 0 {
+	if n := eng.causal.TripCount(); n != 0 {
 		t.Errorf("a gated cycle tripped %d times; pacing through a decision must end the chain", n)
 	}
 	if deepest := deepestCause(eng); deepest != 1 {
@@ -358,10 +362,10 @@ func TestPacedCycleNeverTrips(t *testing.T) {
 func TestBurstOfExternalWritesDoesNotTrip(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "greet",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "new"}}},
-		Action:    Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "new"}}},
+		Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -390,11 +394,11 @@ func TestBurstOfExternalWritesDoesNotTrip(t *testing.T) {
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("only %d of %d entities were acted on (trips: %d)", done, n, eng.tripCount())
+			t.Fatalf("only %d of %d entities were acted on (trips: %d)", done, n, eng.causal.TripCount())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if got := eng.tripCount(); got != 0 {
+	if got := eng.causal.TripCount(); got != 0 {
 		t.Errorf("a burst of %d external writes tripped %d times; width is not depth", n, got)
 	}
 	if deepest := deepestCause(eng); deepest != 1 {
@@ -404,12 +408,10 @@ func TestBurstOfExternalWritesDoesNotTrip(t *testing.T) {
 
 // deepestCause returns the greatest depth this engine has recorded.
 func deepestCause(e *Engine) int {
-	e.chainMu.Lock()
-	defer e.chainMu.Unlock()
 	worst := 0
-	for _, l := range e.causes {
-		if l.depth > worst {
-			worst = l.depth
+	for _, l := range e.causal.Links() {
+		if l.Depth > worst {
+			worst = l.Depth
 		}
 	}
 	return worst
@@ -449,16 +451,16 @@ func TestTripReportsTheCycleByName(t *testing.T) {
 		logged = append(logged, r)
 		logMu.Unlock()
 	}}))
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
 	} {
 		if err := eng.AddTrigger(tr); err != nil {
@@ -474,7 +476,7 @@ func TestTripReportsTheCycleByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.After(20 * time.Second)
-	for eng.tripCount() == 0 {
+	for eng.causal.TripCount() == 0 {
 		select {
 		case <-deadline:
 			t.Fatal("never tripped")
@@ -530,16 +532,14 @@ func TestTripReportsTheCycleByName(t *testing.T) {
 func TestTruncatedChainReportsItself(t *testing.T) {
 	eng := New(entitytest.Store(t), task.AutoResolver{})
 	// A chain of three, then drop the two oldest — an eviction, or a restart.
-	eng.recordCause(10, "a", 0)
-	eng.recordCause(11, "b", 10)
-	eng.recordCause(12, "c", 11)
-	if names, root, ok := eng.walkChain(12); !ok || len(names) != 3 || root != 10 {
+	eng.causal.Record(10, "a", 0)
+	eng.causal.Record(11, "b", 10)
+	eng.causal.Record(12, "c", 11)
+	if names, root, ok := eng.causal.WalkChain(12); !ok || len(names) != 3 || root != 10 {
 		t.Fatalf("intact walk = %v root=%d complete=%v, want [a b c] root=10 complete=true", names, root, ok)
 	}
-	eng.chainMu.Lock()
-	delete(eng.causes, 10)
-	eng.chainMu.Unlock()
-	names, root, ok := eng.walkChain(12)
+	eng.causal.Forget(10)
+	names, root, ok := eng.causal.WalkChain(12)
 	if ok {
 		t.Error("a walk that lost its ancestors reported itself complete")
 	}
@@ -571,16 +571,16 @@ func TestTrippedChainIsPacedNotStopped(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
 	eng.SetTripPace(D)
-	for _, tr := range []Trigger{
+	for _, tr := range []rules.Trigger{
 		{
 			Name:      "fwd",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "a"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 		},
 		{
 			Name:      "back",
-			Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
-			Action:    Action{Patch: entity.Obj{"stage": "a"}.Payload()},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "b"}}},
+			Action:    action.Action{Patch: entity.Obj{"stage": "a"}.Payload()},
 		},
 	} {
 		if err := eng.AddTrigger(tr); err != nil {
@@ -597,7 +597,7 @@ func TestTrippedChainIsPacedNotStopped(t *testing.T) {
 	}
 	// Wait for it to be pacing rather than still in its free hops.
 	deadline := time.After(20 * time.Second)
-	for eng.tripCount() == 0 {
+	for eng.causal.TripCount() == 0 {
 		select {
 		case <-deadline:
 			t.Fatal("never tripped")
@@ -635,7 +635,7 @@ func TestPacedFiringAbortsWhenTheSubjectMoves(t *testing.T) {
 
 	// It waits the full D when nothing disturbs it.
 	start := time.Now()
-	if !eng.pauseFor(context.Background(), subj, 80*time.Millisecond) {
+	if !eng.causal.PauseFor(context.Background(), subj, 80*time.Millisecond) {
 		t.Fatal("an undisturbed wait aborted; it should proceed after D")
 	}
 	if el := time.Since(start); el < 60*time.Millisecond {
@@ -644,10 +644,10 @@ func TestPacedFiringAbortsWhenTheSubjectMoves(t *testing.T) {
 
 	// And gives up the moment its subject is written.
 	done := make(chan bool, 1)
-	go func() { done <- eng.pauseFor(context.Background(), subj, 10*time.Second) }()
+	go func() { done <- eng.causal.PauseFor(context.Background(), subj, 10*time.Second) }()
 	time.Sleep(50 * time.Millisecond) // let it register
 	moved := time.Now()
-	eng.subjectMoved(subj)
+	eng.causal.SubjectMoved(subj)
 	select {
 	case proceed := <-done:
 		if proceed {
@@ -661,17 +661,15 @@ func TestPacedFiringAbortsWhenTheSubjectMoves(t *testing.T) {
 	}
 
 	// A write to something else leaves it waiting.
-	go func() { done <- eng.pauseFor(context.Background(), subj, 120*time.Millisecond) }()
+	go func() { done <- eng.causal.PauseFor(context.Background(), subj, 120*time.Millisecond) }()
 	time.Sleep(30 * time.Millisecond)
-	eng.subjectMoved(entity.RefAt("demo", "pr", "other"))
+	eng.causal.SubjectMoved(entity.RefAt("demo", "pr", "other"))
 	if proceed := <-done; !proceed {
 		t.Error("a write to a DIFFERENT entity aborted the wait; the chain is per subject")
 	}
 
 	// Nothing is left behind: the map holds only what is waiting.
-	eng.pacingMu.Lock()
-	n := len(eng.pacing)
-	eng.pacingMu.Unlock()
+	n := eng.causal.Waiting()
 	if n != 0 {
 		t.Errorf("%d subjects left registered after every wait ended", n)
 	}

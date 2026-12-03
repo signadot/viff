@@ -1,0 +1,417 @@
+# THE VIFF-DEV DRIVE: the comment-drift review of the viff repository, as an example.
+#
+# It ran from this repository's `.viff/charters` until Signadot's staging took every charter it
+# runs into one directory of its own; what runs there is that copy, at another address. This one
+# is kept as the example docs/reference/charter.md reads through, installed against a real engine
+# by the viffd tests.
+#
+# Two halves, six strata and twelve rules, in one directory because they are one program: the
+# REVIEW (this file) reads what has landed since it last looked, against the tree as it stands
+# now, and remembers what it found; and the MERGE GATE (merge.tony) turns what the review's fixes
+# deliver into a proposal somebody decides. Install it whole —
+#
+#     viff charter -a -d docs/reference/examples/comment-drift
+#
+# — which installs both as one step, and within each the strata first whatever order they
+# appear in, so the ordering is in force before a rule names it.
+#
+# The two halves keep their own numbering — the review's rules are 1..5, the gate's are 1..3
+# with a 1b and 1c — because the prose in each refers to its own by number.
+#
+# states.md beside it reads the whole thing as state machines — which field each
+# rule writes, and which arrows nothing draws — for a reader who wants the shape before the
+# reasons.
+#
+# ── THE UNIT OF REVIEW IS A RANGE, and that is what changed ──────────────────────
+#
+# It reviewed main's TIP: one commit per push, whatever else the push carried. A push of three
+# reviewed one of them, and a comment that started lying in the middle commit was never looked
+# at. The obvious repair — review every commit — is worse, and the drive found out why before it
+# was built: it reviews ancient commits whose tree no longer exists, files findings about symbols
+# that have since moved, and proposes fixes against a checkout forty commits stale. The commit is
+# the OCCASION to look; it is not the subject matter.
+#
+# So the unit is `last-reviewed..head`, reviewed against the tree at the far end. What that
+# dissolves, all at once:
+#
+#   - no ancient commits: the range starts where the last review got to, and what it judges is
+#     current code;
+#   - no storm on first install: seed the cursor at the tip and the first range is empty;
+#   - no linearity to reason about: a range is a TREE DIFF, so merges, fan-out at a fork and
+#     non-fast-forward history are git's problem rather than the charter's;
+#   - retry is free: a review that fails leaves the cursor where it was, so the next one covers
+#     the same range plus whatever landed since. Delay makes the range bigger, not the backlog
+#     longer.
+#
+# WHAT IT COSTS, stated rather than discovered: per-commit attribution. A comment broken in one
+# commit of a push and fixed in the next nets out and is never filed — which is correct, since
+# the tree at the far end is what a comment has to be true about, but it is a behaviour change
+# from reviewing each commit in turn.
+#
+# ── SEEDING, which is two writes and not one ─────────────────────────────────────
+#
+# The cursor needs somewhere to stand, and where it stands is what the first range starts from:
+#
+#     viff data repos.viff.drift.at --put '{sha: <main's tip>, stage: idle}'
+#
+# Nothing fires until main moves, so a first install has no backlog whatever the source's window
+# holds — which is the storm answered by construction rather than by a knob.
+#
+# ON A VIFF THAT RAN THE OLDER CHARTER there is one more step, and skipping it loses the ledger:
+# findings written before this were addressed under (rule, subject, key) and the ones written
+# after are addressed by symbol, so the old rows can never be closed by a verdict and would be
+# gathered forever. Copy each open one to its symbol and remove the original:
+#
+#     viff data repos.viff.drift.finding.<symbol> --put '<its payload>'
+#     viff data repos.viff.drift.finding.<old composed id> --rm
+
+# ── THE REVIEW ──────────────────────────────────────────────────────────────────
+
+# THERE IS NO `reflected` STRATUM HERE ANY MORE, and its absence is the shape of the change: no
+# rule in this half has a git entity as its SUBJECT. The tip is read — by a condition, which is
+# what wakes these rules when it moves — and everything acted on belongs to this package. The
+# gate half (merge.tony) still owns one, because a delivered branch is a git ref and that is its subject.
+at: repos.viff.drift
+reads: [git]
+strata:
+# The cursor is one entity: where the review has got to. It BOUNCES — idle → claimed → idle —
+# and a PATCH is what moves it, which is the one shape that can carry a moving value: a derive's
+# address is a function of (rule, subject) and its content may reference identity and never
+# state, precisely so that re-deriving writes the same bytes twice. A single slot everybody
+# overwrites is what those two rules exist to forbid, so the cursor cannot be derived by anybody
+# — it is patched, by rules whose subject it is (docs/examples/level-ping-pong.yaml: recursion
+# inside one level is what the ordering permits).
+- name: cursor
+  level: 10
+  match:
+    path: "repos.viff.drift.at"
+
+# One entity per range, keyed by the commit it covers — its FAR end, and not the near one. The
+# chain is serial, so `to` determines `from` and an id carrying both would be a separator
+# convention to parse; and it is `to` that every reader downstream names, since `train-load` asks
+# for the review of the tip main is standing on (`drift.range.<tip>.report`). `from` rides in the
+# payload for whoever wants the span.
+#
+# It is also what gives each review its own TASK ID: a task's id is (rule, subject), so with the cursor as the subject every review would be
+# `review-range@repos.viff.drift.at` — and a spawn on an id that already completed comes back
+# instantly carrying the OLD answer, so the range is never looked at and the cursor advances past
+# it (git issue 6j911yhzh12kswgjgsn0, found by watching exactly that happen).
+- name: range
+  level: 20
+  match:
+    path: "repos.viff.drift.range"
+
+- name: ledger
+  level: 30
+  match:
+    path: "repos.viff.drift.finding"
+rules:
+# 1. THE CLAIM, and it is the whole race.
+#
+# The tip is read HERE, when the review is decided, and written down as `covering`. A commit
+# landing while the review runs is then neither covered by it nor skipped: rule 5 advances to
+# what was CLAIMED rather than to whatever the head says at completion, so the next range starts
+# exactly where this one stopped.
+#
+# `sha: !not .[tip]` is condread.go's own example inverted — fire while the cursor is not
+# standing on the tip — and the read joins this trigger's reads, so main moving is what wakes it.
+# No `on:` clause: an `on` is a formula over the whole viff instance, and "a git head exists" rises once
+# and then stands, which is a level rather than an edge and never fires again (internal/trigger/edge.go).
+- name: claim
+  stratum: cursor
+  condition:
+    subject:
+      path: "repos.viff.drift.at"
+      value: !let
+        let:
+        - tip: !get-path
+            at: "git.viff.head"
+            path: sha
+        in:
+          stage: idle
+          sha: !not .[tip]
+  action:
+    patch:
+      stage: claimed
+      covering: !get-path
+        at: "git.viff.head"
+        path: sha
+# 2. …and the range it claimed becomes an entity, so the review has a subject of its own.
+- name: open-range
+  stratum: cursor
+  condition:
+    subject:
+      path: "repos.viff.drift.at"
+      value:
+        stage: claimed
+  action:
+    derive:
+    - path: "repos.viff.drift.range"
+      id: .[subject.value.covering]
+      value:
+        from: .[subject.value.sha]
+        to: .[subject.value.covering]
+# 3. Before the review, the STANDING SET is read onto the range.
+#
+# A separate rule rather than a line in the next one, and the reason is ordering: a spawn's
+# strings bind against the payload that FIRED the action, so an action that patched `outstanding`
+# and then spawned would hand the task the payload from before its own write. Two firings, two
+# commits, and the second sees the first. `stage` is the latch that sequences them.
+#
+# IT READS THE LEDGER, and that only works because rule 4 addresses a finding by its SYMBOL. A
+# keyed fan-out lands under (rule, subject, key), and the subject is the review — so a later
+# review's `resolved` used to land BESIDE the open row rather than on it, gathering `status:
+# open` handed every stale claim back forever, and nothing a review said could ever close one.
+# `id:` inside `!each` (c1231f7d) is what makes the address the place plus the symbol, so a
+# verdict OVERWRITES the claim it is about.
+#
+# That is worth more than carrying the standing set from review to review, which was the other
+# way to make closure work: carried forward, an answer REPLACES the set, so a reviewer going
+# quiet about a finding deletes it. Here silence leaves it open — resolution stays a fact
+# somebody wrote rather than an absence inferred from a model saying nothing.
+#
+# `status: open` is also the human override: set a finding's status to anything else and it stops
+# being handed to the reviewer, with no charter change and nothing to argue with.
+- name: gather
+  stratum: range
+  condition:
+    subject:
+      path: "repos.viff.drift.range.*"
+      value: !not.has-path stage
+  action:
+    patch:
+      stage: gathered
+      outstanding: !list-paths
+        at: "repos.viff.drift.finding.*"
+        value:
+          status: open
+# 4. …and the range is reviewed, once, against what is already known.
+#
+# The latch is `stage: gathered`, which rule 3 writes and all three terminal hooks write past. A
+# hook that did not would leave that ending unlatched, and the next thing to touch this entity
+# would spawn again.
+- name: review-range
+  stratum: range
+  condition:
+    subject:
+      path: "repos.viff.drift.range.*"
+      value:
+        stage: gathered
+  action:
+    spawn:
+      # The repository, and what this task may push to it: ONLY a proposal branch of its own,
+      # `viff/auto/<task>`, so the deliverable is a diff rather than prose about a diff, and
+      # `main` is deliberately refused. A fixing task's work is a PROPOSAL — that is the whole
+      # shape of the deliverable — and somewhere with a consequence is merge.tony's spawn, which
+      # exists so that reaching it is a different charter rather than a rule somebody remembers.
+      # The agent commits and pushes itself; a run that changed nothing pushes nothing and leaves
+      # no branch. "Its own" is two rows, on facts the runner fills: a branch not at the forge
+      # (`exists`), and one whose tip this task made (`own`). Another task's `viff/auto/*` is
+      # neither, so a fast-forward onto it is refused with the rest.
+      autonomy:
+      - {match: {system: git, verb: push, ref: !glob "refs/heads/viff/auto/*", exists: false, force: false, delete: false}, then: allow}
+      - {match: {system: git, verb: push, ref: !glob "refs/heads/viff/auto/*", own: true, force: false, delete: false}, then: allow}
+      - {match: {system: git, verb: push}, then: deny}
+      - {match: {system: git, verb: fetch}, then: allow}
+      - {match: {system: files}, then: allow}
+      - {match: {system: commands}, then: allow}
+      - {match: {system: agent}, then: allow}
+      - {match: {system: question}, then: allow}
+      - {then: allow}
+      agent: {name: viff}
+      environment:
+        systems:
+          network: {mode: open}
+          git:
+          - repo: signadot/viff
+            from: main
+            fetch: {}
+            push:
+            - {ref: !glob "refs/heads/viff/auto/*", exists: false, force: false, delete: false}
+            - {ref: !glob "refs/heads/viff/auto/*", own: true, force: false, delete: false}
+          files: {}
+          commands: {}
+          agent: {}
+          question: {}
+      # THE ANSWER IS A CONTRACT rather than a request in the prose. "Your final message is JSON"
+      # was obeyed on one run and ignored on the next, and an unparseable answer is not a bad
+      # answer — it is no answer: `.[data.findings]` has nothing to read, the completion hook
+      # is refused, and the review is lost with the record left in no state at all, silently
+      # (git issue 91jktrr3h12ksa8fgsn0).
+      answer:
+        files: !irtype 0
+        findings: !irtype []
+      # THE CARRIED FINDINGS COME FIRST IN THE PROMPT, as numbered work, and that order is the
+      # fix for a review that delivered nothing: with the range first and "a finding you do not
+      # mention stays open" beside the list, two reviews read the standing set as background,
+      # judged it "unrelated to this range", and fixed none of twenty (2026-12-01, ranges
+      # 39e765ce and 35156b71). Run by hand with this wording, the same range fixed all twenty
+      # in one commit and pushed it.
+      prompt: |
+        The viff repository is checked out at ./viff with its full history, at $[to].
+
+        You keep the comments on this repository's Go code true. There are TWO pieces of work, in
+        this order, and neither excuses the other: the findings carried from earlier reviews, and
+        the range $[from]..$[to] that has landed since the last one. Then you deliver your fixes as
+        one commit on your own branch, and then you answer with `at: $[to]`. $[to] is the commit the
+        tree stands at, and it is what your answer is a claim about.
+
+        1. THE CARRIED FINDINGS, and they are work, not background. Each of these is a claim, made
+        by an earlier review, that some Go symbol's comment disagrees with its code in main:
+
+        $[outstanding]
+
+        NOBODY ELSE IS HANDED THIS LIST. If you do not correct these comments, nobody does. So
+        take EVERY one of them, whether or not the range touched its file — most of them it did
+        not, and that is no reason to pass one over:
+
+          a. open the declaration in the tree as it stands and read its comment;
+          b. if the comment is accurate now, the finding is `status: resolved`;
+          c. if it is still wrong, FIX IT NOW, in this run, and the finding stays `status: open`
+             with `proposedAt: $[to]`.
+
+        `says` is written by the review that found it, often in the past tense ("the comment
+        cited…"), as though the matter were dealt with. It was not: an earlier review's fix is a
+        proposal that may never have landed, and a `proposedAt` on a finding that is still wrong in
+        the tree means exactly that it did not. Believe the tree, not the tense. Fixing it again is
+        cheap and idempotent, where a comment nobody corrects is permanent.
+
+        So EVERY carried finding ends up in your answer, as resolved or as fixed again. "Unrelated
+        to this range" is not a verdict.
+
+        2. THE RANGE. The Go files it touched:
+
+            git -C viff diff --name-only $[from]..$[to] -- '*.go'
+
+        For each of those files, read what changed in it:
+
+            git -C viff diff $[from]..$[to] -- <path>
+
+        and judge the comments on the declarations that changed, plus any comment the change
+        made wrong elsewhere in the same file. A comment is STALE when it DISAGREES with the
+        code it is attached to: a parameter that is gone, a rationale for a branch that was
+        deleted, a "returns X" that returns Y, an algorithm described that was replaced under
+        it, a file or symbol named that is no longer there. Terse, unfashionable and MISSING are
+        not stale — staleness is a disagreement, not a gap.
+
+        A range is not a commit: a comment broken by one commit and corrected by a later one in
+        the SAME range is not a finding. What you are judging is the tree at $[to].
+
+        HOW A FIX IS WRITTEN, for both pieces of work: in place, with write_file. Rewrite the
+        comment to say what the code now does, in the voice of the comments around it. Change
+        nothing else — not the code, not the formatting, not a comment that is merely unlovely.
+        Do not write a test, do not run one, do not build (`go build`, `go vet`, `go test` are all
+        out: a comment cannot break a build), and do not add a file. You are judging whether a
+        comment disagrees with the code beside it — never whether the code is right.
+
+        READ EACH THING ONCE. Re-reading a file you have read does not make a verdict truer.
+
+        3. DELIVER, once, when every fix from 1 and 2 is written and before you answer. Commit the
+        fixes in ./viff as the runner's brief above says, with its trailers and as the identity the
+        checkout already has, and call `git-push` naming no branch: that pushes your own branch,
+        `viff/auto/<this task>`, which is the proposal. Uncommitted edits are delivered nowhere:
+        they are held on the runner and no one is asked about them. Run no other git command that
+        writes: no rebase, no amend, no branch of your own, and no push anywhere else.
+
+        Then check, before you answer:
+
+            git -C viff status --porcelain        # prints nothing: every fix is committed
+            git -C viff log --oneline $[to]..HEAD # prints your one commit, if you fixed anything
+
+        A review that fixed nothing commits nothing and pushes nothing — and that is only true of
+        a review whose answer has no finding with `proposedAt: $[to]`. If your answer will carry
+        one, there is a commit and a push behind it, or the answer is false.
+
+        A FIX YOU JUST WROTE RESOLVES NOTHING. Your branch is a PROPOSAL — somebody has to approve
+        it, and it can be declined, or superseded, or retired unmerged while main moves on. So a
+        symbol you fixed is still `status: open`, because it is still wrong in the tree you
+        reviewed, and you say where you proposed the fix: `proposedAt: $[to]`. The review that
+        comes after the fix LANDS reads main, finds the comment accurate, and resolves it. That is
+        what makes the ledger a record of MAIN rather than of what agents believe they did.
+
+        Name each symbol the way Go does, repo-relative: `entity.nodeToPayload`,
+        `io/github.Reflect`, `entity.(*LogdStore).Get`. A carried finding keeps EXACTLY the
+        `symbol` it was handed to you with, character for character: the symbol is the address
+        your verdict lands on, and a respelling files a second finding beside the first.
+
+        4. ANSWER. YOUR FINAL MESSAGE IS THE ANSWER — a JSON document, nothing before it and
+        nothing after it: no sentence saying you are done, no code fence. Every key and every
+        string is quoted. `files` is the number of Go files the range touched. `findings` has one
+        entry for every carried finding, and one for each new stale comment you found in the
+        range; a symbol in the range you judged and found ACCURATE is not an entry.
+
+        EVERY FINDING CARRIES ALL FIVE KEYS — symbol, status, says, at, proposedAt — and
+        `proposedAt` is `null` when you proposed no fix, which is every `resolved` one. Write the
+        key with a null rather than leaving it out: a finding missing the key fails the whole
+        filing, and the review is lost. `says` states what is wrong in main in the present tense
+        ("the comment cites trigger/claims.go, which is now trigger/claims/claims.go").
+
+            {
+              "files": 2,
+              "findings": [
+                {"symbol": "entity.nodeToPayload",
+                 "status": "open",
+                 "says": "the comment says it returns nil for an empty map; it returns an empty payload",
+                 "at": "$[to]",
+                 "proposedAt": "$[to]"},
+                {"symbol": "trigger.predicateNode",
+                 "status": "resolved",
+                 "says": "named a function deleted in an earlier range; the comment is accurate now",
+                 "at": "$[to]",
+                 "proposedAt": null}
+              ]
+            }
+    onDone:
+      derive:
+      - path: "repos.viff.drift.finding"
+        value: !each
+          over: .[data.findings]
+          id: .[item.symbol]
+          value:
+            symbol: .[item.symbol]
+            status: .[item.status]
+            says: .[item.says]
+            at: .[item.at]
+            proposedAt: .[item.proposedAt]
+      patch:
+        stage: reviewed
+        status: done
+        report: .[data]
+        err: !delete null
+    onFailed:
+      patch:
+        stage: failed
+        status: failed
+        err: .[err]
+    onCancelled:
+      patch:
+        stage: !delete null
+        err: !delete null
+# 5. …and the cursor steps, but only onto the range it claimed and only once that range is done.
+#
+# `covering: !or .[done]` is the subject's own field tested against a bound set. The range's
+# address cannot be read from a condition — a condition read may not name the subject, since the
+# subject is what it selects — so this asks whether what we claimed is among the shas that have
+# been reviewed. A failed review leaves `status: failed`, so it is not in that set: the chain
+# stops where it broke, visibly, and `viff data repos.viff.drift.at --put '{stage: idle}'` is the
+# retry, which by then covers everything since.
+- name: advance
+  stratum: cursor
+  condition:
+    subject:
+      path: "repos.viff.drift.at"
+      value: !let
+        let:
+        - done: !list-paths
+            at: "repos.viff.drift.range.*"
+            value:
+              status: done
+            path: to
+        in:
+          stage: claimed
+          covering: !or .[done]
+  action:
+    patch:
+      sha: .[subject.value.covering]
+      covering: !delete null
+      stage: idle

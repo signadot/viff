@@ -6,6 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -40,7 +45,7 @@ func TestSpawnRoutesBoundSpec(t *testing.T) {
 		got = spec
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, p, mirror.Meta{Runner: "local"}) // the Spawner now owns mirror + run
+		mirror.Reflect(store, id, p, mirror.Meta{Runner: "local", Occurrence: spec.Occurrence}) // the Spawner now owns mirror + run
 		go p.Run(context.Background())
 		return p
 	})
@@ -83,17 +88,17 @@ func TestSpawnIDIsRouteSafe(t *testing.T) {
 		ids <- id
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local"})
+		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local", Occurrence: spec.Occurrence})
 		go p.Run(context.Background())
 		return p
 	})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "validate",
-		Condition: Condition{Subject: Match{"path": pathOf("local", "file", "*"),
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("local", "file", "*"),
 			"value": map[string]any{"stage": "open"}}},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "validate $[path]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "validated"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "validated"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -138,13 +143,13 @@ func TestSpawnIDIsRouteSafe(t *testing.T) {
 // distinct entities never share a task id (which would cross-wire control).
 func TestSpawnIDDistinguishesRefs(t *testing.T) {
 	// same last segment, different first: must differ (not keyed by the name alone)
-	if a, b := spawnID("", "r", entity.RefAt("demo", "pr", "1")),
-		spawnID("", "r", entity.RefAt("other", "pr", "1")); a == b {
+	if a, b := ids.SpawnID("", "r", entity.RefAt("demo", "pr", "1")),
+		ids.SpawnID("", "r", entity.RefAt("other", "pr", "1")); a == b {
 		t.Fatalf("same spawn id for different refs: %q", a)
 	}
 	// ids that collapse under safeSeg (a/b vs a_b) stay distinct via the hash
-	if c, d := spawnID("", "r", entity.RefAt("local", "file", "a/b")),
-		spawnID("", "r", entity.RefAt("local", "file", "a_b")); c == d {
+	if c, d := ids.SpawnID("", "r", entity.RefAt("local", "file", "a/b")),
+		ids.SpawnID("", "r", entity.RefAt("local", "file", "a_b")); c == d {
 		t.Fatalf("safeSeg collision not disambiguated: %q", c)
 	}
 }
@@ -156,13 +161,13 @@ func TestSpawnIDDistinguishesRefs(t *testing.T) {
 // convention nobody enforces. The hash still keeps the rewritten ids distinct.
 func TestSpawnIDNeverContainsGateSep(t *testing.T) {
 	dirty := entity.RefAt("local", "file", "a"+task.GateSep+"b")
-	id := spawnID("", "r", dirty)
+	id := ids.SpawnID("", "r", dirty)
 	if strings.Contains(id, task.GateSep) {
 		t.Errorf("spawnID(%s) = %q contains GateSep %q — a gate id built on it would split "+
 			"inside the owner", dirty, id, task.GateSep)
 	}
 	// and the rewrite stays lossless in the way that matters: a_b must not collide with a~b
-	if other := spawnID("", "r", entity.RefAt("local", "file", "a_b")); id == other {
+	if other := ids.SpawnID("", "r", entity.RefAt("local", "file", "a_b")); id == other {
 		t.Errorf("GateSep rewrite collided with a literal underscore: both %q", id)
 	}
 }

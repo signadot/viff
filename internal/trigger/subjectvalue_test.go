@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -75,7 +76,7 @@ func TestSubjectValueResolvesInAString(t *testing.T) {
 func TestSubjectValueOnItsOwnIsThePayload(t *testing.T) {
 	subj := entity.RefAt("demo", "pr", "1")
 	payload := entity.Obj{"stage": "open", "who": map[string]any{"by": "ana"}}.Payload()
-	b := bindingFor(payload, subj, payload)
+	b := refs.BindingFor(payload, subj, payload)
 
 	whole := bound(t, launch.Spec{Prompt: "$[subject.value]"}, b).Prompt
 	for _, want := range []string{"stage: open", "by: ana"} {

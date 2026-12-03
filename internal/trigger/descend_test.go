@@ -6,6 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -56,10 +60,10 @@ func TestASubjectThatDescendsSelectsEveryDepth(t *testing.T) {
 func TestARuleWithADescendingSubjectFires(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "seen",
-		Condition: Condition{Subject: Match{"path": mm("viff-dev..finding").SegNodes(), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": mm("viff-dev..finding").SegNodes(), "value": map[string]any{"stage": "open"}}},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

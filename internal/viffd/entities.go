@@ -166,8 +166,8 @@ func unreadable(w http.ResponseWriter, r *http.Request, err error) bool {
 // beneath it. It is narrowed by the same selector /watch
 // streams, so a read and a stream never disagree about what a filter names.
 //
-// `--if` is asked of each node the path reached — `demo.pr` reaches one, `demo.pr.*` each pr —
-// and never prunes inside one it keeps. (`--if-at` says where inside the node the predicate is
+// `--if` is asked of each node the path reached — `demo.pr.*` each pr — and never prunes inside
+// one it keeps. A path with no wildcard reaches one node, and an `--if` there is refused. (`--if-at` says where inside the node the predicate is
 // evaluated, which is a different question again.)
 //
 // A path that reaches nothing is a 404 at every length; a path whose nodes `--if` kept none of is
@@ -177,6 +177,16 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		codec.HTTPError(w, r, http.StatusBadRequest, err.Error())
 		return
+	}
+	// A PREDICATE AT A PATH NAMING ONE NODE IS REFUSED, not asked of that node: it kept all of
+	// it or none, which a caller reading a place full of entities took for a filter that matched
+	// every one (api.ReadIfAt). Before the store is asked, so the answer does not depend on what
+	// stands there.
+	if sel.pat.Predicate != nil {
+		if err := api.ReadIfAt(sel.at); err != nil {
+			codec.HTTPError(w, r, http.StatusBadRequest, "?if: "+err.Error())
+			return
+		}
 	}
 	store := s.scopedStore(r)
 	if refused(w, readableAt(store, principalOf(r), sel)) {

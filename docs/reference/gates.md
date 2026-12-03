@@ -83,7 +83,7 @@ A gate that says none of these poses `proceed` and `deny`, at one ballot each.
 | `options` | an ordered list. The first option to reach its threshold settles the question. |
 
 **Only `proceed` lets the firing go on.** Any other option is a no: the action does not run, and
-the gate's [`onDenied`](#ondenied-what-a-no-means) runs instead. In the example above, `hold` and `deny`
+the rule's [`onDenied`](#ondenied-what-a-no-means) runs instead. In the example above, `hold` and `deny`
 both stop the deploy. A gate whose options leave out `proceed` can never let its action run.
 
 A gate that carries any of these, or a `pose`, and no `mode` has the mode `ask`. Viff refuses
@@ -206,19 +206,55 @@ question. The next commit that touches the subject selects it again, and the rul
 The gate asks again: a new question, with an id of its own, to somebody who already answered.
 
 The [latch](../glossary.md#latch) of a well-formed rule cannot help. The latch is in the action,
-and on a deny the action never runs. So the gate says what its own refusal means:
+and on a deny the action never runs. So the rule says what a no means, beside what a yes does:
 
 ```tony
   gates:
   - name: approval
     mode: ask
-    onDenied:
-      patch: { stage: rejected }
+  action:
+    patch: { stage: reviewed }
+  onDenied:
+    patch: { stage: rejected }
 ```
 
 `onDenied` is an ordinary action: `patch`, `derive`, `spawn`, and their completion hooks. Viff
-applies it to the same subject the firing was about. It is a field of the *gate*, not of the
-action. It is not a completion hook, and it needs no spawn of its own.
+applies it to the same subject the firing was about. It is a field of the *rule*, beside
+`action`: the gates settle a yes or a no, a yes runs `action`, and a no runs `onDenied`. It is
+not a completion hook, and it needs no spawn of its own. Its chain is `<rule>.onDenied`.
+
+A rule has one `onDenied`, and a denied firing runs it once, however many of the rule's gates
+refused. Its own `patch` and `spawn` read the refusal as `denied`:
+
+| Name | What it is |
+|---|---|
+| `denied.gate` | the name of the gate that refused. Where several did, the first in the rule's order. |
+| `denied.option` | the option the question settled on: `deny`, or one of the gate's own that is not `proceed`. |
+| `denied.by` | who settled it, as the answer says. |
+
+```tony
+  gates:
+  - { name: security, mode: ask }
+  - { name: release, mode: ask, options: [{id: proceed}, {id: hold}, {id: deny}] }
+  action:
+    patch: { stage: shipped }
+  onDenied:
+    patch: { stage: stopped, stoppedAt: ".[denied.gate]", outcome: ".[denied.option]" }
+```
+
+In `onDenied` the name `denied` is the refusal's. A field of the subject with that name is
+`subject.value.denied`. A hook of the `onDenied` action's spawn, and the steps of its `seq`,
+start later and do not read `denied`: write what they need to the subject in the patch.
+
+#### The older spelling
+
+`onDenied` was a field of a gate. Viff still reads it there when it says what the rule's field
+says: one gate carries it, and no other gate of the rule asks. It then runs as the rule's
+`onDenied`, under the rule's chain. Viff refuses, at install, with what to write:
+
+- a rule whose gates carry more than one `onDenied`;
+- a gate's `onDenied` beside another gate that asks and carries none;
+- an `onDenied` on the rule and one on a gate.
 
 Only a refusal that settled the question runs `onDenied`. The no may come from one person, from
 a threshold of people, or from the clock's default. `onDenied` does not run when:
@@ -229,8 +265,8 @@ a threshold of people, or from the clock's default. `onDenied` does not run when
 In those cases nobody said anything. A rejection written for them would put a decision in the
 store that nobody made.
 
-A gate may leave out `onDenied`: "ask again the next time somebody touches it" is a real
-policy. So a gate without `onDenied` gets a note at install, not a refusal. The install prints
+A rule may leave out `onDenied`: "ask again the next time somebody touches it" is a real
+policy. So a gated rule without `onDenied` gets a note at install, not a refusal. The install prints
 it under the line that says what was installed, as `note: rule <name>: …`.
 
 To make a no final without changing the state of the subject itself, use a marker:
@@ -245,8 +281,8 @@ To make a no final without changing the state of the subject itself, use a marke
   gates:
   - name: approval
     mode: ask
-    onDenied:
-      patch: { blocked: true }
+  onDenied:
+    patch: { blocked: true }
 ```
 
 Removing the marker then opens the question again.

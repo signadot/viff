@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
@@ -16,8 +18,8 @@ import (
 func TestChainIsAKPath(t *testing.T) {
 	ref := entity.RefAt("demo", "pr", "1")
 	for _, chain := range []string{"review", "review.onDone", "review.onDone.onFailed"} {
-		id := spawnID("", chain, ref)
-		got, rest, ok := chainOf(id)
+		id := ids.SpawnID("", chain, ref)
+		got, rest, ok := ids.ChainOf(id)
 		if !ok || got != chain || rest != ref.Token() {
 			t.Errorf("chainOf(%q) = (%q, %q, %v); want (%q, %q, true)",
 				id, got, rest, ok, chain, ref.Token())
@@ -64,9 +66,9 @@ func TestChainPrefixMatching(t *testing.T) {
 func TestSpawnIDIsPasteSafe(t *testing.T) {
 	const globs = `*?[]{}()~!$&;'"<>|` + "`\\"
 	ids := []string{
-		spawnID("", "review", entity.RefAt("demo", "pr", "1")),
-		spawnID("", "review.onDone.onFailed", entity.RefAt("demo", "pr", "hotfix-1")),
-		spawnID("", "review", entity.RefAt("local", "file", "a/b c")),
+		ids.SpawnID("", "review", entity.RefAt("demo", "pr", "1")),
+		ids.SpawnID("", "review.onDone.onFailed", entity.RefAt("demo", "pr", "hotfix-1")),
+		ids.SpawnID("", "review", entity.RefAt("local", "file", "a/b c")),
 	}
 	for _, id := range ids {
 		if i := strings.IndexAny(id, globs); i >= 0 {
@@ -92,10 +94,10 @@ func TestSpawnIDIsPasteSafe(t *testing.T) {
 // you would name to look the action up in the charter. done→onDone is the pairing that
 // makes an id an address rather than a log line.
 func TestHookFieldPairsWithHookFor(t *testing.T) {
-	a := &Action{
-		OnDone:      &Action{},
-		OnFailed:    &Action{},
-		OnCancelled: &Action{},
+	a := &action.Action{
+		OnDone:      &action.Action{},
+		OnFailed:    &action.Action{},
+		OnCancelled: &action.Action{},
 	}
 	want := map[task.Status]string{
 		task.Done:      "onDone",
@@ -103,18 +105,18 @@ func TestHookFieldPairsWithHookFor(t *testing.T) {
 		task.Cancelled: "onCancelled",
 	}
 	for st, field := range want {
-		if got := hookField(st); got != field {
+		if got := action.HookField(st); got != field {
 			t.Errorf("hookField(%s) = %q; want %q", st, got, field)
 		}
-		if a.hookFor(st) == nil {
+		if a.HookFor(st) == nil {
 			t.Errorf("hookFor(%s) is nil though the action sets every hook", st)
 		}
 		// the descended chain must stay a parseable kpath
-		if _, err := kpath.Parse("review." + hookField(st)); err != nil {
-			t.Errorf("descended chain review.%s is not a kpath: %v", hookField(st), err)
+		if _, err := kpath.Parse("review." + action.HookField(st)); err != nil {
+			t.Errorf("descended chain review.%s is not a kpath: %v", action.HookField(st), err)
 		}
 	}
-	if got := hookField(task.Running); got != "" {
+	if got := action.HookField(task.Running); got != "" {
 		t.Errorf("hookField(running) = %q; want empty — a non-terminal status has no hook", got)
 	}
 }
@@ -125,13 +127,13 @@ func TestHookFieldPairsWithHookFor(t *testing.T) {
 func TestTriggerNameValidation(t *testing.T) {
 	ok := []string{"review", "ship-reviewed", "review_2", "Review2"}
 	for _, n := range ok {
-		if err := validTriggerName(n); err != nil {
+		if err := ids.ValidName(n); err != nil {
 			t.Errorf("validTriggerName(%q) = %v; want nil", n, err)
 		}
 	}
 	bad := []string{"", "review.onDone", "review@demo", "review*", "review[2]", "a b", `re"view`, "review+1"}
 	for _, n := range bad {
-		if err := validTriggerName(n); err == nil {
+		if err := ids.ValidName(n); err == nil {
 			t.Errorf("validTriggerName(%q) = nil; want an error", n)
 		}
 	}
@@ -142,8 +144,8 @@ func TestTriggerNameValidation(t *testing.T) {
 // that.
 func TestDashInTriggerNameStillDecodes(t *testing.T) {
 	ref := entity.RefAt("demo", "pr", "hotfix-1")
-	id := spawnID("", "ship-reviewed", ref)
-	chain, rest, ok := chainOf(id)
+	id := ids.SpawnID("", "ship-reviewed", ref)
+	chain, rest, ok := ids.ChainOf(id)
 	if !ok || chain != "ship-reviewed" || rest != ref.Token() {
 		t.Fatalf("chainOf(%q) = (%q, %q, %v); want (\"ship-reviewed\", %q, true)",
 			id, chain, rest, ok, ref.Token())

@@ -5,6 +5,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -32,7 +33,7 @@ func TestACommentedPayloadBindsItsFields(t *testing.T) {
 			"git": {{Attributes: map[string]string{"repo": "$[subject.value.repo]"}}},
 		}},
 	}
-	b := bindingFor(payload, entity.RefAt("demo", "work", "1"), payload)
+	b := refs.BindingFor(payload, entity.RefAt("demo", "work", "1"), payload)
 	got := bound(t, spec, b)
 	if got.Prompt != "flat=signadot/viff deep=done" {
 		t.Errorf("prompt = %q", got.Prompt)

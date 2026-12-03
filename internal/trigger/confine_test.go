@@ -6,6 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -18,12 +23,12 @@ import (
 // they got wrong.
 func TestAConfinedCharterRefusesWhatItCannotWrite(t *testing.T) {
 	eng := New(entitytest.Store(t), denyResolver{})
-	eng.Confine(SubtreeAt("demo"))
+	eng.Confine(match.SubtreeAt("demo"))
 
-	err := eng.AddTrigger(Trigger{
+	err := eng.AddTrigger(rules.Trigger{
 		Name:      "reach",
-		Condition: Condition{Subject: mm("other.thing.*")},
-		Action:    Action{Patch: entity.Obj{"touched": true}.Payload()},
+		Condition: condition.Condition{Subject: mm("other.thing.*")},
+		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
 	})
 	if err == nil {
 		t.Fatal("a rule acting on another charter's subtree installed")
@@ -56,8 +61,8 @@ func TestAConfinedCharterRefusesWhatItCannotWrite(t *testing.T) {
 func TestAConfinedCharterReadsWhatItDeclares(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.Confine(SubtreeAt("drift"))
-	eng.SetReads([]Subtree{SubtreeAt("git")}) // …declared, which is the half reads.go adds
+	eng.Confine(match.SubtreeAt("drift"))
+	eng.SetReads([]match.Subtree{match.SubtreeAt("git")}) // …declared, which is the half reads.go adds
 
 	if err := eng.AddTrigger(mustParseCharter(t, `
 - name: note-the-head
@@ -85,19 +90,19 @@ func TestAConfinedCharterReadsWhatItDeclares(t *testing.T) {
 func TestAWriteOutsideTheConfinementIsRefusedAtTheWrite(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, denyResolver{})
-	eng.Confine(SubtreeAt("drift"))
+	eng.Confine(match.SubtreeAt("drift"))
 
 	// The direct proof, at the level the guarantee lives: whatever a template resolves to, the
 	// write goes through here.
 	inside := entity.RefAt("drift", "finding", "x")
-	if err := eng.patchEntity("t", 0, inside, inside, entity.Obj{"ok": true}.Payload()); err != nil {
+	if err := eng.writer.PatchSubject("t", 0, inside, inside, entity.Obj{"ok": true}.Payload()); err != nil {
 		t.Fatalf("a write inside the confinement was refused: %v", err)
 	}
 	if _, ok, _ := store.Get(inside); !ok {
 		t.Fatal("the write inside did not land")
 	}
 	outside := entity.RefAt("other", "thing", "x")
-	err := eng.patchEntity("t", 0, outside, outside, entity.Obj{"ok": true}.Payload())
+	err := eng.writer.PatchSubject("t", 0, outside, outside, entity.Obj{"ok": true}.Payload())
 	if err == nil {
 		t.Fatal("a write outside the confinement landed")
 	}
@@ -114,11 +119,11 @@ func TestAWriteOutsideTheConfinementIsRefusedAtTheWrite(t *testing.T) {
 func TestTwoConfinedChartersDoNotWriteIntoEachOther(t *testing.T) {
 	store := entitytest.Store(t)
 	mine := New(store, task.AutoResolver{})
-	mine.Confine(SubtreeAt("mine"))
-	mine.SetReads([]Subtree{SubtreeAt("git")})
+	mine.Confine(match.SubtreeAt("mine"))
+	mine.SetReads([]match.Subtree{match.SubtreeAt("git")})
 	theirs := New(store, task.AutoResolver{})
-	theirs.Confine(SubtreeAt("theirs"))
-	theirs.SetReads([]Subtree{SubtreeAt("git")}) // both read the source; neither declares a read of the other
+	theirs.Confine(match.SubtreeAt("theirs"))
+	theirs.SetReads([]match.Subtree{match.SubtreeAt("git")}) // both read the source; neither declares a read of the other
 
 	// Both rules say the same thing about the same cause, and each writes in its own half.
 	for _, c := range []struct {
@@ -174,18 +179,18 @@ func TestTwoConfinedChartersDoNotWriteIntoEachOther(t *testing.T) {
 func TestAPackageMaySubjectOnASourceItOnlyReads(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.Confine(SubtreeAt("drift"))
-	eng.SetReads([]Subtree{SubtreeAt("git")})
+	eng.Confine(match.SubtreeAt("drift"))
+	eng.SetReads([]match.Subtree{match.SubtreeAt("git")})
 
 	// The levels as the real charter writes them: the SOURCE slice at the bottom — which is
 	// what a package's lowest level owns, since its rules select from what they read — and the
 	// package's own above it, because that is the only direction a derive may go.
-	if err := eng.AddStratum(Stratum{Name: "reflected", Level: 0,
-		Match: []Match{mm("git")}}); err != nil {
+	if err := eng.AddStratum(strata.Stratum{Name: "reflected", Level: 0,
+		Match: []match.Match{mm("git")}}); err != nil {
 		t.Fatalf("stratum: %v", err)
 	}
-	if err := eng.AddStratum(Stratum{Name: "ours", Level: 10,
-		Match: []Match{mm("drift")}}); err != nil {
+	if err := eng.AddStratum(strata.Stratum{Name: "ours", Level: 10,
+		Match: []match.Match{mm("drift")}}); err != nil {
 		t.Fatalf("stratum: %v", err)
 	}
 	if err := eng.AddTrigger(mustParseCharter(t, `
@@ -245,25 +250,25 @@ func TestAPackageMaySubjectOnASourceItOnlyReads(t *testing.T) {
 // mayWrite would refuse at every firing.
 func TestAConfinementDoesNotReachIntoViffsHalf(t *testing.T) {
 	eng := New(entitytest.Store(t), denyResolver{})
-	eng.Confine(SubtreeAt("demo"))
-	eng.SetReads([]Subtree{SubtreeAt(entity.ViffRoot, "demo")})
+	eng.Confine(match.SubtreeAt("demo"))
+	eng.SetReads([]match.Subtree{match.SubtreeAt(entity.ViffRoot, "demo")})
 	subject := mm("viff.demo.pr.*")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "reach-viff",
-		Condition: Condition{Subject: subject},
-		Action:    Action{Patch: entity.Obj{"touched": true}.Payload()},
+		Condition: condition.Condition{Subject: subject},
+		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
 	}); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatalf("a package at demo installed a rule patching viff.demo.pr, or was refused for "+
 			"something other than its confinement: %v", err)
 	}
-	if err := eng.mayWrite(entity.ViffRef("demo", "pr", "1")); err == nil {
+	if err := eng.writer.MayWrite(entity.ViffRef("demo", "pr", "1")); err == nil {
 		t.Fatal("the run-time check admitted viff.demo.pr.1 for a package at demo")
 	}
 	// The world's demo.pr stays its own.
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "own",
-		Condition: Condition{Subject: mm("demo.pr.*")},
-		Action:    Action{Patch: entity.Obj{"touched": true}.Payload()},
+		Condition: condition.Condition{Subject: mm("demo.pr.*")},
+		Action:    action.Action{Patch: entity.Obj{"touched": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("a package at demo could not patch its own demo.pr: %v", err)
 	}
@@ -282,7 +287,7 @@ func TestSubtreesOverlapSegmentBySegment(t *testing.T) {
 		{"demo.*.x", "*.pr.y", false},
 		{`demo."a.b"`, "demo.a", false},
 	} {
-		a, b := SubtreeOfPath(c.a), SubtreeOfPath(c.b)
+		a, b := match.SubtreeOfPath(c.a), match.SubtreeOfPath(c.b)
 		if got := a.Overlaps(b); got != c.want {
 			t.Errorf("%s overlaps %s = %v, want %v", c.a, c.b, got, c.want)
 		}

@@ -41,7 +41,7 @@ func TestTheDoorRefusesWhenTheRegistrationsAreUnread(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	fs.on = true
+	fs.on.Store(true)
 	whoami := ts.URL + "/whoami?format=tony"
 	// A runner's bare name needs no read to be refused.
 	code, body := relay(t, http.MethodGet, whoami, "", "runner:gpu-bot", "", "")

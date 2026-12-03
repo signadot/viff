@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -57,7 +58,7 @@ func (s *Server) scopeEngines() map[string]*trigger.Engine {
 
 // flowHolders is the scopes with live work the selection names, other than the one asked:
 // "" for baseline (its packages included), else the scope's name. What a refusal names.
-func (s *Server) flowHolders(asked string, sel trigger.Suspension) []string {
+func (s *Server) flowHolders(asked string, sel suspend.Suspension) []string {
 	var out []string
 	if asked != "" {
 		for _, eng := range s.flowEngines("") {

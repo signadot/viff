@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
@@ -16,22 +17,22 @@ import (
 // countingStore wraps a store and counts the reads a handler makes through it.
 type countingStore struct {
 	entity.Store
-	reads int
+	reads atomic.Int64 // the server's own goroutines read through it while the test counts
 }
 
 func (c *countingStore) Get(ref entity.Ref) (entity.Entity, bool, error) {
-	c.reads++
+	c.reads.Add(1)
 	return c.Store.Get(ref)
 }
 func (c *countingStore) List(pred func(entity.Ref) bool) []entity.Entity {
-	c.reads++
+	c.reads.Add(1)
 	return c.Store.List(pred)
 }
 func (c *countingStore) ListAt(at []string, depth int, pred func(entity.Ref) bool) []entity.Entity {
-	c.reads++
+	c.reads.Add(1)
 	return c.Store.ListAt(at, depth, pred)
 }
-func (c *countingStore) Rev() int64 { c.reads++; return c.Store.Rev() }
+func (c *countingStore) Rev() int64 { c.reads.Add(1); return c.Store.Rev() }
 
 // THE READINESS ENDPOINT MAKES NO STORE READ, at any load.
 //
@@ -66,7 +67,7 @@ func TestHealthzReadsNothing(t *testing.T) {
 	srv.Start(t.Context())
 	// The delta around the CALL, not the total: the restore above reads plenty, and what is
 	// being pinned is that this handler adds none of its own.
-	before := cs.reads
+	before := cs.reads.Load()
 	resp, err = http.Get(ts.URL + "/healthz")
 	if err != nil {
 		t.Fatalf("GET /healthz: %v", err)
@@ -76,9 +77,9 @@ func TestHealthzReadsNothing(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("/healthz after the restore = %s: %s", resp.Status, body)
 	}
-	if cs.reads != before {
+	if cs.reads.Load() != before {
 		t.Errorf("/healthz made %d store read(s); it must answer from this process alone",
-			cs.reads-before)
+			cs.reads.Load()-before)
 	}
 }
 
@@ -95,7 +96,7 @@ func TestStatusStillReadsTheStore(t *testing.T) {
 		t.Fatalf("GET /status: %v", err)
 	}
 	resp.Body.Close()
-	if cs.reads == 0 {
+	if cs.reads.Load() == 0 {
 		t.Error("/status made no store read; it reports gates, runners and sources")
 	}
 }

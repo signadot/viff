@@ -6,6 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -32,14 +36,14 @@ func TestPatchMergesSiblingSubtrees(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := patchEngine(t, store)
 
-	for _, tr := range []Trigger{{
+	for _, tr := range []rules.Trigger{{
 		Name:      "first",
-		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: entity.Obj{"viff": entity.Obj{"a": entity.Obj{"step": 1}}}.Payload()},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action:    action.Action{Patch: entity.Obj{"viff": entity.Obj{"a": entity.Obj{"step": 1}}}.Payload()},
 	}, {
 		Name:      "second",
-		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: entity.Obj{"viff": entity.Obj{"b": entity.Obj{"step": 2}}}.Payload()},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action:    action.Action{Patch: entity.Obj{"viff": entity.Obj{"b": entity.Obj{"step": 2}}}.Payload()},
 	}} {
 		if err := eng.AddTrigger(tr); err != nil {
 			t.Fatalf("AddTrigger %s: %v", tr.Name, err)
@@ -68,10 +72,10 @@ func TestPatchDeletes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse patch: %v", err)
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "retract",
-		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: del},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action:    action.Action{Patch: del},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -90,10 +94,10 @@ func TestPatchDeletes(t *testing.T) {
 func TestPatchFlatRecordIsUnchanged(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := patchEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "advance",
-		Condition: Condition{Subject: prSubject("open")},
-		Action:    Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewing"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -110,13 +114,13 @@ func TestPatchFlatRecordIsUnchanged(t *testing.T) {
 func TestPatchCreatesNamedSubject(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := patchEngine(t, store)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "record",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
 			Subject: mm("audit.record.latest"),
 		},
-		Action: Action{Patch: entity.Obj{"stage": "noted"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "noted"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -145,10 +149,10 @@ func TestFailedPatchDoesNotSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse patch: %v", err)
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "broken",
-		Condition: Condition{Subject: prSubject("open")},
-		Action: Action{
+		Condition: condition.Condition{Subject: prSubject("open")},
+		Action: action.Action{
 			Patch: bad,
 			Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "must not run"},
 		},
@@ -185,7 +189,7 @@ func TestPatchOperatorWorks(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			store := entitytest.Store(t)
 			eng := patchEngine(t, store)
-			var tr Trigger
+			var tr rules.Trigger
 			if err := codec.Unmarshal([]byte(c.doc), &tr, c.f); err != nil {
 				t.Fatalf("unmarshal: %v", err)
 			}

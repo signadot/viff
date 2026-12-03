@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/launch"
@@ -16,7 +19,7 @@ import (
 // author present: a repository that is not `owner/name` is refused there, and a well-formed list
 // installs and is carried as written.
 func TestASpawnsReposAreCheckedAtInstall(t *testing.T) {
-	rule := func(repos ...runner.Repo) Trigger {
+	rule := func(repos ...runner.Repo) rules.Trigger {
 		var git []systems.Block
 		for _, r := range repos {
 			attrs := map[string]string{"repo": r.Repo}
@@ -25,9 +28,9 @@ func TestASpawnsReposAreCheckedAtInstall(t *testing.T) {
 			}
 			git = append(git, systems.Block{Attributes: attrs, Verbs: map[string][]systems.Shape{"fetch": {{}}}})
 		}
-		return Trigger{
-			Name: "fix", Condition: Condition{Subject: prSubject("open")},
-			Action: Action{Patch: entity.Obj{"stage": "fixing"}.Payload(),
+		return rules.Trigger{
+			Name: "fix", Condition: condition.Condition{Subject: prSubject("open")},
+			Action: action.Action{Patch: entity.Obj{"stage": "fixing"}.Payload(),
 				Spawn: &launch.Spec{Prompt: "p", Agent: &runner.Agent{Name: "viff"},
 					Environment: systems.Environment{Systems: systems.Systems{"git": git}}}},
 		}

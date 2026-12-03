@@ -6,6 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -19,16 +25,16 @@ func TestGateIDIsDeterministicInTheSubjects(t *testing.T) {
 	b := []entity.Ref{entity.RefAt("demo", "pr", "2")}
 	both := []entity.Ref{a[0], b[0]}
 
-	if gateID("", "ship", "ok", a) != gateID("", "ship", "ok", a) {
+	if ids.GateID("", "ship", "ok", a) != ids.GateID("", "ship", "ok", a) {
 		t.Fatal("the same firing produced two ids")
 	}
 	// A pair of ids, not a Subtree: this is about gate ids colliding, and it borrowed a
 	// three-string type that has since become an address.
 	for _, pair := range [][2]string{
-		{gateID("", "ship", "ok", a), gateID("", "ship", "ok", b)},    // subject
-		{gateID("", "ship", "ok", a), gateID("", "hold", "ok", a)},    // trigger
-		{gateID("", "ship", "ok", a), gateID("", "ship", "sec", a)},   // gate
-		{gateID("", "ship", "ok", a), gateID("", "ship", "ok", both)}, // one subject vs two
+		{ids.GateID("", "ship", "ok", a), ids.GateID("", "ship", "ok", b)},    // subject
+		{ids.GateID("", "ship", "ok", a), ids.GateID("", "hold", "ok", a)},    // trigger
+		{ids.GateID("", "ship", "ok", a), ids.GateID("", "ship", "sec", a)},   // gate
+		{ids.GateID("", "ship", "ok", a), ids.GateID("", "ship", "ok", both)}, // one subject vs two
 	} {
 		if pair[0] == pair[1] {
 			t.Fatalf("distinct firings collided on %q", pair[0])
@@ -36,7 +42,7 @@ func TestGateIDIsDeterministicInTheSubjects(t *testing.T) {
 	}
 	// The id still splits back to its owner on GateSep, exactly once — that is how an answer
 	// finds what posed it (task.GateSep).
-	id := gateID("", "ship", "ok", both)
+	id := ids.GateID("", "ship", "ok", both)
 	owner, rest, ok := strings.Cut(id, task.GateSep)
 	if !ok || owner == "" || strings.Contains(rest, task.GateSep) {
 		t.Fatalf("gate id %q does not split cleanly on %q", id, task.GateSep)
@@ -58,14 +64,14 @@ func TestRepeatedFiringsShareOneGateQuestion(t *testing.T) {
 	eng := New(store, reg)
 
 	ref := entity.RefAt("demo", "release", "1")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
 		// It latches on `stage`, so once shipped it stops selecting. Until then every write
 		// re-evaluates it and asks the same question again.
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "release", "*"),
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "release", "*"),
 			"value": map[string]any{"stage": "open"}}},
-		Gates:  []Gate{{Name: "approve", Mode: "ask"}},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Gates:  []gate.Gate{{Name: "approve", Mode: "ask"}},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}

@@ -9,7 +9,7 @@ import (
 // A RULE'S TASK TAKES NO ON ON ITS AUTONOMY ROWS' ASKS, as a task spawned by hand takes none: the
 // task waits on the question. The rule is refused at install, naming the field, rather than at the firing.
 func TestARulesSpawnTakesNoOnOnItsAutonomyRowsAsks(t *testing.T) {
-	_, ts := asking(t)
+	_, ts := askingViff(t)
 	resp := installAs(t, "user:alice@example.com", ts.URL, `{
 		name: run-g,
 		condition: {subject: {path: "demo.g.*", value: {stage: open}}},

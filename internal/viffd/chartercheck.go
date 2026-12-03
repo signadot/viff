@@ -10,6 +10,10 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/send"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -109,18 +113,18 @@ func (s *Server) checkCharterAt(store entity.Store, scope, at string, docs []*ir
 // checkPackage checks one package of the tree and says what would change in it.
 func (s *Server) checkPackage(store entity.Store, installer string, g charterGroup, hold *taskCharter, runners trigger.Runners) (api.CharterCheckPackage, error) {
 	pkg := api.CharterCheckPackage{At: g.at}
-	confine, err := trigger.ParseAt(g.at)
+	confine, err := match.ParseAt(g.at)
 	if err != nil {
 		return pkg, err
 	}
-	var reads []trigger.Subtree
+	var reads []match.Subtree
 	for _, def := range g.reads {
-		subs, err := trigger.ReadsFromNode(def)
+		subs, err := match.ReadsFromNode(def)
 		if err != nil {
 			return pkg, err
 		}
 		reads = append(reads, subs...)
-		sends, err := trigger.SendsFromNode(def, g.at)
+		sends, err := send.FromNode(def, g.at)
 		if err != nil {
 			return pkg, err
 		}
@@ -131,20 +135,20 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 			}
 		}
 	}
-	var strata []trigger.Stratum
+	var levels []strata.Stratum
 	for _, def := range g.strata {
-		var st trigger.Stratum
+		var st strata.Stratum
 		if err := codec.FromNode(def, &st); err != nil {
 			return pkg, err
 		}
-		strata = append(strata, st)
+		levels = append(levels, st)
 	}
-	var rules []trigger.Trigger
+	var trigs []rules.Trigger
 	for _, def := range g.rules {
-		if err := trigger.CheckFields(def); err != nil {
+		if err := rules.CheckFields(def); err != nil {
 			return pkg, err
 		}
-		var t trigger.Trigger
+		var t rules.Trigger
 		if err := codec.FromNode(def, &t); err != nil {
 			return pkg, err
 		}
@@ -154,9 +158,9 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 		if err := hold.holds(t); err != nil {
 			return pkg, err
 		}
-		rules = append(rules, t)
+		trigs = append(trigs, t)
 	}
-	held, err := trigger.Check(store, confine, reads, installer, strata, rules, s.offerCheck(), runners)
+	held, err := trigger.Check(store, confine, reads, installer, levels, trigs, s.offerCheck(), runners)
 	if err != nil {
 		return pkg, err
 	}
@@ -173,10 +177,10 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 		}
 	}
 	now := map[string][]byte{}
-	for _, t := range rules {
+	for _, t := range trigs {
 		now["rules."+t.Name] = encoded(t)
 	}
-	for _, st := range strata {
+	for _, st := range levels {
 		now["strata."+st.Name] = encoded(st)
 	}
 	for name, b := range now {
@@ -200,7 +204,7 @@ func (s *Server) checkPackage(store entity.Store, installer string, g charterGro
 }
 
 // standingPackage is the engine running the package at confine, where one stands.
-func (s *Server) standingPackage(confine trigger.Subtree) (*trigger.Engine, bool) {
+func (s *Server) standingPackage(confine match.Subtree) (*trigger.Engine, bool) {
 	s.scopeMu.Lock()
 	defer s.scopeMu.Unlock()
 	pe, ok := s.scopeEngs["at:"+confine.Stamp()]
@@ -226,7 +230,7 @@ func encoded(v any) []byte {
 	if err != nil {
 		return nil
 	}
-	b, err := codec.NodeBytes(trigger.Canonical(ir.StripComments(n)), codec.Tony)
+	b, err := codec.NodeBytes(match.Canonical(ir.StripComments(n)), codec.Tony)
 	if err != nil {
 		return nil
 	}

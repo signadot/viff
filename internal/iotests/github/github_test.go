@@ -569,6 +569,20 @@ func TestTheCheckStateLandsOnThePullRequest(t *testing.T) {
 	if c := got()["checks"]; c != "in_progress" {
 		t.Fatalf("while CI runs the PR's checks = %v", c)
 	}
+	// A pass about the pull request alone, or about a comment on it, writes the pull request
+	// too, and a write replaces the record: each carries the check state a repository pass does,
+	// or the field would go until the next one.
+	r.comment(900, 1, "a comment", false, "2026-01-02T00:00:00Z")
+	whole := got()
+	for _, ref := range []entity.Ref{src.ItemRef("pr", "acme/app", 1), src.CommentRef("acme/app", 1, 900)} {
+		one, err := src.Reflect(context.Background(), ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr := payloads(one)[`github.acme.app.pr."1"`]; pr == nil || !entity.Equal(pr.Payload(), whole.Payload()) {
+			t.Fatalf("a pass about %s has the pull request as\n  %v\nand a repository pass as\n  %v", ref, pr, whole)
+		}
+	}
 	// And no check entities were invented to carry any of it.
 	rn, _ := src.Reflect(context.Background(), entity.Ref{})
 	for _, e := range rn.Entities {
@@ -1224,6 +1238,15 @@ func TestATargetedCommentPassAgreesAndCoversOnlyItself(t *testing.T) {
 			}
 		}
 	}
+	// The targeted pass carries the pull request the comment is on, and first: a delivery about
+	// a comment can arrive before any pass has written its pull request (signadot/viff#23).
+	one, err := src.Reflect(context.Background(), src.CommentRef("acme/app", 7, 900))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(one.Entities) != 2 || one.Entities[0].Ref != src.ItemRef("pr", "acme/app", 7) {
+		t.Fatalf("a pass about a comment carries %v, want its pull request and then it", one.Entities)
+	}
 	// A comment that is gone from both listings is covered and absent, which tombstones it.
 	r.comments = nil
 	gone, err := src.Reflect(context.Background(), src.CommentRef("acme/app", 7, 900))
@@ -1285,5 +1308,183 @@ func TestARealCommentBodySurvivesTheWire(t *testing.T) {
 	got := payloads(back)[`github.acme.app.comment."1"."901"`]
 	if got == nil || got["body"] != "a\nb\n" {
 		t.Fatalf("comment body = %q", got["body"])
+	}
+}
+
+// A COMMENT IS WRITTEN AFTER THE ITEM IT IS ON, AND ONLY WHERE THE PASS CARRIES THAT ITEM
+// (signadot/viff#23). A reflection is written an entity at a time, in order, and a rule about a
+// comment reads its pull request: written first, the comment fired that rule at a read of
+// nothing, and the pull request arriving was no change to the comment to fire it again.
+//
+// So a comment's item is carried with it, read by number where no listing returned it, and a
+// comment GitHub has no item for waits, or goes.
+func TestACommentIsWrittenAfterItsItemAndOnlyWithIt(t *testing.T) {
+	f := newFake()
+	r := f.repo("acme/app")
+	r.issue(1, "an issue", "open", "2026-01-01T00:00:00Z")
+	r.pr(2, "a change", "open", "2026-01-01T00:00:00Z", "cafe1234")
+	r.comment(100, 1, "on the issue", false, "2026-01-02T00:00:00Z")
+	r.comment(101, 2, "on the change", false, "2026-01-03T00:00:00Z")
+	r.comment(102, 2, "on a line of it", true, "2026-01-04T00:00:00Z")
+	// On a pull request GitHub does not answer for yet.
+	r.comment(103, 3, "on one just opened", false, "2026-01-05T00:00:00Z")
+
+	store := entitytest.Store(t)
+	src := newSource(t, f, github.Config{Repos: []string{"acme/app"}})
+	rn, err := src.Reflect(context.Background(), entity.Ref{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := map[string]int{}
+	for i, e := range rn.Entities {
+		at[e.Ref.String()] = i
+	}
+	for comment, item := range map[entity.Ref]entity.Ref{
+		src.CommentRef("acme/app", 1, 100): src.ItemRef("issue", "acme/app", 1),
+		src.CommentRef("acme/app", 2, 101): src.ItemRef("pr", "acme/app", 2),
+		src.CommentRef("acme/app", 2, 102): src.ItemRef("pr", "acme/app", 2),
+	} {
+		c, ok := at[comment.String()]
+		if i, has := at[item.String()]; !ok || !has || c < i {
+			t.Errorf("%s is at %d (carried %v) and its item %s at %d: want the item first", comment, c, ok, item, i)
+		}
+	}
+	early := src.CommentRef("acme/app", 3, 103)
+	if _, ok := at[early.String()]; ok {
+		t.Errorf("%s is carried and its pull request is not", early)
+	}
+
+	rf := viffio.NewReflector(src, store, 0)
+	pass := func() {
+		t.Helper()
+		if err := rf.Reconcile(context.Background(), entity.Ref{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass()
+	if _, ok, _ := store.Get(early); ok {
+		t.Fatalf("%s stands and its pull request does not", early)
+	}
+	// The pass that returns the pull request has its comment.
+	r.pr(3, "just opened", "open", "2026-01-05T00:00:00Z", "beef5678")
+	pass()
+	if _, ok, _ := store.Get(early); !ok {
+		t.Fatalf("%s is not there once its pull request is", early)
+	}
+	// An item lasts as long as its comments are still arriving: closed and past the settled window, a pull
+	// request with a comment in the comment window is read by its number and stays.
+	r.pr(4, "settled long ago", "closed", "2025-01-01T00:00:00Z", "feed9012")
+	r.pr(5, "settled since", "closed", "2026-01-06T00:00:00Z", "face3456")
+	r.comment(104, 4, "an edit of a review comment, which GitHub counts as no update", true, "2026-01-07T00:00:00Z")
+	narrow := viffio.NewReflector(newSource(t, f, github.Config{Repos: []string{"acme/app"}, Settled: 1}), store, 0)
+	if err := narrow.Reconcile(context.Background(), entity.Ref{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []entity.Ref{src.ItemRef("pr", "acme/app", 4), src.CommentRef("acme/app", 4, 104)} {
+		if _, ok, _ := store.Get(ref); !ok {
+			t.Errorf("%s is not there: a pull request past the settled window with a comment in the window", ref)
+		}
+	}
+	// And a comment leaves with its item, where GitHub no longer has the item.
+	r.remove(2)
+	pass()
+	for _, ref := range []entity.Ref{src.CommentRef("acme/app", 2, 101), src.CommentRef("acme/app", 2, 102)} {
+		if _, ok, _ := store.Get(ref); ok {
+			t.Errorf("%s stands and its pull request has gone", ref)
+		}
+	}
+	if _, ok, _ := store.Get(src.CommentRef("acme/app", 1, 100)); !ok {
+		t.Error("a comment whose issue stands went with another's pull request")
+	}
+}
+
+// A COMMENT OLDER THAN THE SETTLED WINDOW REACHES, ON AN ITEM PAST IT, IS LEFT OUT AND COSTS NO
+// REQUEST. The comment window is a count, and in a quiet repository it reaches years past the
+// settled items: reading each such comment's item by number was a request per item per pass,
+// and a pass of several repositories outlasted the time a reflect is given, so nothing of GitHub
+// was reflected at all.
+func TestAnOldCommentOnASettledItemCostsNoRequest(t *testing.T) {
+	f := newFake()
+	r := f.repo("acme/app")
+	// Forty items settled long ago, each with a comment of its day, half of them pull requests
+	// with a review comment too.
+	for n := 1; n <= 40; n++ {
+		day := fmt.Sprintf("2024-01-%02dT00:00:00Z", 1+n%28)
+		if n%2 == 0 {
+			r.pr(n, "settled long ago", "closed", day, fmt.Sprintf("%08x", n))
+			r.comment(int64(2000+n), n, "on a line of it", true, day)
+		} else {
+			r.issue(n, "settled long ago", "closed", day)
+		}
+		r.comment(int64(1000+n), n, "of its day", false, day)
+	}
+	// What the settled window holds: two of each kind, updated since.
+	r.issue(50, "settled since", "closed", "2026-01-03T00:00:00Z")
+	r.issue(51, "settled since", "closed", "2026-01-04T00:00:00Z")
+	r.pr(52, "settled since", "closed", "2026-01-01T00:00:00Z", "cafe0052")
+	r.pr(53, "settled since", "closed", "2026-01-02T00:00:00Z", "cafe0053")
+	r.comment(3000, 50, "on one in the window", false, "2026-01-03T00:00:00Z")
+
+	cfg := github.Config{Repos: []string{"acme/app"}, Settled: 2}
+	src := newSource(t, f, cfg)
+	before, _ := f.counts()
+	rn, err := src.Reflect(context.Background(), entity.Ref{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, _ := f.counts()
+	quiet -= before
+	got := payloads(rn)
+	for n := 1; n <= 40; n++ {
+		for _, ref := range []entity.Ref{src.ItemRef("issue", "acme/app", n), src.ItemRef("pr", "acme/app", n),
+			src.CommentRef("acme/app", n, int64(1000+n)), src.CommentRef("acme/app", n, int64(2000+n))} {
+			if _, ok := got[ref.String()]; ok {
+				t.Fatalf("%s is carried: settled before the window reaches, and its comments as old", ref)
+			}
+		}
+	}
+	if _, ok := got[src.CommentRef("acme/app", 50, 3000).String()]; !ok {
+		t.Fatal("a comment on an item in the settled window is not carried")
+	}
+
+	// The same repository without the old comments asks as much: they cost nothing.
+	bare := newFake()
+	b := bare.repo("acme/app")
+	b.issue(50, "settled since", "closed", "2026-01-03T00:00:00Z")
+	b.issue(51, "settled since", "closed", "2026-01-04T00:00:00Z")
+	b.pr(52, "settled since", "closed", "2026-01-01T00:00:00Z", "cafe0052")
+	b.pr(53, "settled since", "closed", "2026-01-02T00:00:00Z", "cafe0053")
+	b.comment(3000, 50, "on one in the window", false, "2026-01-03T00:00:00Z")
+	bareSrc := newSource(t, bare, cfg)
+	bareBefore, _ := bare.counts()
+	if _, err := bareSrc.Reflect(context.Background(), entity.Ref{}); err != nil {
+		t.Fatal(err)
+	}
+	if asked, _ := bare.counts(); quiet != asked-bareBefore {
+		t.Fatalf("a pass over 40 settled items with old comments made %d requests, and one without them %d", quiet, asked-bareBefore)
+	}
+
+	// A comment newer than the window reaches, on items past it, has them read: a review
+	// comment against the pull requests' reach, and a conversation comment against the further of
+	// the two, which is older than the issues' own.
+	r.comment(4000, 2, "an edit GitHub counts as no update", true, "2026-01-05T00:00:00Z")
+	r.comment(4001, 1, "said since", false, "2026-01-02T00:00:00Z")
+	rn, err = newSource(t, f, cfg).Reflect(context.Background(), entity.Ref{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = payloads(rn)
+	for _, ref := range []entity.Ref{
+		src.ItemRef("pr", "acme/app", 2), src.CommentRef("acme/app", 2, 4000),
+		// With its item, the item's older comments in the window are carried again too.
+		src.CommentRef("acme/app", 2, 1002), src.CommentRef("acme/app", 2, 2002),
+		src.ItemRef("issue", "acme/app", 1), src.CommentRef("acme/app", 1, 4001), src.CommentRef("acme/app", 1, 1001),
+	} {
+		if _, ok := got[ref.String()]; !ok {
+			t.Errorf("%s is not carried: a comment newer than the settled window reaches is on its item", ref)
+		}
+	}
+	if _, ok := got[src.ItemRef("pr", "acme/app", 4).String()]; ok {
+		t.Error("a settled pull request with only old comments is carried beside one with a new comment")
 	}
 }

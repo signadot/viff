@@ -35,7 +35,7 @@ func waitValue(t *testing.T, srv *Server, ref entity.Ref, field, want string) {
 // A RULE'S GATE STARTS NOTHING OF ITS OWN: what a rule does about a yes is its action, and about
 // a no its gate's onDenied. A gate writing `on` is refused at install, naming the field.
 func TestARulesGateTakesNoOn(t *testing.T) {
-	_, ts := asking(t)
+	_, ts := askingViff(t)
 	resp := installAs(t, "user:alice@example.com", ts.URL, `{name: r,
 		condition: {subject: {path: "demo.e.*", value: {stage: open}}},
 		gates: [{name: approval, mode: ask, on: [{then: {spawn: {prompt: "announce", environment: {systems: {network: {mode: open}}}}}}]}],

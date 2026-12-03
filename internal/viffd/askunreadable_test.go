@@ -11,7 +11,7 @@ import (
 // is still told a person's ask by its `asker`, so a restart still waits on it and its asker can
 // still withdraw it, which is when they most want it gone.
 func TestAnAskThatDoesNotReadIsStillItsAskers(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor = "user:victor@example.com"
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	ref := mirror.AskRef(id)

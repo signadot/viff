@@ -7,6 +7,11 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -19,7 +24,7 @@ import (
 // It goes through refEnv rather than writing `subject` by hand, because `subject` is a RECORD and
 // a fixture that spelled it some other way would be testing a shape the engine never builds.
 func derefEnv() launch.Binding {
-	return refEnv(entity.Obj{
+	return refs.RefEnv(entity.Obj{
 		"result": "SHIPIT",
 		"status": "done",
 		"count":  3,
@@ -29,12 +34,12 @@ func derefEnv() launch.Binding {
 		"viff":   entity.Obj{"review": entity.Obj{"done": true, "step": 2}},
 		"list":   []any{"a", "b"},
 		"obj":    entity.Obj{"k": "v"},
-	}.Payload(), subjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), fromSubject)
+	}.Payload(), refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromSubject)
 }
 
 // valueOf is what one patch value comes to, through the walk a firing makes (expandPatch).
 func valueOf(s string, env launch.Binding) (entity.Payload, error) {
-	got, err := expandPatch(entity.Obj{"v": s}.Payload(), env, nil)
+	got, err := refs.ExpandPatch(entity.Obj{"v": s}.Payload(), env, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +165,7 @@ func TestExpandPatchPreservesTagsAndNesting(t *testing.T) {
 	entity.Get(patch, "tmp").Tag = "!delete"
 	entity.Get(patch, "gone").Tag = "!delete"
 
-	got, err := expandPatch(patch, derefEnv(), nil)
+	got, err := refs.ExpandPatch(patch, derefEnv(), nil)
 	if err != nil {
 		t.Fatalf("expandPatch: %v", err)
 	}
@@ -190,7 +195,7 @@ func TestExpandPatchPreservesTagsAndNesting(t *testing.T) {
 // costs nothing and cannot fail.
 func TestExpandPatchConstantIsUnchanged(t *testing.T) {
 	patch := entity.Obj{"stage": "reviewed", "n": 7}.Payload()
-	got, err := expandPatch(patch, derefEnv(), nil)
+	got, err := refs.ExpandPatch(patch, derefEnv(), nil)
 	if err != nil {
 		t.Fatalf("expandPatch: %v", err)
 	}
@@ -214,7 +219,7 @@ func resolvedSubject(t *testing.T, env launch.Binding) string {
 // whole-subject write does not stamp the subject anew on every firing.
 func TestSubjectWholeIsTheRecord(t *testing.T) {
 	ref := entity.RefAt("demo", "pr", "1")
-	env := refEnv(nil, subjectRecord(ref, entity.Obj{"stage": "open"}.Payload(), 0), fromSubject)
+	env := refs.RefEnv(nil, refs.SubjectRecord(ref, entity.Obj{"stage": "open"}.Payload(), 0), refs.FromSubject)
 	got, err := valueOf(".[subject]", env)
 	if err != nil {
 		t.Fatal(err)
@@ -223,13 +228,13 @@ func TestSubjectWholeIsTheRecord(t *testing.T) {
 		entity.Str(entity.Get(got, "value"), "stage") != "open" || entity.Get(got, "commit") != nil {
 		t.Errorf(".[subject] = %v, want {ref, name, value} and no commit", got)
 	}
-	if w := wantsOf(entity.Obj{"s": ".[subject]"}.Payload()); !w.value || w.commit {
+	if w := refs.WantsOf(entity.Obj{"s": ".[subject]"}.Payload()); !w.Value || w.Commit {
 		t.Errorf("wants of .[subject] = %+v, want the value and not the commit", w)
 	}
-	if w := wantsOf(entity.Obj{"s": "at $[subject.commit]"}.Payload()); w.value || !w.commit {
+	if w := refs.WantsOf(entity.Obj{"s": "at $[subject.commit]"}.Payload()); w.Value || !w.Commit {
 		t.Errorf("wants of subject.commit = %+v, want the commit alone", w)
 	}
-	if w := wantsOf(entity.Obj{"s": ".[subject.ref + subject.name]"}.Payload()); w.value || w.commit {
+	if w := refs.WantsOf(entity.Obj{"s": ".[subject.ref + subject.name]"}.Payload()); w.Value || w.Commit {
 		t.Errorf("wants of the identity = %+v, want nothing to read", w)
 	}
 }
@@ -237,7 +242,7 @@ func TestSubjectWholeIsTheRecord(t *testing.T) {
 // The environment must not round-trip a number into something a match reads differently: an int
 // comes back an int.
 func TestRefEnvKeepsIntegers(t *testing.T) {
-	env := refEnv(entity.Obj{"count": 3}.Payload(), subjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), fromSubject)
+	env := refs.RefEnv(entity.Obj{"count": 3}.Payload(), refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromSubject)
 	n, err := valueOf(".[count]", env)
 	if err != nil || n.Int64 == nil || *n.Int64 != 3 {
 		t.Fatalf("count did not survive as an integer: %v (err %v)", n, err)
@@ -250,7 +255,7 @@ func TestRefEnvKeepsIntegers(t *testing.T) {
 // `subject` is the one reserved name and a payload field must not shadow it — the same rule
 // bindingFor states for the spawn side.
 func TestRefEnvSubjectWins(t *testing.T) {
-	env := refEnv(entity.Obj{"subject": `demo.pr."999"`}.Payload(), subjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), fromSubject)
+	env := refs.RefEnv(entity.Obj{"subject": `demo.pr."999"`}.Payload(), refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromSubject)
 	if s := resolvedSubject(t, env); s != `demo.pr."1"` {
 		t.Errorf("subject = %q, want the resolved subject demo.pr.1", s)
 	}
@@ -259,7 +264,7 @@ func TestRefEnvSubjectWins(t *testing.T) {
 // A scalar payload has no named parts, so a name read from one fails rather than binding the
 // whole value to an invented name — the rule bindingFor states for the spawn side.
 func TestRefEnvScalarPayload(t *testing.T) {
-	env := refEnv(ir.FromInt(42), subjectRecord(entity.RefAt("demo", "count", "1"), nil, 0), fromSubject)
+	env := refs.RefEnv(ir.FromInt(42), refs.SubjectRecord(entity.RefAt("demo", "count", "1"), nil, 0), refs.FromSubject)
 	if _, err := valueOf(".[anything]", env); err == nil {
 		t.Error("a name read from a scalar payload should error")
 	}
@@ -271,7 +276,7 @@ func TestRefEnvScalarPayload(t *testing.T) {
 // A completion hook's environment has every fact of its task, as its spawn's does: `data` is
 // null where the task gave no document, and `result` and `err` are "".
 func TestAHooksEnvironmentHasEveryTaskFact(t *testing.T) {
-	env := refEnv(entity.Obj{"status": "done"}.Payload(), subjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), fromCause)
+	env := refs.RefEnv(entity.Obj{"status": "done"}.Payload(), refs.SubjectRecord(entity.RefAt("demo", "pr", "1"), nil, 0), refs.FromCause)
 	for in, want := range map[string]ir.Type{".[data]": ir.NullType, ".[result]": ir.StringType, ".[err]": ir.StringType} {
 		got, err := valueOf(in, env)
 		if err != nil || got.Type != want {
@@ -305,7 +310,7 @@ func TestTheOldSpellingIsRefusedAtInstall(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		err = Action{Patch: patch}.validate()
+		err = action.Action{Patch: patch}.Validate()
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: refused: %v", tc.name, err)
@@ -325,15 +330,15 @@ func TestReferencesReadTheSubjectNotTheCause(t *testing.T) {
 	pr := entity.RefAt("demo", "pr", "1")
 	entitytest.Set(t, store, pr, entity.Obj{"stage": "reviewed", "branch": "hotfix-9"}.Payload())
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
 		// branch is a field of the PR. The CI status has no such field — and carries a
 		// `branch` of its own precisely to catch a binding that read the cause instead.
-		Action: Action{Patch: entity.Obj{"shipped": ".[branch]"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"shipped": ".[branch]"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -369,10 +374,10 @@ func TestReferencesOnASubjectOnlyTriggerReadTheEvent(t *testing.T) {
 	eng := New(store, task.AutoResolver{})
 
 	pr := entity.RefAt("demo", "pr", "1")
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "note",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: entity.Obj{"noted": ".[branch]", "stage": "seen"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action:    action.Action{Patch: entity.Obj{"noted": ".[branch]", "stage": "seen"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -399,7 +404,7 @@ func TestCompositeBindsAsTony(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := bound(t, launch.Spec{Prompt: "$[findings]"}, bindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)).Prompt
+	text := bound(t, launch.Spec{Prompt: "$[findings]"}, refs.BindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)).Prompt
 
 	got, err := codec.ParseNode([]byte(text), codec.Tony)
 	if err != nil {
@@ -418,7 +423,7 @@ func TestScalarBindingsAreTheirText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := bindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)
+	b := refs.BindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)
 	got := bound(t, launch.Spec{Prompt: "$[s] $[n] $[f] $[b] $[z]"}, b).Prompt
 	if want := "open 3 3.5 true null"; got != want {
 		t.Errorf("prompt = %q, want %q", got, want)

@@ -186,9 +186,9 @@ func TestStateFiltersOnThePayload(t *testing.T) {
 
 // --if and --trim ask of the entities at the depth the PATH asks at, and a reflected issue is
 // four segments down (`git-issue.viff.issue.<id>`, a repository being a level). Read at three
-// segments the map of issues is the one entity, and an --if about an issue's status keeps
-// nothing. The `*` is what says "each issue", in either spelling: the kinded path's segment wildcard, or
-// a whole `*` step. The id that is an asterisk is the quoted step `"*"`.
+// segments the map of issues is one node, and an --if there is refused rather than asked of it
+// (TestAnIfWithNoWildcardIsRefused). The `*` is what says "each issue", in either spelling: the
+// kinded path's segment wildcard, or a whole `*` step. The id that is an asterisk is the quoted step `"*"`.
 func TestAFilterAsksAtThePathsDepth(t *testing.T) {
 	serve(t)
 	for _, e := range []struct{ id, payload string }{
@@ -249,15 +249,37 @@ func TestAFilterAsksAtThePathsDepth(t *testing.T) {
 		t.Errorf("--paths = (%q, %v), want the asterisk id printed as the quoted step", out, err)
 	}
 
-	// One literal id four segments down is that issue, not a place inside the map of them.
-	for pattern, kept := range map[string]bool{"{status: closed}": true, "{status: open}": false} {
-		out, err := runState(t, "tracker", "viff", "issue", "b", "--if", pattern)
-		if err != nil {
-			t.Fatalf("data --if %s at one issue: %v", pattern, err)
+}
+
+// AN --if WITH NO WILDCARD IS REFUSED, not answered (signadot/viff#26). Asked of the one node a
+// plain address names, the predicate kept all of it or none of it, so `data <place> --if X` at a
+// place holding entities printed every one of them — a filter that looked as if everything
+// matched. The refusal says to add the `*`, and with it the same question is answered.
+func TestAnIfWithNoWildcardIsRefused(t *testing.T) {
+	serve(t)
+	for id, payload := range map[string]string{"one": "{a: 1}", "two": "{b: 1}"} {
+		if _, err := runCLI(t, "data", "scratch", "iftest", id, "--put", payload); err != nil {
+			t.Fatalf("put %s: %v", id, err)
 		}
-		if got := strings.Contains(out, "title: two"); got != kept {
-			t.Errorf("--if %s at issue b kept it = %v, want %v:\n%s", pattern, got, kept, out)
+	}
+	for _, args := range [][]string{
+		{"scratch", "iftest", "--if", "!not.has-path a"},
+		{"scratch", "iftest", "--if", "!not.has-path a", "--paths", "--depth", "1"},
+		{"scratch", "iftest", "two", "--if", "{b: 1}"},
+		{"--at", "scratch.iftest", "--if", "{b: 1}"},
+		{"--if", "{b: 1}"},
+	} {
+		out, err := runState(t, args...)
+		if !errors.Is(err, cli.ErrUsage) || !strings.Contains(err.Error(), "*") {
+			t.Errorf("data %q = (%q, %v), want a usage error saying to add a `*`", args, out, err)
 		}
+	}
+	out, err := runState(t, "scratch", "iftest", "*", "--if", "!not.has-path a")
+	if err != nil {
+		t.Fatalf("data scratch iftest * --if: %v", err)
+	}
+	if strings.Contains(out, "one") || !strings.Contains(out, "two") {
+		t.Errorf("data scratch iftest * --if '!not.has-path a' = %q, want two alone", out)
 	}
 }
 

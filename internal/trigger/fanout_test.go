@@ -8,6 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -40,13 +46,13 @@ func TestSetValuedSubjectFansOut(t *testing.T) {
 	prs(t, store, "open", "4") // not selected — wrong stage
 
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship-all-reviewed",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -91,15 +97,15 @@ func TestFanOutSpawnsPerMember(t *testing.T) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		return task.NewTask(id, sup, blockForever{}, noExec{})
 	})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "ship $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -140,7 +146,7 @@ func TestFanOutSpawnsPerMember(t *testing.T) {
 	// last send is a race the test loses about one run in five.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		n := len(eng.matchFlow(mustExpr(t, "demo.pr.*")))
+		n := len(eng.tasks.MatchFlow(mustExpr(t, "demo.pr.*")))
 		if n == 3 {
 			break
 		}
@@ -167,15 +173,15 @@ func TestFanOutRefireIsIdempotentPerMember(t *testing.T) {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		return task.NewTask(id, sup, blockForever{}, noExec{})
 	})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{
+		Action: action.Action{
 			Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "ship $[subject.ref]"},
-			OnDone: &Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+			OnDone: &action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 		},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -215,13 +221,13 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 	prs(t, store, "reviewed", ids...)
 
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -247,7 +253,7 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 	if f := eng.Fired(); f < len(ids) {
 		t.Fatalf("fired = %d, want at least %d — every member of the set must be acted on", f, len(ids))
 	}
-	if n := eng.tripCount(); n != 0 {
+	if n := eng.causal.TripCount(); n != 0 {
 		t.Fatalf("a fan-out over %d members tripped %d times; width is not depth", len(ids), n)
 	}
 }
@@ -257,13 +263,13 @@ func TestFanOutActsOnEveryMemberWithoutTripping(t *testing.T) {
 func TestFanOutOverEmptySetIsANoOp(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -282,7 +288,7 @@ func TestFanOutOverEmptySetIsANoOp(t *testing.T) {
 func TestSubjectSelectionIsDeterministic(t *testing.T) {
 	store := entitytest.Store(t)
 	prs(t, store, "reviewed", "b", "a", "c")
-	m := Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}
+	m := match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}
 	want := []string{"demo.pr.a", "demo.pr.b", "demo.pr.c"}
 	for range 20 { // map iteration order varies per range, so repeat
 		refs := m.Select(store)
@@ -308,14 +314,14 @@ func TestEachSubjectRaisesItsOwnGate(t *testing.T) {
 
 	asked := make(chan task.GateQuestion, 32)
 	eng := New(store, countingResolver{asked})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			When:    MatchWhen(mm("ci.status.*")),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(mm("ci.status.*")),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Gates:  []Gate{{Name: "ship", Mode: "ask"}},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Gates:  []gate.Gate{{Name: "ship", Mode: "ask"}},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -373,7 +379,7 @@ func TestGlobSubjectFansOut(t *testing.T) {
 	open := prs(t, store, "open", "1", "2", "3")
 
 	eng := New(store, task.AutoResolver{})
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(`{"name":"ship-all",
 		"condition":{"when":"ci.status.*","subject":"demo.pr.*"},
 		"action":{"patch":{"stage":"shipped"}}}`), &tr, codec.JSON); err != nil {
@@ -408,7 +414,7 @@ func TestAPredicateSelectsAFamily(t *testing.T) {
 	}
 
 	eng := New(store, task.AutoResolver{})
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(`{name: ship-hotfixes,
 		condition: {when: ci.status.*, subject: {path: "demo.pr.*", value: {branch: !glob "hotfix-*"}}},
 		action: {patch: {stage: shipped}}}`), &tr, codec.Tony); err != nil {
@@ -436,7 +442,7 @@ func TestAPredicateSelectsAFamily(t *testing.T) {
 func TestConcreteSubjectNamesAndCreates(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	var tr Trigger
+	var tr rules.Trigger
 	if err := codec.Unmarshal([]byte(`{"name":"record",
 		"condition":{"when":"ci.status.*","subject":"audit.record.latest"},
 		"action":{"patch":{"stage":"noted"}}}`), &tr, codec.JSON); err != nil {
@@ -467,13 +473,13 @@ func TestSubjectSelectsOnlyWhatItNames(t *testing.T) {
 	entitytest.Set(t, store, other, entity.Obj{"stage": "x"}.Payload())
 
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "reviewed",
-		Condition: Condition{
-			When:    MatchWhen(Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
+		Condition: condition.Condition{
+			When:    match.MatchWhen(match.Match{"path": pathOf("mirror", "task", "instance", "*"), "value": map[string]any{"status": "done"}}),
 			Subject: mm("demo.pr.*"), // acts on demo:pr, whatever the cause carries
 		},
-		Action: Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -501,18 +507,18 @@ func TestSpawnLabelIsTheIDApplyWillUse(t *testing.T) {
 		entity.RefAt("demo", "pr", "1"),
 		entity.RefAt("demo", "pr", "path/with/slashes"), // safeSeg rewrites → hashed
 	}
-	trig := Trigger{Name: "review", Action: Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}}}}
+	trig := rules.Trigger{Name: "review", Action: action.Action{Spawn: &launch.Spec{Agent: &runner.Agent{Name: "viff"}}}}
 
 	for _, ref := range refs {
-		announced := New(nil, nil).spawnLabel(trig, []entity.Ref{ref})
-		if want := spawnID("", trig.Name, ref); announced != want {
+		announced := New(nil, nil).gates.SpawnLabel(trig, []entity.Ref{ref})
+		if want := ids.SpawnID("", trig.Name, ref); announced != want {
 			t.Errorf("gate announced %q but apply will spawn %q", announced, want)
 		}
 	}
 
 	// A set-only action starts nothing, and must not invent an id for a task that will
 	// never exist.
-	if got := New(nil, nil).spawnLabel(Trigger{Name: "reviewed"}, refs); got != "" {
+	if got := New(nil, nil).gates.SpawnLabel(rules.Trigger{Name: "reviewed"}, refs); got != "" {
 		t.Errorf("a set-only trigger announced a spawn: %q", got)
 	}
 

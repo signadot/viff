@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -28,7 +31,7 @@ func TestHoldTaskHoldsThenReleases(t *testing.T) {
 	eng.SetSpawner(func(id string, spec launch.Spec) task.Handle {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		tk = task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, tk, mirror.Meta{Subject: spec.Subject, Runner: "local"})
+		mirror.Reflect(store, id, tk, mirror.Meta{Subject: spec.Subject, Runner: "local", Occurrence: spec.Occurrence})
 		return tk // the test starts Run after arranging the pause
 	})
 
@@ -38,7 +41,7 @@ func TestHoldTaskHoldsThenReleases(t *testing.T) {
 		t.Fatal("spawner was not invoked")
 	}
 
-	if _, ok := eng.HoldTask("work-1", true); !ok {
+	if _, ok := eng.tasks.HoldTask("work-1", true); !ok {
 		t.Fatal("HoldTask did not find the live run")
 	}
 	go tk.Run(context.Background())
@@ -51,7 +54,7 @@ func TestHoldTaskHoldsThenReleases(t *testing.T) {
 		t.Fatal("the run completed while held — HoldTask did not hold")
 	}
 
-	if _, ok := eng.HoldTask("work-1", false); !ok {
+	if _, ok := eng.tasks.HoldTask("work-1", false); !ok {
 		t.Fatal("HoldTask did not find the live run to release")
 	}
 	deadline := time.After(2 * time.Second)
@@ -76,7 +79,7 @@ func TestFlowReapedOnCompletion(t *testing.T) {
 	eng.SetSpawner(func(id string, spec launch.Spec) task.Handle {
 		sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 		p := task.NewTask(id, sup, immediate{}, noExec{})
-		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local"})
+		mirror.Reflect(store, id, p, mirror.Meta{Subject: spec.Subject, Runner: "local", Occurrence: spec.Occurrence})
 		go p.Run(context.Background())
 		return p
 	})
@@ -119,19 +122,17 @@ func TestReapVsFlowControlNoRace(t *testing.T) {
 	go func() { // repopulate then reap a member
 		defer wg.Done()
 		for range 3000 {
-			eng.liveMu.Lock()
 			for _, id := range []string{"a", "b", "c"} {
-				eng.live[id] = flowTask{id: id, subject: subj, h: mkTask(id)}
+				eng.flow.Put(flow.Task{ID: id, Subject: subj, Handle: mkTask(id)})
 			}
-			eng.liveMu.Unlock()
-			eng.reap(terminal)
+			eng.tasks.Reap(terminal)
 		}
 	}()
 	go func() { // address the flow concurrently
 		defer wg.Done()
 		for range 3000 {
 			for _, lt := range eng.SelectFlow(sel) {
-				eng.HoldTask(lt.ID, true)
+				eng.tasks.HoldTask(lt.ID, true)
 			}
 		}
 	}()
@@ -139,10 +140,10 @@ func TestReapVsFlowControlNoRace(t *testing.T) {
 }
 
 // mustSelect is a selection of a charter and a subject for a test.
-func mustSelect(t *testing.T, charter, subject string) Suspension {
+func mustSelect(t *testing.T, charter, subject string) suspend.Suspension {
 	t.Helper()
-	address, rule := ParseCharterFlag(charter)
-	s, err := NewSuspension(address, rule, subject, false)
+	address, rule := suspend.ParseCharterFlag(charter)
+	s, err := suspend.New(address, rule, subject, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,9 +151,9 @@ func mustSelect(t *testing.T, charter, subject string) Suspension {
 }
 
 // mustExpr parses a flow address for a test.
-func mustExpr(t *testing.T, s string) Match {
+func mustExpr(t *testing.T, s string) match.Match {
 	t.Helper()
-	m, err := ParseExpr(s)
+	m, err := match.ParseExpr(s)
 	if err != nil {
 		t.Fatalf("ParseExpr(%q): %v", s, err)
 	}

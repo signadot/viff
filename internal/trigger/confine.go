@@ -3,8 +3,9 @@ package trigger
 import (
 	"fmt"
 
-	"github.com/signadot/tony-format/go-tony/ir"
-
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/writes"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -53,10 +54,10 @@ import (
 // It is set before rules are installed and does not change afterwards: a confinement that could
 // be widened later is not one, since the rules that were refused under the old one are exactly
 // the ones somebody would widen it for.
-func (e *Engine) Confine(at Subtree) { e.confine = at }
+func (e *Engine) Confine(at match.Subtree) { e.confine = at }
 
 // Confinement is the subtree this engine may write in, zero when it may write anywhere.
-func (e *Engine) Confinement() Subtree { return e.confine }
+func (e *Engine) Confinement() match.Subtree { return e.confine }
 
 // At is the ADDRESS of the charter this engine runs — `viff-dev.merge` — and empty for
 // baseline. It is the confinement said as a place rather than as a permission, and it is what
@@ -68,116 +69,39 @@ func (e *Engine) Confinement() Subtree { return e.confine }
 // without it, which is why `from.at` sits beside it.
 func (e *Engine) At() string { return e.confine.KPath() }
 
-// confined reports whether a subtree is set at all.
-func (s Subtree) confined() bool { return s != Subtree{} }
-
-// match renders the confinement as the pattern the containment checks compare against.
-//
-// It writes the address into the dimensions a Match has today — root, then system, then kind —
-// which is what containment compares. A subtree deeper than that has no dimension left to hold
-// its tail, and that is the next step of the path model rather than a silent
-// truncation: it is refused where it is parsed (ParseAt), so nothing reaches here that this
-// cannot say.
-func (s Subtree) match() Match {
-	segs := s.Path()
-	nodes := make([]*ir.Node, 0, len(segs))
-	for _, sg := range segs {
-		nodes = append(nodes, ir.FromString(sg))
-	}
-	if len(nodes) == 0 {
-		return Match{}
-	}
-	return Match{mKeyPath: nodes}
-}
-
-// String is the confinement as an address prefix — what an error message shows.
-func (s Subtree) String() string {
-	if !s.confined() {
-		return "*"
-	}
-	return entity.JoinSegs(s.Path()) + ".*"
-}
-
-// checkConfined refuses a rule that would write outside this engine's confinement.
-//
-// It asks about WRITES only, and the subject is a write ONLY WHEN THE ACTION PATCHES IT. That
-// distinction is the difference between a useful package and a useless one, and the charter we
-// run is what says so: comment-drift's `head-moved` selects `git.viff.head` and derives into
-// `drift.head` — it reads a source as its subject and writes somewhere else entirely. A rule
-// like that belongs to the `drift` package, and a check that asked only "is the subject inside"
-// would refuse it, leaving packages unable to react to any source — which two charters both
-// reading `git:*` is the ordinary case for, not the exotic one.
-//
-// So: a `derive` target is always checked, since a derive writes one; the subject is checked
-// when the action, one of its completion hooks, a sequence element or a gate's `onDenied`
-// carries a `patch`, since that is what writes the subject.
-//
-// A subject that NAMES one entity is checked the same way a selecting one is — the containment
-// question is about the address, and naming does not make it somebody else's to write.
-// VIFF'S HALF IS WRITTEN BY THE VERBS THAT OWN IT, and a rule's action is not one of them. The
-// api refuses a generic write under `mirror` for that reason (a rule is installed by `charter -a`,
-// a runner by `runner add`, a question answered by `question approve`), and a firing's patch or
-// derive is the same generic write arriving by another door. Left open, it is how a name the
-// system has not used yet is taken: the rows there hold `child-owner` out to everyone, so a
-// person's rule deriving `mirror.schedule.date` before the base charter first does creates it,
-// owns it, and the system then writes into a node that is theirs. A rule READS viff's half
-// freely — a posed question, a tick, a task's mirror are subjects like any other.
-//
-// The system's own rules are the exception, being how the system writes there: the base
-// charter derives the calendar.
-//
-// Asked twice, as the confinement is: checkReserved at install, of what the rule names
-// literally, so its author hears it; and reservedWrite at the write, of the address itself,
-// since a derive's target and a subject's first segment may not be literal.
-var errReservedWrite = fmt.Errorf("%w: what stands under %s is written by the verbs that own it "+
-	"(charter -a, runner add, iod add, resolver add, question approve), not by a rule's patch or "+
-	"derive; a rule may read it, select it as a subject and spawn about it", entity.ErrForbidden, entity.ViffRoot)
-
 // checkReserved refuses, at install, a rule of anybody's but the system's that names an address
 // under `mirror` to write: a subject it patches, or a derive's target.
-func (e *Engine) checkReserved(t Trigger, as string) error {
+func (e *Engine) checkReserved(t rules.Trigger, as string) error {
 	if entity.PolicyOf(e.store) == nil || entity.IsSystem(e.installer(as)) {
 		return nil
 	}
 	under := func(segs []string) bool { return len(segs) > 0 && segs[0] == entity.ViffRoot }
-	if t.writesSubject() && under(t.Condition.Subject.Segs()) {
-		return fmt.Errorf("subject %s is patched by this rule: %w", subjectText(t.Condition.Subject), errReservedWrite)
+	if t.WritesSubject() && under(t.Condition.Subject.Segs()) {
+		return fmt.Errorf("subject %s is patched by this rule: %w", match.SubjectText(t.Condition.Subject), writes.ErrReservedWrite)
 	}
-	for _, d := range t.Action.allDerives() {
-		if under(d.segs()) {
-			return fmt.Errorf("derive into %s: %w", d.addr(), errReservedWrite)
+	for _, d := range t.Action.AllDerives() {
+		if under(d.Segs()) {
+			return fmt.Errorf("derive into %s: %w", d.Addr(), writes.ErrReservedWrite)
 		}
 	}
 	return nil
 }
 
-// reservedWrite is the same refusal at the moment of the write, of the address written. Whose
-// the rule is, is its owner record's to say (OwnerOf): one with none is nobody's, and refused.
-func (e *Engine) reservedWrite(chain string, ref entity.Ref) error {
-	if !ref.Reserved() || entity.PolicyOf(e.store) == nil {
+func (e *Engine) checkConfined(t rules.Trigger) error {
+	if !e.confine.Confined() {
 		return nil
 	}
-	if entity.IsSystem(e.OwnerOf(ChainRule(chain))) {
-		return nil
-	}
-	return fmt.Errorf("%s: %w", ref, errReservedWrite)
-}
-
-func (e *Engine) checkConfined(t Trigger) error {
-	if !e.confine.confined() {
-		return nil
-	}
-	outer := Matches{e.confine.match()}
-	if t.writesSubject() && !outer.contains(t.Condition.Subject) {
+	outer := match.Matches{e.confine.Match()}
+	if t.WritesSubject() && !outer.Contains(t.Condition.Subject) {
 		return fmt.Errorf("subject %s is outside %s: a charter installed at an address may only "+
 			"write inside it, and this rule patches the subject it selects (a rule that only "+
 			"READS its subject — deriving elsewhere from it — may select anywhere)",
-			subjectText(t.Condition.Subject), e.confine)
+			match.SubjectText(t.Condition.Subject), e.confine)
 	}
-	for _, d := range t.Action.allDerives() {
-		if !outer.contains(d.match()) {
+	for _, d := range t.Action.AllDerives() {
+		if !outer.Contains(d.Match()) {
 			return fmt.Errorf("derive into %s is outside %s: a charter installed at an address "+
-				"may only write inside it", d.addr(), e.confine)
+				"may only write inside it", d.Addr(), e.confine)
 		}
 	}
 	return nil
@@ -191,104 +115,3 @@ func (e *Engine) checkConfined(t Trigger) error {
 // Nothing is lost by leaving it open. What a stratum governs is the DIRECTION of a derive
 // (strictly higher), and where a derive may land is checked against the confinement on its own
 // — so a level naming somebody else's slice cannot become a write into it.
-
-// mayWrite is the run-time half: the refusal that makes the confinement a guarantee rather than
-// a check somebody's template can walk past.
-//
-// It is asked on the CHARTER's writes — a patch, a derive — and not on the engine's own, which
-// are about viff's running rather than about the world and live in the reserved half.
-func (e *Engine) mayWrite(ref entity.Ref) error {
-	if !e.confine.confined() {
-		return nil
-	}
-	if e.confine.covers(ref) {
-		return nil
-	}
-	return fmt.Errorf("%s is outside %s: this charter may only write inside the address it was "+
-		"installed at", ref, e.confine)
-}
-
-// stamp is the confinement as a charter record writes it down — the address a package was
-// installed at, empty for a charter that may write anywhere.
-//
-// It is the kinded-path spelling (`demo.pr`) rather than the ref one, because it names a
-// SUBTREE rather than an entity, and the two grammars already split that way: a colon address
-// names a thing, a dotted path names a place.
-func (s Subtree) Stamp() string { return s.stamp() }
-
-func (s Subtree) stamp() string {
-	if !s.confined() {
-		return ""
-	}
-	return s.KPath() // the kinded path, quoting where a segment needs it
-}
-
-// ParseAt reads a charter's address — the subtree a package is installed at — from the kinded
-// path an operator types or a record stamps.
-//
-// A PLACE OF ANY DEPTH: `demo`, `demo.pr`, `viff-dev.drift.head`. It used to be one or two
-// segments, because a charter writes where it is installed and an address was three deep — so a
-// third segment named an entity rather than a place. An address is as deep as the tree now, and
-// so is a charter's.
-//
-// `viff` is still refused as the first segment: viff's own half is not somebody's to install a
-// charter into.
-func ParseAt(at string) (Subtree, error) {
-	if at == "" {
-		return Subtree{}, nil
-	}
-	segs, err := entity.PathSegs(at)
-	if err != nil {
-		return Subtree{}, fmt.Errorf("a charter's address %q: %w", at, err)
-	}
-	if len(segs) == 0 {
-		return Subtree{}, nil
-	}
-	if segs[0] == entity.ViffRoot {
-		return Subtree{}, fmt.Errorf("a charter may not be installed at %s: %s is viff's own "+
-			"half of the tree, and a charter installed there could write the records viff "+
-			"keeps about its own running", at, entity.ViffRoot)
-	}
-	for _, sg := range segs {
-		if sg == "" {
-			return Subtree{}, fmt.Errorf("a charter's address has an empty segment: %q", at)
-		}
-	}
-	return SubtreeAt(segs...), nil // no root: a charter's address never names one
-}
-
-// writesSubject reports whether a rule writes the entity it selects — which is what makes the
-// subject's address a write rather than a read.
-//
-// A `patch` is the only thing that writes the subject: a `derive` writes the address it names,
-// a `spawn` writes a task record in viff's own half, and neither is the subject. The walk goes
-// through the same places `allDerives` looks — hooks, sequence elements — plus a gate's
-// `onDenied`, which is an action about the same subjects and is how a refusal is recorded.
-func (t Trigger) writesSubject() bool {
-	if t.Action.writesSubject() {
-		return true
-	}
-	for _, g := range t.AllGates() {
-		if g.OnDenied != nil && g.OnDenied.writesSubject() {
-			return true
-		}
-	}
-	return false
-}
-
-func (a Action) writesSubject() bool {
-	if a.Patch != nil {
-		return true
-	}
-	for _, el := range a.Seq {
-		if el.writesSubject() {
-			return true
-		}
-	}
-	for _, h := range []*Action{a.OnDone, a.OnFailed, a.OnCancelled} {
-		if h != nil && h.writesSubject() {
-			return true
-		}
-	}
-	return false
-}

@@ -5,6 +5,9 @@ import (
 	"reflect"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/systems"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -31,7 +34,7 @@ func TestParseExpr(t *testing.T) {
 		{"local.file.a/b:c", []string{"local", "file", "a/b:c"}},
 	}
 	for _, c := range cases {
-		got, err := ParseExpr(c.in)
+		got, err := match.ParseExpr(c.in)
 		if err != nil {
 			t.Errorf("ParseExpr(%q): %v", c.in, err)
 			continue
@@ -41,12 +44,12 @@ func TestParseExpr(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "   ", ".pr.1"} {
-		if m, err := ParseExpr(bad); err == nil {
+		if m, err := match.ParseExpr(bad); err == nil {
 			t.Errorf("ParseExpr(%q) accepted, got %v", bad, m)
 		}
 	}
 	// A DESCENT IS A QUESTION, and a subject asks one: `demo..1` selects every `1` beneath demo.
-	if m, err := ParseExpr("demo..1"); err != nil || len(m.Segs()) != 3 || m.Segs()[1] != ".." {
+	if m, err := match.ParseExpr("demo..1"); err != nil || len(m.Segs()) != 3 || m.Segs()[1] != ".." {
 		t.Errorf("ParseExpr(demo..1) = (%v, %v), want the descent as its own segment", m.Segs(), err)
 	}
 }
@@ -56,7 +59,7 @@ func spawnFP(t *testing.T, eng *Engine, id, subject string) *task.Task {
 	t.Helper()
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask(id, sup, blockForever{}, noExec{})
-	eng.track(flowTask{id: id, subject: subject, h: p})
+	eng.tasks.Track(flow.Task{ID: id, Subject: subject, Handle: p})
 	return p
 }
 
@@ -91,7 +94,7 @@ func TestFlowAddressingSelectsSets(t *testing.T) {
 		`demo.issue."9"`: 1,
 	}
 	for addr, want := range cases {
-		if got := len(eng.matchFlow(mustExpr(t, addr))); got != want {
+		if got := len(eng.tasks.MatchFlow(mustExpr(t, addr))); got != want {
 			t.Errorf("address %q selected %d live tasks, want %d", addr, got, want)
 		}
 	}
@@ -110,11 +113,7 @@ func TestSelectionReachesSets(t *testing.T) {
 	spawnFP(t, eng, "p1", `demo.pr."1"`)
 	spawnFP(t, eng, "p2", `demo.pr."2"`)
 	spawnFP(t, eng, "p3", `demo.issue."9"`)
-	eng.liveMu.Lock()
-	fp := eng.live["p1"]
-	fp.chain = "review"
-	eng.live["p1"] = fp
-	eng.liveMu.Unlock()
+	eng.flow.SetHold("p1", func(fp *flow.Task) { fp.Chain = "review" })
 
 	for _, c := range []struct {
 		charter, subject string
@@ -160,12 +159,12 @@ func TestSpawnIsIdempotentPerID(t *testing.T) {
 	if h1 != h2 {
 		t.Fatal("a duplicate spawn must return the live handle, not nil or a new one")
 	}
-	if n := len(eng.matchFlow(mustExpr(t, `demo.pr."1"`))); n != 1 {
+	if n := len(eng.tasks.MatchFlow(mustExpr(t, `demo.pr."1"`))); n != 1 {
 		t.Fatalf("live registry holds %d tasks for one id, want 1", n)
 	}
 
 	// Once it is reaped, the id is free again — a later, genuinely new firing can run.
-	eng.reap(entity.Event{
+	eng.tasks.Reap(entity.Event{
 		Ref: mirror.Ref("rev-1"), Op: entity.Set,
 		To: entity.Obj{"status": string(task.Done)}.Payload(),
 	})
@@ -184,10 +183,10 @@ func TestSpawnDedupeIsPerSubject(t *testing.T) {
 	})
 	a := entity.RefAt("demo", "pr", "1")
 	b := entity.RefAt("demo", "pr", "2")
-	eng.Spawn(spawnID("", "review", a), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: a.String()})
-	eng.Spawn(spawnID("", "review", b), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: b.String()})
+	eng.Spawn(ids.SpawnID("", "review", a), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: a.String()})
+	eng.Spawn(ids.SpawnID("", "review", b), launch.Spec{Agent: &runner.Agent{Name: "viff"}, Subject: b.String()})
 
-	if n := len(eng.matchFlow(mustExpr(t, "demo.pr.*"))); n != 2 {
+	if n := len(eng.tasks.MatchFlow(mustExpr(t, "demo.pr.*"))); n != 2 {
 		t.Fatalf("two subjects yielded %d live tasks, want 2", n)
 	}
 }

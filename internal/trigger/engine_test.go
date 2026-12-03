@@ -6,6 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -27,11 +32,11 @@ func (denyResolver) Resolve(context.Context, task.GateQuestion, task.ToolUse) (t
 func TestDenialsDoNotCountAsFirings(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, denyResolver{})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "gated",
-		Condition: Condition{Subject: mm("demo.*.*")},
-		Gates:     []Gate{{Mode: "ask"}},
-		Action:    Action{},
+		Condition: condition.Condition{Subject: mm("demo.*.*")},
+		Gates:     []gate.Gate{{Mode: "ask"}},
+		Action:    action.Action{},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -64,8 +69,8 @@ func waitStage(t *testing.T, s entity.Store, ref entity.Ref, want string) {
 
 // setStage is an action that advances the subject's stage — standing in for "a
 // task did its work and reported back" without needing a real driver.
-func setStage(stage string) Action {
-	return Action{Patch: entity.Obj{"stage": stage}.Payload()}
+func setStage(stage string) action.Action {
+	return action.Action{Patch: entity.Obj{"stage": stage}.Payload()}
 }
 
 // The emergent chain turns and *terminates*: an injected pr change flows open →
@@ -74,15 +79,15 @@ func setStage(stage string) Action {
 func TestEmergentChainTurnsAndTerminates(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{}) // Ask gates auto-proceed
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "deploy",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}},
-		Gates:     []Gate{{Mode: "ask"}}, // a human/agent approves the deploy
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}}},
+		Gates:     []gate.Gate{{Mode: "ask"}}, // a human/agent approves the deploy
 		Action:    setStage("deployed"),
 	})
 
@@ -114,10 +119,10 @@ func TestEmergentChainTurnsAndTerminates(t *testing.T) {
 func TestATriggerIsReachedOnlyByWhatItReads(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "greedy",
-		Condition: Condition{Subject: mm("demo.x.*")},
-		Action:    Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Condition: condition.Condition{Subject: mm("demo.x.*")},
+		Action:    action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -162,15 +167,15 @@ func TestRunawayOscillationIsStoppedByTheThrottle(t *testing.T) {
 	// window below, but for the wrong reason — the fourth firing merely not released yet — and
 	// a test that cannot tell "stopped" from "not yet" is not asserting what it says.
 	eng.SetTripPace(0)
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "ping",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "loop", "*"), "value": map[string]any{"phase": "a"}}},
-		Action:    Action{Patch: entity.Obj{"phase": "b"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "loop", "*"), "value": map[string]any{"phase": "a"}}},
+		Action:    action.Action{Patch: entity.Obj{"phase": "b"}.Payload()},
 	})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "pong",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "loop", "*"), "value": map[string]any{"phase": "b"}}},
-		Action:    Action{Patch: entity.Obj{"phase": "a"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "loop", "*"), "value": map[string]any{"phase": "b"}}},
+		Action:    action.Action{Patch: entity.Obj{"phase": "a"}.Payload()},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -184,7 +189,7 @@ func TestRunawayOscillationIsStoppedByTheThrottle(t *testing.T) {
 	if f := eng.Fired(); f != 3 {
 		t.Fatalf("fired = %d, want 3 — two triggers, so a chain commits at most cap+1 hops", f)
 	}
-	if n := eng.tripCount(); n != 1 {
+	if n := eng.causal.TripCount(); n != 1 {
 		t.Fatalf("trips = %d, want 1: the oscillation must be stopped by the throttle", n)
 	}
 }
@@ -198,10 +203,10 @@ func TestRunawayOscillationIsStoppedByTheThrottle(t *testing.T) {
 func TestIdempotentWriteDoesNotLoop(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	eng.AddTrigger(Trigger{
+	eng.AddTrigger(rules.Trigger{
 		Name:      "spin",
-		Condition: Condition{Subject: mm("demo.loop.*")},             // any change re-matches
-		Action:    Action{Patch: entity.Obj{"tick": true}.Payload()}, // writes the SAME value back
+		Condition: condition.Condition{Subject: mm("demo.loop.*")},          // any change re-matches
+		Action:    action.Action{Patch: entity.Obj{"tick": true}.Payload()}, // writes the SAME value back
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -214,7 +219,7 @@ func TestIdempotentWriteDoesNotLoop(t *testing.T) {
 	if f := eng.Fired(); f != 1 {
 		t.Fatalf("fired = %d, want 1 (the idempotent re-write is inert, no loop)", f)
 	}
-	if n := eng.tripCount(); n != 0 {
+	if n := eng.causal.TripCount(); n != 0 {
 		t.Fatalf("trips = %d, want 0: a rule that settles by writing the same value is not a runaway", n)
 	}
 }

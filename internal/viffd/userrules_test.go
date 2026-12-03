@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -13,12 +14,12 @@ import (
 //
 // Armed, once the pass a placed rule waits on has run: a rule just restored or installed is
 // pending for it, briefly, and a reading taken before the pass would miss it.
-func userRules(eng *trigger.Engine) []trigger.Trigger {
+func userRules(eng *trigger.Engine) []rules.Trigger {
 	deadline := time.Now().Add(2 * time.Second)
 	for passing(eng) && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	var out []trigger.Trigger
+	var out []rules.Trigger
 	for _, t := range eng.Triggers() {
 		if eng.OwnerOf(t.Name) == entity.SystemCharter {
 			continue

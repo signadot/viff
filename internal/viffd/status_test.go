@@ -5,7 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -49,12 +51,12 @@ func TestStatus(t *testing.T) {
 	}
 
 	// Install a trigger and write an entity; the counts move.
-	if err := srv.Eng.AddTrigger(trigger.Trigger{
+	if err := srv.Eng.AddTrigger(rules.Trigger{
 		Name:      "t",
-		Condition: trigger.Condition{Subject: matchAt("demo.*.*", nil)},
+		Condition: condition.Condition{Subject: matchAt("demo.*.*", nil)},
 		// A rule must have an action (git-issue b2g9hsnfh12ks5vqg9n0). What it writes is not
 		// what this counts — the counts on /status are.
-		Action: trigger.Action{Patch: entity.Obj{"seen": true}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"seen": true}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}

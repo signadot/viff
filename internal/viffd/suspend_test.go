@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/flow"
+	"go.viff.dev/viff/internal/trigger/flowtree"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -89,11 +91,11 @@ func TestASuspensionIsOneRecordPerThingItCovers(t *testing.T) {
 		t.Fatalf("suspensions = %+v, want three records", listed)
 	}
 	pr := `*:*@demo.pr."1"`
-	rec, ok, err := srv.Store.Get(trigger.SuspensionRef(pr))
+	rec, ok, err := srv.Store.Get(suspend.Ref(pr))
 	if err != nil || !ok {
 		t.Fatalf("no record for %s (ok=%v err=%v)", pr, ok, err)
 	}
-	sus, err := trigger.SuspensionOf(rec.Payload)
+	sus, err := suspend.Of(rec.Payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +112,7 @@ func TestASuspensionIsOneRecordPerThingItCovers(t *testing.T) {
 func TestASystemResumeLiftsOnlyTheSystemsHold(t *testing.T) {
 	srv, ts := startedServer(t)
 	const throttle = "system:throttle"
-	sus, err := trigger.NewSuspension("", "loop", "*", false)
+	sus, err := suspend.New("", "loop", "*", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,14 +134,14 @@ func TestASystemResumeLiftsOnlyTheSystemsHold(t *testing.T) {
 	if got := rest.Holders(); len(got) != 1 || got[0] != "user:alice@example.com" {
 		t.Fatalf("after the system's release it is held by %v, want alice alone", got)
 	}
-	if _, ok, _ := srv.Store.Get(trigger.SuspensionRef(sus.ID())); !ok {
+	if _, ok, _ := srv.Store.Get(suspend.Ref(sus.ID())); !ok {
 		t.Fatal("the system's release deleted a record a person still holds")
 	}
 	code, got, msg := suspendAs(t, ts, "resume", "bob@example.com", "", api.FlowSelect{Charter: ":loop", Subject: "*"})
 	if code != http.StatusOK || got.ID != sus.ID() {
 		t.Fatalf("bob's resume = %d %+v %s, want the suspension lifted", code, got, msg)
 	}
-	if _, ok, _ := srv.Store.Get(trigger.SuspensionRef(sus.ID())); ok {
+	if _, ok, _ := srv.Store.Get(suspend.Ref(sus.ID())); ok {
 		t.Fatal("a person's resume left the record standing")
 	}
 	if len(suspensionsIn(t, ts, "")) != 0 {
@@ -180,10 +182,10 @@ func TestASuspensionBelongsToItsScope(t *testing.T) {
 	code, _, msg = suspendAs(t, ts, "suspend", "", "me", api.FlowSelect{Charter: "viff-dev.drift", Subject: "*", Why: "not mine"})
 	refusesNaming(code, msg, "baseline's", "without --scope", "suspend --scope me of a package")
 
-	if _, ok, _ := srv.Store.Scope("me").Get(trigger.SuspensionRef(`*:*@demo.pr."1"`)); !ok {
+	if _, ok, _ := srv.Store.Scope("me").Get(suspend.Ref(`*:*@demo.pr."1"`)); !ok {
 		t.Fatal("the scope's record is not in the scope")
 	}
-	if _, ok, _ := srv.Store.Get(trigger.SuspensionRef(`*:*@demo.pr."1"`)); ok {
+	if _, ok, _ := srv.Store.Get(suspend.Ref(`*:*@demo.pr."1"`)); ok {
 		t.Fatal("the scope's record leaked into baseline")
 	}
 }
@@ -511,7 +513,7 @@ func TestATaskKnowsWhoseHoldItIs(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("suspend = %d %s", code, msg)
 	}
-	if got := heldBy("first"); len(got) != 2 || got[0] != trigger.HeldByOperator || got[1] != held.ID {
+	if got := heldBy("first"); len(got) != 2 || got[0] != flow.HeldByOperator || got[1] != held.ID {
 		t.Fatalf("the paused task under a suspension is held by %v, want the operator and %s", got, held.ID)
 	}
 	code, msg = runVerb(t, ts, "resume", "first")
@@ -527,7 +529,7 @@ func TestATaskKnowsWhoseHoldItIs(t *testing.T) {
 	if code, _, msg := suspendAs(t, ts, "resume", "", "", lift); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
-	if got := heldBy("first"); len(got) != 1 || got[0] != trigger.HeldByOperator || first.count("resume") != 0 {
+	if got := heldBy("first"); len(got) != 1 || got[0] != flow.HeldByOperator || first.count("resume") != 0 {
 		t.Fatalf("after the lift the task is held by %v and resumed %d times, want the operator's hold standing",
 			got, first.count("resume"))
 	}
@@ -555,7 +557,7 @@ func TestATaskKnowsWhoseHoldItIs(t *testing.T) {
 	if code, _, msg := suspendAs(t, ts, "resume", "", "", lift); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
-	if got := heldBy("second"); len(got) != 1 || got[0] != trigger.HeldByOperator || second.count("resume") != 0 {
+	if got := heldBy("second"); len(got) != 1 || got[0] != flow.HeldByOperator || second.count("resume") != 0 {
 		t.Fatalf("after the lift the task is held by %v and resumed %d times, want the operator's hold standing",
 			got, second.count("resume"))
 	}
@@ -632,13 +634,13 @@ func TestAPackagesFlowIsShownByItsEngine(t *testing.T) {
 	pkg.AdoptChain("notes.seen.head", live, "note-the-head", newIdleHandle(t))
 	record(adrift, "notes.seen.later")
 
-	tree := func(subject string) trigger.FlowNode {
+	tree := func(subject string) flowtree.Node {
 		t.Helper()
 		resp, err := http.Get(ts.URL + "/flow/tree?subject=" + subject)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var trees []trigger.FlowTree
+		var trees []flowtree.Tree
 		decodeResp(t, resp, &trees)
 		if len(trees) != 1 || len(trees[0].Roots) != 1 {
 			t.Fatalf("flow show %s = %+v, want one root", subject, trees)
@@ -648,7 +650,7 @@ func TestAPackagesFlowIsShownByItsEngine(t *testing.T) {
 	if code, msg := runVerb(t, ts, "suspend", live); code != http.StatusOK {
 		t.Fatalf("flow suspend --task = %d %s", code, msg)
 	}
-	if got := tree("notes.seen.head").HeldBy; len(got) != 1 || got[0] != trigger.HeldByOperator {
+	if got := tree("notes.seen.head").HeldBy; len(got) != 1 || got[0] != flow.HeldByOperator {
 		t.Fatalf("flow show of the package's held task says heldBy %v, want the operator", got)
 	}
 	code, held, msg := suspendAs(t, ts, "suspend", tester, "", api.FlowSelect{Charter: "notes:note-the-head", Why: "reading it"})
@@ -855,17 +857,17 @@ func TestASuspensionIsSeenWhereTheWorkIsRead(t *testing.T) {
 	// installed. A subject with no work is shown when something would hold it, with no roots, and
 	// --active / --no-active narrow to the subjects with a live task or without one.
 	entitytest.Set(t, srv.Store, entity.RefAt("demo", "pr", "3"), entity.Obj{"stage": "closed"}.Payload())
-	trees := func(q string) []trigger.FlowTree {
+	trees := func(q string) []flowtree.Tree {
 		t.Helper()
 		resp, err := http.Get(ts.URL + "/flow/tree?" + q)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var out []trigger.FlowTree
+		var out []flowtree.Tree
 		decodeResp(t, resp, &out)
 		return out
 	}
-	shown := func(ts []trigger.FlowTree) string {
+	shown := func(ts []flowtree.Tree) string {
 		var out []string
 		for _, tr := range ts {
 			out = append(out, fmt.Sprintf("%s active=%v roots=%d [%s]", tr.Subject, tr.Active, len(tr.Roots), strings.Join(tr.Suspended, " ")))

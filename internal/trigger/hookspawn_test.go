@@ -114,7 +114,7 @@ func TestAHookSpawnWithNoFiringCommitReadsTheSubject(t *testing.T) {
 	// belongs to.
 	sup := task.NewSupervisor(systems.Environment{}, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, task.AutoResolver{})
 	p := task.NewTask("review@demo.pr.1", sup, immediate{}, noExec{})
-	eng.AdoptChain(prRef("1").String(), p.ID, "review", p)
+	eng.tasks.AdoptChain(prRef("1").String(), p.ID, "review", p)
 	p.Run(context.Background())
 	entitytest.Set(t, store, mirror.Ref(p.ID), entity.Obj{"status": string(task.Done)}.Payload())
 

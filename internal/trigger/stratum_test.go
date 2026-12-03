@@ -9,7 +9,16 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/ids"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -20,15 +29,15 @@ import (
 
 // observe/sdlc/effectuate — the ordering the design note is written around, which is what
 // most of these tests install.
-func demoStrata() []Stratum {
-	return []Stratum{
-		{Name: "observe", Level: 0, Match: []Match{mm("gh")}},
-		{Name: "sdlc", Level: 10, Match: []Match{mm("signadot")}},
-		{Name: "effectuate", Level: 100, Match: []Match{mm("do")}},
+func demoStrata() []strata.Stratum {
+	return []strata.Stratum{
+		{Name: "observe", Level: 0, Match: []match.Match{mm("gh")}},
+		{Name: "sdlc", Level: 10, Match: []match.Match{mm("signadot")}},
+		{Name: "effectuate", Level: 100, Match: []match.Match{mm("do")}},
 	}
 }
 
-func withStrata(t *testing.T, eng *Engine, strata ...Stratum) {
+func withStrata(t *testing.T, eng *Engine, strata ...strata.Stratum) {
 	t.Helper()
 	for _, s := range strata {
 		if err := eng.AddStratum(s); err != nil {
@@ -50,8 +59,8 @@ func newEng(t *testing.T) (*Engine, entity.Store) {
 // written in the first place.
 func TestTwoStrataCannotShareALevel(t *testing.T) {
 	eng, _ := newEng(t)
-	withStrata(t, eng, Stratum{Name: "a", Level: 10, Match: []Match{mm("x")}})
-	err := eng.AddStratum(Stratum{Name: "b", Level: 10, Match: []Match{mm("y")}})
+	withStrata(t, eng, strata.Stratum{Name: "a", Level: 10, Match: []match.Match{mm("x")}})
+	err := eng.AddStratum(strata.Stratum{Name: "b", Level: 10, Match: []match.Match{mm("y")}})
 	if err == nil {
 		t.Fatal("installed two strata at level 10")
 	}
@@ -64,12 +73,12 @@ func TestTwoStrataCannotShareALevel(t *testing.T) {
 // levels, and "strictly higher" has two answers for it.
 func TestOverlappingStrataAreRefused(t *testing.T) {
 	eng, _ := newEng(t)
-	withStrata(t, eng, Stratum{Name: "a", Level: 0, Match: []Match{mm("gh")}})
-	for _, over := range []Stratum{
-		{Name: "same", Level: 10, Match: []Match{mm("gh")}},
-		{Name: "narrower", Level: 20, Match: []Match{mm("gh.pr")}},
-		{Name: "everything", Level: 30, Match: []Match{{}}},
-		{Name: "anykind", Level: 40, Match: []Match{mm("*.pr")}},
+	withStrata(t, eng, strata.Stratum{Name: "a", Level: 0, Match: []match.Match{mm("gh")}})
+	for _, over := range []strata.Stratum{
+		{Name: "same", Level: 10, Match: []match.Match{mm("gh")}},
+		{Name: "narrower", Level: 20, Match: []match.Match{mm("gh.pr")}},
+		{Name: "everything", Level: 30, Match: []match.Match{{}}},
+		{Name: "anykind", Level: 40, Match: []match.Match{mm("*.pr")}},
 	} {
 		if err := eng.AddStratum(over); err == nil {
 			t.Errorf("%s: installed a stratum overlapping gh", over.Name)
@@ -77,8 +86,8 @@ func TestOverlappingStrataAreRefused(t *testing.T) {
 	}
 	// Disjoint at any segment is fine.
 	withStrata(t, eng,
-		Stratum{Name: "other-place", Level: 50, Match: []Match{mm("linear")}},
-		Stratum{Name: "other-subplace", Level: 60, Match: []Match{mm("linear2.issue")}},
+		strata.Stratum{Name: "other-place", Level: 50, Match: []match.Match{mm("linear")}},
+		strata.Stratum{Name: "other-subplace", Level: 60, Match: []match.Match{mm("linear2.issue")}},
 	)
 }
 
@@ -86,12 +95,12 @@ func TestOverlappingStrataAreRefused(t *testing.T) {
 // would make a LEVEL depend on a state that rules change as they fire.
 func TestStratumMatchIsAddressOnly(t *testing.T) {
 	eng, _ := newEng(t)
-	bad := map[string]Stratum{
-		"a predicate":   {Name: "c", Level: 0, Match: []Match{{"path": pathOf("gh"), "value": map[string]any{"stage": "open"}}}},
+	bad := map[string]strata.Stratum{
+		"a predicate":   {Name: "c", Level: 0, Match: []match.Match{{"path": pathOf("gh"), "value": map[string]any{"stage": "open"}}}},
 		"no match":      {Name: "d", Level: 0},
-		"a bad name":    {Name: "a.b", Level: 0, Match: []Match{mm("gh")}},
-		"a bad level":   {Name: "e", Level: -1, Match: []Match{mm("gh")}},
-		"an empty name": {Name: "", Level: 0, Match: []Match{mm("gh")}},
+		"a bad name":    {Name: "a.b", Level: 0, Match: []match.Match{mm("gh")}},
+		"a bad level":   {Name: "e", Level: -1, Match: []match.Match{mm("gh")}},
+		"an empty name": {Name: "", Level: 0, Match: []match.Match{mm("gh")}},
 	}
 	for why, s := range bad {
 		if err := eng.AddStratum(s); err == nil {
@@ -106,11 +115,11 @@ func TestSubjectMustBeInsideItsStratum(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng, demoStrata()...)
 
-	ok := []Trigger{
-		{Name: "named", Stratum: "observe", Condition: Condition{Subject: mm("gh.issue.1")}, Action: seenAction()},
-		{Name: "prs", Stratum: "observe", Condition: Condition{Subject: mm("gh.pr.*")}, Action: seenAction()},
-		{Name: "all-of-gh", Stratum: "observe", Condition: Condition{Subject: mm("gh.*.*")}, Action: seenAction()},
-		{Name: "deep", Stratum: "observe", Condition: Condition{Subject: mm("gh.pr.hot-1")}, Action: seenAction()},
+	ok := []rules.Trigger{
+		{Name: "named", Stratum: "observe", Condition: condition.Condition{Subject: mm("gh.issue.1")}, Action: seenAction()},
+		{Name: "prs", Stratum: "observe", Condition: condition.Condition{Subject: mm("gh.pr.*")}, Action: seenAction()},
+		{Name: "all-of-gh", Stratum: "observe", Condition: condition.Condition{Subject: mm("gh.*.*")}, Action: seenAction()},
+		{Name: "deep", Stratum: "observe", Condition: condition.Condition{Subject: mm("gh.pr.hot-1")}, Action: seenAction()},
 	}
 	for _, tr := range ok {
 		if err := eng.AddTrigger(tr); err != nil {
@@ -118,12 +127,12 @@ func TestSubjectMustBeInsideItsStratum(t *testing.T) {
 		}
 	}
 
-	bad := map[string]Trigger{
-		"another stratum's place": {Name: "x1", Stratum: "observe", Condition: Condition{Subject: mm("signadot.feature.*")}},
+	bad := map[string]rules.Trigger{
+		"another stratum's place": {Name: "x1", Stratum: "observe", Condition: condition.Condition{Subject: mm("signadot.feature.*")}},
 		// The case containment exists for: this OVERLAPS gh and is not contained by it, so a
 		// rule written this way would act on entities at every level.
-		"any first segment": {Name: "x2", Stratum: "observe", Condition: Condition{Subject: mm("*.issue.*")}},
-		"everything":        {Name: "x3", Stratum: "observe", Condition: Condition{Subject: Match{}}},
+		"any first segment": {Name: "x2", Stratum: "observe", Condition: condition.Condition{Subject: mm("*.issue.*")}},
+		"everything":        {Name: "x3", Stratum: "observe", Condition: condition.Condition{Subject: match.Match{}}},
 	}
 	for why, tr := range bad {
 		if err := eng.AddTrigger(tr); err == nil {
@@ -137,9 +146,9 @@ func TestSubjectMustBeInsideItsStratum(t *testing.T) {
 func TestTheImplicitStratumIsUnconstrained(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng, demoStrata()...)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "unstratified",
-		Condition: Condition{Subject: mm("anything.at-all.*")},
+		Condition: condition.Condition{Subject: mm("anything.at-all.*")},
 		Action:    seenAction(),
 	}); err != nil {
 		t.Fatalf("a rule declaring no stratum was refused: %v", err)
@@ -150,17 +159,17 @@ func TestTheImplicitStratumIsUnconstrained(t *testing.T) {
 // holding, the removal — and not about what it writes. A rule with no action at all is refused
 // (git-issue b2g9hsnfh12ks5vqg9n0), and a `patch` is the one line that satisfies it without
 // bringing a spawn, a derive or a level of its own into a test about something else.
-func seenAction() Action { return Action{Patch: entity.Obj{"seen": true}.Payload()} }
+func seenAction() action.Action { return action.Action{Patch: entity.Obj{"seen": true}.Payload()} }
 
 // ── check #2: a derive lands strictly above ───────────────────────────────────────
 
 // deriveAction is a one-entry derive: payload, written under the place a kinded path names.
-func deriveAction(place string, payload entity.Obj) Action {
+func deriveAction(place string, payload entity.Obj) action.Action {
 	segs, err := entity.PathSegs(place)
 	if err != nil {
 		panic(err)
 	}
-	return Action{Derive: ir.FromSlice([]*ir.Node{ir.FromKeyVals([]ir.KeyVal{
+	return action.Action{Derive: ir.FromSlice([]*ir.Node{ir.FromKeyVals([]ir.KeyVal{
 		{Key: ir.FromString("path"), Val: ir.FromSlice(pathOf(segs...))},
 		{Key: ir.FromString("value"), Val: payload.Payload()},
 	})})}
@@ -170,39 +179,39 @@ func TestDeriveMustLandStrictlyAbove(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng, demoStrata()...)
 
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "up",
 		Stratum:   "observe",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    deriveAction("signadot.feature", entity.Obj{"priority": "urgent"}),
 	}); err != nil {
 		t.Fatalf("refused a derive that climbs a level: %v", err)
 	}
 
-	bad := map[string]Trigger{
+	bad := map[string]rules.Trigger{
 		"sideways, into its own stratum": {
 			Name: "x1", Stratum: "sdlc",
-			Condition: Condition{Subject: mm("signadot.feature.*")},
+			Condition: condition.Condition{Subject: mm("signadot.feature.*")},
 			Action:    deriveAction("signadot.other", entity.Obj{"a": 1}),
 		},
 		"downward": {
 			Name: "x2", Stratum: "sdlc",
-			Condition: Condition{Subject: mm("signadot.feature.*")},
+			Condition: condition.Condition{Subject: mm("signadot.feature.*")},
 			Action:    deriveAction("gh.issue", entity.Obj{"a": 1}),
 		},
 		"into no stratum at all": {
 			Name: "x3", Stratum: "observe",
-			Condition: Condition{Subject: mm("gh.issue.*")},
+			Condition: condition.Condition{Subject: mm("gh.issue.*")},
 			Action:    deriveAction("nowhere.thing", entity.Obj{"a": 1}),
 		},
 		// A derive inside a completion hook crosses a level exactly as one at the top does,
 		// so the check has to see the whole action tree.
 		"inside an onDone": {
 			Name: "x4", Stratum: "sdlc",
-			Condition: Condition{Subject: mm("signadot.feature.*")},
-			Action: Action{
+			Condition: condition.Condition{Subject: mm("signadot.feature.*")},
+			Action: action.Action{
 				Spawn:  &launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.ref]"},
-				OnDone: &Action{Derive: deriveAction("gh.issue", entity.Obj{"a": 1}).Derive},
+				OnDone: &action.Action{Derive: deriveAction("gh.issue", entity.Obj{"a": 1}).Derive},
 			},
 		},
 	}
@@ -224,9 +233,9 @@ func TestDeriveMustLandStrictlyAbove(t *testing.T) {
 func TestUnstratifiedRuleMayNotDerive(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng, demoStrata()...)
-	err := eng.AddTrigger(Trigger{
+	err := eng.AddTrigger(rules.Trigger{
 		Name:      "loose",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    deriveAction("signadot.feature", entity.Obj{"a": 1}),
 	})
 	if err == nil {
@@ -252,10 +261,10 @@ func TestDeriveContentMustBeLiteral(t *testing.T) {
 		"a dotted path":        {"a": ".[viff.review.step]"},
 		"an indexed reference": {"a": ".[result.findings[0].id]"},
 	} {
-		err := eng.AddTrigger(Trigger{
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "ref-" + strings.ReplaceAll(why, " ", "-"),
 			Stratum:   "observe",
-			Condition: Condition{Subject: mm("gh.issue.*")},
+			Condition: condition.Condition{Subject: mm("gh.issue.*")},
 			Action:    deriveAction("signadot.feature", payload),
 		})
 		if err == nil {
@@ -272,10 +281,10 @@ func TestDeriveContentMustBeLiteral(t *testing.T) {
 		"the ref twice":       {"a": ".[subject.ref]", "b": ".[subject.ref]"},
 		"the ref beside a $5": {"a": "$[subject.ref] costs $5"},
 	} {
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name:      "ok-" + strings.ReplaceAll(strings.ReplaceAll(why, " ", "-"), "$", ""),
 			Stratum:   "observe",
-			Condition: Condition{Subject: mm("gh.issue.*")},
+			Condition: condition.Condition{Subject: mm("gh.issue.*")},
 			Action:    deriveAction("signadot.feature", payload),
 		}); err != nil {
 			t.Errorf("%s was refused: %v", why, err)
@@ -284,10 +293,10 @@ func TestDeriveContentMustBeLiteral(t *testing.T) {
 	// The parts of the subject, which are all admissible in a derive EXCEPT the one that is a
 	// function of the firing's occasion rather than of the subject.
 	for _, part := range []string{"ref", "name", "value", "value.stage"} {
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name:      "part-" + strings.ReplaceAll(part, ".", "-"),
 			Stratum:   "observe",
-			Condition: Condition{Subject: mm("gh.issue.*")},
+			Condition: condition.Condition{Subject: mm("gh.issue.*")},
 			Action:    deriveAction("signadot.feature", entity.Obj{"x": ".[subject." + part + "]"}),
 		}); err != nil {
 			t.Errorf("subject.%s was refused in a derive: %v", part, err)
@@ -296,10 +305,10 @@ func TestDeriveContentMustBeLiteral(t *testing.T) {
 	// subject.commit is refused, and it is the interesting one: it varies with WHEN the
 	// firing happened, so a read from a higher level changes what the derive writes — which
 	// is a cross-level cycle, the thing the ordering exists to rule out.
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "subject-commit",
 		Stratum:   "observe",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    deriveAction("signadot.feature", entity.Obj{"at": ".[subject.commit]"}),
 	}); err == nil {
 		t.Error("$[subject.commit] was accepted in a derive; an upward read would then change " +
@@ -313,13 +322,13 @@ func TestDeriveContentMustBeLiteral(t *testing.T) {
 func TestDeriveResolvesSubjectAndStaysInert(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "raise",
 		Stratum:   "low",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    deriveAction("signadot.feature", entity.Obj{"what": ".[subject.ref]", "note": "raised from $[subject.ref]"}),
 	}); err != nil {
 		t.Fatal(err)
@@ -368,11 +377,11 @@ func TestDeriveShapeIsAListOfPaths(t *testing.T) {
 		"an entry that is not an object": ir.FromSlice([]*ir.Node{ir.FromString("signadot.feature")}),
 	}
 	for why, d := range bad {
-		err := eng.AddTrigger(Trigger{
+		err := eng.AddTrigger(rules.Trigger{
 			Name:      "shape-" + strings.ReplaceAll(why, " ", "-"),
 			Stratum:   "observe",
-			Condition: Condition{Subject: mm("gh.issue.*")},
-			Action:    Action{Derive: d},
+			Condition: condition.Condition{Subject: mm("gh.issue.*")},
+			Action:    action.Action{Derive: d},
 		})
 		if err == nil {
 			t.Errorf("installed a derive that is %s", why)
@@ -407,7 +416,7 @@ func TestADeriveKeepsItsComment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	var tr Trigger
+	var tr rules.Trigger
 	if err := tr.FromTonyIR(node); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -446,25 +455,25 @@ func TestADeriveKeepsItsComment(t *testing.T) {
 func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng, demoStrata()...)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "urgent-label",
 		Stratum:   "observe",
-		Condition: Condition{Subject: mm("gh.issue.*")},
-		Action: Action{
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
+		Action: action.Action{
 			Patch:  entity.Obj{"triaged": true}.Payload(),
 			Derive: deriveAction("signadot.feature", entity.Obj{"priority": "urgent"}).Derive,
 		},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:    "request-approval",
 		Stratum: "sdlc",
 		// SIX SEGMENTS: the target `signadot.feature`, the rule that derived, and the three
 		// of the subject it derived about. A derived entity is as deep as what it is about,
 		// so a rule reading one says so.
-		Condition: Condition{Subject: mustSteps(t, "signadot", "feature", "*", "*", "*", "*")},
-		Action:    Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
+		Condition: condition.Condition{Subject: mustSteps(t, "signadot", "feature", "*", "*", "*", "*")},
+		Action:    action.Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +491,7 @@ func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 	}
 	// The linkage: the engine's, not the charter's, and it is how the higher stratum knows
 	// WHICH issue this derivation is about.
-	from := entity.Get(entity.Get(entity.Get(derived.Payload, entity.ReservedRoot), entity.MetaKey), deriveFromField)
+	from := entity.Get(entity.Get(entity.Get(derived.Payload, entity.ReservedRoot), entity.MetaKey), apply.DeriveFromField)
 	if got := entity.ToObj(from)["subject"]; got != `gh.issue."1"` {
 		t.Fatalf("the derived entity does not record its subject: %+v", entity.ToObj(from))
 	}
@@ -496,13 +505,13 @@ func TestDeriveFiresAndCrossesTheLevel(t *testing.T) {
 func TestDeriveIsIdempotentPerSubject(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "derive-one",
 		Stratum:   "low",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    deriveAction("signadot.feature", entity.Obj{"seen": true}),
 	}); err != nil {
 		t.Fatal(err)
@@ -527,11 +536,11 @@ func TestDeriveIsIdempotentPerSubject(t *testing.T) {
 // one-entity-per-rule exists to avoid.
 func TestARuleIsHeldUntilItsStratumArrives(t *testing.T) {
 	eng, store := newEng(t)
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "early",
 		Stratum:   "not-yet",
-		Condition: Condition{Subject: mm("gh.issue.*")},
-		Action:    Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
+		Action:    action.Action{Patch: entity.Obj{"stage": "seen"}.Payload()},
 	}
 	if err := eng.AddTrigger(tr); err != nil {
 		t.Fatalf("a rule naming an absent stratum was refused rather than held: %v", err)
@@ -548,7 +557,7 @@ func TestARuleIsHeldUntilItsStratumArrives(t *testing.T) {
 		t.Fatal("two rules were held under one name")
 	}
 	// And it installs when its stratum does.
-	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []Match{mm("gh")}})
+	withStrata(t, eng, strata.Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
 	if len(eng.Triggers()) != 1 {
 		t.Fatalf("the held rule did not install when its stratum arrived: %d installed", len(eng.Triggers()))
 	}
@@ -558,10 +567,10 @@ func TestARuleIsHeldUntilItsStratumArrives(t *testing.T) {
 // install it the moment its stratum arrived — a rule coming back after an operator removed it.
 func TestAHeldRuleCanBeRemoved(t *testing.T) {
 	eng, _ := newEng(t)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "early",
 		Stratum:   "not-yet",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    seenAction(),
 	}); err != nil {
 		t.Fatal(err)
@@ -569,7 +578,7 @@ func TestAHeldRuleCanBeRemoved(t *testing.T) {
 	if !eng.RemoveTrigger("early") {
 		t.Fatal("removing a held rule reported that it did not exist")
 	}
-	withStrata(t, eng, Stratum{Name: "not-yet", Level: 0, Match: []Match{mm("gh")}})
+	withStrata(t, eng, strata.Stratum{Name: "not-yet", Level: 0, Match: []match.Match{mm("gh")}})
 	if len(eng.Triggers()) != 0 {
 		t.Fatal("a removed rule came back when its stratum arrived")
 	}
@@ -582,10 +591,10 @@ func TestAHeldRuleCanBeRemoved(t *testing.T) {
 func TestAStratumWithRulesCannotBeRemoved(t *testing.T) {
 	eng, _ := newEng(t)
 	withStrata(t, eng, demoStrata()...)
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "r",
 		Stratum:   "observe",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    seenAction(),
 	}); err != nil {
 		t.Fatal(err)
@@ -614,10 +623,10 @@ func TestStrataSurviveARestart(t *testing.T) {
 	store := entitytest.Store(t)
 	first := New(store, task.AutoResolver{})
 	withStrata(t, first, demoStrata()...)
-	if err := first.AddTrigger(Trigger{
+	if err := first.AddTrigger(rules.Trigger{
 		Name:      "r",
 		Stratum:   "observe",
-		Condition: Condition{Subject: mm("gh.issue.*")},
+		Condition: condition.Condition{Subject: mm("gh.issue.*")},
 		Action:    deriveAction("signadot.feature", entity.Obj{"a": 1}),
 	}); err != nil {
 		t.Fatal(err)
@@ -631,7 +640,7 @@ func TestStrataSurviveARestart(t *testing.T) {
 	waitArmed(t, second, "r") // the rule came back installed, whichever record the picture gave first
 	// The match round-tripped as a match, not as whatever a naive encoding would have made
 	// of it — this is what the raw escape on the stratum entity is for.
-	if !Matches(got[0].Match).contains(mm("gh.issue.*")) {
+	if !match.Matches(got[0].Match).Contains(mm("gh.issue.*")) {
 		t.Fatalf("the stratum's pattern did not survive the round trip: %+v", got[0].Match)
 	}
 }
@@ -639,16 +648,16 @@ func TestStrataSurviveARestart(t *testing.T) {
 // ── the tony surface ──────────────────────────────────────────────────────────────
 
 func TestStratumRoundTrip(t *testing.T) {
-	for _, s := range []Stratum{
-		{Name: "one", Level: 0, Match: []Match{mm("gh")}},
-		{Name: "union", Level: 10, Match: []Match{mm("gh"), mm("linear"), mm("slack")}},
-		{Name: "kinded", Level: 20, Match: []Match{mm("do.approve")}},
+	for _, s := range []strata.Stratum{
+		{Name: "one", Level: 0, Match: []match.Match{mm("gh")}},
+		{Name: "union", Level: 10, Match: []match.Match{mm("gh"), mm("linear"), mm("slack")}},
+		{Name: "kinded", Level: 20, Match: []match.Match{mm("do.approve")}},
 	} {
 		node, err := s.ToTonyIR()
 		if err != nil {
 			t.Fatalf("%s: ToTonyIR: %v", s.Name, err)
 		}
-		var back Stratum
+		var back strata.Stratum
 		if err := back.FromTonyIR(node); err != nil {
 			t.Fatalf("%s: FromTonyIR: %v", s.Name, err)
 		}
@@ -667,7 +676,7 @@ func TestStratumRoundTrip(t *testing.T) {
 // changes what the ordering IS, so `levle: 10` installing at level 0 would be a different
 // charter than the one written, reported by nothing.
 func TestStratumRefusesUnknownFields(t *testing.T) {
-	var s Stratum
+	var s strata.Stratum
 	err := s.FromTonyIR(entity.Obj{"name": "a", "levle": 10, "match": "gh"}.Payload())
 	if err == nil {
 		t.Fatal("a misspelled field was silently dropped")
@@ -684,7 +693,7 @@ func TestStratumRefusesUnknownFields(t *testing.T) {
 // derived entity under it, this passes only on the right one.
 func waitDerived(t *testing.T, s entity.Store, target []string, rule string, subj entity.Ref) entity.Entity {
 	t.Helper()
-	ref := entity.RefAt(append(append([]string{}, target...), deriveSegs(rule, subj)...)...)
+	ref := entity.RefAt(append(append([]string{}, target...), ids.DeriveSegs(rule, subj)...)...)
 	deadline := time.After(3 * time.Second)
 	for {
 		if e, ok, _ := s.Get(ref); ok {
@@ -736,7 +745,7 @@ func TestUnknownRuleFieldsAreNamed(t *testing.T) {
 		"one in a seq element": {"name": "r", "condition": entity.Obj{"subject": "gh.issue.*"}, "action": entity.Obj{"seq": []any{entity.Obj{"patsh": entity.Obj{}}}}},
 	}
 	for why, doc := range bad {
-		if err := CheckFields(doc.Payload()); err == nil {
+		if err := rules.CheckFields(doc.Payload()); err == nil {
 			t.Errorf("%s was accepted; it would install as a rule that does less than it says", why)
 		}
 	}
@@ -752,7 +761,7 @@ func TestUnknownRuleFieldsAreNamed(t *testing.T) {
 			"onDone": entity.Obj{"patch": entity.Obj{"b": 2}},
 		},
 	}
-	if err := CheckFields(ok.Payload()); err != nil {
+	if err := rules.CheckFields(ok.Payload()); err != nil {
 		t.Fatalf("a well-formed rule was refused: %v", err)
 	}
 }
@@ -772,29 +781,29 @@ func TestUnknownRuleFieldsAreNamed(t *testing.T) {
 func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 	eng, store := newEng(t)
 	withStrata(t, eng,
-		Stratum{Name: "low", Level: 0, Match: []Match{mm("gh")}},
-		Stratum{Name: "high", Level: 10, Match: []Match{mm("signadot")}},
+		strata.Stratum{Name: "low", Level: 0, Match: []match.Match{mm("gh")}},
+		strata.Stratum{Name: "high", Level: 10, Match: []match.Match{mm("signadot")}},
 	)
 	// gh.issue.1 stage a → b (depth 1), b → derive (depth 2), and the level above acts off
 	// the derive (depth 3).
-	for _, tr := range []Trigger{{
+	for _, tr := range []rules.Trigger{{
 		Name:      "advance",
 		Stratum:   "low",
-		Condition: Condition{Subject: Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "a"}}},
-		Action:    Action{Patch: entity.Obj{"stage": "b"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "a"}}},
+		Action:    action.Action{Patch: entity.Obj{"stage": "b"}.Payload()},
 	}, {
 		Name:      "derives",
 		Stratum:   "low",
-		Condition: Condition{Subject: Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "b"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("gh", "issue", "*"), "value": map[string]any{"stage": "b"}}},
 		Action:    deriveAction("signadot.feature", entity.Obj{"priority": "urgent"}),
 	}, {
 		Name:    "consumes",
 		Stratum: "high",
 		// The target, the rule that derived, and the subject it derived about: a rule reading
 		// a derivation says how deep one is.
-		Condition: Condition{Subject: withValue(mustSteps(t, "signadot", "feature", "*", "*", "*", "*"),
+		Condition: condition.Condition{Subject: withValue(mustSteps(t, "signadot", "feature", "*", "*", "*", "*"),
 			map[string]any{"priority": "urgent"})},
-		Action: Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "awaiting-approval"}.Payload()},
 	}} {
 		if err := eng.AddTrigger(tr); err != nil {
 			t.Fatalf("%s: %v", tr.Name, err)
@@ -813,12 +822,10 @@ func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 	// the link is there. What is asked here is how deep the chain goes, not when it was written
 	// down.
 	depth := func() int {
-		eng.chainMu.Lock()
-		defer eng.chainMu.Unlock()
 		deepest := 0
-		for _, l := range eng.causes {
-			if l.depth > deepest {
-				deepest = l.depth
+		for _, l := range eng.causal.Links() {
+			if l.Depth > deepest {
+				deepest = l.Depth
 			}
 		}
 		return deepest
@@ -839,7 +846,7 @@ func TestTheCausalChainCrossesTheLevel(t *testing.T) {
 // the payload's own fields.
 func TestSubjectPartsBindInSpawnStrings(t *testing.T) {
 	payload := entity.Obj{"stage": "open"}.Payload()
-	b := bindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)
+	b := refs.BindingFor(payload, entity.RefAt("demo", "pr", "1"), payload)
 	spec := launch.Spec{Agent: &runner.Agent{Name: "viff"}, Prompt: "review $[subject.name] at $[subject.ref] at $[stage]"}
 	got := bound(t, spec, b).Prompt
 	if want := `review 1 at demo.pr."1" at open`; got != want {
@@ -850,8 +857,8 @@ func TestSubjectPartsBindInSpawnStrings(t *testing.T) {
 // The record's parts resolve in a patch: its address, the address's last segment, the commit
 // that caused the firing where it is named, and the payload at that commit.
 func TestSubjectPartsResolveInAPatch(t *testing.T) {
-	env := refEnv(entity.Obj{"stage": "open"}.Payload(),
-		subjectRecord(entity.RefAt("demo", "pr", "7"), entity.Obj{"stage": "open"}.Payload(), 42), fromSubject)
+	env := refs.RefEnv(entity.Obj{"stage": "open"}.Payload(),
+		refs.SubjectRecord(entity.RefAt("demo", "pr", "7"), entity.Obj{"stage": "open"}.Payload(), 42), refs.FromSubject)
 	for in, want := range map[string]string{
 		".[subject.ref]":         `demo.pr."7"`,
 		".[subject.name]":        "7",
@@ -863,7 +870,7 @@ func TestSubjectPartsResolveInAPatch(t *testing.T) {
 			t.Errorf("%s: %v", in, err)
 			continue
 		}
-		if txt, _ := scalarText(got); txt != want {
+		if txt, _ := match.ScalarText(got); txt != want {
 			t.Errorf("%s = %q, want %q", in, txt, want)
 		}
 	}
@@ -883,11 +890,11 @@ func TestAFiringWithdrawsWhenItsSubjectMovesOnUnderTheGate(t *testing.T) {
 	store := entitytest.Store(t)
 	release := make(chan struct{})
 	eng := New(store, blockingResolver{release: release})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "record",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Gates:     []Gate{{Mode: "ask"}},
-		Action:    Action{Patch: entity.Obj{"sawStage": ".[subject.value.stage]", "sawAt": ".[subject.commit]"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Gates:     []gate.Gate{{Mode: "ask"}},
+		Action:    action.Action{Patch: entity.Obj{"sawStage": ".[subject.value.stage]", "sawAt": ".[subject.commit]"}.Payload()},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -929,9 +936,9 @@ func (r blockingResolver) Resolve(ctx context.Context, q task.GateQuestion, tu t
 
 // mustSteps builds a path match from steps — the spelling a charter writes as
 // `path: "a.b.*"`, for a test assembling a rule in Go.
-func mustSteps(t *testing.T, steps ...string) Match {
+func mustSteps(t *testing.T, steps ...string) match.Match {
 	t.Helper()
-	m, err := ParseSteps(steps)
+	m, err := match.ParseSteps(steps)
 	if err != nil {
 		t.Fatalf("ParseSteps(%v): %v", steps, err)
 	}
@@ -940,7 +947,7 @@ func mustSteps(t *testing.T, steps ...string) Match {
 
 // withValue puts a payload predicate on a match — the `value:` a charter writes beside its
 // `path:`.
-func withValue(m Match, pred map[string]any) Match {
+func withValue(m match.Match, pred map[string]any) match.Match {
 	m["value"] = pred
 	return m
 }

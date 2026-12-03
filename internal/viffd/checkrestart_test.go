@@ -45,12 +45,15 @@ func TestTheCheckEncodesADefinitionCanonically(t *testing.T) {
 
 // THE CHECK FINDS NOTHING TO CHANGE IN A TREE THAT STANDS, across a restart: what a viff instance
 // restores from the store is what it installed, and the charter check against the same tree
-// says so. The repository's own charters are the tree, installed as the git io installs them.
+// says so. The example charters written for a repository are the tree, installed as the git io
+// installs a repository's own.
 func TestTheCheckFindsNoChangeAfterARestart(t *testing.T) {
-	files, err := charterFilesUnder(repoCharters)
+	const repoChartersAt = "repos.viff"
+	files, err := charterFilesUnder("../../docs/reference/examples/comment-drift")
 	if err != nil {
 		t.Fatal(err)
 	}
+	files = append(files, issueNextCharter)
 	var docs []string
 	for _, f := range files {
 		doc, err := os.ReadFile(f)

@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -41,11 +44,11 @@ func TestAFiringWritesAsItsRule(t *testing.T) {
 	eng := New(st, task.AutoResolver{})
 
 	want := entity.Via(charter.RuleRef("", "review"))
-	if got := eng.Principal("review.onDone.onFailed"); got != want {
+	if got := eng.writer.Principal("review.onDone.onFailed"); got != want {
 		t.Fatalf("Principal(review.onDone.onFailed) = %q, want %q", got, want)
 	}
 	pr := entity.RefAt("demo", "pr", "1")
-	if _, _, err := eng.caused("review.onDone", 0).Write(entity.Write{
+	if _, _, err := eng.writer.Caused("review.onDone", 0).Write(entity.Write{
 		At: pr.At(), Value: entity.Obj{"stage": "reviewed"}.Payload(),
 	}); err != nil {
 		t.Fatal(err)
@@ -56,12 +59,12 @@ func TestAFiringWritesAsItsRule(t *testing.T) {
 
 	// A packaged rule is spelled with its package, the way its record is.
 	pkg := New(st, task.AutoResolver{})
-	sub, err := ParseAt("drift")
+	sub, err := match.ParseAt("drift")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pkg.Confine(sub)
-	if got, want := pkg.Principal("head-moved"), entity.Via(charter.RuleRef(sub.Stamp(), "head-moved")); got != want {
+	if got, want := pkg.writer.Principal("head-moved"), entity.Via(charter.RuleRef(sub.Stamp(), "head-moved")); got != want {
 		t.Fatalf("a packaged rule's principal = %q, want %q", got, want)
 	}
 }
@@ -71,9 +74,9 @@ func TestAFiringWritesAsItsRule(t *testing.T) {
 func TestAnInstallWritesTheRuleAsItsInstaller(t *testing.T) {
 	st := &stamps{Store: entitytest.Store(t)}
 	eng := New(st, task.AutoResolver{})
-	tr := Trigger{
+	tr := rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}
 	if err := eng.InstallTriggerAs(t.Context(), "walter@example.com", tr); err != nil {

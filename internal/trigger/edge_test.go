@@ -5,6 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/action"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -19,15 +23,15 @@ func ci(t *testing.T, store entity.Store, state string) {
 
 // onWhen builds the canonical edge trigger: on CI going green, if `when` holds, ship every
 // reviewed PR.
-func onWhen(when *Formula) Trigger {
-	return Trigger{
+func onWhen(when *match.Formula) rules.Trigger {
+	return rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			On:      MatchWhen(Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
+		Condition: condition.Condition{
+			On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
 			When:    when,
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}
 }
 
@@ -108,7 +112,7 @@ func TestOnDoesNotReFireWhileItHolds(t *testing.T) {
 func TestOnIsGuardedByWhen(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	when := MatchWhen(Match{"path": pathOf("demo", "notion", "*"), "value": map[string]any{"ok": true}})
+	when := match.MatchWhen(match.Match{"path": pathOf("demo", "notion", "*"), "value": map[string]any{"ok": true}})
 	if err := eng.AddTrigger(onWhen(when)); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -176,13 +180,13 @@ func TestOnWithAPinnedIDReadsItsPredicate(t *testing.T) {
 	rel := entity.RefAt("ci", "status", "release")
 
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			On:      MatchWhen(Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "release"), "value": map[string]any{"state": "green"}}),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -206,13 +210,13 @@ func TestOnWithAPinnedIDReadsItsPredicate(t *testing.T) {
 func TestWhenWithAPinnedIDBlocksOnItsPredicate(t *testing.T) {
 	store := entitytest.Store(t)
 	eng := New(store, task.AutoResolver{})
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name: "ship",
-		Condition: Condition{
-			When:    MatchWhen(Match{"path": pathOf("ci", "status", "build"), "value": map[string]any{"state": "green"}}),
-			Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
+		Condition: condition.Condition{
+			When:    match.MatchWhen(match.Match{"path": pathOf("ci", "status", "build"), "value": map[string]any{"state": "green"}}),
+			Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "reviewed"}},
 		},
-		Action: Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
+		Action: action.Action{Patch: entity.Obj{"stage": "shipped"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
@@ -238,10 +242,10 @@ func TestSubjectDispatchIsUnchangedAlongsideOn(t *testing.T) {
 	if err := eng.AddTrigger(onWhen(nil)); err != nil {
 		t.Fatalf("AddTrigger(on): %v", err)
 	}
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
-		Action:    Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Action:    action.Action{Patch: entity.Obj{"stage": "reviewed"}.Payload()},
 	}); err != nil {
 		t.Fatalf("AddTrigger(subject): %v", err)
 	}
@@ -291,17 +295,17 @@ func TestEdgeReadsOneSnapshot(t *testing.T) {
 // A charter that cannot mean what it says fails at INSTALL. `on` is a predicate over state,
 // asked at two revisions, and each of these asks it for something state cannot answer.
 func TestAddTriggerRejectsBadOn(t *testing.T) {
-	cases := map[string]Condition{
+	cases := map[string]condition.Condition{
 		"on opening on a wildcard": {
-			On:      MatchWhen(mm("*.status.*")),
+			On:      match.MatchWhen(mm("*.status.*")),
 			Subject: mm("demo.pr.*"),
 		},
 		"on carrying op": {
-			On:      MatchWhen(Match{"path": pathOf("ci", "status", "*"), "op": "set"}),
+			On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "op": "set"}),
 			Subject: mm("demo.pr.*"),
 		},
 		"on with a subject that cannot select": {
-			On:      MatchWhen(mm("ci.status.*")),
+			On:      match.MatchWhen(mm("ci.status.*")),
 			Subject: mm("*.pr.*"), // opens on a wildcard — a selection starts at a place
 		},
 	}
@@ -310,7 +314,7 @@ func TestAddTriggerRejectsBadOn(t *testing.T) {
 			store := entitytest.Store(t)
 			eng := New(store, task.AutoResolver{})
 			// An action, so the refusal is the condition's and not "the action does nothing".
-			err := eng.AddTrigger(Trigger{Name: "t", Condition: cond, Action: seenAction()})
+			err := eng.AddTrigger(rules.Trigger{Name: "t", Condition: cond, Action: seenAction()})
 			if err == nil {
 				t.Fatal("installed a condition that cannot mean what it says")
 			}
@@ -323,16 +327,16 @@ func TestAddTriggerRejectsBadOn(t *testing.T) {
 // null when unset (omitzero is inert on a custom-codec field, which is why Condition's codec
 // is hand-written).
 func TestConditionOnRoundTrips(t *testing.T) {
-	in := Condition{
-		On:      MatchWhen(Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
-		When:    MatchWhen(mm("demo.notion.*")),
+	in := condition.Condition{
+		On:      match.MatchWhen(match.Match{"path": pathOf("ci", "status", "*"), "value": map[string]any{"state": "green"}}),
+		When:    match.MatchWhen(mm("demo.notion.*")),
 		Subject: mm("demo.pr.*"),
 	}
 	node, err := in.ToTonyIR()
 	if err != nil {
 		t.Fatalf("ToTonyIR: %v", err)
 	}
-	var out Condition
+	var out condition.Condition
 	if err := out.FromTonyIR(node); err != nil {
 		t.Fatalf("FromTonyIR: %v", err)
 	}
@@ -343,7 +347,7 @@ func TestConditionOnRoundTrips(t *testing.T) {
 		t.Fatalf("when did not survive alongside on: %#v", out.When)
 	}
 
-	bare := Condition{Subject: mm("demo.pr.*")}
+	bare := condition.Condition{Subject: mm("demo.pr.*")}
 	n, err := bare.ToTonyIR()
 	if err != nil {
 		t.Fatalf("ToTonyIR: %v", err)
@@ -358,7 +362,7 @@ func TestConditionOnRoundTrips(t *testing.T) {
 // stream reports it where it stands — so the skip has to count it, or the rule sleeps through
 // its subjects going away (git-issue ga22z20vh12krhbcn1n0).
 func TestAWriteAboveWhatARuleReadsTouchesIt(t *testing.T) {
-	rule := Trigger{Name: "review", Condition: Condition{Subject: mm("demo.pr.*")}}
+	rule := rules.Trigger{Name: "review", Condition: condition.Condition{Subject: mm("demo.pr.*")}}
 	for _, c := range []struct {
 		ref  entity.Ref
 		want bool
@@ -372,7 +376,7 @@ func TestAWriteAboveWhatARuleReadsTouchesIt(t *testing.T) {
 		{entity.RefAt(entity.ViffRoot), false},
 	} {
 		commit := entity.Commit{Rev: 1, Changes: []entity.Event{{Ref: c.ref, Op: entity.Delete, Rev: 1}}}
-		if got := rule.touches(commit); got != c.want {
+		if got := rule.Touches(commit); got != c.want {
 			t.Errorf("a change at %s touches a rule reading demo.pr = %v, want %v", c.ref, got, c.want)
 		}
 	}

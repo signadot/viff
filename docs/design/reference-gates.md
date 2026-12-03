@@ -23,10 +23,16 @@ its prose broke is worse than a gate with no prose.
 An `id` is how an answer is spelled, and a name that the rule reads. A question whose options
 are three ids is answered by guessing. So an option carries `says`.
 
-## `onDenied` belongs to the gate
+## `onDenied` belongs to the rule
 
-A no is the outcome of the gate. Two gates refuse for different reasons, and each says what its
-own refusal means.
+The gates settle one thing between them: a yes or a no. A yes runs the rule's `action`, so a no
+runs the rule's `onDenied`, beside it. A gate is then a question and nothing else.
+
+It was a field of the gate, so that two gates refusing for different reasons could each say what
+its own refusal means. That put an action inside every question, ran one per refusing gate in
+the order the answers arrived, and still could not tell a gate's `hold` from its `deny`. The
+rule's `onDenied` runs once and reads which gate refused and on which option (`denied`), which
+says more with one action.
 
 ## A moot question is withdrawn
 

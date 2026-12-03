@@ -14,7 +14,7 @@ import (
 // names you, and not one you raised. Its asker reads their own ask on the docket and does not find
 // it among their questions; whom it names does; a vote waits on every person but its asker.
 func TestTheQuestionsPutToYouAreWhatWaitsOnYou(t *testing.T) {
-	srv, ts := asking(t)
+	srv, ts := askingViff(t)
 	const victor, oscar = "user:victor@example.com", "user:oscar@example.com"
 	land := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Merge?", to: [oscar@example.com]}`))
 	lunch := askID(t, ask(t, oscar, ts.URL, `{name: lunch, question: "Lunch at noon?"}`))

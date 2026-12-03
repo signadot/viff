@@ -8,6 +8,10 @@ import (
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/condition"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/task"
@@ -33,9 +37,9 @@ func TestARestoredRuleKeepsAskingForItsWatch(t *testing.T) {
 	first := entitytest.StoreAt(t, addr)
 	eng := New(first, task.AutoResolver{})
 	for _, name := range []string{"review", "other"} {
-		if err := eng.AddTrigger(Trigger{
+		if err := eng.AddTrigger(rules.Trigger{
 			Name:      name,
-			Condition: Condition{Subject: Match{"path": pathOf("demo", name, "*"), "value": map[string]any{"stage": "open"}}},
+			Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", name, "*"), "value": map[string]any{"stage": "open"}}},
 			Action:    setStage("reviewed"),
 		}); err != nil {
 			t.Fatalf("AddTrigger %s: %v", name, err)
@@ -57,7 +61,7 @@ func TestARestoredRuleKeepsAskingForItsWatch(t *testing.T) {
 			t.Fatalf("arming %s says %q; want the refusal, asked again", p.Rule, p.Cause)
 		}
 	}
-	if n := back.NotesOn(Trigger{Name: "review"}); n.Waits == "" || !n.Arming {
+	if n := back.NotesOn(rules.Trigger{Name: "review"}); n.Waits == "" || !n.Arming {
 		t.Fatalf("notes = %+v; want the rule arming, with what the store is doing", n)
 	}
 
@@ -95,9 +99,9 @@ func TestArmingSaysWhatTheStoreIsDoing(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -136,9 +140,9 @@ func TestReadyClosesWhenARuleIsRemovedWhileArming(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -166,9 +170,9 @@ func TestAFailedWatchReleasesTheWait(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng := New(store, task.AutoResolver{})
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
@@ -195,20 +199,20 @@ func TestReadyFollowsARuleThroughALift(t *testing.T) {
 	store.Set(entity.WatchInLine, nil)
 	eng, tbl := suspending(t, store, "user:tester")
 	eng.ObserveScoped(t.Context())
-	if err := eng.AddTrigger(Trigger{
+	if err := eng.AddTrigger(rules.Trigger{
 		Name:      "review",
-		Condition: Condition{Subject: Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
+		Condition: condition.Condition{Subject: match.Match{"path": pathOf("demo", "pr", "*"), "value": map[string]any{"stage": "open"}}},
 		Action:    setStage("reviewed"),
 	}); err != nil {
 		t.Fatalf("AddTrigger: %v", err)
 	}
 	waitArmingSays(t, eng, "review", "in line at the store")
 	ready := eng.Ready("review")
-	s, err := NewSuspension("", "review", "*", false)
+	s, err := suspend.New("", "review", "*", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Held = map[string]Holder{"user:tester": {Why: "testing"}}
+	s.Held = map[string]suspend.Holder{"user:tester": {Why: "testing"}}
 	tbl.Put(s)
 	tbl.Lift(s.ID())
 	waitArmingSays(t, eng, "review", "in line at the store")

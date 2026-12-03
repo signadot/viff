@@ -53,11 +53,24 @@ spawn:
 | Tool | What it does | Step |
 |---|---|---|
 | `linear-issue-create` | creates an issue in a team, named by its key, with a title and description; the task reads back the identifier (`ENG-42`) and url | `linear-issue.create`, with `team` |
+| `linear-issue-update` | changes an issue, by its identifier: its title, its description, or both. What it does not name stays as it is, and an update that names neither is refused. | `linear-issue.update`, with `issue` |
+| `linear-issue-list` | reads a team's open issues, by the team's key, most recently changed first: each one's identifier, title, state, priority, labels, assignee, and when it last changed. Open is every state that is neither completed nor canceled. It reads the first 500 and says so. | `linear-issue.list`, with `team` |
+| `linear-issue-read` | reads one issue by its identifier: its state, priority, author, assignee, labels, project, cycle and parent, its description, and its comments, oldest first. It reads the newest 100 comments, and says so where the issue has older ones. | `linear-issue.read`, with `issue` |
 | `linear-issue-comment` | comments on an issue, by its identifier | `linear-issue.comment`, with `issue` |
 | `linear-issue-close` | closes an issue, by its identifier: the issue moves to its team's completed state | `linear-issue.close`, with `issue` |
 
-Every verb is a step. In a row or a shape, `team` is the team's key and `issue` is the
-identifier, as a person types them. A script calls the same tools with `viff-call-tool`, and the
+Every verb is a step, the reads too: what Linear holds is not the task's until it is read, and
+a row can keep a task from it. A title, a description and a comment are other people's words,
+and they come into the task's context as written, indented and held to a size as GitHub's are
+([github](github.md#what-a-task-can-do)). In a row or a shape, `team` is the team's key
+and `issue` is the identifier, as a person types them, so `list: {team: ENG}` gives one team's
+list and `read: {issue: !glob "ENG-*"}` that team's issues.
+
+An issue is acted on by its identifier as it is now. Linear answers for a uuid, and for the
+identifier an issue had before it moved to another team, with the issue under its present
+identifier; the step was decided on the name the task gave, so `update`, `read`, `comment` and
+`close` refuse such a name and say the identifier the issue has. An issue or a team that is not
+there, or that the credential cannot see, is a refusal too, which the task plans again on. A script calls the same tools with `viff-call-tool`, and the
 same environment and rows decide them.
 
 ## Where the credential lives

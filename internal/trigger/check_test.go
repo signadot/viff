@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
@@ -14,7 +15,7 @@ import (
 // of it afterwards.
 func TestCheckIsAnInstallThatWritesNothing(t *testing.T) {
 	store := entitytest.Store(t)
-	confine, err := ParseAt("repos.r")
+	confine, err := match.ParseAt("repos.r")
 	if err != nil {
 		t.Fatal(err)
 	}

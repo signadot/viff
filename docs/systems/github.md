@@ -18,7 +18,8 @@ discussions, workflow runs and comments, and with `-alerts` its Dependabot alert
 
 `requestedReviewers` holds a person until they submit a review, and again when one is requested
 of them anew, so a login in it means the pull request is waiting on that person. Their reviews
-are not reflected: a task reads them with `github-read-pr`.
+are not reflected: a task reads them with `github-read-pr`, which also reads the pull request's
+comments at the forge, so a task with no store to read has them too.
 
 A review comment's `diffHunk` ends at the line it is on, so a task asked to address "rename
 this" reads what "this" is. The iod keeps the hunk's last 20 lines, or a multi-line comment's
@@ -90,17 +91,25 @@ branch this run did not push whatever the rows say.
 | `github-create-pr` | opens a pull request from a branch the task pushed into a base, as a draft when it says `draft: true`; if one is already open from that branch, it finds that one | `github.create-pr`, with `repo`, `base`, `head`, `draft` |
 | `github-update-pr` | changes the open pull request from a branch the task pushed: its title, body or base. What it does not name stays as it is. | `github.update-pr`, with `repo`, `head`, and `base` when it moves the base |
 | `github-list-prs` | reads the open pull requests, most recently changed first: each one's number, title, author, branches, last change, and whom a review is requested from. It stops at 500 and says so. | `github.list-prs`, with `repo` |
-| `github-read-pr` | reads one pull request by its number: its fields, whom a review is requested from, the reviews given so far, what CI says of its head (check runs and commit statuses: failing and unfinished by name and link, passing and skipped counted), and its description | `github.read-pr`, with `repo`, `pr` |
+| `github-read-pr` | reads one pull request by its number: its fields, whom a review is requested from, the reviews given so far, what CI says of its head (check runs and commit statuses: failing and unfinished by name and link, passing and skipped counted), its description, and its comments, oldest first: those on its conversation, then those on lines of its diff. Each comment has its id, and one on the diff its file and line and the comment it replies to; an outdated one names the line it was made on. It reads the first 500 of each kind and says so. | `github.read-pr`, with `repo`, `pr` |
 | `github-comment-pr` | comments on a pull request's conversation, by its number, open, closed or merged. A number that is an issue is refused, naming `github-issue-comment`, and one that is nothing is refused as no pull request. | `github.comment-pr`, with `repo`, `pr` |
 | `github-reply-comment` | replies in the thread of an inline review comment, by the pull request's number and the comment's id. A reply to a reply goes into its thread, and the answer names both: `replied in the thread of comment 900 (902 is a reply in it)`. A conversation comment has no thread and is refused, naming `github-comment-pr`; so is a comment whose thread is on another pull request than `pr`, and an id that is no comment. | `github.reply-comment`, with `repo`, `pr`, `comment` |
+| `github-close-pr` | closes a pull request without merging it, by its number. It takes no comment: a task says why with `github-comment-pr` first. One already closed is left as it is, and the answer says so. A merged one is refused, since a close undoes no merge. A number that is an issue is refused, naming `github-issue-close`, and one that is nothing is refused as no pull request. | `github.close-pr`, with `repo`, `pr` |
 
 A pull request must come from a branch this run pushed. A pull request from any other branch
 is refused. Its commits carry the task's trailers, so the iod's copy of the pull request can be
 tied to the task that made it. A script calls the same tools with `viff-call-tool`.
 
 The reads are steps too, as a Slack read is: what the forge holds is not the task's until it is
-read, and a row can keep a task from it. A description and a review are other people's words,
-and they come into the task's context as written. A pull request that is not there is refused,
+read, and a row can keep a task from it. A description, a review and a comment are other
+people's words, and they come into the task's context as written, each indented under the
+line that says whose it is, so none of it reads as a line of the read's own.
+
+A read is held to a size its reader keeps whole. A doer keeps the start of a long tool result
+and drops the rest, so one review or comment is cut at 8 KiB, a description at 24 KiB, the
+reviews at 24 KiB together and the comments of each kind at 32 KiB together, the oldest left
+out first. Failing and unfinished checks are named up to 50, and the rest counted. Each cut says it is one,
+and how much it left out. A pull request that is not there is refused,
 and the task re-plans on it.
 
 A block that names no verbs gives every verb, the reads and the writes alike. A task that only
@@ -132,17 +141,24 @@ The row decides on the `pr` the task named, before the runner reads anything at 
 runner then checks that the comment's thread is on that pull request, and refuses a reply whose
 thread is on another, so a task held to 71 cannot reply on 72 by naming 72's comment.
 
+A close carries its pull request in its step as a comment does, so the same shapes and rows
+hold it: `close-pr: {pr: 71}` gives a task the close of that one pull request. Unlike
+`update-pr`, it does not ask that the pull request be from a branch the task pushed: a task
+given `close-pr` with no `pr` can close any pull request of the repository, so name the `pr`,
+or put an `ask` row on the verb.
+
 A pull request's conversation is an issue's at GitHub, but a comment on it is this system's
-verb: `github-issue-comment` refuses a pull request's number, naming `github-comment-pr`
-([github-issue](github-issue.md)).
+verb: each `github-issue` verb that names a number refuses a pull request's, naming the verb
+here that does it (`github-comment-pr`, `github-read-pr`, `github-update-pr`,
+`github-close-pr`) ([github-issue](github-issue.md)).
 
 ## Where the credential lives
 
 **The iod** needs a fine-grained token or a GitHub App for the repositories it reads. For its
 out half, it needs write access on pull requests and issues.
 
-**The task** holds no credential. The runner opens, updates, reads and comments on pull requests
-with its token for the forge, `GITHUB_TOKEN`. For a GitHub Enterprise Server, set `repos.api: https://<host>/api/v3`
+**The task** holds no credential. The runner opens, updates, reads, comments on and closes pull
+requests with its token for the forge, `GITHUB_TOKEN`. For a GitHub Enterprise Server, set `repos.api: https://<host>/api/v3`
 in the runner's configuration, and `repos.host` to the host.
 
 **The operator** sets a limit on what any task may propose, in the runner's configuration, under each doer whose tasks may use it:
@@ -159,8 +175,9 @@ Viff refuses to install a spawn whose environment gives proposals beyond the cei
 what the ceiling gives; the runner holds each proposal at the act to the environment, the row,
 and then the ceiling.
 
-`comment-pr` and `reply-comment` write at the forge, and a ceiling gives them as it gives any
-verb. A ceiling that lists its verbs, as the one above, lacks them until the operator adds them
-(`comment-pr: {}, reply-comment: {}`). A ceiling block that names no verb
-(`github: {ceiling: {}}`) allows every verb of the system, so an operator who wrote one gives
-tasks these two writes as well, with no change to the configuration.
+`comment-pr`, `reply-comment` and `close-pr` write at the forge, and a ceiling gives them as it
+gives any verb. A ceiling that lists its verbs, as the one above, lacks them until the operator
+adds them (`comment-pr: {}, reply-comment: {}, close-pr: {}`). A ceiling block that names no
+verb (`github: {ceiling: {}}`) allows every verb of the system, so an operator who wrote one
+gives tasks these three writes as well, with no change to the configuration: a runner upgraded
+to a release with `close-pr` lets its tasks close pull requests under such a ceiling.

@@ -13,7 +13,7 @@ import (
 // viffd registers is a row there, every row is a route, and where a registration names a body
 // the row names the same Go type, in the file that declares it.
 func TestTheAPIDocIsTheRouteTable(t *testing.T) {
-	types := schemaTypes(t, "../../pkg/api", "../../pkg/entity", "../trigger", "../../pkg/task", "../../pkg/runner", "../../pkg/io", "../resolver", "../../pkg/launch", "../../pkg/systems")
+	types := schemaTypes(t, "../../pkg/api", "../../pkg/entity", "../trigger", "../trigger/rules", "../trigger/flowtree", "../trigger/strata", "../trigger/action", "../trigger/gate", "../trigger/condition", "../trigger/match", "../../pkg/task", "../../pkg/runner", "../../pkg/io", "../resolver", "../../pkg/launch", "../../pkg/systems")
 	rows := docRows(t, "../../pkg/api/doc.go")
 
 	srv := testServer(t)

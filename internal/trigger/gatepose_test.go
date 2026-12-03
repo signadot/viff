@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/internal/trigger/gate"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -19,7 +21,7 @@ func asked(t *testing.T, pose string, subject entity.Obj) string {
 	t.Helper()
 	store := entitytest.Store(t)
 	res := &captureResolver{}
-	eng := gated(t, store, res, Gate{Name: "approval", Mode: "ask", Pose: pose})
+	eng := gated(t, store, res, gate.Gate{Name: "approval", Mode: "ask", Pose: pose})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.Start(ctx)
@@ -56,7 +58,7 @@ func TestAPoseWithNoExpressionIsItsOwnText(t *testing.T) {
 func TestAPoseThatWillNotExpandStillAsks(t *testing.T) {
 	store := entitytest.Store(t)
 	res := &captureResolver{}
-	eng := gated(t, store, res, Gate{Name: "approval", Mode: "ask", Pose: "Deploy $[nosuchname.x]?"})
+	eng := gated(t, store, res, gate.Gate{Name: "approval", Mode: "ask", Pose: "Deploy $[nosuchname.x]?"})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng.Start(ctx)
@@ -74,7 +76,7 @@ func TestAPoseThatWillNotExpandStillAsks(t *testing.T) {
 // `pose` is words for somebody to read, so a gate that asks nobody may not carry one: written on
 // an auto gate it would be a sentence nothing ever shows.
 func TestAnAutoGateMayNotCarryAPose(t *testing.T) {
-	err := Gate{Name: "approval", Mode: "auto", Pose: "Approve this?"}.validate()
+	err := gate.Gate{Name: "approval", Mode: "auto", Pose: "Approve this?"}.Validate()
 	if err == nil || !strings.Contains(err.Error(), "mode: ask") {
 		t.Errorf("validate = %v, want it refused with the spelling that works", err)
 	}
@@ -83,7 +85,7 @@ func TestAnAutoGateMayNotCarryAPose(t *testing.T) {
 // And a gate that says nothing but its words is asked: `pose` implies `ask`, as a threshold,
 // options and a deadline already do.
 func TestAPoseImpliesAsk(t *testing.T) {
-	m, err := Gate{Name: "approval", Pose: "Approve this?"}.mode()
+	m, err := gate.Gate{Name: "approval", Pose: "Approve this?"}.ModeOf()
 	if err != nil || !m.Blocks() {
 		t.Errorf("mode = %v (%v), want ask implied by the words", m, err)
 	}
@@ -103,7 +105,7 @@ func TestACharterMayCarryAPose(t *testing.T) {
 		t.Fatalf("parsing the charter: %v", err)
 	}
 	for _, rule := range doc.Values {
-		if err := CheckFields(rule); err != nil {
+		if err := rules.CheckFields(rule); err != nil {
 			t.Fatalf("a gate with a pose is refused: %v", err)
 		}
 	}

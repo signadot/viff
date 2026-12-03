@@ -43,7 +43,8 @@ func TestAStartWhoseReadsFailedIsAskedAgain(t *testing.T) {
 	// watch is refused.
 	ph := entitytest.NewPhased(raw)
 	ph.Set(entity.WatchRefused, errFor("context deadline exceeded"))
-	fs := &failReads{Store: ph, on: true}
+	fs := &failReads{Store: ph}
+	fs.on.Store(true)
 	second := serverWith(t, runnerdtest.Scripted, fs)
 	second.retryWait = 10 * time.Millisecond
 	second.restoreWait = 10 * time.Millisecond
@@ -69,7 +70,7 @@ func TestAStartWhoseReadsFailedIsAskedAgain(t *testing.T) {
 	}
 
 	// The store answers: every phase completes, and what it restores is there.
-	fs.on = false
+	fs.on.Store(false)
 	ph.Set(entity.WatchOpen, nil)
 	deadline := time.After(3 * time.Second)
 	for len(second.Restoring()) > 0 {
