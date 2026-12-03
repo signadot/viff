@@ -353,9 +353,18 @@ that exists today on the other, so each can be tested beside the old engine befo
      applied or rejected whole, so this comes for free.
    - **Prune uninstalls the charters a request leaves out, and cancels their tasks first.**
      The queue's prune takes them off the heads and cancels nothing.
-   - **The base charter and the system charters**, which the server installs itself, as the
-     system, at every start, and installs again later where one waited for something. With
-     the option they still go to the old engine.
+   - **The base charter and the system charters: decided by Scott, 2026-12-03, and
+     built.** With the option the start adds each to the queue as the system and waits for
+     its answer (`Server.installAsSystemQueued`); the reconciler runs their rules and the
+     old engine is given none. One rejected for want of its io or runner waits and is added
+     again when one is registered, as today. Tested: the base charter's rules, levels and
+     schedules stand as the system's and a tick is derived into the clock by the reconciler
+     (`TestTheBaseCharterIsInstalledThroughTheQueueAtStart`); a system charter that waits for
+     its io (`TestASystemCharterRejectedAtStartWaitsForItsIO`); three breakages, noticed.
+     Not built: taking down a system charter the config no longer names
+     (`pruneSystemCharters` reads the old engine's packages, and sees none of these). And a
+     store that already holds the base charter as the old engine's records would have both
+     engines run it: that is the switch's to settle, not this option's.
    - **`wait`**: an install can wait for its rules to be armed. A request that is applied has
      nothing left to wait for.
 6. The removal, and the end-to-end tests: about a hundred test files in `internal/trigger`

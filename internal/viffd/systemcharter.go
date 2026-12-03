@@ -4,7 +4,11 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"time"
 
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -84,6 +88,15 @@ func (s *Server) installAsSystem(what string, data []byte) error {
 		fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
 		return err
 	}
+	if s.firings != nil {
+		// Rules run as records: the system's charters are requests on the queue like anybody's,
+		// added as the system, and the reconciler runs their rules. The old engine is given none.
+		if err := s.installAsSystemQueued(docs); err != nil {
+			fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
+			return err
+		}
+		return nil
+	}
 	release, err := s.lockCharter(s.ctxOrBackground())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
@@ -93,6 +106,32 @@ func (s *Server) installAsSystem(what string, data []byte) error {
 	if _, _, err := s.installCharterAs(entity.As(s.Store, entity.SystemCharter), "", "", docs); err != nil {
 		fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
 		return err
+	}
+	return nil
+}
+
+// installAsSystemQueued adds one of the system's charters to the queue as the system, and
+// waits for its answer: an error where it is rejected, with why, which is what a charter
+// waiting for its ios or runners is told again each time one is registered.
+func (s *Server) installAsSystemQueued(docs []*ir.Node) error {
+	groups, err := charterFiles(docs, "")
+	if err != nil {
+		return err
+	}
+	req, err := requestOf(groups, "", "")
+	if err != nil {
+		return err
+	}
+	n, err := queue.Add(s.firings.system, entity.SystemCharter, req)
+	if err != nil {
+		return err
+	}
+	answer, err := queue.Wait(s.ctxOrBackground(), s.firings.system, n, 10*time.Millisecond)
+	if err != nil {
+		return fmt.Errorf("request %d was added and is not answered yet: %w", n, err)
+	}
+	if answer.Outcome != queue.Applied {
+		return fmt.Errorf("request %d was rejected: %s", n, answer.Why)
 	}
 	return nil
 }

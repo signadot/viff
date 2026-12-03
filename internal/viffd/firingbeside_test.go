@@ -276,3 +276,109 @@ func TestAQueuedChartersOutboxIsHeldOutWhileItIsDeclared(t *testing.T) {
 		t.Error("the io answers in the outbox of a charter that is uninstalled")
 	}
 }
+
+// The base charter, where rules run as records: the start adds it to the queue as the system,
+// the reconciler runs its rules and the old engine is given none of them, and its schedules
+// are the system's. A tick of the minutely schedule is derived into the clock by the
+// reconciler, which is the only engine that has the rule.
+func TestTheBaseCharterIsInstalledThroughTheQueueAtStart(t *testing.T) {
+	srv, _, system := recordsServer(t)
+	eventually(t, "the base charter applied", func() bool {
+		hs, err := queue.Heads(system)
+		return err == nil && hs[""].Rules["clock"] != 0 && hs[""].Rules["calendar"] != 0
+	})
+	hs, err := queue.Heads(system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []string{"ticks", "calendar", "asks"} {
+		if hs[""].Levels[level] == nil {
+			t.Errorf("the root's head has no level %q", level)
+		}
+	}
+	rev := queue.Rev{At: "", Rule: "clock", N: hs[""].Rules["clock"]}
+	if _, owner, ok, err := queue.Content(system, rev); err != nil || !ok || !entity.IsSystem(owner) {
+		t.Errorf("the clock's revision: owner %q ok=%v err=%v, want the system's", owner, ok, err)
+	}
+	for _, old := range srv.Eng.Triggers() {
+		if old.Name == "clock" || old.Name == "calendar" {
+			t.Errorf("the old engine has the base charter's rule %q", old.Name)
+		}
+	}
+	for _, name := range []string{"minutely", "hourly", "daily", "weekly"} {
+		ref := schedule.Ref(schedule.RecordID("", name))
+		if _, ok, err := system.Get(ref); err != nil || !ok {
+			t.Errorf("the schedule %s: stands=%v err=%v", name, ok, err)
+			continue
+		}
+		if who, err := entity.ActsAs(srv.Store, ref); err != nil || !entity.IsSystem(who) {
+			t.Errorf("the schedule %s acts as %q (%v), want the system", name, who, err)
+		}
+	}
+	// A tick, and the clock.
+	// Two minutes from now is past the schedule's next instant, so a tick is due: written as
+	// the schedule, which acts as the owner on its record, the system.
+	if err := srv.tickAt(schedule.RecordID("", "minutely"), time.Now().Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _, _ := system.Get(schedule.Ref(schedule.RecordID("", "minutely"))); len(schedule.Standing(rec.Payload)) != 1 {
+		t.Fatalf("the minutely schedule has %d ticks standing, want the one just written", len(schedule.Standing(rec.Payload)))
+	}
+	eventually(t, "the clock derived from the tick", func() bool {
+		e, ok, err := system.Get(entity.ViffRef(schedule.System, "time"))
+		return err == nil && ok && entity.Str(e.Payload, "time") != ""
+	})
+	// Installed again, as at the next start: one more request, and the same revisions.
+	if err := srv.installAsSystem("the base charter", baseCharter); err != nil {
+		t.Fatal(err)
+	}
+	again, err := queue.Heads(system)
+	if err != nil || again[""].Rules["clock"] != hs[""].Rules["clock"] || again[""].Rules["calendar"] != hs[""].Rules["calendar"] {
+		t.Errorf("installed again, the root's rules are %v (%v), want %v", again[""].Rules, err, hs[""].Rules)
+	}
+}
+
+// A system charter rejected at start for want of the io it sends to waits, and is applied
+// when the io is registered: through the queue both times, as the system.
+func TestASystemCharterRejectedAtStartWaitsForItsIO(t *testing.T) {
+	srv := serverWith(t, runnerdtest.Scripted, entitytest.Store(t), WithPerms(Perms{ChildGrants: entity.Levels{}}), WithReconciler())
+	srv.SystemCharters = []SystemCharter{{Name: "announce", Text: []byte(
+		`{at: sys.announce, sends: [{from: out.slack, to: slack.ws.out}], rules: [{name: r, condition: {subject: {path: "sys.announce.in.*", value: {a: todo}}}, action: {patch: {a: done}}}]}`)}}
+	srv.Start(t.Context())
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	system := entity.As(srv.Store, entity.SystemDefault)
+	waiting := func() int {
+		srv.systemMu.Lock()
+		defer srv.systemMu.Unlock()
+		return len(srv.systemWaiting)
+	}
+	at := func(addr string) queue.Head {
+		t.Helper()
+		hs, err := queue.Heads(system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hs[addr]
+	}
+	head := func() queue.Head { return at("sys.announce") }
+	// The rejection is said where the request was made, which for the system's is the root.
+	if waiting() != 1 || len(head().Rules) != 0 || !strings.Contains(at("").LastError, "slack.ws.out is no io's out place") {
+		t.Fatalf("after the start: %d charters waiting, the head %+v, the root's last error %q; want one waiting, nothing applied, and the rejection said",
+			waiting(), head(), at("").LastError)
+	}
+	if resp := installIO(t, ts, "user:ana@example.com", map[string]any{
+		"name": "workspace", "root": "slack", "url": "http://slack-iod:9801",
+		"owns": []any{map[string]any{"at": "slack.ws"}},
+		"out":  map[string]any{"places": []any{slackOut}, "as": slackIO},
+	}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("io install: %s: %s", resp.Status, bodyOf(t, resp))
+	}
+	eventually(t, "the system charter applied once its io stands", func() bool { return waiting() == 0 && head().Rules["r"] != 0 })
+	if _, owner, ok, err := queue.Content(system, queue.Rev{At: "sys.announce", Rule: "r", N: head().Rules["r"]}); err != nil || !ok || !entity.IsSystem(owner) {
+		t.Errorf("the rule's revision: owner %q ok=%v err=%v, want the system's", owner, ok, err)
+	}
+	if write(srv.Store, slackIO, entity.RefAt("sys", "announce", "out", "slack", "m1"+viffio.StatusSuffix), entity.Obj{"posted": "x"}) != nil {
+		t.Error("the io cannot answer in the system charter's outbox")
+	}
+}
