@@ -202,6 +202,12 @@ func Processed(r entity.Reader) (int64, error) {
 	return num(entity.Get(e.Payload, "processed")), nil
 }
 
+// ProcessedIs is the condition that the processor has got exactly as far as n: no request has
+// been answered since the heads were read at n, so they stand as read.
+func ProcessedIs(n int64) entity.Require {
+	return entity.Require{At: queueRef.At(), Pattern: entity.Obj{"processed": n}.Payload()}
+}
+
 // Add puts a request in the queue for by, and answers its revision. It is one commit: the
 // record at n is created, sealed for by, if n-1 stands and n does not. Of two that try for the
 // same n one lands, and the other tries n+1.

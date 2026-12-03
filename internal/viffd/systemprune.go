@@ -2,12 +2,15 @@ package viffd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
+	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -37,6 +40,10 @@ import (
 func (s *Server) pruneSystemCharters() {
 	named, ok := s.systemChartersNamed()
 	if !ok {
+		return
+	}
+	if s.firings != nil {
+		s.pruneQueuedSystemCharters(named)
 		return
 	}
 	release, err := s.lockCharter(s.ctxOrBackground())
@@ -153,4 +160,90 @@ func (s *Server) systemChartersNamed() (map[string]bool, bool) {
 		}
 	}
 	return named, true
+}
+
+// pruneQueuedSystemCharters is pruneSystemCharters where rules run as records: the system's
+// charters are those the queue's heads hold a rule revision of that acts as the system's
+// charters, and one the config no longer names is uninstalled by a request, as the system,
+// its rules cancelled; then what it kept at its address goes.
+func (s *Server) pruneQueuedSystemCharters(named map[string]bool) {
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "viff: system charters the config dropped: %v\n", err)
+		return
+	}
+	var gone []string
+	for at, h := range heads {
+		if at == "" || named[at] {
+			continue
+		}
+		for name, n := range h.Rules {
+			_, owner, ok, err := queue.Content(s.firings.system, queue.Rev{At: at, Rule: name, N: n})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "viff: system charters the config dropped: %v\n", err)
+				return
+			}
+			if ok && owner == entity.SystemCharter {
+				gone = append(gone, at)
+				break
+			}
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(gone)))
+	go func() {
+		for _, at := range gone {
+			if err := s.dropQueuedSystemCharter(at); err != nil {
+				fmt.Fprintf(os.Stderr, "viff: system charter at %s, which the config no longer names: %v\n", at, err)
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "viff: system charter at %s: taken down, as the config no longer names it\n", at)
+		}
+	}()
+}
+
+// dropQueuedSystemCharter uninstalls the charter at one address by a request, as the system's
+// charters, and then removes what stands at the address while no charter stands at or under
+// it: one write, conditional on the queue having answered nothing since the heads were read,
+// and tried again where it has.
+func (s *Server) dropQueuedSystemCharter(at string) error {
+	system, ctx := s.firings.system, s.ctxOrBackground()
+	n, err := queue.Add(system, entity.SystemCharter, queue.Request{Kind: queue.Uninstall, At: at, Cancel: true, Only: true})
+	if err != nil {
+		return err
+	}
+	a, err := queue.Wait(ctx, system, n, 10*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	if a.Outcome != queue.Applied {
+		return errors.New(a.Why)
+	}
+	segs, err := entity.PathSegs(at)
+	if err != nil {
+		return err
+	}
+	for ctx.Err() == nil {
+		done, err := queue.Processed(system)
+		if err != nil {
+			return err
+		}
+		standing, err := s.chartersStanding()
+		if err != nil {
+			return fmt.Errorf("taken down, and what it kept there stands: which charters stand at and under it could not be read: %w", err)
+		}
+		for _, other := range standing {
+			if o, err := entity.PathSegs(other); err == nil && entity.Under(segs, o, entity.Literal) {
+				return nil // a charter stands there, and what is at the address is its own
+			}
+		}
+		committed, _, err := entity.As(s.Store, entity.SystemCharter).Write(entity.Write{At: entity.RefAt(segs...).At(), Value: entity.Removed(),
+			When: []entity.Require{queue.ProcessedIs(done)}})
+		if err != nil {
+			return fmt.Errorf("taken down, and what it kept there stands: %w", err)
+		}
+		if committed {
+			return nil
+		}
+	}
+	return ctx.Err()
 }
