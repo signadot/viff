@@ -355,3 +355,29 @@ func TestAToolRefusesWhatItDoesNotTake(t *testing.T) {
 		}
 	}
 }
+
+// A READ'S `comment` IS NOT OF ITS STEP: the step is the issue's, with or without it, so who may
+// read the issue may read each comment of it. What is no id is refused before the runner is asked.
+func TestAnIssueReadsCommentIsNotOfItsStep(t *testing.T) {
+	github := &workspace.Tree{Repo: workspace.Repo{Repo: runner.Repo{Repo: "example/app"}, Remote: "https://github.com/example/app.git"}}
+	ws := &workspace.Workspace{Branch: "viff/auto/t1", Trees: []*workspace.Tree{github}}
+	read := githubIssueVerb(&delivery.Client{}, ws, []string{github.Repo.Name()}, githubIssueReadTool, delivery.OpGitHubIssueRead, task.StepGitHubIssueRead)
+	without, _ := read.Fields(map[string]any{"issue": 7})
+	with, ok := read.Fields(map[string]any{"issue": 7, "comment": 7292831681.0})
+	if !ok || !maps.Equal(with, without) || with["issue"] != "7" {
+		t.Errorf("the step's fields with a comment: %v, %v, want those without: %v", with, ok, without)
+	}
+	// What is no id derives no step, so nobody is asked about a call that is then refused.
+	no := map[string]any{"issue": 7, "comment": "the second one"}
+	if f, ok := read.Fields(no); ok {
+		t.Errorf("a comment that is no id derives %v, want no fields", f)
+	}
+	out, blocked, err := read.Do(t.Context(), task.ToolUse{Name: githubIssueReadTool, Input: no})
+	if err != nil || !blocked || out != "refused: `comment` is a comment's id, a number" {
+		t.Errorf("a comment that is no id: %q, %v, %v", out, blocked, err)
+	}
+	// Given as nothing, the read is the issue's.
+	if f, ok := read.Fields(map[string]any{"issue": 7, "comment": 0}); !ok || !maps.Equal(f, without) {
+		t.Errorf("a comment given as nothing: %v, %v", f, ok)
+	}
+}
