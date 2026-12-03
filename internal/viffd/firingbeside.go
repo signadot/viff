@@ -1,17 +1,21 @@
 package viffd
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/schedule"
 )
 
 // What a charter arranges outside its head, where rules run as records (PLAN.md, stage 5,
-// item 5): the records of the schedules it declares. They are written, owned and removed in
+// item 5): the records of the schedules it declares, and what each outbox it declares holds
+// out to the io that reads it. They are written, owned and removed in
 // the commit that applies the request (queue.Queue.Beside), so they stand exactly while the
 // charter does, whatever stops in between. What is kept in memory, a schedule's timer, is
 // set once the commit has landed, and at a start from the records (armSchedules).
@@ -55,6 +59,9 @@ func (b *besides) perms(e entity.PermsEdit) {
 func (s *Server) beside(c queue.Checking) (queue.Beside, error) {
 	b := &besides{store: c.Store, write: entity.Obj{}}
 	if err := s.besideSchedules(b, c); err != nil {
+		return queue.Beside{}, err
+	}
+	if err := s.besideSends(b, c); err != nil {
 		return queue.Beside{}, err
 	}
 	return queue.Beside{Write: b.write, When: b.when, Landed: func() {
@@ -156,6 +163,93 @@ func (s *Server) besideSchedules(b *besides, c queue.Checking) error {
 			}
 			if err := remove(ent); err != nil {
 				return err
+			}
+		}
+	}
+	return nil
+}
+
+// besideSends is the outboxes' part: wherever a request changes what a charter declares it
+// sends, each outbox it now declares is held out to the io that reads the place it sends to,
+// in place of whatever it held out to an io before, and each it no longer declares takes back
+// what it held out. An outbox newly declared is its installer's place where it is nobody's
+// yet, as today (takePlace). What an io's own coming and going does to the outboxes declared
+// for it is the io's (grantOutboxesTo, releaseOutboxesTo), which read the same declarations.
+func (s *Server) besideSends(b *besides, c queue.Checking) error {
+	ats := map[string]bool{}
+	for at := range c.Heads {
+		ats[at] = true
+	}
+	for at := range c.After {
+		ats[at] = true
+	}
+	for _, at := range sortedKeys(ats) {
+		before, after := c.Heads[at].Declare, c.After[at].Declare
+		if entity.Equal(before, after) {
+			continue
+		}
+		was, _ := send.FromNode(before, at) // what stood was checked when it was applied
+		now, err := send.FromNode(after, at)
+		if err != nil {
+			return err
+		}
+		// By outbox: who it was held out to, and who it is to be.
+		type change struct{ from, to string }
+		boxes := map[string]*change{}
+		box := func(from string) *change {
+			if boxes[from] == nil {
+				boxes[from] = &change{}
+			}
+			return boxes[from]
+		}
+		for _, old := range was {
+			if e, ok := ioFor(s.Store, old.To); ok {
+				box(old.From).from = e.Out.As
+			}
+		}
+		for _, cur := range now {
+			e, ok := ioFor(s.Store, cur.To)
+			if !ok {
+				return fmt.Errorf("sends: %s is no io's out place — an outbox sends to a place a "+
+					"registered io reads (`viff iod` lists them, with their `out.places`)", cur.To)
+			}
+			box(cur.From).to = e.Out.As
+		}
+		for _, from := range sortedKeys(boxes) {
+			ch := boxes[from]
+			ref, err := entity.ParseAddr(from)
+			if err != nil {
+				return err
+			}
+			take, give := entity.Levels{}, []entity.Grant(nil)
+			for _, as := range []string{ch.from, ch.to} {
+				if as == "" {
+					continue
+				}
+				for level, names := range outboxLevels(as) {
+					take[level] = append(take[level], names...)
+				}
+			}
+			if ch.to != "" {
+				give = []entity.Grant{{At: entity.SegsOf(ref), Below: true, To: outboxLevels(ch.to)}}
+			}
+			var edit entity.PermsEdit
+			var changes bool
+			if ch.to != "" && !entity.IsSystem(c.By) {
+				edit, changes, err = entity.OwnerGrantEdit(c.Store, ref, c.By, take, give)
+				if errors.Is(err, entity.ErrForbidden) {
+					// Not the installer's to take: held out all the same, as today.
+					fmt.Fprintf(os.Stderr, "viff: outbox: taking %s for %s: %v\n", ref, c.By, err)
+					edit, changes, err = entity.GrantEdit(c.Store, ref, take, give)
+				}
+			} else {
+				edit, changes, err = entity.GrantEdit(c.Store, ref, take, give)
+			}
+			if err != nil {
+				return fmt.Errorf("sends: %s: %w", from, err)
+			}
+			if changes {
+				b.perms(edit)
 			}
 		}
 	}

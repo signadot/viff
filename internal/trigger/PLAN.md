@@ -331,8 +331,19 @@ that exists today on the other, so each can be tested beside the old engine befo
      the cache up anyway (it is noticed in `pkg/entity`).
      Not changed: removing one schedule by name is still the direct write it is today.
    - **A charter's `ttl`.** A timer uninstalls the charter. It could add an uninstall request.
-   - **`sends`.** Installing a declaration also holds out each outbox to the io that reads it.
-     The queue's check reads the declaration; nothing makes the grants.
+   - **`sends`: built 2026-12-03**, the same way as schedules. The head's declaration
+     keeps `sends`; the check refuses a place no registered io reads; and the commit that
+     applies a request holds each outbox it now declares out to its io, in place of what it
+     held out before, takes back what it no longer declares, and makes a new outbox its
+     installer's place (`Server.besideSends`; one record's edit, `entity.OwnerGrantEdit`).
+     An io's own going and coming takes back and gives again from the same declarations
+     (`outboxesTo` reads the heads). Tested over HTTP
+     (`TestAQueuedChartersOutboxIsHeldOutWhileItIsDeclared`); ten breakages, eight noticed.
+     The two that are not change nothing that can be seen: the hook's own refusal of a
+     place no io reads, which the check makes first, and skipping a declaration that did
+     not change.
+     A timer or a cache is set once the commit has landed, by the processor; the answer to
+     the request does not wait for that, so it can come a moment before.
    - **A charter a task installs.** Its rules are marked with the task and the task's
      environment, and a spawn of theirs is held within it. The mark is on the rule as the
      engine holds it, not in what the author wrote; a rule revision's content is what the

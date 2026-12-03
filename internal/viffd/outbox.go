@@ -10,6 +10,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
@@ -188,6 +189,26 @@ func (s *Server) outboxesTo(place string) []send.Send {
 	for _, ent := range entity.Below(s.Store, charter.IsPackage, 2,
 		entity.ViffRoot, charter.System) {
 		for _, send := range send.Of(ent.Payload) {
+			if send.To == place {
+				out = append(out, send)
+			}
+		}
+	}
+	if s.firings == nil {
+		return out
+	}
+	// And those the queue's charters declare, where rules run as records: in address order.
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "viff: the outboxes sending to %s: the charters could not be read: %v\n", place, err)
+		return out
+	}
+	for _, at := range sortedKeys(heads) {
+		sends, err := send.FromNode(heads[at].Declare, at)
+		if err != nil {
+			continue // refused when it was applied; unreachable here
+		}
+		for _, send := range sends {
 			if send.To == place {
 				out = append(out, send)
 			}

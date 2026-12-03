@@ -112,8 +112,7 @@ func TestWhatIsNotCarriedAsRecordsIsRefused(t *testing.T) {
 	_, ts, system := recordsServer(t)
 	rule := `rules: [{name: r, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {seen: true}}}]`
 	for what, c := range map[string][2]string{
-		"a charter's ttl":              {"", `{at: demo, ttl: 1h, reads: [demo], ` + rule + `}`},
-		"a charter's sends":            {"", `{at: demo, sends: [{from: out, to: io.mail.out}], ` + rule + `}`},
+		"a charter's ttl": {"", `{at: demo, ttl: 1h, reads: [demo], ` + rule + `}`},
 	} {
 		code, body := install(t, ts, c[0], c[1])
 		if code != http.StatusNotImplemented || !strings.Contains(body, what) {
