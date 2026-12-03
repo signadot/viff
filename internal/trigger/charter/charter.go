@@ -124,6 +124,11 @@ const (
 	ReadsField           = "reads"
 )
 
+// MadeKey is the field of a rule's bookkeeping on a subject, @sys.charter.<rule>.made, under
+// which its firings mark the writes they made (OBLIGATION-RECORD.md, section 4). No rule is
+// woken by a change there (edge.Look.At).
+const MadeKey = "made"
+
 // Payload builds a declaration's record: the spec, plus the scope when the charter acts in one
 // and the address it was installed at. One builder, so a rule and a stratum cannot drift on
 // either. WHOSE it is, is not in it: that is its owner record's to say, and a second statement
