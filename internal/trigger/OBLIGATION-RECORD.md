@@ -2,8 +2,7 @@
 
 Status: the reconciler is built and tested against stand-ins for rules, runners and asks
 (section 14), and with the real ones (sections 15 to 17); a viffd made `WithReconciler` runs
-it beside the old engine (section 18), and no server is made so by default. Section 18 has a
-defect found there, not fixed. Written 2026-12-02. Section 13 has the decisions and
+it beside the old engine (section 18), and no server is made so by default. Written 2026-12-02. Section 13 has the decisions and
 what is still to confirm.
 
 This is written from first principles, not from the code as it stands, except where it says
@@ -165,7 +164,8 @@ safe:
    writes the patch and the mark as one write to one entity. The mark is on the subject, at
    `@sys.charter.<rule>`, keyed by the firing and naming the position, and it carries the
    derives worked out. That is where the engine already keeps a rule's bookkeeping about a
-   subject, written as the rule, and a rule is not woken by its own bookkeeping there. The
+   subject, written as the rule, and a rule is not woken by its own bookkeeping there. No
+   rule is woken by a mark, its own or another rule's (decided 2026-12-03, section 18). The
    write is conditional on the mark being absent, on the record still owing this position's
    writes, on the revision not being cancelled, and on the suspensions as read. Made a second
    time, by anybody, it writes nothing.
@@ -1054,18 +1054,22 @@ differently. `PLAN.md`, stage 5, items 5 and 6, has what was built and tested, p
 - **The queue's check** is today's vetting (`internal/trigger/vet`), and who may change what
   stands (`bind.Checks`).
 
-**Found here, not fixed: two rules that keep matching one subject never settle.** Section 4
-has a firing's write leave its mark on the subject, and says a rule is not woken by its own
-bookkeeping there. It is woken by another rule's. So two rules whose conditions still hold
-after they act, such as two with a path and no value, fire about the subject in turn for
-ever. Today's engine settles, because a patch that changes nothing writes nothing. The model
-in `design/firing` has one rule and one subject, and does not show it. While they go round,
-the reconciler is never caught up and the queue, which waits for it, applies nothing: not
-even the uninstall of those rules. The reproduction is
-`TestTwoRulesThatKeepMatchingOneSubjectSettle` in viffd, skipped. In an experiment, put back,
-no rule was woken by a commit that changed only bookkeeping under `@sys.charter`, and the
-same charter settled after two firings each. Two decisions are open, and are Scott's: what
-wakes a rule, and whether the queue should wait on a reconciler that may never be caught up.
+**Found here, and fixed: two rules that kept matching one subject never settled.** Section 4
+had a firing's write leave its mark on the subject, and said only that a rule is not woken by
+its own bookkeeping there. It was woken by another rule's mark. So two rules whose conditions
+still held after they acted fired about the subject in turn for ever, where today's engine
+settles, because a patch that changes nothing writes nothing. The model in `design/firing`
+has one rule and one subject, and did not show it. While they went round, the reconciler was
+never caught up and the queue, which waits for it, applied nothing.
+
+Decided by Scott, 2026-12-03: the marks that firings leave wake no rule. A commit whose only
+change to what a rule reads is under `@sys.charter.<any rule>.made` on a subject names
+nobody. Everything else wakes as before: another rule's trouble there, and a lift, which
+writes the suspension's record and no mark.
+
+Still open: rules that each really change what the other reads go round for ever, as today,
+and the queue waits on a reconciler that is then never caught up. Today's throttle
+(`causal`) is not built.
 
 **Not as the design said, or not as today.** Each is Scott's to change.
 
@@ -1082,5 +1086,5 @@ wakes a rule, and whether the queue should wait on a reconciler that may never b
 - **A suspension holds while somebody holds it.** Today it holds only while one of its
   holders may hold the rule, asked each time.
 - **An uninstall answers when the request is applied**, and its rules' tasks are cancelled
-  after. Today it waits for them to end.
+  after. Today it waits for them to end. Accepted by Scott, 2026-12-03.
 - **Not shown**: troubles in the listing, the flow tree, `held` on a rule.
