@@ -233,8 +233,39 @@ func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, re
 		b.WriteString("; milestone " + i.Milestone.Title)
 	}
 	writeDescription(&b, i.Body)
-	writeComments(&b, "on the issue", comments, cut)
+	writeComments(&b, "on the issue", comments, cut, "read one whole by giving this read `comment`, its id")
 	return b.String(), nil
+}
+
+// readGitHubIssueComment is one comment of issue i, by its id, whole: what a read of the issue
+// cut or left out. The comment is read at the repository and checked to be on this issue, since
+// the step was decided on the issue: a task held to one issue reads no comment of another, nor
+// of a pull request, by naming its id. Only a comment past commentMost is cut.
+func readGitHubIssueComment(ctx context.Context, hc *http.Client, token, issues, owner, repo string, i ghIssue, id int64) (out, refused string, err error) {
+	var c struct {
+		ghComment
+		IssueURL string `json:"issue_url"`
+	}
+	err = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/comments/%d", issues, id), nil, &c, readLimit)
+	var st *githubStatus
+	switch {
+	case errors.As(err, &st) && st.Code == http.StatusNotFound:
+		return "", fmt.Sprintf("there is no comment %d at %s/%s", id, owner, repo), nil
+	case err != nil:
+		return "", "", fmt.Errorf("reading comment %d of %s/%s: %w", id, owner, repo, err)
+	}
+	// The issue a comment is on is the number its issue's API url ends in (`…/issues/22`).
+	on, _ := strconv.Atoi(c.IssueURL[strings.LastIndex(c.IssueURL, "/")+1:])
+	if on != i.Number {
+		if on == 0 {
+			return "", fmt.Sprintf("comment %d is not on issue #%d", id, i.Number), nil
+		}
+		return "", fmt.Sprintf("comment %d is on #%d, not on issue #%d", id, on, i.Number), nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "#%d %s (%s) %s\n", i.Number, i.Title, i.State, i.HTMLURL)
+	fmt.Fprintf(&b, "comment %d by %s, %s, as its author wrote it:\n    %s", c.ID, login(c.User), c.CreatedAt, written(c.Body, commentMost))
+	return b.String(), "", nil
 }
 
 // onAPullRequest is what each issue verb that names a number says of one that is a pull
@@ -313,6 +344,21 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 			}
 			switch req.Op {
 			case OpGitHubIssueRead:
+				if req.Field("comment") != "" {
+					id, err := strconv.ParseInt(req.Field("comment"), 10, 64)
+					if err != nil || id <= 0 {
+						return Reply{Refused: fmt.Sprintf("%q is not a comment id", req.Field("comment"))}
+					}
+					out, refused, err := readGitHubIssueComment(ctx, s.http(), tok, issues, owner, name, is, id)
+					switch {
+					case err != nil:
+						return Reply{Error: err.Error()}
+					case refused != "":
+						return Reply{Refused: refused}
+					}
+					fmt.Fprintf(s.Log, "delivery: %s: %s #%d of %s/%s, comment %d\n", tk.ID, req.Op, n, owner, name, id)
+					return Reply{OK: true, Out: out}
+				}
 				out, err := readGitHubIssue(ctx, s.http(), tok, one, owner, name, is)
 				if err != nil {
 					return Reply{Error: err.Error()}
@@ -385,7 +431,7 @@ func linearIssueText(i linear.Issue) string {
 	for _, c := range i.Comments {
 		e := fmt.Sprintf("\n%s %s", c.At, cmp.Or(c.By, "(nobody)"))
 		if strings.TrimSpace(c.Body) != "" {
-			e += ": " + written(c.Body, bodyMost)
+			e += ": " + written(c.Body, commentsMost)
 		}
 		entries = append(entries, e)
 	}

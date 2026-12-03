@@ -382,7 +382,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	for _, r := range reviews {
 		e := fmt.Sprintf("\n%s %s %s", r.SubmittedAt, login(r.User), r.State)
 		if body := strings.TrimSpace(r.Body); body != "" {
-			e += ": " + written(body, bodyMost)
+			e += ": " + written(body, reviewsMost)
 		}
 		entries = append(entries, e)
 	}
@@ -404,28 +404,35 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	if err != nil {
 		return "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	writeComments(&b, "on the conversation", conversation, cut)
+	writeComments(&b, "on the conversation", conversation, cut, "")
 	inline, cut, err := githubPages[ghComment](ctx, hc, token, one+"/comments", prsPerPage, prsMost)
 	if err != nil {
 		return "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	writeComments(&b, "on the diff", inline, cut)
+	writeComments(&b, "on the diff", inline, cut, "")
 	return b.String(), nil
 }
 
 // How much of other people's words one read carries. A doer keeps the head of a long tool result
 // and drops the rest (the viff agent at 256 KiB), so a read is held to under half of that whatever
-// the thread holds: one body is cut at bodyMost, a description at descriptionMost, and the reviews,
-// and the comments of each kind, at reviewsMost and commentsMost together, the oldest left out
-// first. Each cut says it is one. A pull request's read is the largest, four such parts and its
-// checks: 112 KiB and what checksNamed lines come to.
+// the thread holds: a description is cut at descriptionMost, and the reviews, and the comments of
+// each kind, are held to reviewsMost and commentsMost together, the oldest left out first. One
+// review or comment is cut only where it is past that budget by itself: a thread that fits is
+// read whole, however long one comment of it is. Each cut says it is one. A pull request's read
+// is the largest, four such parts and its checks: 112 KiB and what checksNamed lines come to.
 const (
-	bodyMost        = 8 << 10
 	descriptionMost = 24 << 10
 	reviewsMost     = 24 << 10
 	commentsMost    = 32 << 10
 	// checksNamed is how many failing and unfinished checks a read names; the rest are counted.
 	checksNamed = 50
+	// commentMost is where one comment read by its id is cut (github-issue.read with a
+	// `comment`): the read is that comment and two lines, so one comment may be half again as
+	// long as a thread's budget, and the read is still among the smallest.
+	commentMost = 48 << 10
+	// stubsNamed is how many of the comments a read leaves out it still names, each on a line
+	// with its id and size, the newest of them; the rest are counted.
+	stubsNamed = 100
 )
 
 // clip is s cut to most bytes, at a character's edge, saying how much was cut.
@@ -456,7 +463,7 @@ func writeDescription(b *strings.Builder, body string) {
 }
 
 // newest is the last of entries that fit in budget bytes together, and how many before them
-// were left out. The last one is kept whatever its size: each is cut to bodyMost already.
+// were left out. The last one is kept whatever its size: each is cut to the budget already.
 func newest(entries []string, budget int) (kept []string, left int) {
 	from := len(entries)
 	for from > 0 && (from == len(entries) || budget >= len(entries[from-1])) {
@@ -487,8 +494,10 @@ type ghComment struct {
 // A comment on the diff names its file and line, and the comment it replies to; an outdated one,
 // whose code has changed under it, has no line, and names the line it was made on. None is said
 // as none, so a read with no comments is not read as one that left them out. Past the read's
-// budget the oldest are left out, and the count line says how many.
-func writeComments(b *strings.Builder, where string, cs []ghComment, cut bool) {
+// budget the oldest are left out, and the count line says how many. Where the read can give one
+// comment whole by its id, whole says how, and each comment left out keeps its line, with its id
+// and size in place of its body, up to stubsNamed of them: a task cannot ask for what it cannot name.
+func writeComments(b *strings.Builder, where string, cs []ghComment, cut bool, whole string) {
 	var entries []string
 	for _, c := range cs {
 		var e strings.Builder
@@ -507,7 +516,12 @@ func writeComments(b *strings.Builder, where string, cs []ghComment, cut bool) {
 		}
 		e.WriteString(")")
 		if strings.TrimSpace(c.Body) != "" {
-			e.WriteString(": " + written(c.Body, bodyMost))
+			w := written(c.Body, commentsMost)
+			e.WriteString(": " + w)
+			if whole != "" && len(w) > commentsMost {
+				// Cut, where the read gives one comment whole: the cut says how.
+				e.WriteString(" " + whole)
+			}
 		}
 		entries = append(entries, e.String())
 	}
@@ -521,6 +535,17 @@ func writeComments(b *strings.Builder, where string, cs []ghComment, cut bool) {
 	}
 	if left > 0 {
 		fmt.Fprintf(b, "; the %d oldest are left out, to keep this read short", left)
+		if whole != "" {
+			b.WriteString(": " + whole)
+		}
+	}
+	if whole != "" {
+		if unnamed := left - stubsNamed; unnamed > 0 {
+			fmt.Fprintf(b, "\n(%d older comment(s) are not named here)", unnamed)
+		}
+		for _, c := range cs[max(0, left-stubsNamed):left] {
+			fmt.Fprintf(b, "\n%s %s (comment %d): left out, %d bytes", c.CreatedAt, login(c.User), c.ID, len(c.Body))
+		}
 	}
 	b.WriteString(strings.Join(kept, ""))
 }

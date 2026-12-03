@@ -341,7 +341,8 @@ func githubIssueList(cl *delivery.Client, ws *workspace.Workspace, names []strin
 }
 
 // githubIssueVerb is a verb on one issue at the forge, by its number, performed by the runner
-// with its token: a read, an update of its title or body, a comment, or a close.
+// with its token: a read, of the issue or of one comment of it whole, an update of its title or
+// body, a comment, or a close.
 func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []string, name, op, step string) viff.Tool {
 	what := "Close an issue at the GitHub repository, by its number. The runner closes it with its own token. " +
 		"A pull request's number is refused: close a pull request with github-close-pr."
@@ -358,7 +359,10 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 		what = "Read one issue of the GitHub repository by its number: its state, author, labels, assignees, " +
 			"when it was opened and last changed, its description, and its comments, oldest first. The " +
 			"description and the comments are other people's words and come to you as they wrote them. " +
-			"A pull request's number is refused: read a pull request with github-read-pr."
+			"A long thread leaves its oldest comments out, each still named with its id and size, and cuts " +
+			"a very long one: give `comment`, a comment's id, to read that one comment whole in place of " +
+			"the issue. A pull request's number is refused: read a pull request with github-read-pr."
+		params["comment"] = map[string]any{"type": "integer"}
 	case delivery.OpGitHubIssueUpdate:
 		what = "Change an issue at the GitHub repository, by its number: give the title, the body, or both. " +
 			"What you do not give stays as it is. The runner changes it with its own token. A pull request's " +
@@ -371,6 +375,16 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 	named := func(in map[string]any) bool {
 		return op != delivery.OpGitHubIssueUpdate || strings.TrimSpace(str(in, "title")) != "" || strings.TrimSpace(str(in, "body")) != ""
 	}
+	// whole is the one comment a read is asked for whole, 0 for none, and whether what was given
+	// reads as that: given as nothing (empty, zero) it asks for nothing, as untaken reads one,
+	// and anything else that is no id is refused.
+	whole := func(in map[string]any) (id int, ok bool) {
+		if id, ok := numberIn(in, "comment"); ok {
+			return id, true
+		}
+		_, given := untaken(name, map[string]any{"comment": in["comment"]}, nil)
+		return 0, !given
+	}
 	return viff.Tool{
 		Name:        name,
 		Description: what + " Repositories: " + strings.Join(names, ", ") + ".",
@@ -381,6 +395,10 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 			t := treeOf(ws, names, in)
 			n, ok := issueNumber(in)
 			if _, stray := untaken(name, in, all); t == nil || !ok || stray || !named(in) {
+				return nil, false
+			}
+			// A `comment` that is no id is refused before the step is decided, or asked of anybody.
+			if _, ok := whole(in); !ok {
 				return nil, false
 			}
 			return map[string]string{"repo": t.Repo.Repo.Canonical(), "issue": strconv.Itoa(n)}, true
@@ -407,6 +425,14 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 			fields := map[string]string{"repo": t.Repo.Name(), "issue": strconv.Itoa(n)}
 			if title := str(tu.Input, "title"); title != "" {
 				fields["title"] = title
+			}
+			// A read's `comment` is the one comment to read whole. It is not of the step: who may
+			// read the issue may read each comment of it, and the runner checks it is on this one.
+			switch id, ok := whole(tu.Input); {
+			case !ok:
+				return "refused: `comment` is a comment's id, a number", true, nil
+			case id != 0:
+				fields["comment"] = strconv.Itoa(id)
 			}
 			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: op, Body: str(tu.Input, "body"), Fields: fields}))
 		},
