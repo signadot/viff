@@ -19,9 +19,10 @@ import (
 type Rules interface {
 	// Shape is the revision's shape.
 	Shape(rev queue.Rev) (*Shape, error)
-	// Matched is the subjects the revision matches at a commit: those the commit changed that
-	// match in the state at it, and at the commit that made the revision stand, every subject
-	// that matches in the state standing then.
+	// Matched is the subjects the revision matches at a commit: nobody unless the commit
+	// changed something the rule reads; then every subject it matches in the state at the
+	// commit, changed by the commit or not. The commit that made the revision stand is a
+	// change to everything it reads.
 	Matched(rev queue.Rev, commit int64) ([]entity.Ref, error)
 	// Standing is every subject the revision matches as things stand: what a rule looks at
 	// once where history no longer reaches the cursor.

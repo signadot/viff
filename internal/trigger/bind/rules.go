@@ -1,0 +1,178 @@
+package bind
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"sync"
+
+	"go.viff.dev/viff/internal/trigger/edge"
+	"go.viff.dev/viff/internal/trigger/obligation"
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/pkg/codec"
+	"go.viff.dev/viff/pkg/entity"
+)
+
+// Rules is what the rule revisions of the charters say, for the reconciler (obligation.Rules):
+// each revision's content is read from the request that carried it, and its condition is asked
+// of the store as the revision reads it, which is as whoever it is sealed for.
+//
+// What it keeps decides nothing and may be lost at any time: the content of revisions, which
+// never changes, and a run of the store's commits, which saves asking the store for them again.
+type Rules struct {
+	System entity.Store
+	// As is the store a rule revision's principal reads through; entity.As of System if nil.
+	As func(principal string) entity.Store
+
+	mu       sync.Mutex
+	triggers map[queue.Rev]rules.Trigger
+	// commits is every commit of the store after from, up to through, in order.
+	commits       []entity.Commit
+	from, through int64
+}
+
+func (r *Rules) as(rev queue.Rev) entity.Store {
+	if r.As != nil {
+		return r.As(rev.Principal())
+	}
+	return entity.As(r.System, rev.Principal())
+}
+
+func (r *Rules) head() int64 { return r.System.(interface{ Rev() int64 }).Rev() }
+
+// Trigger is the revision's rule, as its request carried it.
+func (r *Rules) Trigger(rev queue.Rev) (rules.Trigger, error) {
+	r.mu.Lock()
+	t, ok := r.triggers[rev]
+	r.mu.Unlock()
+	if ok {
+		return t, nil
+	}
+	def, _, ok, err := queue.Content(r.System, rev)
+	if err != nil {
+		return t, err
+	}
+	if !ok {
+		return t, fmt.Errorf("rule %s has no content on record", rev)
+	}
+	if err := codec.FromNode(def, &t); err != nil {
+		return t, fmt.Errorf("rule %s: %w", rev, err)
+	}
+	r.mu.Lock()
+	if r.triggers == nil {
+		r.triggers = map[queue.Rev]rules.Trigger{}
+	}
+	r.triggers[rev] = t
+	r.mu.Unlock()
+	return t, nil
+}
+
+// Shape is the revision's shape for the walk.
+func (r *Rules) Shape(rev queue.Rev) (*obligation.Shape, error) {
+	t, err := r.Trigger(rev)
+	if err != nil {
+		return nil, err
+	}
+	return ShapeOf(t)
+}
+
+func (r *Rules) look(rev queue.Rev) (edge.Look, error) {
+	t, err := r.Trigger(rev)
+	return edge.Look{Rule: t, Book: obligation.Book(rev), Store: r.as(rev)}, err
+}
+
+// commit is the store's commit numbered n, with what it changed; ok is false where the store
+// has no commit of that number.
+func (r *Rules) commit(n int64) (c entity.Commit, ok bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n <= r.from || n > r.through {
+		// Everything after n-1, up to a head read first: what is read is whole up to there.
+		head := r.head()
+		commits, err := r.System.Since(n - 1)
+		if err != nil {
+			return c, false, err
+		}
+		r.commits, r.from, r.through = commits, n-1, max(head, n-1)
+	}
+	i := sort.Search(len(r.commits), func(i int) bool { return r.commits[i].Rev >= n })
+	if i == len(r.commits) || r.commits[i].Rev != n {
+		return c, false, nil
+	}
+	return r.commits[i], true, nil
+}
+
+// headsRef is the place the charters' heads stand under.
+var headsRef = entity.RefAt(queue.Slices()[0]...)
+
+// madeStand reports whether the commit numbered n is the one that made the revision stand: it
+// stands at it, and did not at the commit before.
+func (r *Rules) madeStand(rev queue.Rev, c entity.Commit) (bool, error) {
+	if !c.Changed(headsRef) {
+		return false, nil
+	}
+	before, err := r.System.AsOf(c.Rev-1, queue.Slices()...)
+	if err != nil {
+		return false, err
+	}
+	stood, err := queue.Standing(before)
+	return !slices.Contains(stood, rev), err
+}
+
+// Matched is the subjects the revision's condition names at a commit, as the old engine's
+// dispatch has it: nobody unless the commit changed something the rule reads, as its owner may
+// see it, beyond the rule's own bookkeeping; then, where its `on` rose at the commit and its
+// `when` holds there, every subject it selects in the state at the commit, changed by the
+// commit or not. The commit that made the revision stand is a change to everything it reads.
+//
+// It is asked only of a revision standing at the commit (obligation.Engine.Take).
+func (r *Rules) Matched(rev queue.Rev, commit int64) ([]entity.Ref, error) {
+	c, ok, err := r.commit(commit)
+	if err != nil || !ok {
+		return nil, err
+	}
+	l, err := r.look(rev)
+	if err != nil {
+		return nil, err
+	}
+	whole, err := r.madeStand(rev, c)
+	if err != nil {
+		return nil, err
+	}
+	if !whole {
+		// As the rule's owner sees it: a change to what they may not read does not wake it.
+		who := entity.PrincipalOf(l.Store)
+		seen := c.Only(func(ref entity.Ref) bool {
+			ok, err := entity.Holds(l.Store, who, entity.Read, ref)
+			return err == nil && ok
+		})
+		if !l.Rule.Touches(seen) {
+			return nil, nil
+		}
+		c = seen
+	}
+	return l.At(c, whole)
+}
+
+// Standing is every subject the revision's condition names as things stand: what Matched
+// answers at the commit that makes a revision stand, asked at the head. So a rule with an `on`
+// names nobody unless its `on` rose at the head: an edge that rose where history no longer
+// reaches is not seen, which is what the record of a gap says.
+func (r *Rules) Standing(rev queue.Rev) ([]entity.Ref, error) {
+	l, err := r.look(rev)
+	if err != nil {
+		return nil, err
+	}
+	return l.At(entity.Commit{Rev: r.head()}, true)
+}
+
+// Matches reports whether the revision still selects the subject as things stand: its `when`
+// holds and its subject selects it. Not its `on`, which is an edge.
+func (r *Rules) Matches(rev queue.Rev, subject entity.Ref) (bool, error) {
+	l, err := r.look(rev)
+	if err != nil {
+		return false, err
+	}
+	return l.Selects(r.head(), subject)
+}

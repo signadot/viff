@@ -52,6 +52,10 @@ func firingID(rev queue.Rev, subject entity.Ref, matched int64) string {
 	return fmt.Sprintf("%s@%d@%s@%d", ruleToken(rev), rev.N, subject.Token(), matched)
 }
 
+// Book is the name a rule's bookkeeping stands under on a subject, @sys.charter.<Book>: the
+// marks its firings make there.
+func Book(rev queue.Rev) string { return ruleToken(rev) }
+
 // ruleToken names a rule, whatever its revision: its charter's address and its name.
 func ruleToken(rev queue.Rev) string {
 	segs, _ := entity.PathSegs(rev.At)
