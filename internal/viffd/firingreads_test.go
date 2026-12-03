@@ -290,3 +290,69 @@ func TestTheStatusAndASayReachAFiringsTask(t *testing.T) {
 		t.Errorf("status with two rules' tasks about one subject: flows %+v, want two tasks about one subject", st.Flows)
 	}
 }
+
+func installAnswer(t *testing.T, ts *httptest.Server, query, charter string) []api.InstalledPackage {
+	t.Helper()
+	code, body := install(t, ts, query, charter)
+	var out api.Installed
+	if err := codec.Unmarshal([]byte(body), &out, codec.Tony); code != http.StatusCreated || err != nil {
+		t.Fatalf("install = %d %s (%v)", code, body, err)
+	}
+	return out.Installed
+}
+
+// An install where rules run as records says of each rule what its author may not have meant,
+// as an install does today: a gate whose refusal leaves the subject where it was, and a derive
+// that writes a field another rule's patch writes, said of whichever of the two the request
+// brought. A rule with nothing to say says nothing, and no rule is held.
+func TestAQueuedInstallSaysWhatARuleMayNotMean(t *testing.T) {
+	_, ts, _ := recordsServer(t)
+	got := installAnswer(t, ts, "?at=demo", `{name: asks-again, condition: {subject: {path: "demo.pr.*", value: {stage: open}}},
+		gates: [{name: approval, mode: ask}], action: {patch: {stage: reviewed}}}`)
+	if len(got) != 1 || got[0].At != "demo" || got[0].Rules != 1 || len(got[0].Held) != 0 || len(got[0].Notes) != 1 ||
+		got[0].Notes[0].Rule != "asks-again" || !strings.Contains(got[0].Notes[0].Note, "onDenied") || !strings.Contains(got[0].Notes[0].Note, `gate "approval" blocks`) {
+		t.Fatalf("a gate with no refusal: %+v, want the one note on asks-again", got)
+	}
+	got = installAnswer(t, ts, "?at=demo", `{name: plain, condition: {subject: {path: "demo.task.*", value: {priority: high}}}, action: {patch: {priority: escalated}}}`)
+	if len(got) != 1 || got[0].Rules != 1 || len(got[0].Notes) != 0 || len(got[0].Held) != 0 {
+		t.Fatalf("a plain rule: %+v, want nothing said", got)
+	}
+
+	// The deriver first: nothing patches what it derives yet. Then the rule that patches the
+	// same field at the address the derive covers: the note is the deriver's, said at the
+	// install that brought the other.
+	levels := func(at string) string {
+		return "at: " + at + "\nstrata:\n- {name: low, level: 0, match: {path: " + at + ".src}}\n- {name: high, level: 10, match: {path: " + at + ".item}}\nrules:\n"
+	}
+	marks := func(at string) string {
+		return `{name: marks, stratum: low, condition: {subject: {path: "` + at + `.src.*", value: {kind: pr}}}, action: {derive: [{id: one, path: ` + at + `.item, value: {reviewed: pending}}]}}`
+	}
+	flow := func(at string) string {
+		return `{name: flow, stratum: high, condition: {subject: {path: "` + at + `.item.one", value: {reviewed: pending}}}, action: {patch: {reviewed: done}}}`
+	}
+	got = installAnswer(t, ts, "", levels("demo")+"- "+marks("demo")+"\n")
+	if len(got) != 1 || len(got[0].Notes) != 0 {
+		t.Fatalf("a derive nothing else writes: %+v, want nothing said", got)
+	}
+	got = installAnswer(t, ts, "?at=demo", flow("demo"))
+	if len(got) != 1 || len(got[0].Notes) != 1 || got[0].Notes[0].Rule != "flow" ||
+		!strings.Contains(got[0].Notes[0].Note, `"marks" derives reviewed at`) || !strings.Contains(got[0].Notes[0].Note, `"flow" patches the same field`) {
+		t.Fatalf("a patch over a standing rule's derive: %+v, want the one note, said of flow", got)
+	}
+	// And the other way round at another address: the patcher stands, the deriver arrives.
+	got = installAnswer(t, ts, "", levels("demo.sub")+"- "+flow("demo.sub")+"\n")
+	if len(got) != 1 || len(got[0].Notes) != 0 {
+		t.Fatalf("a patch nothing derives: %+v, want nothing said", got)
+	}
+	got = installAnswer(t, ts, "?at=demo.sub", marks("demo.sub"))
+	if len(got) != 1 || got[0].At != "demo.sub" || len(got[0].Notes) != 1 || got[0].Notes[0].Rule != "marks" ||
+		!strings.Contains(got[0].Notes[0].Note, `"marks" derives reviewed at`) || !strings.Contains(got[0].Notes[0].Note, `"flow" patches the same field`) {
+		t.Fatalf("a derive over a standing rule's patch: %+v, want the one note, said of marks", got)
+	}
+	// Both in one request, and a rule with nothing to say: said once of each of the two.
+	got = installAnswer(t, ts, "", levels("demo.both")+"- "+marks("demo.both")+"\n- "+flow("demo.both")+"\n"+
+		`- {name: plain, condition: {subject: {path: "demo.both.task.*", value: {priority: high}}}, action: {patch: {priority: escalated}}}`+"\n")
+	if len(got) != 1 || got[0].Rules != 3 || len(got[0].Notes) != 2 || got[0].Notes[0].Rule != "marks" || got[0].Notes[1].Rule != "flow" || got[0].Notes[0].Note != got[0].Notes[1].Note {
+		t.Fatalf("a derive and a patch in one request: %+v, want the note once of each, in the request's order", got)
+	}
+}
