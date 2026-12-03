@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/launch"
 )
 
 // Rules is what the rule revisions of the charters say, for the reconciler (obligation.Rules):
@@ -27,6 +28,9 @@ type Rules struct {
 	// Denied is the refusal a firing at its rule's onDenied reads as `denied`: the gate, the
 	// option chosen and by whom, from the asks' records. nil binds none.
 	Denied func(r obligation.Record) (map[string]any, error)
+	// Passed is the gates a firing passed, which its rule's own spawn carries, from the asks'
+	// records. nil carries none.
+	Passed func(r obligation.Record) ([]launch.Passed, error)
 
 	mu       sync.Mutex
 	triggers map[queue.Rev]rules.Trigger

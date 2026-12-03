@@ -8,6 +8,7 @@ import (
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -17,6 +18,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/writes"
 	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 )
 
@@ -44,56 +46,15 @@ func inDenied(at obligation.Pos) bool { return strings.HasPrefix(string(at), "."
 // error, and the question is asked again.
 func (r *Rules) Work(rec obligation.Record) (obligation.Work, error) {
 	var none obligation.Work
-	t, err := r.Trigger(rec.Rev)
+	rd, trouble, err := r.reading(rec)
 	if err != nil {
 		return none, err
 	}
-	chain := Chain(t.Name, rec.At)
-	act, ok := rules.Navigate(t, chain)
-	if !ok {
-		return none, fmt.Errorf("rule %s has no action at %q", rec.Rev, rec.At)
+	if trouble != "" {
+		return obligation.Work{Trouble: trouble}, nil
 	}
-	store := r.as(rec.Rev)
-	subj := rec.Subject
-	oc := firing.Occasion{Commit: entity.Commit{Rev: rec.Matched}, Snap: &firing.SnapCache{}, Within: rules.FiringWithin(t), Reader: store}
-	src := refs.FromSubject
-	if rec.At.Hook() {
-		oc.Commit.Rev = r.head()
-	}
-	// The reads a store may fail to answer are made here, so that what fails below is the
-	// rule's own: a reference that names nothing, a patch that does not land.
-	if _, err := oc.Snapshot(store); errors.Is(err, entity.ErrReplayTooOld) {
-		return obligation.Work{Trouble: fmt.Sprintf("the store no longer keeps commit %d, which this firing reads at", oc.Commit.Rev)}, nil
-	} else if err != nil {
-		return none, err
-	}
-	switch {
-	case rec.At.Hook() && !inDenied(rec.At):
-		src = refs.FromCause
-		if rec.Ended != "" {
-			e, ok, err := r.System.Get(mirror.Ref(rec.Ended))
-			if err != nil {
-				return none, err
-			}
-			if !ok {
-				return obligation.Work{Trouble: fmt.Sprintf("the record of the task that ended, %s, is not there to read", rec.Ended)}, nil
-			}
-			oc.Event = entity.Event{Ref: mirror.Ref(rec.Ended), To: e.Payload}
-		}
-	default:
-		if inDenied(rec.At) && r.Denied != nil {
-			if oc.Denied, err = r.Denied(rec); err != nil {
-				return none, err
-			}
-		}
-		value, err := firing.SubjectValueAt(store, oc, subj)
-		if err != nil {
-			return none, err
-		}
-		oc.Event = entity.Event{Ref: subj, To: value}
-	}
-	ap := &apply.Applier{Store: store, Trace: func(string, ...any) {}}
-	_, patch, derived, err := ap.Resolve(*act, chain, oc, subj, src)
+	act, store, subj := rd.act, rd.store, rec.Subject
+	_, patch, derived, err := rd.applier().Resolve(*act, rd.chain, rd.oc, subj, rd.src)
 	if err != nil {
 		return obligation.Work{Trouble: err.Error()}, nil
 	}
@@ -167,4 +128,112 @@ func (r *Rules) mayWrite(rev queue.Rev) (func(entity.Ref) string, error) {
 		}
 		return ""
 	}, nil
+}
+
+// reading is what a position's expressions are read from: the action there, and the occasion
+// the old engine's resolution is handed.
+type reading struct {
+	act   *action.Action
+	chain string
+	store entity.Store // the store as the revision reads it
+	oc    firing.Occasion
+	src   refs.RefSource
+}
+
+func (rd reading) applier() *apply.Applier {
+	return &apply.Applier{Store: rd.store, Trace: func(string, ...any) {}}
+}
+
+// reading builds what the record's position reads (see Work). trouble is why it cannot be read
+// at all, which is the position's and not the store's: the commit it reads at is no longer
+// kept, or the record of the task that ended is gone.
+func (r *Rules) reading(rec obligation.Record) (rd reading, trouble string, err error) {
+	t, err := r.Trigger(rec.Rev)
+	if err != nil {
+		return rd, "", err
+	}
+	rd.chain = Chain(t.Name, rec.At)
+	act, ok := rules.Navigate(t, rd.chain)
+	if !ok {
+		return rd, "", fmt.Errorf("rule %s has no action at %q", rec.Rev, rec.At)
+	}
+	rd.act, rd.store, rd.src = act, r.as(rec.Rev), refs.FromSubject
+	subj := rec.Subject
+	rd.oc = firing.Occasion{Commit: entity.Commit{Rev: rec.Matched}, Snap: &firing.SnapCache{}, Within: rules.FiringWithin(t), Reader: rd.store}
+	if rec.At.Hook() {
+		rd.oc.Commit.Rev = r.head()
+	}
+	// The reads a store may fail to answer are made here, so that what fails later is the
+	// rule's own: a reference that names nothing, a patch that does not land.
+	if _, err := rd.oc.Snapshot(rd.store); errors.Is(err, entity.ErrReplayTooOld) {
+		return rd, fmt.Sprintf("the store no longer keeps commit %d, which this firing reads at", rd.oc.Commit.Rev), nil
+	} else if err != nil {
+		return rd, "", err
+	}
+	if rec.At.Hook() && !inDenied(rec.At) {
+		rd.src = refs.FromCause
+		if rec.Ended != "" {
+			e, ok, err := r.System.Get(mirror.Ref(rec.Ended))
+			if err != nil {
+				return rd, "", err
+			}
+			if !ok {
+				return rd, fmt.Sprintf("the record of the task that ended, %s, is not there to read", rec.Ended), nil
+			}
+			rd.oc.Event = entity.Event{Ref: mirror.Ref(rec.Ended), To: e.Payload}
+		}
+		return rd, "", nil
+	}
+	if inDenied(rec.At) && r.Denied != nil {
+		if rd.oc.Denied, err = r.Denied(rec); err != nil {
+			return rd, "", err
+		}
+	}
+	value, err := firing.SubjectValueAt(rd.store, rd.oc, subj)
+	if err != nil {
+		return rd, "", err
+	}
+	rd.oc.Event = entity.Event{Ref: subj, To: value}
+	return rd, "", nil
+}
+
+// Spawn is what the record's position starts, bound and not started: the launch its rule wrote,
+// its expressions read as the position's writes are (Work), about the subject, at the
+// position's chain, with the commit the firing matched at as its occurrence. The rule's own
+// action carries the gates the firing passed.
+//
+// refused is why it cannot be bound: an expression that names nothing, a subject with no owner
+// to act for. The task fails without starting.
+func (r *Rules) Spawn(rec obligation.Record) (spec launch.Spec, refused string, err error) {
+	rd, trouble, err := r.reading(rec)
+	if err != nil {
+		return spec, "", err
+	}
+	if rd.act.Spawn == nil {
+		return spec, "", fmt.Errorf("rule %s starts nothing at %q", rec.Rev, rec.At)
+	}
+	spec.Subject, spec.Chain, spec.Occurrence = rec.Subject.String(), rd.chain, rec.Matched
+	if trouble != "" {
+		return spec, trouble, nil
+	}
+	ap := rd.applier()
+	root := firing.RefPayload(rd.store, rd.oc.Event, rec.Subject, rd.src)
+	b, err := ap.SpawnBinding(rd.chain, rd.oc, rec.Subject, root, rd.src)
+	if err != nil {
+		return spec, err.Error(), nil
+	}
+	var passed []launch.Passed
+	if rec.At == "" && r.Passed != nil {
+		if passed, err = r.Passed(rec); err != nil {
+			return spec, "", err
+		}
+	}
+	bound, notBound, err := ap.Spec(*rd.act, rd.chain, rec.Subject, b, rec.Matched, passed)
+	if err != nil {
+		return spec, err.Error(), nil
+	}
+	if notBound != nil {
+		return bound, notBound.Error(), nil
+	}
+	return bound, "", nil
 }

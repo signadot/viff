@@ -769,6 +769,17 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 	if a.Spawn == nil {
 		return nil, nil
 	}
+	b, err := ap.SpawnBinding(chain, oc, subj, root, src)
+	if err != nil {
+		return nil, err
+	}
+	return ap.launchSpawn(a, chain, subj, b, oc.Commit.Rev, oc.Passed, oc.Within)
+}
+
+// SpawnBinding is what a spawn's expressions read: root by name, the subject, and for a hook the
+// facts of the task that ended. It reads the store and asks nothing else of the applier but
+// Trace.
+func (ap *Applier) SpawnBinding(chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) (launch.Binding, error) {
 	value, err := ap.spawnSubjectValue(chain, oc, subj, root, src)
 	if err != nil {
 		ap.Trace("trigger %s: %v; not spawning", chain, err)
@@ -778,7 +789,7 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 	if src == refs.FromCause {
 		refs.TaskFacts(b)
 	}
-	return ap.launchSpawn(a, chain, subj, b, oc.Commit.Rev, oc.Passed, oc.Within)
+	return b, nil
 }
 
 // spawnSubjectValue is what `subject.value` is in a spawn's expressions: the subject's payload,
@@ -927,11 +938,15 @@ func (ap *Applier) launchSpawn(a action.Action, chain string, subj entity.Ref, b
 	return ap.Launch(a, chain, subj, b, occurrence, passed, within)
 }
 
-// launch is launchSpawn past the suspension: what a parked launch re-enters when it is released.
-// within is the firing's narrowing (occasion.within), which the task's hooks read by.
-func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b launch.Binding,
-	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
-	spec, refused := a.Spawn.Bind(b)
+// Spec is what an action's spawn starts about a subject, bound and not started: the launch the
+// rule wrote with its expressions read from b, about the subject, for whoever it acts for, at
+// its chain and occurrence, carrying the gates it passed. refused is why the binding was
+// refused, where it was: the task fails without starting. An error is a spawn `as: subject`
+// whose subject's owner could not be found. It reads the store and asks nothing else of the
+// applier.
+func (ap *Applier) Spec(a action.Action, chain string, subj entity.Ref, b launch.Binding,
+	occurrence int64, passed []launch.Passed) (spec launch.Spec, refused error, err error) {
+	spec, refused = a.Spawn.Bind(b)
 	// What the firing's gates settled, the engine's to say and nobody else's: it is what a
 	// credential vouches for, so a value a charter wrote there does not survive to it.
 	spec.Passed = append([]launch.Passed(nil), passed...)
@@ -949,10 +964,10 @@ func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b laun
 		// record saying who made it has landed (entity.SettledOwnerOf).
 		owner, err := entity.SettledOwnerOf(ap.Store, subj, ownerSettle)
 		if err != nil {
-			return nil, fmt.Errorf("spawn as the owner of %s: whose it is could not be read: %w", subj, err)
+			return spec, nil, fmt.Errorf("spawn as the owner of %s: whose it is could not be read: %w", subj, err)
 		}
 		if owner == "" {
-			return nil, fmt.Errorf("spawn as the owner of %s: no owner is on record for it", subj)
+			return spec, nil, fmt.Errorf("spawn as the owner of %s: no owner is on record for it", subj)
 		}
 		spec.ActsFor = owner
 	}
@@ -974,6 +989,17 @@ func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b laun
 	// carries its own completion hooks (onX): they ride the spawned task's flowTask and
 	// fire when it reaches a terminal status. chain is this action's kpath, so a hook's own
 	// spawn — or a sequence's next element — gets a distinct, deterministic id.
+	return spec, refused, nil
+}
+
+// launch is launchSpawn past the suspension: what a parked launch re-enters when it is released.
+// within is the firing's narrowing (occasion.within), which the task's hooks read by.
+func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b launch.Binding,
+	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
+	spec, refused, err := ap.Spec(a, chain, subj, b, occurrence, passed)
+	if err != nil {
+		return nil, err
+	}
 	hooks := a
 	id := ids.SpawnID(ap.Owner(), ids.ChainID(chain), subj)
 	// AN EXPRESSION THAT WILL NOT EXPAND REFUSES THE LAUNCH, as an absent reference refuses a
