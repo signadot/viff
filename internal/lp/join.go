@@ -64,6 +64,7 @@ type Joined struct {
 	NotGiven   []Broken // what one concern takes as given and the two together do not keep
 	Unused     []string // assumed steps the other concern never needed
 	Dead       []string // steps that are never possible together
+	Premises   []string // what the two together rest on and do not show (Model.Premises)
 }
 
 const maxEach = 4
@@ -97,6 +98,8 @@ func JoinEach[A, B comparable](ma Model[A], n int, mb Model[B], shared func(i in
 	if n < 1 || n > maxEach {
 		panic(fmt.Sprintf("lp.JoinEach: %d members; 1 to %d are explored", n, maxEach))
 	}
+	ma.checkRequires()
+	mb.checkRequires()
 	type J = joint[A, B]
 	type move struct {
 		name string
@@ -408,6 +411,20 @@ func JoinEach[A, B comparable](ma Model[A], n int, mb Model[B], shared func(i in
 		a, b := out.Unexpected[i], out.Unexpected[j]
 		return a.Of+a.Step+a.To+strings.Join(a.Changes, "") < b.Of+b.Step+b.To+strings.Join(b.Changes, "")
 	})
+	// What the two together rest on: each one's Given is checked here, and
+	// what each assumes of the other is checked against what the other does;
+	// what either supposes of a third party is still supposed.
+	out.Premises = append(ma.assumedPremises(func(st *Step[A]) bool { return !assumedA[st] }),
+		mb.assumedPremises(func(st *Step[B]) bool { return !assumedB[st] })...)
+	out.Premises = append(out.Premises, ma.owedPremises()...)
+	out.Premises = append(out.Premises, mb.owedPremises()...)
+	out.Premises = append(out.Premises, ma.onlyPremises()...)
+	out.Premises = append(out.Premises, mb.onlyPremises()...)
+	if places > 1 {
+		out.Premises = append(out.Premises,
+			fmt.Sprintf("one %s is explored; the other %d places are what %s assumes of one, and are alike", strings.TrimPrefix(strings.TrimPrefix(ma.Name, "a "), "an "), places-1, mb.Name),
+			fmt.Sprintf("%d places stand for many: what holds for %d is not shown for more", places, places))
+	}
 	for _, st := range ma.Assumes {
 		if assumedA[st] && !usedA[st.Name] {
 			out.Unused = append(out.Unused, ma.Name+": "+st.Name)
