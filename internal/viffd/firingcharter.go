@@ -101,22 +101,31 @@ func charterOf(g charterGroup) (queue.Charter, error) {
 				decl[charter.ReadsField] = n.Values[i].DeepCopy()
 			}
 		}
+		if g.ttl > 0 {
+			decl[charterTTLField], decl[charterExpiresField] = g.ttlText, g.expires
+		}
 		c.Declare = decl.Payload()
+	}
+	if g.ttl > 0 && c.Declare == nil {
+		return c, errors.New("ttl: a charter's ttl is its declaration's, which a charter written with its fields makes")
 	}
 	return c, nil
 }
 
 // requestOf is the apply a charter install is: its groups as charters by address, at the
 // address the install names, or at the root a prune names.
-func requestOf(groups []charterGroup, at, prune string) (queue.Request, error) {
+func requestOf(groups []charterGroup, at, prune string, now time.Time) (queue.Request, error) {
 	req := queue.Request{Kind: queue.Apply, At: at, Charters: map[string]queue.Charter{}}
 	if prune != "" {
 		req.At, req.Prune = prune, true
 	}
-	for _, g := range groups {
-		if g.ttl != 0 {
-			return req, errNotAsRecords{"a charter's ttl"}
+	for i := range groups {
+		// A ttl is stood from when the request is made, and the declaration says when it is
+		// over: the instant is in the request, so the commit that applies it writes it.
+		if groups[i].ttl > 0 {
+			groups[i].expires = now.Add(groups[i].ttl).UTC().Format(time.RFC3339)
 		}
+		g := groups[i]
 		c, err := charterOf(g)
 		if err != nil {
 			return req, err
@@ -160,7 +169,7 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	req, err := requestOf(groups, at, prune)
+	req, err := requestOf(groups, at, prune, s.now())
 	var not errNotAsRecords
 	if errors.As(err, &not) {
 		http.Error(w, err.Error(), http.StatusNotImplemented)
@@ -304,10 +313,11 @@ func (s *Server) chartersStanding() ([]string, error) {
 // queuedCharter is a charter as the queue's head has it: its rules as their authors wrote
 // them, by name; its levels; and what it declares it reads.
 type queuedCharter struct {
-	rules  []rules.Trigger
-	levels []strata.Stratum
-	reads  []match.Subtree
-	sends  []send.Send // as resolved: `from` under the charter's address
+	rules        []rules.Trigger
+	levels       []strata.Stratum
+	reads        []match.Subtree
+	sends        []send.Send // as resolved: `from` under the charter's address
+	ttl, expires string      // as the declaration says them, both empty for none
 }
 
 // queuedCharters is the charters that stand where rules run as records, by address; nothing
@@ -355,6 +365,7 @@ func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
 			if q.sends, err = send.FromNode(h.Declare, at); err != nil {
 				return nil, fmt.Errorf("the declaration at %q: %w", at, err)
 			}
+			q.ttl, q.expires = entity.Str(h.Declare, charterTTLField), entity.Str(h.Declare, charterExpiresField)
 		}
 		out[at] = q
 	}
@@ -379,6 +390,9 @@ func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table) e
 		}
 	}
 	node.sends = append(node.sends, relativeSends(q.sends, at)...)
+	if q.ttl != "" {
+		node.ttl, node.expires = q.ttl, q.expires
+	}
 	// Added to the lists as they stand, so that the marks on what the old engine listed stay.
 	var err error
 	before := 0

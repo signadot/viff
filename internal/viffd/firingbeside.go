@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/send"
@@ -62,6 +63,9 @@ func (s *Server) beside(c queue.Checking) (queue.Beside, error) {
 		return queue.Beside{}, err
 	}
 	if err := s.besideSends(b, c); err != nil {
+		return queue.Beside{}, err
+	}
+	if err := s.besideExpiries(b, c); err != nil {
 		return queue.Beside{}, err
 	}
 	return queue.Beside{Write: b.write, When: b.when, Landed: func() {
@@ -158,7 +162,8 @@ func (s *Server) besideSchedules(b *besides, c queue.Checking) error {
 		}
 	case queue.Uninstall:
 		for _, ent := range standing {
-			if !addressUnder(entity.Str(ent.Payload, schedule.AtField), req.At) {
+			at := entity.Str(ent.Payload, schedule.AtField)
+			if !addressUnder(at, req.At) || (req.Only && at != req.At) {
 				continue
 			}
 			if err := remove(ent); err != nil {
@@ -254,4 +259,74 @@ func (s *Server) besideSends(b *besides, c queue.Checking) error {
 		}
 	}
 	return nil
+}
+
+// besideExpiries is the ttls' part. The instant a charter's ttl is over is in its declaration,
+// which the head keeps, so there is nothing to write: an uninstall made because an expiry
+// passed is refused where the charter no longer declares that expiry, having been installed
+// again since; and once the commit has landed the timer of each charter whose declaration
+// changed is set to what it now says, or dropped.
+func (s *Server) besideExpiries(b *besides, c queue.Checking) error {
+	req := c.Request
+	if req.Kind == queue.Uninstall && req.Expires != "" {
+		if now := entity.Str(c.Heads[req.At].Declare, charterExpiresField); now != req.Expires {
+			return fmt.Errorf("the charter at %q was to go at %s, and has been installed again since: it now says %q", req.At, req.Expires, now)
+		}
+	}
+	for at, after := range c.After {
+		was, now := entity.Str(c.Heads[at].Declare, charterExpiresField), entity.Str(after.Declare, charterExpiresField)
+		if was == now {
+			continue
+		}
+		b.landed = append(b.landed, func() { s.expireQueuedLater(at, now) })
+	}
+	return nil
+}
+
+// expireQueuedLater sets the timer for the charter the queue keeps at an address to the
+// instant its declaration says, or drops it where it says none.
+func (s *Server) expireQueuedLater(at, expires string) {
+	if expires == "" {
+		s.charterExpiries.drop(at)
+		return
+	}
+	when, err := time.Parse(time.RFC3339, expires)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "viff: charter %s: its expiry %q is not a date, so it stands\n", at, expires)
+		return
+	}
+	s.charterExpiries.set(at, s.at(when, func() { s.expireQueued(at, expires) }))
+}
+
+// armQueuedExpiries sets the timers of the charters the queue keeps, at a start: the head holds
+// the instant, this process the timer.
+func (s *Server) armQueuedExpiries() error {
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		return entity.Unread(fmt.Errorf("the charters could not be read, so no expiry was armed: %w", err))
+	}
+	for at, h := range heads {
+		if expires := entity.Str(h.Declare, charterExpiresField); expires != "" {
+			s.expireQueuedLater(at, expires)
+		}
+	}
+	return nil
+}
+
+// expireQueued asks for the uninstall of the charter at an address whose ttl is over: the one
+// at the address alone, as the system, its rules cancelled, and only while it still declares
+// the expiry that passed.
+func (s *Server) expireQueued(at, expires string) {
+	n, err := queue.Add(s.firings.system, entity.SystemDefault, queue.Request{Kind: queue.Uninstall, At: at, Cancel: true, Only: true, Expires: expires})
+	if err == nil {
+		var a queue.Answer
+		if a, err = queue.Wait(s.ctxOrBackground(), s.firings.system, n, 10*time.Millisecond); err == nil && a.Outcome != queue.Applied {
+			err = errors.New(a.Why)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "viff: charter %s: its ttl is over, and it was not removed: %v\n", at, err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "viff: charter %s: its ttl is over, and it is removed\n", at)
 }

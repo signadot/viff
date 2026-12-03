@@ -118,6 +118,11 @@ func (s *Server) armCharters() error {
 	if err := s.awaiting(phasePackages); err != nil {
 		return err
 	}
+	if s.firings != nil {
+		if err := s.armQueuedExpiries(); err != nil {
+			return err
+		}
+	}
 	kind := entity.ViffRef(charter.System, charter.PackageKind)
 	ch, unsub, err := s.Store.WatchSubtree(len(kind.Segs())+1, entity.ViffRoot, charter.System, charter.PackageKind)
 	if err != nil {

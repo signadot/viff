@@ -43,7 +43,7 @@ type Kind string
 const (
 	Apply     Kind = "apply"     // these charters, at this address
 	Remove    Kind = "remove"    // one rule or one level of the charter at this address
-	Uninstall Kind = "uninstall" // every charter at or under this address
+	Uninstall Kind = "uninstall" // every charter at or under this address, or the one at it alone
 )
 
 // Charter is what an apply carries for one address: rules and levels by name, each as its
@@ -70,6 +70,11 @@ type Request struct {
 	Rule, Level string
 	// Uninstall.
 	Cancel bool // and every rule revision that stood there is cancelled
+	Only   bool // the charter at this address alone: one under it is a charter of its own
+	// Expires is the expiry the charter at At declared when its uninstall was asked for, for an
+	// uninstall made because that instant passed. The queue does not read it; what reads the
+	// declaration refuses the request where the charter no longer declares it (Queue.Beside).
+	Expires string
 }
 
 // Rev names a rule revision, `review@12` of the charter at an address: the content request 12
@@ -265,6 +270,12 @@ func (r Request) payload() (entity.Payload, error) {
 		if r.Cancel {
 			v["cancel"] = true
 		}
+		if r.Only {
+			v["only"] = true
+		}
+		if r.Expires != "" {
+			v["expires"] = r.Expires
+		}
 	default:
 		return nil, fmt.Errorf("%q is not a kind of charter request: apply, remove or uninstall", r.Kind)
 	}
@@ -290,7 +301,8 @@ func request(r entity.Reader, n int64) (req Request, answer *Answer, ok bool, er
 	}
 	p := e.Payload
 	req = Request{Kind: Kind(entity.Str(p, "kind")), At: entity.Str(p, "at"), Rule: entity.Str(p, "rule"), Level: entity.Str(p, "level"),
-		Prune: truth(entity.Get(p, "prune")), Cancel: truth(entity.Get(p, "cancel"))}
+		Prune: truth(entity.Get(p, "prune")), Cancel: truth(entity.Get(p, "cancel")),
+		Only: truth(entity.Get(p, "only")), Expires: entity.Str(p, "expires")}
 	if cs := entity.Fields(entity.Get(p, "charters")); len(cs) > 0 {
 		req.Charters = map[string]Charter{}
 		for k, c := range cs {

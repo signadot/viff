@@ -382,3 +382,108 @@ func TestASystemCharterRejectedAtStartWaitsForItsIO(t *testing.T) {
 		t.Error("the io cannot answer in the system charter's outbox")
 	}
 }
+
+// A charter's ttl, where rules run as records: the instant it is over is in its declaration,
+// stood from when the request was made; when it passes, the charter at that address alone is
+// uninstalled by a request on the queue, and one under it stands; installed again it stands
+// its ttl from then, and an uninstall asked for the earlier instant is refused; installed with
+// none it stands; and a start sets the timers again from the heads.
+func TestAQueuedCharterGoesWhenItsTTLIsOver(t *testing.T) {
+	srv := issuing(t, serverWith(t, runnerdtest.Scripted, entitytest.Store(t), WithReconciler()))
+	t.Cleanup(srv.stopAllIOs)
+	clock := clockOf(t, srv)
+	srv.Start(t.Context())
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	system := entity.As(srv.Store, entity.SystemDefault)
+	eventually(t, "the queue's places standing", func() bool { _, err := queue.Processed(system); return err == nil })
+	head := func(at string) queue.Head {
+		t.Helper()
+		hs, err := queue.Heads(system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hs[at]
+	}
+	stands := func(at string) bool { return head(at).Rules["lift"] != 0 }
+	armed := func(at string) bool {
+		srv.charterExpiries.mu.Lock()
+		defer srv.charterExpiries.mu.Unlock()
+		return srv.charterExpiries.timers[at] != nil
+	}
+	gone := func(at string) {
+		t.Helper()
+		eventually(t, "the charter at "+at+" gone, its ttl being over", func() bool { return !stands(at) })
+	}
+	still := func(at, why string) {
+		t.Helper()
+		time.Sleep(300 * time.Millisecond)
+		if !stands(at) {
+			t.Fatalf("the charter at %s went %s", at, why)
+		}
+	}
+	const at = "repos.r.hello"
+	said := installTTL(t, ts, ttlPackage(at, "2s"))
+	want := clock.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+	if !strings.Contains(said, want) {
+		t.Errorf("the install said %q, want it to say it expires at %s", said, want)
+	}
+	if got := entity.Str(head(at).Declare, charterExpiresField); got != want {
+		t.Errorf("the head's declaration says it expires at %q, want %s", got, want)
+	}
+	installTTL(t, ts, "at: "+at+".sub\nschedules:\n- {name: hourly, every: 1h}\n")
+	resp := getAs(t, "user:"+tester, ts.URL+"/charter?at="+at+"&depth=0&format=tony")
+	if read := readBody(t, resp); !strings.Contains(read, "ttl: 2s") || !strings.Contains(read, want) {
+		t.Errorf("the charter reads %q, want its ttl and when it expires", read)
+	}
+	eventually(t, "the expiry's timer", func() bool { return armed(at) })
+	clock.Advance(time.Second)
+	still(at, "before its ttl was over")
+	clock.Advance(time.Second)
+	gone(at)
+	if head(at+".sub").Declare == nil {
+		t.Error("the charter under it went with it")
+	}
+	if _, ok, err := system.Get(schedule.Ref(schedule.RecordID(at+".sub", "hourly"))); err != nil || !ok {
+		t.Errorf("the schedule of the charter under it: stands=%v err=%v", ok, err)
+	}
+	eventually(t, "the timer dropped", func() bool { return !armed(at) })
+
+	// Installed again, it stands its ttl from then; and the uninstall asked for the first
+	// instant, were it late, is refused.
+	installTTL(t, ts, ttlPackage(at, "2s"))
+	first := entity.Str(head(at).Declare, charterExpiresField)
+	clock.Advance(time.Second)
+	installTTL(t, ts, ttlPackage(at, "2s"))
+	srv.expireQueued(at, first)
+	if !stands(at) {
+		t.Fatal("an uninstall for an expiry the charter no longer declares took it down")
+	}
+	clock.Advance(time.Second)
+	still(at, "at its first ttl, though installed again")
+	clock.Advance(time.Second)
+	gone(at)
+
+	// Installed with none, it stands.
+	const bye = "repos.r.bye"
+	installTTL(t, ts, ttlPackage(bye, "2s"))
+	eventually(t, "the expiry's timer", func() bool { return armed(bye) })
+	installTTL(t, ts, ttlPackage(bye, ""))
+	resp = getAs(t, "user:"+tester, ts.URL+"/charter?at="+bye+"&depth=0&format=tony")
+	if read := readBody(t, resp); strings.Contains(read, "ttl") || strings.Contains(read, "expires") {
+		t.Errorf("installed with no ttl, the charter reads %q", read)
+	}
+	eventually(t, "the timer dropped", func() bool { return !armed(bye) })
+	clock.Advance(3 * time.Second)
+	still(bye, "though installed again with no ttl")
+
+	// A start: the timers are this process's, and are set again from the heads.
+	installTTL(t, ts, ttlPackage(bye, "2s"))
+	eventually(t, "the expiry's timer", func() bool { return armed(bye) })
+	srv.charterExpiries.drop(bye)
+	if err := srv.armQueuedExpiries(); err != nil || !armed(bye) {
+		t.Fatalf("setting the timers from the heads: armed=%v err=%v", armed(bye), err)
+	}
+	clock.Advance(2 * time.Second)
+	gone(bye)
+}
