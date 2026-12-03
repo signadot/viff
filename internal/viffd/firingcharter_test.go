@@ -1,0 +1,392 @@
+package viffd
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"go.viff.dev/viff/internal/trigger/obligation"
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/pkg/api"
+	"go.viff.dev/viff/pkg/codec"
+	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/entity/entitytest"
+	"go.viff.dev/viff/pkg/mirror"
+	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
+	"go.viff.dev/viff/pkg/task"
+)
+
+const ali = "alice@example.com"
+
+// recordsServer is a started server that runs rules as records, with its HTTP surface, and one
+// subject of alice's: demo.pr.1, open.
+func recordsServer(t *testing.T) (*Server, *httptest.Server, entity.Store) {
+	t.Helper()
+	srv := issuing(t, serverWith(t, runnerdtest.Scripted, entitytest.Store(t), WithReconciler()))
+	t.Cleanup(srv.stopAllIOs)
+	t.Cleanup(func() { checkAskRecords(t, srv.Store) })
+	ctx, stop := context.WithCancel(t.Context())
+	t.Cleanup(stop)
+	srv.Start(ctx)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	system := entity.As(srv.Store, entity.SystemDefault)
+	eventually(t, "the queue's places standing", func() bool { _, err := queue.Processed(system); return err == nil })
+	if _, _, err := entity.As(system, "user:"+ali).Write(entity.Write{At: entity.RefAt("demo", "pr", "1").At(),
+		Value: entity.Obj{"stage": "open"}.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+	return srv, ts, system
+}
+
+func install(t *testing.T, ts *httptest.Server, query, charter string) (int, string) {
+	t.Helper()
+	resp := postAs(t, ali, ts.URL+"/charter"+query, "application/tony", charter)
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func headRules(t *testing.T, system entity.Store, at string) map[string]int64 {
+	t.Helper()
+	heads, err := queue.Heads(system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return heads[at].Rules
+}
+
+// An install on a server that runs rules as records is one request on the queue: answered when
+// the queue has applied it, with the report an install gives today; the rule stands at its
+// charter's head as a revision, and is walked.
+func TestAnInstallIsARequestOnTheQueue(t *testing.T) {
+	srv, ts, system := recordsServer(t)
+	code, body := install(t, ts, "?at=demo", `{name: stage, condition: {subject: {path: "demo.pr.*", value: {stage: open}}}, action: {patch: {stage: seen}}}`)
+	if code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	var out api.Installed
+	if err := codec.Unmarshal([]byte(body), &out, codec.Tony); err != nil {
+		t.Fatalf("the install's answer %q: %v", body, err)
+	}
+	if len(out.Installed) != 1 || out.Installed[0].At != "demo" || out.Installed[0].Rules != 1 {
+		t.Errorf("the install's report: %+v", out)
+	}
+	if got := headRules(t, system, "demo"); len(got) != 1 || got["stage"] == 0 {
+		t.Fatalf("the head of demo after the install: %v, want the rule stage at a revision", got)
+	}
+	eventually(t, "the rule walked", func() bool { return stageOf(t, system, "1") == "seen" })
+	// The old engines were not given it.
+	if _, held := srv.Eng.Rule("stage"); held || len(srv.packageEngines()) != 0 {
+		t.Errorf("the old engine holds the rule (%v), or a package engine was made (%d)", held, len(srv.packageEngines()))
+	}
+}
+
+// A request the queue rejects answers 400 with the reason, and nothing of it stands: here two
+// charters in one request, the second with a rule no runner can run.
+func TestARejectedInstallChangesNothing(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	code, body := install(t, ts, "", `{at: demo, rules: [{name: fine, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {seen: true}}}]}
+---
+{at: demo.sub, rules: [{name: nowhere, condition: {subject: {path: "demo.sub.*"}}, action: {spawn: {agent: {name: nobody}, prompt: work}}}]}
+`)
+	if code != http.StatusBadRequest || !strings.Contains(body, "nowhere") || !strings.Contains(body, "nothing was installed") {
+		t.Fatalf("the install answered %d: %s; want 400 naming the rule and saying nothing was installed", code, body)
+	}
+	if got := headRules(t, system, "demo"); len(got) != 0 {
+		t.Errorf("the head of demo after a rejected request: %v, want nothing", got)
+	}
+	if got := stageOf(t, system, "1"); got != "open" {
+		t.Errorf("the subject is at %v", got)
+	}
+}
+
+// What has no home yet where rules run as records is refused, saying which, and changes nothing.
+func TestWhatIsNotCarriedAsRecordsIsRefused(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	rule := `rules: [{name: r, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {seen: true}}}]`
+	for what, c := range map[string][2]string{
+		"a charter's ttl":              {"", `{at: demo, ttl: 1h, reads: [demo], ` + rule + `}`},
+		"a schedule in a charter file": {"?at=demo", `{name: tick, every: 1h, write: {path: demo.tick, value: {n: 1}}}`},
+		"a charter's sends":            {"", `{at: demo, sends: [{from: out, to: io.mail.out}], ` + rule + `}`},
+		"a scope's charter":            {"?scope=s1&at=demo", `{name: r, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {seen: true}}}`},
+	} {
+		code, body := install(t, ts, c[0], c[1])
+		if code != http.StatusNotImplemented || !strings.Contains(body, what) {
+			t.Errorf("%s: answered %d: %s", what, code, body)
+		}
+	}
+	if got := headRules(t, system, "demo"); len(got) != 0 {
+		t.Errorf("the head of demo: %v, want nothing", got)
+	}
+}
+
+func remove(t *testing.T, as, url string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodDelete, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(api.PrincipalHeader, as)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+// twoRules is a charter of two rules that match nothing standing: the tests that use it are
+// about the charter commands, and two rules that keep matching one subject do not settle
+// (TestTwoRulesThatKeepMatchingOneSubjectSettle).
+const twoRules = `{at: demo, rules: [
+  {name: one, condition: {subject: {path: "demo.pr.*", value: {a: todo}}}, action: {patch: {a: done}}},
+  {name: two, condition: {subject: {path: "demo.pr.*", value: {b: todo}}}, action: {patch: {b: done}}}]}`
+
+// A removal is a remove request: the rule leaves its charter's head and the other stays; a
+// name the charter does not have is not found and asks nothing; and another's rule is not
+// theirs to remove.
+func TestARemovalIsARequestOnTheQueue(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	if code, body := install(t, ts, "", twoRules); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	before, err := queue.Processed(system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := remove(t, ali, ts.URL+"/charter/nosuch?at=demo"); code != http.StatusNotFound {
+		t.Errorf("removing a name the charter does not have answered %d: %s", code, body)
+	}
+	if after, _ := queue.Processed(system); after != before {
+		t.Errorf("a removal of nothing added a request: processed %d, was %d", after, before)
+	}
+	if code, body := remove(t, "mallory@example.com", ts.URL+"/charter/one?at=demo"); code != http.StatusForbidden {
+		t.Errorf("another's removal answered %d: %s; want 403", code, body)
+	}
+	if got := headRules(t, system, "demo"); len(got) != 2 {
+		t.Fatalf("the head of demo after the refusals: %v, want both rules", got)
+	}
+	if code, body := remove(t, ali, ts.URL+"/charter/one?at=demo"); code != http.StatusNoContent {
+		t.Fatalf("the removal answered %d: %s", code, body)
+	}
+	if code, body := remove(t, ali, ts.URL+"/charter?path=demo.rules.two"); code != http.StatusNoContent {
+		t.Fatalf("the removal by path answered %d: %s", code, body)
+	}
+	if got := headRules(t, system, "demo"); len(got) != 0 {
+		t.Errorf("the head of demo after both removals: %v, want nothing", got)
+	}
+}
+
+// An uninstall is an uninstall request: everything at the address leaves the heads; with
+// charters under it, it needs recurse, and without it nothing changes; where nothing stands
+// it is not found.
+func TestAnUninstallIsARequestOnTheQueue(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	if code, body := install(t, ts, "", twoRules+"\n---\n"+
+		`{at: demo.sub, rules: [{name: under, condition: {subject: {path: "demo.sub.*"}}, action: {patch: {seen: true}}}]}`+"\n"); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	if code, body := remove(t, ali, ts.URL+"/charter?at=elsewhere"); code != http.StatusNotFound {
+		t.Errorf("uninstalling where nothing stands answered %d: %s", code, body)
+	}
+	if code, body := remove(t, ali, ts.URL+"/charter?at=demo"); code != http.StatusBadRequest || !strings.Contains(body, "demo.sub") {
+		t.Errorf("uninstalling over a charter, without recurse, answered %d: %s", code, body)
+	}
+	if code, body := remove(t, "mallory@example.com", ts.URL+"/charter?at=demo&recurse=true"); code != http.StatusForbidden {
+		t.Errorf("another's uninstall answered %d: %s; want 403", code, body)
+	}
+	if len(headRules(t, system, "demo")) != 2 || len(headRules(t, system, "demo.sub")) != 1 {
+		t.Fatalf("the heads after the refusals: demo %v, demo.sub %v", headRules(t, system, "demo"), headRules(t, system, "demo.sub"))
+	}
+	if code, body := remove(t, ali, ts.URL+"/charter?at=demo&recurse=true"); code != http.StatusNoContent {
+		t.Fatalf("the uninstall answered %d: %s", code, body)
+	}
+	if len(headRules(t, system, "demo")) != 0 || len(headRules(t, system, "demo.sub")) != 0 {
+		t.Errorf("the heads after the uninstall: demo %v, demo.sub %v; want nothing", headRules(t, system, "demo"), headRules(t, system, "demo.sub"))
+	}
+}
+
+// An uninstall cancels what its rules have running: the task is cancelled on its runner by
+// the reconciler, the rule's onCancelled is run, and the firing's record goes.
+func TestAnUninstallCancelsItsRulesRunningTasks(t *testing.T) {
+	srv, ts, system := recordsServer(t)
+	if code, body := install(t, ts, "?at=demo", "name: long\n"+longRule); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	var id string
+	eventually(t, "the task running", func() bool {
+		for _, e := range entity.Below(system, mirror.IsTaskish, 2, entity.ViffRoot, mirror.System) {
+			if e.Ref.Under(entity.ViffRoot, mirror.System, mirror.InstanceKind) && entity.Str(e.Payload, "status") == string(task.Running) {
+				id = e.Ref.Name()
+			}
+		}
+		return id != ""
+	})
+	if code, body := remove(t, ali, ts.URL+"/charter?at=demo"); code != http.StatusNoContent {
+		t.Fatalf("the uninstall answered %d: %s", code, body)
+	}
+	eventually(t, "the firing gone", func() bool {
+		recs, err := obligation.Records(system)
+		return err == nil && len(recs) == 0
+	})
+	if got := recordAt(t, srv, id)["status"]; got != string(task.Cancelled) {
+		t.Errorf("the task ended %v, want cancelled", got)
+	}
+	if got := stageOf(t, system, "1"); got != "stopped" {
+		t.Errorf("the subject is at %v, want stopped by onCancelled", got)
+	}
+}
+
+// A charter written with its fields declares what it reads and nothing else of the file; one
+// that says no reads declares that it reads nothing; and bare rules leave the declaration.
+func TestWhatAQueuedCharterDeclares(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	declared := func() string {
+		t.Helper()
+		heads, err := queue.Heads(system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := heads["demo"].Declare
+		if d == nil {
+			return "<none>"
+		}
+		return strings.Join(strings.Fields(codecText(t, d)), " ")
+	}
+	rule := `{name: r, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {seen: true}}}`
+	for _, c := range []struct{ what, query, charter, want string }{
+		{"bare rules, nothing declared before", "?at=demo", rule, "<none>"},
+		{"a charter with reads", "", `{at: demo, reads: [other.place], rules: [` + rule + `]}`, "reads: - other.place"},
+		{"bare rules after it", "?at=demo", rule, "reads: - other.place"},
+		{"a charter that says no reads", "", `{at: demo, rules: [` + rule + `]}`, "{}"},
+	} {
+		if code, body := install(t, ts, c.query, c.charter); code != http.StatusCreated {
+			t.Fatalf("%s: the install answered %d: %s", c.what, code, body)
+		}
+		if got := declared(); got != c.want {
+			t.Errorf("%s: demo declares %q, want %q", c.what, got, c.want)
+		}
+	}
+}
+
+func codecText(t *testing.T, p entity.Payload) string {
+	t.Helper()
+	b, err := codec.Marshal(entity.AsData(p), codec.Tony)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The charter listing of a server that runs rules as records shows the queue's charters: each
+// rule and level at its address, and what the charter declares it reads, beside what the
+// server installed itself; a path reaches one rule; and a removed rule is no longer listed.
+func TestTheListingShowsTheQueuesCharters(t *testing.T) {
+	_, ts, _ := recordsServer(t)
+	if code, body := install(t, ts, "", `{at: demo, reads: [other.place],
+  strata: [{name: work, level: 10, match: [{path: demo}]}],
+  rules: [
+    {name: one, stratum: work, condition: {subject: {path: "demo.pr.*", value: {a: todo}}}, action: {patch: {a: done}}},
+    {name: two, condition: {subject: {path: "demo.pr.*", value: {b: todo}}}, action: {patch: {b: done}}}]}
+`); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	if code, body := install(t, ts, "", `{name: base, condition: {subject: {path: "demo.pr.*", value: {c: todo}}}, action: {patch: {c: done}}}`); code != http.StatusCreated {
+		t.Fatalf("the baseline install answered %d: %s", code, body)
+	}
+	listing := func(query string) (int, map[string]any) {
+		t.Helper()
+		resp := getAs(t, ali, ts.URL+"/charter"+query)
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		if resp.StatusCode == http.StatusOK {
+			if err := codec.Unmarshal(body, &out, codec.Tony); err != nil {
+				t.Fatalf("the listing %q: %v", body, err)
+			}
+		}
+		return resp.StatusCode, out
+	}
+	names := func(list any) string {
+		var out []string
+		l, _ := list.([]any)
+		for _, e := range l {
+			m, _ := e.(map[string]any)
+			out = append(out, fmt.Sprint(m["name"]))
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+	code, tree := listing("")
+	if code != http.StatusOK {
+		t.Fatalf("the listing answered %d", code)
+	}
+	// Baseline: the server's own rules, from the old engine, and the queue's `base` after them.
+	if got := names(tree["rules"]); !strings.Contains(" "+got+" ", " base ") || len(strings.Fields(got)) < 2 {
+		t.Errorf("baseline lists the rules %q; want base beside the server's own", got)
+	}
+	kids, _ := tree["children"].(map[string]any)
+	demo, _ := kids["demo"].(map[string]any)
+	if got := names(demo["rules"]); got != "one two" {
+		t.Errorf("demo lists the rules %q, want one two", got)
+	}
+	if got := names(demo["strata"]); got != "work" {
+		t.Errorf("demo lists the levels %q, want work", got)
+	}
+	if got := fmt.Sprint(demo["reads"]); got != "[other.place]" {
+		t.Errorf("demo reads %s, want [other.place]", got)
+	}
+	if got := fmt.Sprint(demo["writes"]); got != "demo.*" {
+		t.Errorf("demo writes %s, want demo.*", got)
+	}
+	if code, one := listing("?path=demo.rules.one"); code != http.StatusOK || fmt.Sprint(one["stratum"]) != "work" {
+		t.Errorf("the path to one rule answered %d: %v", code, one)
+	}
+	if code, body := remove(t, ali, ts.URL+"/charter/two?at=demo"); code != http.StatusNoContent {
+		t.Fatalf("the removal answered %d: %s", code, body)
+	}
+	_, tree = listing("?at=demo")
+	if got := names(tree["rules"]); got != "one" {
+		t.Errorf("after the removal demo lists the rules %q, want one", got)
+	}
+}
+
+// FOUND, NOT FIXED (PLAN.md, stage 5, "Found in item 5"). Two rules that both still match a
+// subject after acting on it wake each other for ever: each firing's write leaves its mark on
+// the subject, a rule is kept from waking only by its OWN bookkeeping there, and so the
+// other's mark is a change to it. Today's engine settles, because a patch that changes
+// nothing writes nothing. While they go round the reconciler is never caught up, and the
+// queue applies nothing, their own uninstall included.
+//
+// What wakes a rule is a design decision, so this is left skipped, as the reproduction.
+func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
+	t.Skip("does not hold: the two rules wake each other through their firings' marks; see PLAN.md, stage 5")
+	srv, ts, system := recordsServer(t)
+	if code, body := install(t, ts, "", `{at: demo, rules: [
+  {name: one, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {one: true}}},
+  {name: two, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {two: true}}}]}`); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	rev := func() int64 { return system.(interface{ Rev() int64 }).Rev() }
+	eventually(t, "both rules to have written", func() bool {
+		e, ok, err := system.Get(entity.RefAt("demo", "pr", "1"))
+		return err == nil && ok && entity.Get(e.Payload, "one") != nil && entity.Get(e.Payload, "two") != nil
+	})
+	time.Sleep(2 * time.Second)
+	at := rev()
+	time.Sleep(3 * time.Second)
+	if now := rev(); now != at {
+		t.Errorf("the store went from commit %d to %d in three seconds with nobody writing: the rules have not settled", at, now)
+	}
+	if behind, why := srv.firings.engine.Behind(); behind {
+		t.Errorf("the reconciler is behind (%s): the queue applies nothing", why)
+	}
+}

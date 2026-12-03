@@ -1,0 +1,382 @@
+package viffd
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/send"
+	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/pkg/api"
+	"go.viff.dev/viff/pkg/codec"
+	"go.viff.dev/viff/pkg/entity"
+)
+
+// The charter commands of a server that runs rules as records (WithReconciler): each is a
+// request added to the queue, waited for, and answered as the queue answered it
+// (RULE-REVISIONS.md). A request is applied whole or rejected whole, so there is nothing to
+// undo here, and nothing to wait for once it is applied.
+
+// errNotAsRecords is a part of a charter command that has no home yet where rules run as
+// records (PLAN.md, stage 5, item 5): refused, saying which, and nothing is changed.
+type errNotAsRecords struct{ what string }
+
+func (e errNotAsRecords) Error() string {
+	return e.what + " is not carried by a server that runs rules as records yet; nothing was changed"
+}
+
+// charterOf is a charter group as an apply carries it: its rules and levels by name, each as
+// its author wrote it, and its declaration.
+func charterOf(g charterGroup) (queue.Charter, error) {
+	c := queue.Charter{Rules: map[string]entity.Payload{}, Levels: map[string]entity.Payload{}}
+	for _, def := range g.rules {
+		if err := rules.CheckFields(def); err != nil {
+			return c, err
+		}
+		var t rules.Trigger
+		if err := codec.FromNode(def, &t); err != nil {
+			return c, err
+		}
+		if t.Name == "" {
+			return c, errors.New("a rule needs a name")
+		}
+		if _, twice := c.Rules[t.Name]; twice {
+			return c, fmt.Errorf("the request gives the rule %q twice", t.Name)
+		}
+		c.Rules[t.Name] = def
+	}
+	for _, def := range g.strata {
+		var st strata.Stratum
+		if err := codec.FromNode(def, &st); err != nil {
+			return c, err
+		}
+		if st.Name == "" {
+			return c, errors.New("a level needs a name")
+		}
+		if _, twice := c.Levels[st.Name]; twice {
+			return c, fmt.Errorf("the request gives the level %q twice", st.Name)
+		}
+		c.Levels[st.Name] = def
+	}
+	// A charter written with its fields, at an address, declares what it reads, and declares
+	// that it reads nothing where it does not say: as today, where such an install replaces
+	// the declaration that stood. Rules and levels given bare leave the declaration alone.
+	for _, doc := range g.reads {
+		decl := entity.Obj{}
+		n := codec.Unwrap(doc)
+		for i, key := range n.Fields {
+			if key == nil || key.Type != ir.StringType {
+				continue
+			}
+			switch key.String {
+			case send.SendsField:
+				return c, errNotAsRecords{"a charter's sends"}
+			case charter.ReadsField:
+				decl[charter.ReadsField] = n.Values[i].DeepCopy()
+			}
+		}
+		c.Declare = decl.Payload()
+	}
+	return c, nil
+}
+
+// requestOf is the apply a charter install is: its groups as charters by address, at the
+// address the install names, or at the root a prune names.
+func requestOf(groups []charterGroup, at, prune string) (queue.Request, error) {
+	req := queue.Request{Kind: queue.Apply, At: at, Charters: map[string]queue.Charter{}}
+	if prune != "" {
+		req.At, req.Prune = prune, true
+	}
+	for _, g := range groups {
+		switch {
+		case len(g.schedules) > 0:
+			return req, errNotAsRecords{"a schedule in a charter file"}
+		case g.ttl != 0:
+			return req, errNotAsRecords{"a charter's ttl"}
+		}
+		c, err := charterOf(g)
+		if err != nil {
+			return req, err
+		}
+		req.Charters[g.at] = c
+	}
+	return req, nil
+}
+
+// addCharterQueued is addCharter where rules run as records.
+func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs []*ir.Node, hold *taskCharter) {
+	q := r.URL.Query()
+	store, scope, at, prune := s.scopedStore(r), q.Get("scope"), q.Get("at"), q.Get("prune")
+	installer := entity.PrincipalOf(store)
+	switch {
+	case installer == "":
+		http.Error(w, "a charter names who installs it: its rules act as their installer", http.StatusBadRequest)
+		return
+	case scope != "":
+		http.Error(w, errNotAsRecords{"a scope's charter"}.Error(), http.StatusNotImplemented)
+		return
+	case hold != nil:
+		http.Error(w, errNotAsRecords{"a charter a task installs"}.Error(), http.StatusNotImplemented)
+		return
+	}
+	groups, err := charterFilesPruning(docs, at, prune)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	req, err := requestOf(groups, at, prune)
+	var not errNotAsRecords
+	if errors.As(err, &not) {
+		http.Error(w, err.Error(), http.StatusNotImplemented)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	for _, g := range groups {
+		if code, err := checkPackageAddress(store, installer, g.at); err != nil {
+			charterError(w, err.Error(), code)
+			return
+		}
+	}
+	n, err := queue.Add(s.firings.system, installer, req)
+	if err != nil {
+		charterError(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	answer, err := queue.Wait(r.Context(), s.firings.system, n, 10*time.Millisecond)
+	if err != nil {
+		charterError(w, fmt.Sprintf("request %d was added and is not answered yet: %v", n, err), http.StatusServiceUnavailable)
+		return
+	}
+	if answer.Outcome != queue.Applied {
+		http.Error(w, answer.Why+"\nnothing was installed: a charter request is applied as one step", http.StatusBadRequest)
+		return
+	}
+	takePackageAddresses(store, installer, groups)
+	writeOut(w, r, http.StatusCreated, api.Installed{Installed: installedReport(groups)})
+}
+
+// answered writes how the queue answered a request that changes what stands: nothing on
+// applied, and on rejected the reason, as a refusal where it was one (the queue's check says
+// who may change what stands: bind.Checks).
+func answered(w http.ResponseWriter, a queue.Answer) {
+	switch {
+	case a.Outcome == queue.Applied:
+		w.WriteHeader(http.StatusNoContent)
+	case strings.Contains(a.Why, entity.ErrForbidden.Error()+": "):
+		http.Error(w, a.Why, http.StatusForbidden)
+	default:
+		http.Error(w, a.Why, http.StatusBadRequest)
+	}
+}
+
+// ask adds a request as whoever r is made as, and waits for its answer.
+func (s *Server) ask(r *http.Request, req queue.Request) (queue.Answer, error) {
+	n, err := queue.Add(s.firings.system, entity.PrincipalOf(s.scopedStore(r)), req)
+	if err != nil {
+		return queue.Answer{}, err
+	}
+	a, err := queue.Wait(r.Context(), s.firings.system, n, 10*time.Millisecond)
+	if err != nil {
+		return a, fmt.Errorf("request %d was added and is not answered yet: %w", n, err)
+	}
+	return a, nil
+}
+
+// removeQueued removes one rule or one level of the charter at an address, where rules run as
+// records: a remove request. kind is "rules", "strata", or "" for whichever the name is, a
+// rule before a level. It reports false where the charter has neither, and nothing was asked.
+func (s *Server) removeQueued(w http.ResponseWriter, r *http.Request, at, kind, name string) (found bool) {
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		charterError(w, err.Error(), http.StatusServiceUnavailable)
+		return true
+	}
+	req := queue.Request{Kind: queue.Remove, At: at}
+	head := heads[at]
+	_, rule := head.Rules[name]
+	_, level := head.Levels[name]
+	switch {
+	case rule && kind != "strata":
+		req.Rule = name
+	case level && kind != "rules":
+		req.Level = name
+	default:
+		return false
+	}
+	a, err := s.ask(r, req)
+	if err != nil {
+		charterError(w, err.Error(), http.StatusServiceUnavailable)
+		return true
+	}
+	answered(w, a)
+	return true
+}
+
+// uninstallQueued takes down the charter at an address and every charter under it, where
+// rules run as records: an uninstall request, which cancels every rule revision that stood
+// there. Their firings are cancelled by the reconciler after the request is answered; the
+// answer does not wait for their tasks to end.
+func (s *Server) uninstallQueued(w http.ResponseWriter, r *http.Request, at string, recurse bool) {
+	standing, err := s.chartersStanding()
+	if err != nil {
+		charterError(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	here, under := slices.Contains(standing, at), []string{}
+	for _, other := range standing {
+		if strings.HasPrefix(other, at+".") {
+			under = append(under, other)
+		}
+	}
+	switch {
+	case !here && len(under) == 0:
+		http.NotFound(w, r)
+		return
+	case len(under) > 0 && !recurse:
+		http.Error(w, fmt.Sprintf("uninstall %s: charters stand under it (%s); say recurse to take them down with it. Nothing was changed",
+			at, strings.Join(under, ", ")), http.StatusBadRequest)
+		return
+	}
+	a, err := s.ask(r, queue.Request{Kind: queue.Uninstall, At: at, Cancel: true})
+	if err != nil {
+		charterError(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	answered(w, a)
+}
+
+// chartersStanding is the addresses of the charters that stand where rules run as records:
+// the heads with a rule, a level or a declaration, in order.
+func (s *Server) chartersStanding() ([]string, error) {
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for at, h := range heads {
+		if len(h.Rules) > 0 || len(h.Levels) > 0 || h.Declare != nil {
+			out = append(out, at)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// queuedCharter is a charter as the queue's head has it: its rules as their authors wrote
+// them, by name; its levels; and what it declares it reads.
+type queuedCharter struct {
+	rules  []rules.Trigger
+	levels []strata.Stratum
+	reads  []match.Subtree
+}
+
+// queuedCharters is the charters that stand where rules run as records, by address; nothing
+// on a server that does not.
+func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
+	if s.firings == nil {
+		return nil, nil
+	}
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]queuedCharter{}
+	for at, h := range heads {
+		if len(h.Rules) == 0 && len(h.Levels) == 0 && h.Declare == nil {
+			continue
+		}
+		var q queuedCharter
+		for _, name := range sortedKeys(h.Rules) {
+			rev := queue.Rev{At: at, Rule: name, N: h.Rules[name]}
+			def, _, ok, err := queue.Content(s.firings.system, rev)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, fmt.Errorf("rule %s has no content on record", rev)
+			}
+			var t rules.Trigger
+			if err := codec.FromNode(def, &t); err != nil {
+				return nil, fmt.Errorf("rule %s: %w", rev, err)
+			}
+			q.rules = append(q.rules, t)
+		}
+		for _, name := range sortedKeys(h.Levels) {
+			var st strata.Stratum
+			if err := codec.FromNode(h.Levels[name], &st); err != nil {
+				return nil, fmt.Errorf("level %s at %q: %w", name, at, err)
+			}
+			q.levels = append(q.levels, st)
+		}
+		if h.Declare != nil {
+			if q.reads, err = match.ReadsFromNode(h.Declare); err != nil {
+				return nil, fmt.Errorf("the declaration at %q: %w", at, err)
+			}
+		}
+		out[at] = q
+	}
+	return out, nil
+}
+
+// fill adds the charter to its node of the listing, after whatever the old engine listed
+// there. The marks a listing puts on a rule (suspended, held, troubled) are not made here.
+func (q queuedCharter) fill(node *charterNode, at string) error {
+	if !node.here {
+		node.here, node.writes = true, "anywhere"
+		if at != "" {
+			node.writes = at + ".*"
+		}
+	}
+	if at != "" {
+		node.reads = append(node.reads, match.StampReads(q.reads)...)
+		if node.reads == nil {
+			node.reads = []string{}
+		}
+	}
+	// Added to the lists as they stand, so that the marks on what the old engine listed stay.
+	var err error
+	if node.triggers, err = listedAfter(node.triggers, q.rules); err != nil {
+		return fmt.Errorf("charter at %q: %w", at, err)
+	}
+	if node.strata, err = listedAfter(node.strata, q.levels); err != nil {
+		return fmt.Errorf("charter at %q: %w", at, err)
+	}
+	return nil
+}
+
+// listedAfter is a list of the listing with more put after what it holds.
+func listedAfter[T any](list *ir.Node, more []T) (*ir.Node, error) {
+	n, err := codec.ToNode(more)
+	if err != nil || list == nil || list.Type != ir.ArrayType {
+		return n, err
+	}
+	if n != nil && n.Type == ir.ArrayType {
+		for _, v := range n.Values {
+			v.Parent, v.ParentIndex = list, len(list.Values)
+			list.Values = append(list.Values, v)
+		}
+	}
+	return list, nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

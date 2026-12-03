@@ -47,11 +47,60 @@ func (c Checks) Check(k queue.Checking) error {
 	}
 	sort.Strings(changed)
 	for _, at := range changed {
+		if before, stood := k.Heads[at]; stood {
+			if err := mayChange(k, at, before, k.After[at]); err != nil {
+				return err
+			}
+		}
+	}
+	for _, at := range changed {
 		if err := c.charter(k, at, k.After[at]); err != nil {
 			if at == "" {
 				return err
 			}
 			return fmt.Errorf("the charter at %s: %w", at, err)
+		}
+	}
+	return nil
+}
+
+// mayChange is whether whoever asked may make the request's changes to what stands at a
+// charter: a rule revision is replaced or removed by its owner, as a rule is today (owner
+// level on the revision, which is sealed for whoever installed it); a level that stands, and a
+// declaration that stands, are changed or removed by whoever owns the charter's address. What
+// a request adds needs neither. The system may change anything.
+func mayChange(k queue.Checking, at string, before, after queue.Head) error {
+	if k.By == "" || entity.IsSystem(k.By) {
+		return nil
+	}
+	for _, name := range sorted(before.Rules) {
+		n := before.Rules[name]
+		if after.Rules[name] == n {
+			continue
+		}
+		rev := queue.Rev{At: at, Rule: name, N: n}
+		if err := entity.Check(k.Store, k.By, entity.OwnerLevel, rev.Ref(), "replacing or removing it"); err != nil {
+			return fmt.Errorf("rule %s: %w", rev, err)
+		}
+	}
+	place, err := entity.ParseAddr(at)
+	if at == "" {
+		place, err = entity.Ref{}, nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range sorted(before.Levels) {
+		if now, stands := after.Levels[name]; stands && samePayload(now, before.Levels[name]) {
+			continue
+		}
+		if err := entity.Check(k.Store, k.By, entity.OwnerLevel, place, "changing a level of the charter there"); err != nil {
+			return fmt.Errorf("level %s: %w", name, err)
+		}
+	}
+	if before.Declare != nil && !samePayload(before.Declare, after.Declare) {
+		if err := entity.Check(k.Store, k.By, entity.OwnerLevel, place, "changing what the charter there declares"); err != nil {
+			return fmt.Errorf("the declaration: %w", err)
 		}
 	}
 	return nil
@@ -78,7 +127,7 @@ func samePayload(a, b entity.Payload) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return fmt.Sprint(entity.AsData(a)) == fmt.Sprint(entity.AsData(b))
+	return entity.Equal(entity.AsData(a), entity.AsData(b))
 }
 
 func (c Checks) charter(k queue.Checking, at string, head queue.Head) error {
