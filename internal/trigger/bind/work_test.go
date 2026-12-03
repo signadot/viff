@@ -12,6 +12,7 @@ import (
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
+	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 )
 
@@ -344,5 +345,81 @@ onDenied:
 	}
 	if _, err := r.Work(rec(".onCancelled", "")); err == nil {
 		t.Error("a position the rule does not have has writes")
+	}
+}
+
+// What a position starts, bound: what its expressions read, by position, and why it is refused
+// where it cannot be bound.
+func TestWhatAPositionStarts(t *testing.T) {
+	w, _, r := newEngineWorld(t)
+	matched := w.write(ana, "demo.pr.1", "{stage: new, head: aaa}")
+	n := w.applyAs(ana, "demo", map[string]string{
+		"review": `condition:
+  subject: {path: "demo.pr.*", value: {stage: new}}
+gates:
+- name: ok
+  mode: ask
+action:
+  spawn:
+    agent: {name: viff}
+    prompt: "review $[subject.ref] at $[subject.value.head]"
+    as: subject
+  onDone:
+    spawn:
+      agent: {name: viff}
+      prompt: "after $[result] at $[subject.value.head], err: '$[err]'"
+  onFailed:
+    spawn:
+      agent: {name: viff}
+      prompt: "about $[subject.value.never]"
+`,
+	})
+	rev := queue.Rev{At: "demo", Rule: "review", N: n}
+	subj := entity.RefAt("demo", "pr", "1")
+	w.merge(ana, "demo.pr.1", "{head: bbb}") // the subject moves on after the firing matched
+	entitytest.Set(t, w.system, mirror.Ref("t1"), node(t, "{status: done, result: fine}"))
+	r.Passed = func(obligation.Record) ([]launch.Passed, error) {
+		return []launch.Passed{{Gate: "ok", By: ben}}, nil
+	}
+	rec := func(at obligation.Pos, ended string) obligation.Record {
+		return obligation.Record{Rev: rev, Subject: subj, Matched: matched, At: at, Ended: ended}
+	}
+	for _, c := range []struct {
+		name    string
+		rec     obligation.Record
+		prompt  string
+		chain   string
+		actsFor string
+		passed  int
+		refused string
+	}{
+		{"the rule's own spawn reads the state at the firing, acts for the subject's owner, and carries the gates passed",
+			rec("", ""), `review demo.pr."1" at aaa`, "review", ana, 1, ""},
+		{"a hook's spawn reads the task that ended, every fact of it whether or not the task said it, and the subject as it stands, and carries no gate",
+			rec(".onDone", "t1"), "after fine at bbb, err: ''", "review.onDone", "", 0, ""},
+		{"a spawn that reads what is not there is refused",
+			rec(".onFailed", "t1"), "", "review.onFailed", "", 0, "never"},
+		{"a hook whose task's record is gone is refused",
+			rec(".onDone", "t9"), "", "review.onDone", "", 0, "t9"},
+	} {
+		spec, refused, err := r.Spawn(c.rec)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if spec.Chain != c.chain || spec.Subject != subj.String() || spec.Occurrence != matched {
+			t.Errorf("%s: chain %q subject %q occurrence %d; want %q %q %d", c.name, spec.Chain, spec.Subject, spec.Occurrence, c.chain, subj, matched)
+		}
+		if c.refused != "" {
+			if !strings.Contains(refused, c.refused) {
+				t.Errorf("%s: refused %q, want %q in it", c.name, refused, c.refused)
+			}
+			continue
+		}
+		if refused != "" || spec.Prompt != c.prompt || spec.ActsFor != c.actsFor || len(spec.Passed) != c.passed {
+			t.Errorf("%s: refused %q prompt %q acts for %q passed %d; want %q, %q, %d", c.name, refused, spec.Prompt, spec.ActsFor, len(spec.Passed), c.prompt, c.actsFor, c.passed)
+		}
+	}
+	if _, _, err := r.Spawn(rec(".onDenied", "")); err == nil {
+		t.Error("a position the rule does not have starts something")
 	}
 }
