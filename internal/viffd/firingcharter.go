@@ -21,6 +21,7 @@ import (
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/schedule"
 )
 
 // The charter commands of a server that runs rules as records (WithReconciler): each is a
@@ -113,15 +114,28 @@ func requestOf(groups []charterGroup, at, prune string) (queue.Request, error) {
 		req.At, req.Prune = prune, true
 	}
 	for _, g := range groups {
-		switch {
-		case len(g.schedules) > 0:
-			return req, errNotAsRecords{"a schedule in a charter file"}
-		case g.ttl != 0:
+		if g.ttl != 0 {
 			return req, errNotAsRecords{"a charter's ttl"}
 		}
 		c, err := charterOf(g)
 		if err != nil {
 			return req, err
+		}
+		for _, def := range g.schedules {
+			var decl schedule.Schedule
+			if err := codec.FromNode(def, &decl); err != nil {
+				return req, err
+			}
+			if err := decl.Validate(); err != nil {
+				return req, err
+			}
+			if _, twice := c.Schedules[decl.Name]; twice {
+				return req, fmt.Errorf("the request gives the schedule %q twice", decl.Name)
+			}
+			if c.Schedules == nil {
+				c.Schedules = map[string]entity.Payload{}
+			}
+			c.Schedules[decl.Name] = def
 		}
 		req.Charters[g.at] = c
 	}

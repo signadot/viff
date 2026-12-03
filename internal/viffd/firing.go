@@ -55,7 +55,7 @@ func (s *Server) newFirings() *firings {
 		},
 		Offer: s.offerCheck(),
 	}
-	f.queue = &queue.Queue{System: system, Check: checks.Check, Pace: f.engine.Pace}
+	f.queue = &queue.Queue{System: system, Check: checks.Check, Pace: f.engine.Pace, Beside: s.beside}
 	return f
 }
 

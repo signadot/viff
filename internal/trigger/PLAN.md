@@ -314,8 +314,22 @@ that exists today on the other, so each can be tested beside the old engine befo
      scope is refused where rules run as records (`Server.scopeRefused`, 400, all six
      routes, tested). Nobody uses scopes or keeps them up; they are to be thought through
      again as a whole, or removed, later.
-   - **Schedules** in a charter file. They are the schedule daemon's records, not the
-     engine's, and could stay as they are, installed beside the request.
+   - **Schedules: decided by Scott, 2026-12-03, and built.** What a charter arranges
+     outside its head is written in the commit that applies its request, so it stands
+     exactly while the charter does. The queue has one hook for it (`queue.Queue.Beside`: a
+     tree, conditions, and a call when the commit has landed), and a request carries its
+     charter's schedules to it; no head keeps them, since their records are the schedule
+     daemon's. viffd's hook (`Server.beside`) writes each schedule's record, makes it its
+     installer's in the same commit, and removes it, its perms records and its timer at a
+     pruning apply that leaves it out and at an uninstall. The perms part needed
+     `pkg/entity` to work out a change to a perms record without writing it (`GrantEdit`,
+     `OwnerEdit`, `ForgetEdits`): the store's own calls each make a commit of their own, and
+     a schedule written by the system with no owner record is anybody's to write (probed).
+     Tested in `pkg/entity`, in `queue`, and over HTTP
+     (`TestAQueuedChartersSchedulesStandWhileItDoes`); breakages in each, noticed, but one:
+     telling the cache a perms change landed is not noticed in viffd, where a watch brings
+     the cache up anyway (it is noticed in `pkg/entity`).
+     Not changed: removing one schedule by name is still the direct write it is today.
    - **A charter's `ttl`.** A timer uninstalls the charter. It could add an uninstall request.
    - **`sends`.** Installing a declaration also holds out each outbox to the io that reads it.
      The queue's check reads the declaration; nothing makes the grants.
