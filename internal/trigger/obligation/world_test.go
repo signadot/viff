@@ -278,6 +278,12 @@ func (f *fakeTasks) Spec(r Record) (mirror.Meta, string, error) {
 	return mirror.Meta{Prompt: "work at " + string(r.At)}, f.refused, nil
 }
 
+func (f *fakeTasks) Refuse(r Record, id, why string) error {
+	_, _, err := f.system.Write(entity.Write{At: mirror.Ref(id).At(), Value: entity.Obj{"status": string(task.Failed), "err": why}.Payload(),
+		When: []entity.Require{{Absent: true}}})
+	return err
+}
+
 func (f *fakeTasks) Runner(r Record, id string) (string, string, string, error) {
 	return theRunner, "r1", "", nil
 }

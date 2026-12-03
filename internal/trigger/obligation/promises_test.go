@@ -341,6 +341,33 @@ func TestATaskNoRunnerOffers(t *testing.T) {
 	if rec := r.rec(); rec.At != "[1].onFailed" || rec.Why != "no runner offers it" || rec.How != Failed || r.wrote("[1]") != 1 {
 		t.Errorf("refused at the start: %+v, wrote[1]=%d", rec, r.wrote("[1]"))
 	}
+	refusedRecord(t, w, "a rule with an onFailed")
+}
+
+// refusedRecord checks that one task's record stands ended failed with the reason it was
+// refused for, and that no other task's record says so.
+func refusedRecord(t *testing.T, w *world, what string) {
+	t.Helper()
+	n := 0
+	for _, e := range entity.Below(w.system, mirror.IsTaskish, 2, entity.ViffRoot, mirror.System) {
+		if entity.Str(e.Payload, "err") == "no runner offers it" && entity.Str(e.Payload, "status") == string(task.Failed) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%s: %d task records say they were refused, want one", what, n)
+	}
+}
+
+// A refusal is on record whether or not the rule reads it: with no onFailed the firing's
+// record goes, and the record of the task that could not be started stands, failed, with why.
+func TestARefusedTaskLeavesItsRecordWhereTheRuleHasNoOnFailed(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(modelShape()).along(toEnded...).along("Step", "Write", "Derive", "StartRefused")
+	if !r.gone() {
+		t.Errorf("refused at the start with no onFailed: the firing's record stands: %+v", r.rec())
+	}
+	refusedRecord(t, w, "a rule with no onFailed")
 }
 
 func TestATaskWhoseRunnerIsLost(t *testing.T) {

@@ -74,6 +74,38 @@ func (ft *firingTasks) Runner(r obligation.Record, id string) (addr, name, subje
 	return p.place.launcher.Ref(), p.place.name, p.place.subject, nil
 }
 
+// Refuse leaves the record of a task that cannot be started: opened as the task's would be, and
+// ended failed with the reason, as a spawn the launch refuses is. A record that stands at the id
+// already is left as it is, ended or not: an end is written once.
+func (ft *firingTasks) Refuse(r obligation.Record, id, why string) error {
+	p, _, _, err := ft.prepare(r, id, false)
+	if err != nil {
+		return err
+	}
+	m := p.meta
+	if m.Occurrence == 0 {
+		m.Occurrence = r.Matched
+	}
+	store := ft.as(r)
+	if _, err := mirror.Create(store, id, m); err != nil {
+		return err
+	}
+	ent, ok, err := store.Get(mirror.Ref(id))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("task %s was refused, and its record could not be left", id)
+	}
+	if task.Status(entity.Str(ent.Payload, "status")).IsLive() {
+		end := entity.Obj{"status": string(task.Failed), "err": fmt.Sprintf("spawn %s: %s", id, why), "ended": ft.s.now().UTC().Format(time.RFC3339)}
+		if _, _, err := mirror.WriteEnd(store, id, mirror.RunOf(ent.Payload), end.Payload()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // as is the store the task's record is kept through: the rule revision's, which created it.
 func (ft *firingTasks) as(r obligation.Record) entity.Store {
 	return entity.As(ft.store, r.Rev.Principal())

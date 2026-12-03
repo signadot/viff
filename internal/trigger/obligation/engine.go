@@ -87,6 +87,10 @@ type Tasks interface {
 	// Work asks the runner the task's record names to work it. It is repeatable: a runner
 	// that has the task is attached to.
 	Work(r Record, id string) error
+	// Refuse leaves the record of a task that cannot be started at all: by the id the task
+	// would have had, ended failed with the reason, as a task that failed is. It is repeatable,
+	// and a record that already stands at the id is left as it is.
+	Refuse(r Record, id, why string) error
 	// Hold, Resume and Cancel ask the task's runner for that. Each is repeatable.
 	Hold(id string) error
 	Resume(id string) error
@@ -724,7 +728,8 @@ func (e *Engine) Derive(id string) (bool, error) {
 // the subject; or, where the position's patch removes the subject, on the subject being absent.
 //
 // Where the position starts nothing it is the next move; where what it would start is refused,
-// the move as if the position had ended failed, with the reason. After a hook's writes the
+// the task's record is left ended failed with the reason (Tasks.Refuse), and then the move as
+// if the position had ended failed, with the reason. After a hook's writes the
 // hold is given up; after an onCancelled's the record is removed.
 func (e *Engine) Start(id string) (bool, error) {
 	v, ok, err := e.view(id)
@@ -786,6 +791,12 @@ func (e *Engine) Start(id string) (bool, error) {
 			r.Pending, r.Outside, r.Why = false, []string{r.TaskID()}, ""
 			t.put(r.Ref().At(), entity.Raw(r.payload()))
 			return e.commit(t)
+		}
+		// Refused: the task's record is left first, ended failed with the reason, so that
+		// the refusal is on record whether or not the rule has an onFailed to read it; then
+		// the move, as if the position had ended failed.
+		if err := e.Tasks.Refuse(r, r.TaskID(), refused); err != nil {
+			return false, err
 		}
 		how, why = Failed, refused
 	}

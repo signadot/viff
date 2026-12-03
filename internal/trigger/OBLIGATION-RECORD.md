@@ -328,7 +328,7 @@ For each record, in this order:
 | `pending`, and the patch could not be worked out | no mark | **skip**: the mark and the trouble, and no patch | rule |
 | `pending` | marked | the derives the mark carries, each repeatable | rule |
 | `pending` | marked, derives made | **start**: `pending` cleared; `outside` names the task or ask owed. Where the position starts nothing, this is the next **move** | system |
-| `pending` | marked, and what it would start is refused: no runner offers it, or it is outside its limits | **start** as if the position had ended failed, with the reason | system |
+| `pending` | marked, and what it would start is refused: no runner offers it, or it is outside its limits | the record of the task it would have started is left, ended failed with the reason, by the task's id (decided 2026-12-03: a refusal is on record whether or not the rule has an `onFailed`; a task run standalone has none); then **start** as if the position had ended failed, with the reason | system |
 | `outside` owed, its record not standing | | **create** it, by its id, if absent | rule |
 | `outside` a task, `created`, naming no runner | | **place** it: the runner it is given to, on its record | rule |
 | `outside` not ended | nothing can work the task or carry the ask any more | **end it**: failed and orphaned | system |
