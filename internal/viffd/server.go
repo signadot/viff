@@ -99,6 +99,8 @@ type Server struct {
 	replacing sync.Map
 	Reg       *task.Registry
 	Eng       *trigger.Engine
+	// firings is the rules as records, where the server was made WithReconciler; nil otherwise.
+	firings *firings
 	// localRunner is whether a `local` registration is this viff's (RegisterLocalRunner), so
 	// `viff status` says how it is.
 	localRunner bool
@@ -272,8 +274,9 @@ type scopeEngine struct {
 type Option func(*options)
 
 type options struct {
-	perms Perms
-	clock Clock
+	perms      Perms
+	clock      Clock
+	reconciler bool
 }
 
 // WithPerms carries the permission policy a deployment set — the root's default and its admins.
@@ -401,6 +404,9 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 	eng.SetSpawner(s.spawnerFor(store, "", eng))
 	eng.SetDeadlineMover(s.moveDeadline)
 	eng.SetOfferCheck(s.offerCheck())
+	if o.reconciler {
+		s.firings = s.newFirings()
+	}
 	return s
 }
 
@@ -1102,8 +1108,15 @@ func (s *Server) resumeTasks(store entity.Store, scope string, mine func(id stri
 		// Reported as the read it is, and the phase asks again.
 		return nil, entity.Unread(fmt.Errorf("tasks could not be read, so none were resumed or orphaned: %w", err))
 	}
+	// THE TASKS FIRING OBLIGATION RECORDS NAME ARE THE RECONCILER'S: it asks a runner for one
+	// not yet asked for, attaches to one a runner has, and ends one that is lost, each from
+	// the record. Resumed or orphaned here, they would be taken from it (firing.go).
+	firing, err := firingTasksNow(s.Store)
+	if err != nil {
+		return nil, entity.Unread(fmt.Errorf("the firing obligation records could not be read, so no task was resumed or orphaned: %w", err))
+	}
 	for _, ent := range tasks {
-		if !mine(ent.Ref.Name()) {
+		if !mine(ent.Ref.Name()) || firing[ent.Ref.Name()] {
 			continue
 		}
 		if ent.Ref.Under(entity.ViffRoot, mirror.System, mirror.RunKind) {
