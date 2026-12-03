@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -18,10 +19,78 @@ type Queue struct {
 	// with the error as the reason, whatever the error is: a check that fails the same way
 	// every time must not hold the queue. Nil checks nothing.
 	Check func(Checking) error
-	// Behind is the engine's side of pacing: whether the engine is behind, and how far, in
-	// words. An apply is not taken up while it is. It is read and decides nothing: it is no
-	// condition of any commit. Nil is an engine that is never behind.
-	Behind func() (behind bool, how string)
+	// Pace is the engine's side of pacing: how far it has looked and how much it has to do. An
+	// apply waits on it (wait). It is read and decides nothing: it is no condition of any
+	// commit, and nothing of it is kept. Nil is an engine nothing waits for.
+	Pace func() Pace
+	// Unit is how long an apply waits for each firing the engine could step, and Cap the
+	// longest it waits for them: DefaultUnit and DefaultCap where zero.
+	Unit, Cap time.Duration
+	// Now is the clock: time.Now if nil.
+	Now func() time.Time
+
+	mu    sync.Mutex
+	last  int64     // the commit the engine is to have looked at: the last apply's, or the head when this processor began
+	front int64     // the request at the front of the queue when last asked about
+	since time.Time // since when it has been
+}
+
+// Pace is what the engine says of itself, as of the end of its last round.
+type Pace struct {
+	// Looked is the commit up to which it has looked for matches.
+	Looked int64
+	// Steppable is how many firings it could step: those that took a step in its last round,
+	// those the round did not reach, and the rules yet to look after a gap in history. A
+	// firing waiting on something named (a task, an answer, a lift, a write refused) is none.
+	Steppable int
+}
+
+// How long an apply waits for each firing the engine could step, and at most.
+const (
+	DefaultUnit = 10 * time.Millisecond
+	DefaultCap  = 30 * time.Second
+)
+
+// wait says why request n, the next, is not taken up yet, or "". Only an apply waits, since
+// only an apply can make a rule stand and set off a storm of firings:
+//
+//   - until the engine has looked at the last apply's commit, so what that one set off is
+//     counted. An engine looks at every commit in the end, so this does not last;
+//   - and then until the request has been at the front of the queue for Unit for each firing
+//     the engine could step now, at most Cap. That is asked again each time, so it shortens
+//     as the engine works through them; and it is finite whatever the engine does, so rules
+//     that set each other off for ever hold the queue for no longer than they are many.
+func (q *Queue) wait(n int64, req Request) string {
+	if req.Kind != Apply || q.Pace == nil {
+		return ""
+	}
+	now := time.Now
+	if q.Now != nil {
+		now = q.Now
+	}
+	unit, most := q.Unit, q.Cap
+	if unit == 0 {
+		unit = DefaultUnit
+	}
+	if most == 0 {
+		most = DefaultCap
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.last == 0 {
+		q.last = q.System.(interface{ Rev() int64 }).Rev()
+	}
+	if q.front != n {
+		q.front, q.since = n, now()
+	}
+	p := q.Pace()
+	if p.Looked < q.last {
+		return fmt.Sprintf("waiting for the engine: it has looked up to commit %d of %d", p.Looked, q.last)
+	}
+	if rest := min(most, unit*time.Duration(p.Steppable)) - now().Sub(q.since); rest > 0 {
+		return fmt.Sprintf("waiting for the engine: %d firings it could step now; taken up in %s at most", p.Steppable, rest.Round(time.Millisecond))
+	}
+	return ""
 }
 
 // Checking is what a check is given.
@@ -53,16 +122,19 @@ func (q *Queue) Step() (n int64, did bool, waiting string, err error) {
 		// and the next Step reads both again.
 		return n, false, "", nil
 	}
-	if req.Kind == Apply && q.Behind != nil {
-		if behind, how := q.Behind(); behind {
-			return n, false, "waiting for the engine: " + how, nil
-		}
+	if why := q.wait(n, req); why != "" {
+		return n, false, why, nil
 	}
 	c, err := q.decide(n, req)
 	if err != nil {
 		return n, false, "", err
 	}
-	committed, _, err := q.System.Write(c.write(n, done))
+	committed, rev, err := q.System.Write(c.write(n, done))
+	if committed && err == nil && req.Kind == Apply {
+		q.mu.Lock()
+		q.last = max(q.last, rev)
+		q.mu.Unlock()
+	}
 	return n, committed && err == nil, "", err
 }
 
@@ -375,10 +447,8 @@ func (q *Queue) Report(at string) (Report, error) {
 		if !ok {
 			break
 		}
-		if n == done+1 && req.Kind == Apply && q.Behind != nil {
-			if behind, how := q.Behind(); behind {
-				out.Waiting = "waiting for the engine: " + how
-			}
+		if n == done+1 {
+			out.Waiting = q.wait(n, req)
 		}
 		if !under(at, req.At) {
 			continue

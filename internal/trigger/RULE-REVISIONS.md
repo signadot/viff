@@ -133,23 +133,35 @@ not wait has its revision to ask about later.
 
 **The queue waits for the engine before an apply.** A request that makes a rule stand sets
 off a storm: the rule looks at everything standing, and every subject it matches becomes a
-firing with commits of its own (`OBLIGATION-RECORD.md`, section 12). So the processor does
-not take up an apply while the engine is behind:
+firing with commits of its own (`OBLIGATION-RECORD.md`, section 12). So an apply at the front
+of the queue waits, by how much the engine has to do (decided by Scott, 2026-12-03; before
+that the wait was for the engine to have nothing to do, which rules that set each other off
+for ever never let happen, and the queue then applied nothing):
 
-- **Behind** means the cursor has not passed the commit of the last request applied, or
-  more than a set number of firing obligation records have a step the engine could take now.
-  It does not mean "not at the head": while others write, the cursor is always a little
-  behind.
-- **A record waiting on something named does not count**: a task running, an answer, a lift,
-  a write the store refuses. So the queue still waits on nothing but the engine's own work.
+- **Steppable firings** are the firing obligation records the engine could step: those that
+  took a step in its last round, those the round did not reach, and the rules yet to look
+  after a gap in history. **A record waiting on something named does not count**: a task
+  running, an answer, a lift, a write the store refuses.
+- **The wait is 10ms for each steppable firing, 30s at most**, counted from when the
+  processor first saw the request at the front of the queue. It is asked again each time, so
+  it shortens as the engine works through them. It is finite whatever the engine does: two
+  rules going round are one or two steppable firings, and hold an apply for about as many
+  hundredths of a second.
+- **First the engine must have looked at the last apply's commit**, so that what that one
+  set off is counted. This has no limit, and needs none: the engine looks at every commit in
+  the end. It does not mean "at the head": while others write, the cursor is always a little
+  behind. A processor that has just started waits for the head as it found it.
 - **Only applies wait.** A remove or an uninstall at the front of the queue is processed at
   once: it starts no work. One behind a waiting apply waits with it, since requests are in
   order. Stopping work never waits: a cancel is not in the queue.
 - **It is pacing, and decides nothing.** It is read, not a condition of the apply's commit,
-  and it is not kept: an engine that has just started waits again. Got wrong, a storm starts
-  early.
-- **It is shown.** A pending request says it is waiting for the engine, and how far behind
-  the engine is.
+  and it is not kept. Got wrong, a storm starts early.
+- **It is shown.** A pending request says it is waiting for the engine, for how many
+  firings, and for how long at most.
+
+As built: `queue.Queue.wait`, on `queue.Pace` (how far the engine has looked, how many
+firings it could step), which the engine says as of the end of its last round
+(`obligation.Engine.Pace`).
 
 **Why there is no lock and no "try again later".** Nothing is checked while another request is
 half made, because requests are processed whole and in order. A request that arrives while
@@ -439,7 +451,7 @@ revision acts as `via:` that place, which the permissions resolve to whoever the
 sealed for (`pkg/entity/sealed.go`).
 
 **What the engine reads:** `Standing` (from the store, or from a snapshot at a commit),
-`Content`, `Done`, and the condition `Rev.NotCancelled`. **What it gives:** `Queue.Behind`.
+`Content`, `Done`, and the condition `Rev.NotCancelled`. **What it gives:** `Queue.Pace`.
 
 **How it is known to be right.**
 

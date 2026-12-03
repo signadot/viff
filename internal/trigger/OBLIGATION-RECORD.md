@@ -757,7 +757,7 @@ real queue (`internal/trigger/queue`) and the real task records (`pkg/mirror`).
 | `Orphan(id)` | end it: failed and orphaned | system |
 | `Skip()`, `TakeStanding(rule)` | history that no longer reaches the cursor | system |
 | `Reconcile(id)` | the order of section 7: cancelled first, then suspended, then the steps | |
-| `Once(limit)`, `Behind()`, `Run` | a round of at most `limit` steps; the queue's question | |
+| `Once(limit)`, `Pace()`, `Run` | a round of at most `limit` steps; the queue's question: how far it has looked, how many firings it could step | |
 
 `walk.go` is section 6's table as one function, `Shape.Next`.
 
@@ -1067,9 +1067,16 @@ change to what a rule reads is under `@sys.charter.<any rule>.made` on a subject
 nobody. Everything else wakes as before: another rule's trouble there, and a lift, which
 writes the suspension's record and no mark.
 
-Still open: rules that each really change what the other reads go round for ever, as today,
-and the queue waits on a reconciler that is then never caught up. Today's throttle
-(`causal`) is not built.
+Rules that each really change what the other reads go round for ever, as today; today's
+throttle (`causal`) is not built. They no longer hold the queue: an apply waits by how many
+firings the engine could step, 10ms each and 30s at most, and not for the engine to have
+nothing to do (`RULE-REVISIONS.md`, section 3; decided by Scott, 2026-12-03). So an install
+is applied while they go round, and so is the uninstall that stops them
+(`TestRulesThatGoRoundForEverDoNotHoldTheQueue`).
+
+Still open: after a gap in history the rules look one at a time, each in a round in which
+the engine did nothing else (section 5). While rules go round there is no such round, and
+the gap's rules do not look until the round is stopped.
 
 **Not as the design said, or not as today.** Each is Scott's to change.
 

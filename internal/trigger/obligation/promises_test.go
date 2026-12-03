@@ -479,8 +479,8 @@ func TestACursorOlderThanTheHistoryKept(t *testing.T) {
 	if err != nil || !ok || g.From != cursor || g.To != now || len(g.Rules) != 3 || now <= cursor {
 		t.Fatalf("the gap's record: %+v ok=%v err=%v; the cursor was %d and is %d", g, ok, err, cursor, now)
 	}
-	if behind, why := e.Behind(); !behind {
-		t.Errorf("with a gap's rules still to look, the engine says it is not behind (%s)", why)
+	if p := e.Pace(); p.Steppable != 3 || p.Looked != now {
+		t.Errorf("with a gap's three rules still to look, the engine's pace is %+v, want 3 to step and looked up to %d", p, now)
 	}
 	cancelled.cancel()
 	w.quiesce(e)
@@ -491,8 +491,8 @@ func TestACursorOlderThanTheHistoryKept(t *testing.T) {
 		t.Errorf("a standing match wrote %d; one that came and went %d; a cancelled rule's %d",
 			stands.wrote(".onDone"), cameAndWent.wrote("[0]"), cancelled.wrote("[0]"))
 	}
-	if behind, why := e.Behind(); behind {
-		t.Errorf("at rest the engine says it is behind: %s", why)
+	if p := e.Pace(); p.Steppable != 0 || p.Looked != w.rev() {
+		t.Errorf("at rest the engine's pace is %+v, want nothing to step and looked up to %d", p, w.rev())
 	}
 }
 
@@ -527,12 +527,22 @@ func TestAnIdleEngineCommitsNothingAndARoundIsBounded(t *testing.T) {
 	if did, err := e.Once(2); err != nil || did != 2 {
 		t.Fatalf("a round of at most two steps took %d (%v)", did, err)
 	}
-	if behind, _ := e.Behind(); !behind {
-		t.Error("mid-storm the engine says it is not behind")
+	// It took two of the five subjects and stepped neither: two firings it could step.
+	if p := e.Pace(); p.Steppable != 2 {
+		t.Errorf("mid-storm the engine's pace is %+v, want 2 to step", p)
+	}
+	// The next round looks at the rest and steps what it is given: of five firings it steps
+	// two, and three it does not reach.
+	roundBegan := w.rev()
+	if did, err := e.Once(5); err != nil || did != 5 {
+		t.Fatalf("a round of at most five steps took %d (%v)", did, err)
+	}
+	if p := e.Pace(); p.Steppable != 5 || p.Looked != roundBegan {
+		t.Errorf("after three more takes and two steps the engine's pace is %+v, want 5 to step and looked up to %d, the head when the round began", p, roundBegan)
 	}
 	w.quiesce(e)
-	if behind, why := e.Behind(); behind {
-		t.Errorf("at rest the engine says it is behind: %s", why)
+	if p := e.Pace(); p.Steppable != 0 || p.Looked != w.rev() {
+		t.Errorf("at rest the engine's pace is %+v, want nothing to step and looked up to %d", p, w.rev())
 	}
 	recs, _ := Records(w.system)
 	if len(recs) != 0 {

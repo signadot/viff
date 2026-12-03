@@ -127,9 +127,9 @@ type Engine struct {
 
 	mu      sync.Mutex
 	derived map[string]bool
-	looked  int64 // the last commit looked at with nothing to take there; losing it only means looking again
-	busy    bool  // the last round did something
-	stale   bool  // a write of the last round was refused: what it was worked out from had changed
+	looked  int64      // the last commit looked at with nothing to take there; losing it only means looking again
+	pace    queue.Pace // as of the end of the last round that did not fail
+	stale   bool       // a write of the last round was refused: what it was worked out from had changed
 }
 
 func (e *Engine) as(rev queue.Rev) entity.Store {

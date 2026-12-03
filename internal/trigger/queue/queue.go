@@ -6,7 +6,8 @@
 // It has no engine. What the engine needs of it is three reads and one condition: the rules
 // standing at a commit (Standing), a rule revision's content and owner (Content), whether a
 // revision is done (Done), and the requirement that a revision is not cancelled (NotCancelled).
-// What it needs of the engine is one function, whether the engine is behind (Queue.Behind).
+// What it needs of the engine is one function, how far it has looked and how much it has to
+// do (Queue.Pace).
 //
 // Every change is one conditional commit:
 //

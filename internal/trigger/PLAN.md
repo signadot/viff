@@ -293,9 +293,19 @@ that exists today on the other, so each can be tested beside the old engine befo
    (`s5-marks-mutations.log`). The old engine writes no such mark, and its suite passes
    unchanged.
 
-   Still open: two rules that each really change what the other reads go round for ever, as
-   they do today, and the queue then waits on a reconciler that is never caught up. Today's
-   throttle on that (`causal`) is not built here.
+   Two rules that each really change what the other reads go round for ever, as they do
+   today; today's throttle on that (`causal`) is not built here. **They no longer hold the
+   queue** (Scott's decision, 2026-12-03): an apply waits 10ms for each firing the engine
+   could step, 30s at most, after the engine has looked at the last apply's commit
+   (`RULE-REVISIONS.md`, section 3; `queue.Queue.wait`, `obligation.Engine.Pace`). Before,
+   it waited for an engine with nothing to do, which was stricter than the design said and
+   was what starved. Tested with a clock the test moves (`queue`), on the engine's count
+   (`obligation`), and end to end: two such rules, an install applied while they go round,
+   and their uninstall, after which the store is still
+   (`TestRulesThatGoRoundForEverDoNotHoldTheQueue`). Sixteen breakages, each noticed
+   (`s5-pace-mutations.log`).
+   Still open: after a gap in history, rules look one at a time in rounds where the engine
+   did nothing else; while rules go round there is no such round.
 
    **What the charter commands do today that neither design mentions**, found reading them
    for (b). Each needs a home before the old engine can go; none is decided:

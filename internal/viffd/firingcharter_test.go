@@ -401,8 +401,8 @@ func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
 	if now := rev(); now != at {
 		t.Errorf("the store went from commit %d to %d in three seconds with nobody writing: the rules have not settled", at, now)
 	}
-	if behind, why := srv.firings.engine.Behind(); behind {
-		t.Errorf("the reconciler is behind (%s): the queue applies nothing", why)
+	if p := srv.firings.engine.Pace(); p.Steppable != 0 || p.Looked != at {
+		t.Errorf("the reconciler's pace is %+v, want nothing to step and looked up to %d", p, at)
 	}
 	if recs, err := obligation.Records(system); err != nil || len(recs) != 0 {
 		t.Errorf("%d firings stand (%v), want none", len(recs), err)
@@ -418,5 +418,61 @@ func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
 	})
 	if code, body := remove(t, ali, ts.URL+"/charter?at=demo"); code != http.StatusNoContent {
 		t.Fatalf("the uninstall answered %d: %s", code, body)
+	}
+}
+
+// Two rules that each change what the other reads go round for ever: nothing stops them but
+// their being suspended or uninstalled. The queue does not wait for them to stop. An apply
+// waits for the engine by how many firings it could step, which here is one or two, so an
+// install is applied while they go round, and so is their uninstall, after which the store is
+// still.
+func TestRulesThatGoRoundForEverDoNotHoldTheQueue(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	if code, body := install(t, ts, "", `{at: demo, rules: [
+  {name: ping, condition: {subject: {path: "demo.pr.*", value: {a: ping}}}, action: {patch: {a: pong}}},
+  {name: pong, condition: {subject: {path: "demo.pr.*", value: {a: pong}}}, action: {patch: {a: ping}}}]}`); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	rev := func() int64 { return system.(interface{ Rev() int64 }).Rev() }
+	if _, _, err := entity.As(system, "user:"+ali).Write(entity.Write{At: entity.RefAt("demo", "pr", "1").At(),
+		Value: entity.Obj{"a": "ping"}.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+	// They go round: the store moves with nobody writing.
+	time.Sleep(time.Second)
+	at := rev()
+	time.Sleep(2 * time.Second)
+	if now := rev(); now < at+10 {
+		t.Fatalf("the store went from commit %d to %d in two seconds: the two rules are not going round, and this test shows nothing", at, now)
+	}
+	// An install elsewhere is applied meanwhile, and they are still going round after it.
+	began := time.Now()
+	if code, body := install(t, ts, "", `{at: other, rules: [{name: x, condition: {subject: {path: "other.*", value: {a: todo}}}, action: {patch: {a: done}}}]}`); code != http.StatusCreated {
+		t.Fatalf("an install while two rules go round answered %d: %s", code, body)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("an install while two rules go round took %s", took)
+	}
+	at = rev()
+	time.Sleep(2 * time.Second)
+	if now := rev(); now < at+10 {
+		t.Fatalf("after the install the store went from commit %d to %d in two seconds: the two rules stopped", at, now)
+	}
+	// Their uninstall is applied, and stops them.
+	if code, body := remove(t, ali, ts.URL+"/charter?at=demo"); code != http.StatusNoContent {
+		t.Fatalf("the uninstall answered %d: %s", code, body)
+	}
+	// What stood is wound up, which takes a few commits and a moment; then nothing moves.
+	still := false
+	for i := 0; i < 10 && !still; i++ {
+		at = rev()
+		time.Sleep(3 * time.Second)
+		still = rev() == at
+	}
+	if recs, err := obligation.Records(system); err != nil || len(recs) != 0 {
+		t.Errorf("%d firings stand after the uninstall (%v), want none", len(recs), err)
+	}
+	if !still {
+		t.Errorf("after the uninstall the store is still moving with nobody writing, at commit %d", rev())
 	}
 }
