@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
@@ -58,7 +57,7 @@ const credentialLife = 10 * time.Minute
 // mintCredential signs the credential for the task a rule's spawn starts: id is the task, by who
 // it acts as, and store where the firing's questions stand. It answers the token, and what the
 // task's record says of it.
-func (s *Server) mintCredential(store entity.Store, eng *trigger.Engine, id string, spec launch.Spec, by string) (string, *mirror.Minted, error) {
+func (s *Server) mintCredential(store entity.Store, rulePrincipal, charter, id string, spec launch.Spec, by string) (string, *mirror.Minted, error) {
 	if s.issuer == nil {
 		return "", nil, fmt.Errorf("the spawn asks for a credential, and this viff instance issues none: its " +
 			"config names no issuer (auth.issuer)")
@@ -125,7 +124,7 @@ func (s *Server) mintCredential(store entity.Store, eng *trigger.Engine, id stri
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", nil, err
 	}
-	rule := strings.TrimPrefix(eng.Principal(spec.Chain), entity.ViaKind+":")
+	rule := strings.TrimPrefix(rulePrincipal, entity.ViaKind+":")
 	now := s.now()
 	minted := &mirror.Minted{
 		Audience: aud, Sub: rule + ":" + how, JTI: hex.EncodeToString(b[:]),
@@ -138,8 +137,8 @@ func (s *Server) mintCredential(store entity.Store, eng *trigger.Engine, id stri
 		"task": id, "rule": rule, "subject": spec.Subject, "principal": by,
 		"gates": gates,
 	}
-	if at := eng.At(); at != "" {
-		claims["charter"] = at
+	if charter != "" {
+		claims["charter"] = charter
 	}
 	token, err := s.issuer.sign(claims)
 	if err != nil {

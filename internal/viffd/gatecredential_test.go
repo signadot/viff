@@ -306,7 +306,7 @@ func TestNoCredentialWithoutAnAnswerToVouchFor(t *testing.T) {
 	srv, _, _ := credentialServer(t)
 	spec := launch.Spec{Chain: "deploy", Subject: "demo.pr.1", Credential: &launch.Credential{Audience: credAudience}}
 	mint := func() (string, *mirror.Minted, error) {
-		return srv.mintCredential(srv.Store, srv.Eng, "deploy@demo.pr.1", spec, "via:mirror.trigger.rule.deploy")
+		return srv.mintCredential(srv.Store, srv.Eng.Principal(spec.Chain), srv.Eng.At(), "deploy@demo.pr.1", spec, "via:mirror.trigger.rule.deploy")
 	}
 	if _, _, err := mint(); err == nil || !strings.Contains(err.Error(), "no gate let this launch through") {
 		t.Errorf("a launch that passed no gate: %v", err)
@@ -346,7 +346,7 @@ func TestNoCredentialForARunner(t *testing.T) {
 	}
 	spec := launch.Spec{Chain: "deploy", Subject: "demo.pr.1", Credential: &launch.Credential{Audience: regs[0].Subject},
 		Passed: []launch.Passed{{Gate: "ok", How: launch.PassedAuto}}}
-	if _, _, err := srv.mintCredential(srv.Store, srv.Eng, "deploy@demo.pr.1", spec, "via:mirror.trigger.rule.deploy"); err == nil ||
+	if _, _, err := srv.mintCredential(srv.Store, srv.Eng.Principal(spec.Chain), srv.Eng.At(), "deploy@demo.pr.1", spec, "via:mirror.trigger.rule.deploy"); err == nil ||
 		!strings.Contains(err.Error(), "which is the runner "+regs[0].Name) {
 		t.Errorf("a credential for the runner %s: %v, want a refusal naming it", regs[0].Name, err)
 	}
