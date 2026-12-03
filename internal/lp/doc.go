@@ -19,6 +19,10 @@
 //     model says may come from outside, in every order the model allows, and
 //     checks what the code then does.
 //
+// A fourth lives beside the package, in a module of its own: the prover,
+// internal/lp/static. It shows with go-air/reach what the rest checks by
+// search and by running, including that the code of a step is atomic.
+//
 // Each section below uses only terms the sections before it define. Where
 // one mentions something later, it is a pointer ahead, not needed to read it.
 //
@@ -103,6 +107,12 @@
 // [NewParty]: the charter a rule is of, the task a firing starts. [Steps]
 // turns steps into the list a model holds.
 //
+// A step is atomic. It reads the state and leaves the next one in a single
+// move, and nothing else happens in between. Whatever is shown of a model is
+// shown of those moves. Code is rarely like that: it reads, and writes
+// later, while other code runs. What that asks of the code, and how it is
+// checked, is under Atomicity, below.
+//
 // # Implied steps
 //
 // Some steps nobody writes, so that nobody can leave a fact out of them
@@ -175,9 +185,28 @@
 // who writes each, the steps, the verdicts, and a trace for each that fails.
 // [Delta] is the facts that differ between two states.
 //
-// [Result.Reached] and [Result.Moves] walk the graph the search found. A
-// test can drive real code along the shortest way to every state, take
-// every step from there, and compare the store with the model each time.
+// [Result.Reached] and [Result.Moves] give the graph the search found: every
+// state, and every step from each, with where it leads. They have two uses.
+//
+// The first is questions a statement cannot ask. A statement is about one
+// state at a time: something bad is never so. Whether something good can
+// always still happen is a question about the graph, and is answered by
+// walking it. The firing design's tests ask three such questions:
+//
+//   - Never stuck: in every state where something is owed, the engine has a
+//     step it can take, or what it waits on has a name.
+//   - A cancelled revision ends: from every such state, the engine's own
+//     steps end the record in at most five.
+//   - Quiet can always be reached again: walking the edges backwards from
+//     the quiet states finds every state.
+//
+// These rest on the same explicit search, so they hold only of the states it
+// reached, under the same premises.
+//
+// The second use is holding code to the model. A test can drive real code
+// along the shortest way to every state, take every step from there, and
+// compare the store with the model each time.
+//
 // [Result.Stable] asks whether a condition, once seen true, can be made false
 // by any of a given set of steps: whether a caller may rely on it after
 // seeing it, or must look again where it acts.
@@ -279,9 +308,9 @@
 //     ([ModelNow]); where nobody is, the invariant is skipped.
 //
 // [Fact.Saw], [Fact.SawToo] and [SawAs] mark where the code reads a fact.
-// They return what they are given and do nothing at run time. They are for a
-// static reader of the source, the prover, which is a module of its own and
-// reads these markers as statements about the code.
+// They return what they are given and do nothing at run time. They are for
+// the prover, which reads the source and takes these markers as statements
+// about the code (see The prover, below).
 //
 // A write to the store is a fact only once the store commits it, and a
 // watcher may act on it before the writer hears back. So the store takes its
@@ -342,6 +371,37 @@
 // that nothing excuses, on anything stale, and, where strict, on any TODO.
 // It also logs the model's premises.
 //
+// # Atomicity
+//
+// A model's step is atomic (see Steps). The code that takes it reads,
+// decides, and writes, and other code runs in between. What is shown of the
+// model carries over to the code only where that makes no difference: where
+// nothing another step can do between the code's reads and its writes
+// changes what the code does.
+//
+// The designs in internal/trigger make that so by construction. Every step
+// is one commit to the store, conditional on everything the step decided on.
+// If any of it has changed by the time of the commit, the commit fails and
+// the step is not taken. The model does not show this; it is a property of
+// the code. Tests show it, by making each condition fail between a step's
+// reads and its commit.
+//
+// What lp itself has for atomicity:
+//
+//   - [Fact.SawToo]: two reads with nothing between them, as when one
+//     delivery carries both.
+//   - [Result.Stable]: whether a condition read before acting can be undone
+//     by somebody else before the act. A stable one can be relied on. One
+//     that is not must be read again where the act is made, or made a
+//     condition of the write.
+//   - Outcome.Windows: a step that writes the store more than once is not
+//     one step under a crash, since a crash can fall between the writes.
+//   - Follow places each step where it made its last change, and compares
+//     the run as if the whole step happened there. A run shows the one
+//     interleaving that happened, and none of the others.
+//
+// Showing it for every interleaving is the prover's second link (below).
+//
 // # Driving the code
 //
 // A [Driver] runs the code from its model, in a world W built for the test:
@@ -383,6 +443,44 @@
 // uses this. Without it, the Driver waits for Quiet to pass with no events,
 // which is a guess.
 //
+// # The prover: internal/lp/static
+//
+// Everything above checks by search, or by running the code. The prover,
+// internal/lp/static, proves instead. It makes the model a circuit and asks
+// go-air/reach, a symbolic model checker. It is a Go module of its own,
+// since it needs golang.org/x/tools and go-air/reach, so viff's own build
+// and tests leave it out: run its tests from its directory. Its design is
+// in DESIGN.md and STATIC.md there.
+//
+// It shows three links, from the statements down to the code:
+//
+//  1. Every state the model can reach satisfies each statement. reach
+//     proves it, with a bounded check and then an inductive invariant.
+//     Explore's search stands beside it.
+//  2. A taking is one step. What the code of a step reads and writes, with
+//     any steps the model allows between them, comes to that one step. The
+//     only thing that keeps another step out is a mutex: one the code holds
+//     from a read to its end, and that every taking of the other step
+//     writes under. The mutexes are read from the code. This is the proof
+//     of atomicity. (A newer rule, System.Atomic, judges each read fresh or
+//     stale instead; nothing calls it yet.)
+//  3. The code does what its step says. Each stretch of code from Begin to
+//     End is read from Go's SSA into the same circuit as the model. It must
+//     take the step only where the model's step can be taken, and leave
+//     what the model's step leaves.
+//
+// prove.Run(t, model, dir, patterns...) runs all three under go test, on
+// code built with the proof tag. It prints a verdict, with what the verdict
+// rests on: what was checked, what was inferred, and what was trusted. An
+// [Invariant] in the code comes out proved, relied on (it turns on something
+// the reading cannot see into), or refuted. The command lpstatic is an
+// earlier, simpler reader: for each step, which facts its code may change.
+//
+// In proofex, where it was built, the three links ran on two small packages
+// and on one step of viff's trigger package. Not built: a guard that rests
+// on what an earlier step already made sure of, the keys that name things,
+// and reads of the store. Nothing in viff is marked for it yet.
+//
 // # Where to start
 //
 // To write a design down: declare the Thing, the processes, the facts and
@@ -390,9 +488,11 @@
 // one). Build the Model in a func. Then write a test that runs [Explore],
 // logs Result.Premises, and fails on any verdict that does not hold or any
 // dead step. Add the wrong variants next, so the test shows the search can
-// fail.
+// fail. Ask what no statement can, such as whether quiet can always be
+// reached again, by walking [Result.Moves].
 //
 // To hold code to the model, either walk the model's graph from a test
 // against the real store ([Result.Moves]), or mark the code and set its runs
-// beside the model ([Result.Compare], [Driver]).
+// beside the model ([Result.Compare], [Driver]). To prove rather than test,
+// point the prover at the marked code.
 package lp
