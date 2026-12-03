@@ -34,11 +34,11 @@ import (
 // scoped watch's commit carries its delta as the root watch's does (entity's pump), so the cost
 // is the same under either observation. Where that read is refused (history the store no longer holds), the commit is taken
 // for a change, as it was before this check.
-func (ev *Evaluator) onlyOwnBookkeeping(t rules.Trigger, c entity.Commit, store entity.Store, at [][]string, now entity.Snapshot) bool {
+func onlyOwnBookkeeping(t rules.Trigger, book string, c entity.Commit, store entity.Store, at [][]string, now entity.Snapshot) bool {
 	if c.Net() {
 		return false // a picture of the whole slice (an opening, a resync), a change to all of it
 	}
-	kp := OwnBookkeepingPattern(t)
+	kp := bookkeepingPattern(t, book)
 	if kp == nil || !c.Touches(kp) {
 		return false
 	}
@@ -52,7 +52,7 @@ func (ev *Evaluator) onlyOwnBookkeeping(t rules.Trigger, c entity.Commit, store 
 		if berr != nil || aerr != nil {
 			return false
 		}
-		if !sameBesides(b, a, p, t.Name) {
+		if !sameBesides(b, a, p, book) {
 			return false
 		}
 	}
@@ -66,7 +66,9 @@ func (ev *Evaluator) onlyOwnBookkeeping(t rules.Trigger, c entity.Commit, store 
 // (a subject at any depth beneath it), a `*` or any other operator a field of any name, and a
 // name itself. Read as names, a `..` would be a field called `..`, which no address has, and the
 // check would never answer for a rule whose subject descends.
-func OwnBookkeepingPattern(t rules.Trigger) *kpath.KPath {
+func OwnBookkeepingPattern(t rules.Trigger) *kpath.KPath { return bookkeepingPattern(t, t.Name) }
+
+func bookkeepingPattern(t rules.Trigger, book string) *kpath.KPath {
 	nodes := t.Condition.Subject.SegNodes()
 	if len(nodes) == 0 {
 		return nil
@@ -90,7 +92,7 @@ func OwnBookkeepingPattern(t rules.Trigger) *kpath.KPath {
 			add(&kpath.KPath{Field: &lit})
 		}
 	}
-	for _, name := range []string{apply.ViffRoot, apply.CharterKey, t.Name} {
+	for _, name := range []string{apply.ViffRoot, apply.CharterKey, book} {
 		name := name
 		add(&kpath.KPath{Field: &name})
 	}

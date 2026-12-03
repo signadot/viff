@@ -52,7 +52,7 @@ import (
 //   - IT CANNOT NAME `subject`. In an action the subject is settled and its fields are the useful
 //     thing to address by; in a condition the subject is what is being SELECTED, so there is no
 //     one entity to be about yet. Refused by name below rather than resolving to nothing.
-func (ev *Evaluator) conditionMatch(m match.Match, snap entity.Snapshot) (match.Match, error) {
+func conditionMatch(m match.Match, snap entity.Snapshot) (match.Match, error) {
 	pred := m.Predicate()
 	if pred == nil {
 		return m, nil
@@ -128,6 +128,76 @@ func (ev *Evaluator) Highest(rule string) int64 {
 	return 0
 }
 
+// Look is one rule's condition, asked of the store as the rule reads it. It keeps nothing: the
+// same question of the same commit has the same answer, whoever asks and when.
+type Look struct {
+	Rule rules.Trigger
+	// Book is the name the rule's bookkeeping stands under on a subject, @sys.charter.<Book>:
+	// a commit that changed nothing else the rule reads does not wake it.
+	Book string
+	// Store is the store as the rule reads it: what its owner may not read is not there.
+	Store entity.Store
+}
+
+// At is the subjects the rule's condition names at a commit: where its `on` rose there (it
+// holds at the commit and did not at the one before), its `when` holds there, those its subject
+// selects in the state at the commit. Every one of them, not only those the commit changed.
+//
+// whole says the commit is to be read as a change to everything the rule reads: the commit that
+// made the rule stand. Otherwise a commit that changed only the rule's own bookkeeping names
+// nobody. Whether the commit touches what the rule reads at all is the caller's to ask first
+// (rules.Trigger.Touches); At does not.
+//
+// An error is a commit that could not be read. It is not an answer of nobody.
+func (l Look) At(c entity.Commit, whole bool) ([]entity.Ref, error) {
+	t := l.Rule
+	// Scoped to what this rule reads. This bounds what crosses the wire and does NOT make the
+	// read cheaper: a read costs the log replay to that commit whatever path it names (see
+	// LogdStore.AsOf). The cost of evaluating per commit is the read itself.
+	reads := t.Reads()
+	// AS THE RULE'S OWNER: the snapshot holds what the owner may read and nothing else, so a
+	// condition over what they may not read does not hold, and a subject they may not read is
+	// not selected.
+	store := l.Store
+	now, err := store.AsOf(c.Rev, match.Paths(reads)...)
+	if err != nil {
+		return nil, err
+	}
+	if !whole && onlyOwnBookkeeping(t, l.Book, c, store, match.Paths(reads), now) {
+		return nil, nil // it changed only the rule's own bookkeeping: not a cause
+	}
+	if t.Condition.On != nil {
+		if ok, _ := t.Condition.On.Eval(now); !ok {
+			return nil, nil // the cause does not hold here, so there is no edge to have risen
+		}
+		// C-1 rather than "the value I last saw": logd revisions are monotonic but sparse, so
+		// this is the state as of the commit before C whether or not C-1 is itself a commit.
+		// Deriving the edge from the store instead of from engine memory is what makes a
+		// replayed commit (a catch-up, a restart) reach the same verdict as the live one.
+		before, err := store.AsOf(c.Rev-1, match.Paths(reads)...)
+		if err != nil {
+			return nil, fmt.Errorf("reading the commit before it, rev %d: %w", c.Rev-1, err)
+		}
+		if ok, _ := t.Condition.On.Eval(before); ok {
+			return nil, nil // it already held: a level, not an edge
+		}
+	}
+
+	if t.Condition.When != nil {
+		if ok, _ := t.Condition.When.Eval(now); !ok {
+			return nil, nil // the condition does not hold at this commit
+		}
+	}
+	// A condition that reads another entity is answered HERE, from the same snapshot the rest
+	// of the condition was evaluated against, so the selection and the guard are decisions about
+	// one world. Ordinary conditions carry no read and this costs a nil check. See condread.go.
+	subject, err := conditionMatch(t.Condition.Subject, now)
+	if err != nil {
+		return nil, fmt.Errorf("reading what its condition reads: %w", err)
+	}
+	return subject.Select(now), nil
+}
+
 func (ev *Evaluator) Rises(t rules.Trigger, c entity.Commit) []entity.Ref {
 	if c.Rev <= 0 {
 		return nil // a synthesized commit with no revision cannot be asked "and as of when?"
@@ -148,15 +218,7 @@ func (ev *Evaluator) Rises(t rules.Trigger, c entity.Commit) []entity.Ref {
 	if !first {
 		return nil
 	}
-	// Scoped to what this rule reads. This bounds what crosses the wire and does NOT make the
-	// read cheaper: a read costs the log replay to that commit whatever path it names (see
-	// LogdStore.AsOf). The cost of evaluating per commit is the read itself.
-	reads := t.Reads()
-	// AS THE RULE'S OWNER: the snapshot holds what the owner may read and nothing else, so a
-	// condition over what they may not read does not hold, and a subject they may not read is
-	// not selected.
-	store := ev.Reader(t.Name)
-	now, err := store.AsOf(c.Rev, match.Paths(reads)...)
+	subjects, err := Look{Rule: t, Book: t.Name, Store: ev.Reader(t.Name)}.At(c, false)
 	if err != nil {
 		// NOT EVALUATED, AND NOT LOOKED AT AGAIN: the commit is marked seen above. It is
 		// kept on the rule so that its author, and whoever counts how often the store does
@@ -164,42 +226,6 @@ func (ev *Evaluator) Rises(t rules.Trigger, c entity.Commit) []entity.Ref {
 		ev.Troubles.Unread(t.Name, c.Rev, err)
 		return nil
 	}
-	if ev.onlyOwnBookkeeping(t, c, store, match.Paths(reads), now) {
-		ev.Trace("%s: rev %d changed only its own bookkeeping; not a cause", t.Name, c.Rev)
-		return nil
-	}
-	if t.Condition.On != nil {
-		if ok, _ := t.Condition.On.Eval(now); !ok {
-			return nil // the cause does not hold here, so there is no edge to have risen
-		}
-		// C-1 rather than "the value I last saw": logd revisions are monotonic but sparse, so
-		// this is the state as of the commit before C whether or not C-1 is itself a commit.
-		// Deriving the edge from the store instead of from engine memory is what makes a
-		// replayed commit (a catch-up, a restart) reach the same verdict as the live one.
-		before, err := store.AsOf(c.Rev-1, match.Paths(reads)...)
-		if err != nil {
-			ev.Troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading the commit before it, rev %d: %w", c.Rev-1, err))
-			return nil
-		}
-		if ok, _ := t.Condition.On.Eval(before); ok {
-			return nil // it already held: a level, not an edge
-		}
-	}
-
-	if t.Condition.When != nil {
-		if ok, _ := t.Condition.When.Eval(now); !ok {
-			return nil // the condition does not hold at this commit
-		}
-	}
-	// A condition that reads another entity is answered HERE, from the same snapshot the rest
-	// of the condition was evaluated against, so the selection and the guard are decisions about
-	// one world. Ordinary conditions carry no read and this costs a nil check. See condread.go.
-	subject, err := ev.conditionMatch(t.Condition.Subject, now)
-	if err != nil {
-		ev.Troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading what its condition reads: %w", err))
-		return nil
-	}
-	subjects := subject.Select(now)
 	if len(subjects) == 0 {
 		// SAID, NOT SKIPPED. "Selected nothing" is the ordinary answer at most commits and is
 		// also what a rule that never fires looks like from outside, and the two were
@@ -323,7 +349,7 @@ func (ev *Evaluator) StillSelects(t rules.Trigger, subj entity.Ref) bool {
 	if err != nil {
 		return true
 	}
-	m, err := ev.conditionMatch(t.Condition.Subject, now)
+	m, err := conditionMatch(t.Condition.Subject, now)
 	if err != nil {
 		return true
 	}
@@ -340,18 +366,27 @@ func (ev *Evaluator) StillSelects(t rules.Trigger, subj entity.Ref) bool {
 // where stillSelects answers true: here the cost of a wrong yes is an action applied, and the
 // next commit that touches what the rule reads asks again.
 func (ev *Evaluator) SelectsNow(t rules.Trigger, subj entity.Ref) bool {
-	now, err := ev.Reader(t.Name).AsOf(ev.Store.Head(), match.Paths(t.Reads())...)
+	ok, err := Look{Rule: t, Book: t.Name, Store: ev.Reader(t.Name)}.Selects(ev.Store.Head(), subj)
+	return ok && err == nil
+}
+
+// Selects reports whether the rule's `when` holds and its subject selects this entity, in the
+// state at rev. It does not ask about `on`: that is an edge, and a subject does not stop being
+// selected because the edge that named it has passed.
+func (l Look) Selects(rev int64, subj entity.Ref) (bool, error) {
+	t := l.Rule
+	now, err := l.Store.AsOf(rev, match.Paths(t.Reads())...)
 	if err != nil {
-		return false
+		return false, err
 	}
 	if t.Condition.When != nil {
 		if ok, _ := t.Condition.When.Eval(now); !ok {
-			return false
+			return false, nil
 		}
 	}
-	m, err := ev.conditionMatch(t.Condition.Subject, now)
+	m, err := conditionMatch(t.Condition.Subject, now)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return slices.Contains(m.Select(now), subj)
+	return slices.Contains(m.Select(now), subj), nil
 }
