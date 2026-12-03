@@ -1250,10 +1250,13 @@ type placedRule struct {
 	rule rules.Trigger
 }
 
-// ruleNotes is what one rule's install has to say (trigger.Notes).
+// ruleNotes is what one rule's install has to say: what the rule waits for, where it is held
+// or still arming, and what it says that its author may not have meant.
 type ruleNotes struct {
-	rule string
-	trigger.Notes
+	rule   string
+	Waits  string
+	Arming bool
+	Advice []string
 }
 
 // notes is what the installs at one package have to say, in the order the file held them.
@@ -1268,7 +1271,7 @@ func (tx *charterTx) notes(at string) []ruleNotes {
 			continue
 		}
 		if n := p.eng.NotesOn(p.rule); n.Waits != "" || len(n.Advice) > 0 {
-			out = append(out, ruleNotes{rule: p.rule.Name, Notes: n})
+			out = append(out, ruleNotes{rule: p.rule.Name, Waits: n.Waits, Arming: n.Arming, Advice: n.Advice})
 		}
 	}
 	return out

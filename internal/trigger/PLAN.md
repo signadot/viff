@@ -443,15 +443,56 @@ that exists today on the other, so each can be tested beside the old engine befo
    | N3 | trouble marks and schedules in `GET /charter` | built: the reads, below |
    | N1 | `GET /status` | built: the reads, below |
    | N7 | `POST /flow/say` by charter or subject | built: the reads, below |
-   | N2 | `GET /flow/tree` | open |
-   | N8 | per-rule advice in the install's answer | open |
-   | N12 | the autonomy answerers check | open: stateless, needs a home |
+   | N2 | `GET /flow/tree` | built: the tree, below |
+   | N8 | per-rule advice in the install's answer | built: below |
+   | N12 | the autonomy answerers check | built: asked of `vet` directly |
    | N9 | tasks no rule started | open: decided |
    | N11 | re-check on a runner's registration | dropped for now |
    | N13 | old rule records | nothing to build |
 
-   Also to move: the waits at start on the old engine's restore, and `trigger.Check` and
-   `trigger.ErrNoOffer`, which the records path uses.
+   Also: `trigger.ErrNoOffer` is `vet.ErrNoOffer`, and the server now names it so.
+   `trigger.Check` is called only by the old engine's charter check, which a records server
+   does not reach (N6), and goes with the engine; so do the waits at start on the old
+   engine's restore.
+
+   **N2, the flow tree: built 2026-12-04.** Where rules run as records the tree is drawn by
+   the same `flowtree` code from views the server builds over the charters' heads and the
+   firings' records (`Server.firingTreeViews`), one for each charter that stands, each read
+   once per request. What differs from an engine's view is four answers a view may now
+   give (`flowtree.View`):
+
+   - *Whose task it is* (`Minted`). A task is its charter's where its id is the one a
+     firing of a rule of that charter gives its task at the position its chain names, about
+     its subject (`obligation.Record.TaskID`). It is exact; the old test, a prefix of the
+     id, is not asked.
+   - *Which firing is drawn* (`Shown`). A rule that fires about a subject again starts
+     tasks of new ids, and the earlier firing's stay on record, so two firings' tasks stand
+     at one chain. The tree draws each rule's latest firing that started a task, the one
+     matched at the later commit, and nothing of an earlier one.
+   - *How far a sequence has got* (`Progress`), from the drawn firing's record: standing at
+     an element, the elements before it are over; at a hook of the sequence's own, or gone,
+     the sequence is over. A carrier whose sequence is over reads done, or as the element
+     that stopped it ended.
+   - *Which positions' writes were not made* (`Failed`): the rule's last trouble about the
+     subject, which the skip leaves on the subject (section 4), where it is the drawn
+     firing's. A later firing that started no task and failed is not said of the one drawn.
+
+   What holds a task, and what would hold a subject with no work, are the suspensions as
+   the reconciler reads them (`covering`), and the operator's hold on a task.
+
+   Tested (viffd): `TestTheFlowTreeOfAFiring`, `...OfASequenceAndWhatHoldsIt`,
+   `...OfASequenceAtItsOwnHook`, `...SaysAHookThatFailed`, `...DoesNotSayAnotherFiringsFailure`,
+   `TestWhichChartersFiringStartedATask`. 40 breakages, each noticed
+   (`s5-tree-mutations*.log`). Six pieces of code no test could tell from their absence
+   were removed, and one of them was a finding: the tree first drew the latest firing only
+   because task ids happen to sort that way, which the test now does not rely on.
+
+   **N8, the install's advice: built 2026-12-04.** The queued install's answer says of each
+   rule it brought what `advise.On` says, and where a derive of one rule standing at the
+   address writes a field another's patch writes, that, in either direction, read from the
+   charter as it stands once the request is applied. No rule is held and none is arming.
+   Tested: `TestAQueuedInstallSaysWhatARuleMayNotMean`; 9 breakages, each noticed
+   (`s5-advice-mutations*.log`).
 
    **N1, N3, N4, N5, N7, the reads: built 2026-12-03.** Where rules run as records these
    ask no engine. The listing (`GET /charter`) is the root and each head that stands, with

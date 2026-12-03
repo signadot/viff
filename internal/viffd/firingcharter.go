@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/queue"
@@ -331,7 +333,40 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 		return
 	}
 	takePackageAddresses(store, installer, groups)
+	// What the install has to say of each rule, read from the charters as they now stand.
+	queued, err := s.queuedCharters()
+	if err != nil {
+		slog.Warn("a charter was installed, and what its rules have to be told could not be read", "err", err)
+	}
+	for i, g := range groups {
+		groups[i].said = advised(g, queued[g.at].rules)
+	}
 	writeOut(w, r, http.StatusCreated, api.Installed{Installed: installedReport(groups)})
+}
+
+// advised is what the rules a request installed at one address say that their author may not
+// have meant, in the order the request held them: each rule's own advice (advise.On), and
+// where a derive of one rule standing at the address writes a field another's patch writes,
+// that, whichever of the two the request brought. A request is applied whole, so no rule is
+// held and none waits.
+func advised(g charterGroup, standing []rules.Trigger) []ruleNotes {
+	var out []ruleNotes
+	for _, node := range g.rules {
+		name := entity.Str(node, "name")
+		i := slices.IndexFunc(standing, func(t rules.Trigger) bool { return t.Name == name })
+		if i < 0 {
+			continue
+		}
+		t := standing[i]
+		advice := append(advise.On(t), advise.Clobber(t, standing)...)
+		for _, other := range standing { // a rule is not compared with itself (advise.Clobber)
+			advice = append(advice, advise.Clobber(other, []rules.Trigger{t})...)
+		}
+		if len(advice) > 0 {
+			out = append(out, ruleNotes{rule: name, Advice: advice})
+		}
+	}
+	return out
 }
 
 // answered writes how the queue answered a request that changes what stands: nothing on
