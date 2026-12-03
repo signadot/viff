@@ -2,11 +2,15 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -196,6 +200,71 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 	if err != nil {
 		return nil, err
 	}
+	c, _, _, err := q.decideFor(n, by, req, q.Check)
+	return c, err
+}
+
+// sameValue reports whether two documents say the same thing: compared as the store keeps a
+// document, with an object's keys in one order and without comments or the tags that only
+// record how a value was laid out. Two documents read back from the store are the same by
+// this exactly when they are equal as read; and a document as its author wrote it is the
+// same as the one the store would give back for it, which is what lets a request be tried
+// (Try) before it is ever written.
+func sameValue(a, b entity.Payload) bool {
+	return match.Canonical(ir.StripComments(a)).DeepEqual(match.Canonical(ir.StripComments(b)))
+}
+
+// Trial is what a request would come to, were it the next one: how it would be answered, the
+// heads as they stand and as it would leave them, and the number its new rule revisions
+// would have.
+type Trial struct {
+	N      int64
+	Answer Answer
+	Heads  map[string]Head
+	After  map[string]Head
+}
+
+// Try works out what the queue would do with a request from by, were it added now and
+// processed next, and writes nothing. It asks what Step asks: the same reading of what
+// stands, the same check, or the one given in its place, and the same Beside. What it cannot
+// say is what stands by the time a request really is processed.
+func (q *Queue) Try(by string, req Request, check func(Checking) error) (Trial, error) {
+	if by == "" {
+		return Trial{}, errors.New("a charter request names who asks: its rules act as them")
+	}
+	if _, err := req.payload(); err != nil {
+		return Trial{}, err
+	}
+	n, err := Processed(q.System)
+	if err != nil {
+		return Trial{}, err
+	}
+	// The number it would be given: the first after every request that stands.
+	for n++; ; n++ {
+		if _, ok, err := q.System.Get(requestRef(n)); err != nil {
+			return Trial{}, err
+		} else if !ok {
+			break
+		}
+	}
+	if check == nil {
+		check = q.Check
+	}
+	c, hs, after, err := q.decideFor(n, by, req, check)
+	if err != nil {
+		return Trial{}, err
+	}
+	return Trial{N: n, Answer: c.answer, Heads: hs, After: after}, nil
+}
+
+// decideFor is decide for a request numbered n from by, put through check; it also answers
+// the heads as read and as the request would leave them.
+func (q *Queue) decideFor(n int64, by string, req Request, check func(Checking) error) (c *commit, hs, after map[string]Head, err error) {
+	c, err = q.decideInto(n, by, req, check, &hs, &after)
+	return c, hs, after, err
+}
+
+func (q *Queue) decideInto(n int64, by string, req Request, check func(Checking) error, heads, afters *map[string]Head) (*commit, error) {
 	hs, err := Heads(q.System)
 	if err != nil {
 		return nil, err
@@ -209,6 +278,7 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 	for at, h := range hs {
 		after[at] = h
 	}
+	*heads, *afters = hs, after
 	reject := func(err error) (*commit, error) {
 		return &commit{at: req.At, answer: Answer{Outcome: Rejected, Why: err.Error()}}, nil
 	}
@@ -241,8 +311,8 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 							return nil, err
 						}
 						stamped := task == req.Task && (within == nil) == (req.Within == nil) &&
-							(within == nil || entity.Equal(within, req.Within))
-						keep = ok && owner == by && entity.Equal(old, content) && stamped
+							(within == nil || sameValue(within, req.Within))
+						keep = ok && owner == by && sameValue(old, content) && stamped
 					}
 					if keep {
 						next.Rules[name] = r
@@ -350,8 +420,8 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 	default:
 		return reject(fmt.Errorf("%q is not a kind of charter request", req.Kind))
 	}
-	if q.Check != nil {
-		if err := q.Check(Checking{N: n, By: by, Request: req, Heads: hs, After: after, Store: q.System}); err != nil {
+	if check != nil {
+		if err := check(Checking{N: n, By: by, Request: req, Heads: hs, After: after, Store: q.System}); err != nil {
 			return reject(err)
 		}
 	}

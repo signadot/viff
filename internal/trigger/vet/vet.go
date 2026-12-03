@@ -575,6 +575,20 @@ func Joins(set []strata.Stratum, s strata.Stratum, replacing string) error {
 // installs it.
 func Held(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum, rs []rules.Trigger,
 	offer func(runner.Launch) error, runners Runners) (held map[string]string, err error) {
+	holds, err := Holds(store, confine, reads, as, levels, rs, offer, runners)
+	if err != nil {
+		return nil, err
+	}
+	held = map[string]string{}
+	for name, h := range holds {
+		held[name] = h.Why
+	}
+	return held, nil
+}
+
+// Holds is Held, with the kind of thing each held rule waits for.
+func Holds(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum, rs []rules.Trigger,
+	offer func(runner.Launch) error, runners Runners) (held map[string]Hold, err error) {
 	v := Charter{Store: store, Confine: confine, Reads: reads, Offer: offer}
 	for _, st := range levels {
 		if err := st.Validate(); err != nil {
@@ -585,7 +599,7 @@ func Held(store entity.Store, confine match.Subtree, reads []match.Subtree, as s
 		}
 		v.Strata = append(v.Strata, st)
 	}
-	held = map[string]string{}
+	held = map[string]Hold{}
 	seen := map[string]bool{}
 	for _, t := range rs {
 		if seen[t.Name] {
@@ -597,7 +611,7 @@ func Held(store entity.Store, confine match.Subtree, reads []match.Subtree, as s
 			return nil, err
 		}
 		if hold != nil {
-			held[t.Name] = hold.Why
+			held[t.Name] = *hold
 		}
 	}
 	return held, nil

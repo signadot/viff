@@ -98,8 +98,13 @@ func TestAQueuedChartersSchedulesStandWhileItDoes(t *testing.T) {
 	if code, body := install(t, ts, "", `{at: demo, schedules: [{name: nightly, every: 1h}], rules: [`+rule+`]}`); code != http.StatusCreated {
 		t.Fatalf("the install on another grid answered %d: %s", code, body)
 	}
-	if rec, _ := record(); entity.Str(rec, schedule.EveryField) != "1h" || entity.Str(rec, schedule.NextField) == next {
-		t.Errorf("installed on another grid: %v", rec)
+	// The new grid's next instant is within its hour. (That it differs from the old grid's is
+	// not asked: in the last hour before the old grid's instant the two are the same.)
+	rec, _ = record()
+	if at, err := time.Parse(time.RFC3339, entity.Str(rec, schedule.NextField)); entity.Str(rec, schedule.EveryField) != "1h" || err != nil ||
+		time.Until(at) > time.Hour || time.Until(at) < -time.Minute {
+		t.Errorf("installed on another grid: every %s, next %s (%v), want an hour's grid and its next instant",
+			entity.Str(rec, schedule.EveryField), entity.Str(rec, schedule.NextField), err)
 	}
 	// It is listed with its charter.
 	resp := getAs(t, ali, ts.URL+"/charter?at=demo&depth=0")

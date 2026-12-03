@@ -10,6 +10,7 @@ import (
 
 	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -125,6 +126,30 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 	file := hookedTaskCharter(`{script: "true", environment: {systems: {network: {mode: open}}}}`)
 	if code, body := carryFor(t, http.MethodPost, ts.URL+"/charter?format=tony", token, "installer", file); code != http.StatusCreated {
 		t.Fatalf("the task's install within it = %d %s", code, body)
+	}
+	// The check is asked as whoever asks. The task's own check of the file it installed says
+	// nothing would change; its owner's, asked without the task, says the rule would, since
+	// installed so it would no longer be the task's; and the task's check of a spawn it could
+	// not install is refused in the install's words.
+	checked := func(code int, body string) api.CharterCheck {
+		t.Helper()
+		var out api.CharterCheck
+		if err := codec.Unmarshal([]byte(body), &out, codec.Tony); code != http.StatusOK || err != nil {
+			t.Fatalf("check = %d %s (%v)", code, body, err)
+		}
+		return out
+	}
+	if got := checked(carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r.task&format=tony", token, "installer", file)); got.Verdict != "installs" ||
+		len(got.Packages) != 1 || changes(got.Packages[0]) != "added ; changed ; removed ; held " {
+		t.Errorf("the task's check of what it installed: %+v", got)
+	}
+	if got := checkAs(t, ts, "user:"+tester, "repos.r.task", file); got.Verdict != "installs" || len(got.Packages) != 1 ||
+		changes(got.Packages[0]) != "added ; changed rules.build,rules.spare; removed ; held " { // the file's two rules
+		t.Errorf("the owner's check of what the task installed: %+v", got)
+	}
+	if got := checked(carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r.task&format=tony", token, "installer",
+		hookedTaskCharter(`{script: "true", environment: {systems: {viff: {}}}}`))); got.Verdict != "refused" || !strings.Contains(got.Refusal, "charter-install") {
+		t.Errorf("the task's check of a spawn that installs charters: %+v", got)
 	}
 	rev := func() queue.Rev { return queue.Rev{At: "repos.r.task", Rule: "build", N: head().Rules["build"]} }
 	tasks := rev()

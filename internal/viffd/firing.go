@@ -29,6 +29,8 @@ type firings struct {
 	queue  *queue.Queue
 	engine *obligation.Engine
 	rules  *bind.Rules
+	chains *bind.Chains // the cycle throttle, in memory
+	checks bind.Checks  // the queue's check of a request
 }
 
 // cancelWithin is how long a task asked to cancel is given to end before the reconciler ends
@@ -48,6 +50,8 @@ func (s *Server) newFirings() *firings {
 	f := &firings{system: system, rules: rs}
 	f.engine = &obligation.Engine{System: system, Rules: rs, Asks: asks,
 		Tasks: &firingTasks{s: s, store: system, rules: rs, cancelWithin: cancelWithin}}
+	f.chains = bind.NewChains(rs, s.tripPaceNow)
+	f.engine.Chains = f.chains
 	checks := bind.Checks{
 		Vet: func(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
 			rs []rules.Trigger, offer func(runner.Launch) error) (map[string]string, error) {
@@ -56,8 +60,34 @@ func (s *Server) newFirings() *firings {
 		Offer: s.offerCheck(),
 		Sends: func(to string) bool { _, ok := ioFor(s.Store, to); return ok },
 	}
+	f.checks = checks
 	f.queue = &queue.Queue{System: system, Check: checks.Check, Pace: f.engine.Pace, Beside: s.beside}
 	return f
+}
+
+// checkRunnersToCome is the queue's check with a spawn no runner offers let by, as the check
+// of a charter asks for a server whose runners are not up yet (?runners=to-come): the rules
+// let by are put in waits, by their charter's address. Everything else is refused as the
+// queue refuses it.
+func (f *firings) checkRunnersToCome(waits map[string][]string) func(queue.Checking) error {
+	c := f.checks
+	c.Vet = func(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
+		rs []rules.Trigger, offer func(runner.Launch) error) (map[string]string, error) {
+		holds, err := vet.Holds(store, confine, reads, as, levels, rs, offer, vet.RunnersToCome)
+		if err != nil {
+			return nil, err
+		}
+		held := map[string]string{}
+		for name, h := range holds {
+			if h.Kind == vet.Runner {
+				waits[confine.Stamp()] = append(waits[confine.Stamp()], name)
+				continue
+			}
+			held[name] = h.Why
+		}
+		return held, nil
+	}
+	return c.Check
 }
 
 // init makes the queue's and the reconciler's places stand.
@@ -69,8 +99,9 @@ func (f *firings) init() error {
 }
 
 // run processes the queue and walks the firings until ctx ends. A round of the reconciler runs
-// when the store has a commit it has not seen, at once after a round that did something, and
-// otherwise every idle, which is what notices time passing: a cancel overdue, a task lost.
+// when the store has a commit it has not seen, at once after a round that did something, when
+// a firing the cycle throttle held may go, and otherwise every idle, which is what notices
+// time passing: a cancel overdue, a task lost.
 func (f *firings) run(ctx context.Context, idle time.Duration) {
 	go func() {
 		if err := f.queue.Run(ctx, 20*time.Millisecond); err != nil && ctx.Err() == nil {
@@ -80,7 +111,8 @@ func (f *firings) run(ctx context.Context, idle time.Duration) {
 	head := func() int64 { return f.system.(interface{ Rev() int64 }).Rev() }
 	seen, last := int64(-1), time.Time{}
 	for ctx.Err() == nil {
-		if now := head(); now != seen || time.Since(last) >= idle {
+		due, waits := f.engine.Due() // a firing the cycle throttle held may go
+		if now := head(); now != seen || time.Since(last) >= idle || (waits && !time.Now().Before(due)) {
 			seen, last = now, time.Now()
 			did, err := f.engine.Once(0)
 			if err != nil {

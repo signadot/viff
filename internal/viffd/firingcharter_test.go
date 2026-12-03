@@ -453,7 +453,10 @@ func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
 // install is applied while they go round, and so is their uninstall, after which the store is
 // still.
 func TestRulesThatGoRoundForEverDoNotHoldTheQueue(t *testing.T) {
-	_, ts, system := recordsServer(t)
+	srv, ts, system := recordsServer(t)
+	// The cycle throttle would hold the two to its pace, a second; here they are let go round
+	// as fast as they can, which is what would hold a queue that waited for them.
+	srv.SetTripPace(time.Millisecond)
 	if code, body := install(t, ts, "", `{at: demo, rules: [
   {name: ping, condition: {subject: {path: "demo.pr.*", value: {a: ping}}}, action: {patch: {a: pong}}},
   {name: pong, condition: {subject: {path: "demo.pr.*", value: {a: pong}}}, action: {patch: {a: ping}}}]}`); code != http.StatusCreated {
@@ -500,6 +503,66 @@ func TestRulesThatGoRoundForEverDoNotHoldTheQueue(t *testing.T) {
 	}
 	if !still {
 		t.Errorf("after the uninstall the store is still moving with nobody writing, at commit %d", rev())
+	}
+}
+
+// Two rules that each write what the other matches are held to the cycle throttle's pace once
+// their chain has run past the number of rules standing: a second where config sets none, one
+// write for each. With the pace set to zero the firing that trips does not run, and the store
+// comes to rest.
+func TestRulesThatGoRoundAreHeldToThePace(t *testing.T) {
+	srv, ts, system := recordsServer(t)
+	if code, body := install(t, ts, "", `{at: demo, rules: [
+  {name: ping, condition: {subject: {path: "demo.pr.*", value: {a: ping}}}, action: {patch: {a: pong}}},
+  {name: pong, condition: {subject: {path: "demo.pr.*", value: {a: pong}}}, action: {patch: {a: ping}}}]}`); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	one := entity.RefAt("demo", "pr", "1")
+	if _, _, err := entity.As(system, "user:"+ali).Write(entity.Write{At: one.At(), Value: entity.Obj{"a": "ping"}.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+	a := func() string {
+		e, _, err := system.Get(one)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entity.Str(e.Payload, "a")
+	}
+	// flips is how often the subject changed hands in a while.
+	flips := func(d time.Duration) (n int) {
+		was := a()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if now := a(); now != was {
+				was, n = now, n+1
+			}
+		}
+		return n
+	}
+	eventually(t, "the chain tripping", func() bool { return srv.firings.chains.Tracker.TripCount() > 0 })
+	// The pace is the least time between two writes of a tripped chain, so it bounds the
+	// writes from above; from below what bounds them is how long a firing takes, which is
+	// not the throttle's. Each bound here is one the other pace cannot meet.
+	if got := flips(5 * time.Second); got < 3 || got > 6 {
+		t.Errorf("in five seconds at the default pace of a second the subject changed hands %d times, want 3 to 6", got)
+	}
+	srv.SetTripPace(200 * time.Millisecond)
+	flips(1200 * time.Millisecond) // the firing that waits a second goes; those after it wait a fifth
+	if got := flips(3 * time.Second); got < 5 || got > 16 {
+		t.Errorf("in three seconds at a pace of a fifth of a second the subject changed hands %d times, want 5 to 16", got)
+	}
+	srv.SetTripPace(0)
+	rev := func() int64 { return system.(interface{ Rev() int64 }).Rev() }
+	still := false
+	for i := 0; i < 10 && !still; i++ {
+		at := rev()
+		time.Sleep(time.Second)
+		still = rev() == at
+	}
+	if !still {
+		t.Errorf("with the pace at zero the store is still moving, at commit %d", rev())
+	}
+	if recs, err := obligation.Records(system); err != nil || len(recs) != 0 {
+		t.Errorf("%d firings stand with the pace at zero (%v), want none", len(recs), err)
 	}
 }
 

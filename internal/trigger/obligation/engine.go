@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
@@ -119,8 +120,32 @@ type Asks interface {
 	Repose(as entity.Store, r Record, id string) (bool, error)
 }
 
+// Chains is the throttle on rules that keep firing each other through the store
+// (docs/cycle-throttle.md). All of it is memory: an engine that has just started knows no
+// chain, and a firing then runs without waiting.
+type Chains interface {
+	// Taken is asked once of a firing just taken, whose subject still matches, before its
+	// first step: whether its chain has run past the bound. Then it waits that long before
+	// the step; or, where refuse is said, it is not to run at all.
+	Taken(r Record) (wait time.Duration, refuse bool)
+	// Wrote says that a write the rule made for the record's position landed at a commit.
+	// timed says a task of the firing's had ended before it: real time has passed in the
+	// firing, and its chain does not go on through the write.
+	Wrote(r Record, commit int64, timed bool)
+}
+
+// pacing is what the engine remembers of a firing for Chains: until when it waits, whether it
+// is refused, and whether a task of its own has ended.
+type pacing struct {
+	asked  bool
+	until  time.Time // zero: it does not wait
+	refuse bool
+	timed  bool
+}
+
 // Engine is the reconciler. It keeps nothing that decides anything: derived is which
-// positions' derives it has made since it started, which only saves making them again.
+// positions' derives it has made since it started, which only saves making them again, and
+// paced is the throttle's (Chains).
 type Engine struct {
 	System entity.Store
 	Rules  Rules
@@ -128,12 +153,109 @@ type Engine struct {
 	Asks   Asks
 	// As is the store a rule revision's principal writes through; entity.As of System if nil.
 	As func(principal string) entity.Store
+	// Chains throttles chains of firings; nil throttles nothing.
+	Chains Chains
+	// Now is the clock a throttled firing waits by; time.Now if nil.
+	Now func() time.Time
 
 	mu      sync.Mutex
 	derived map[string]bool
-	looked  int64      // the last commit looked at with nothing to take there; losing it only means looking again
-	pace    queue.Pace // as of the end of the last round that did not fail
-	stale   bool       // a write of the last round was refused: what it was worked out from had changed
+	paced   map[string]*pacing // by firing; a firing no longer standing is dropped each round
+	looked  int64              // the last commit looked at with nothing to take there; losing it only means looking again
+	pace    queue.Pace         // as of the end of the last round that did not fail
+	stale   bool               // a write of the last round was refused: what it was worked out from had changed
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+// pacingOf is what is remembered of a firing, made where there is nothing yet. Called with
+// e.mu held.
+func (e *Engine) pacingOf(id string) *pacing {
+	if e.paced == nil {
+		e.paced = map[string]*pacing{}
+	}
+	p := e.paced[id]
+	if p == nil {
+		p = &pacing{}
+		e.paced[id] = p
+	}
+	return p
+}
+
+// throttled asks the throttle about a firing just taken, once, and reports what it said:
+// wait, while the time it was told to wait has not passed; refuse, that it is not to run.
+func (e *Engine) throttled(r Record) (wait, refuse bool) {
+	if e.Chains == nil {
+		return false, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p := e.pacingOf(r.ID())
+	if !p.asked {
+		p.asked = true
+		d, no := e.Chains.Taken(r)
+		if p.refuse = no; !no {
+			p.until = e.now().Add(d)
+		}
+	}
+	if p.refuse {
+		return false, true
+	}
+	if p.until.IsZero() {
+		return false, false
+	}
+	if e.now().Before(p.until) {
+		return true, false
+	}
+	p.until = time.Time{}
+	return false, false
+}
+
+// wrote tells the throttle of a write the rule made for the record.
+func (e *Engine) wrote(r Record, commit int64) {
+	if e.Chains == nil || commit == 0 {
+		return
+	}
+	e.mu.Lock()
+	timed := e.pacingOf(r.ID()).timed
+	e.mu.Unlock()
+	e.Chains.Wrote(r, commit, timed)
+}
+
+// Due is when the first firing the throttle has waiting may go; ok is false where none waits.
+// It is pacing: a round made then takes its step.
+func (e *Engine) Due() (at time.Time, ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, p := range e.paced {
+		if !p.until.IsZero() && (!ok || p.until.Before(at)) {
+			at, ok = p.until, true
+		}
+	}
+	return at, ok
+}
+
+// forget drops what is remembered of firings that no longer stand.
+func (e *Engine) forget(standing []Record) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.paced) == 0 {
+		return
+	}
+	is := make(map[string]bool, len(standing))
+	for _, r := range standing {
+		is[r.ID()] = true
+	}
+	for id := range e.paced {
+		if !is[id] {
+			delete(e.paced, id)
+		}
+	}
 }
 
 func (e *Engine) as(rev queue.Rev) entity.Store {
@@ -478,6 +600,20 @@ func (e *Engine) Step(id string) (bool, error) {
 				return false, err
 			}
 			return e.commit(t)
+		}
+		if len(r.Outside) == 0 {
+			// Just taken. Where its chain has run past the bound it waits here, or is removed
+			// as one whose subject no longer matches is (Chains).
+			if wait, refuse := e.throttled(r); wait {
+				return false, nil
+			} else if refuse {
+				if err := e.remove(t, r); err != nil {
+					return false, err
+				}
+				return e.commit(t)
+			}
+		}
+		switch {
 		case len(r.Outside) == 0 && len(v.shape.Gates) > 0:
 			// Just taken: the asks it poses, by their full ids.
 			for _, gate := range v.shape.Gates {
@@ -531,6 +667,12 @@ func (e *Engine) Step(id string) (bool, error) {
 	}
 	if err := e.dropTaskHolds(t, r); err != nil {
 		return false, err
+	}
+	if ended != "" && e.Chains != nil {
+		// A task of the firing's has ended: its chain goes no further (Chains).
+		e.mu.Lock()
+		e.pacingOf(r.ID()).timed = true
+		e.mu.Unlock()
 	}
 	t.move(r, next, ended, how, "")
 	return e.commit(t)
@@ -623,7 +765,10 @@ func (e *Engine) Write(id string) (bool, error) {
 		w.When = append(when, entity.Require{At: r.markAt(), Absent: true})
 	}
 	w.When = append(w.When, work.When...)
-	committed, _, err := e.as(r.Rev).Write(w)
+	committed, at, err := e.as(r.Rev).Write(w)
+	if committed && err == nil {
+		e.wrote(r, at)
+	}
 	if errors.Is(err, entity.ErrForbidden) {
 		// The store refuses the rule the write. It is not a failure of the action: the record
 		// waits, saying why, until the permissions change or its revision is cancelled.
@@ -701,7 +846,10 @@ func (e *Engine) Derive(id string) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			committed, _, err := as.Write(entity.Write{At: at.At(), Value: entity.Raw(entity.Get(d, "value")), When: v.carrying()})
+			committed, rev, err := as.Write(entity.Write{At: at.At(), Value: entity.Raw(entity.Get(d, "value")), When: v.carrying()})
+			if committed && err == nil {
+				e.wrote(r, rev)
+			}
 			if errors.Is(err, entity.ErrForbidden) {
 				e.say(r, err.Error())
 				return false, nil
