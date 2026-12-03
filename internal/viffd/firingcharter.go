@@ -1,6 +1,7 @@
 package viffd
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -167,6 +168,119 @@ func requestOf(groups []charterGroup, at, prune string, now time.Time) (queue.Re
 	return req, nil
 }
 
+// stampedBy marks a request a task's tools make as that task's, with what the task could hand
+// on now: the queue keeps it beside the rule revisions the request creates, and each spawn of
+// theirs is held within it when it is bound (bind.Rules.Trigger, Server.heldByItsTask).
+func stampedBy(req *queue.Request, hold *taskCharter) (err error) {
+	if hold == nil {
+		return nil
+	}
+	req.Task = hold.task
+	req.Within, err = codec.ToNode(systems.Environment{Systems: hold.environment.Systems})
+	return err
+}
+
+// checkCharterQueued is the charter check where rules run as records: the request an install
+// of the tree at the address with a prune would add, made as the install makes it and tried
+// in the queue without being added (queue.Queue.Try). So the verdict is the queue's own, in
+// its words, and what would change is read off the heads as the request would leave them: a
+// rule is added or changed where it would be given a new revision, which is what the install
+// would do, and removed where the prune would take it.
+//
+// With runners to come, a rule whose spawn no runner offers is let by and listed as held;
+// without, it is refused, as the install refuses it. Nothing else is ever held here: a rule
+// that would wait for anything is rejected (RULE-REVISIONS.md, section 10).
+func (s *Server) checkCharterQueued(store entity.Store, at string, docs []*ir.Node, hold *taskCharter, runnersToCome bool) api.CharterCheck {
+	out := api.CharterCheck{At: at, Verdict: "installs"}
+	refuse := func(err error) api.CharterCheck {
+		out.Verdict, out.Refusal, out.Packages, out.Pruned = "refused", err.Error(), nil, nil
+		return out
+	}
+	installer := entity.PrincipalOf(store)
+	if installer == "" {
+		return refuse(errors.New("a charter names who installs it, and this check names nobody"))
+	}
+	groups, err := charterFilesPruning(docs, "", at)
+	if err != nil {
+		return refuse(err)
+	}
+	req, err := requestOf(groups, "", at, s.now())
+	if err != nil {
+		return refuse(err)
+	}
+	for _, g := range groups {
+		if _, err := checkPackageAddress(store, installer, g.at); err != nil {
+			return refuse(err)
+		}
+		if _, err := checkQueuedRules(store, installer, hold, g); err != nil {
+			return refuse(err)
+		}
+	}
+	if err := stampedBy(&req, hold); err != nil {
+		return refuse(err)
+	}
+	waits := map[string][]string{}
+	var check func(queue.Checking) error
+	if runnersToCome {
+		check = s.firings.checkRunnersToCome(waits)
+	}
+	tried, err := s.firings.queue.Try(installer, req, check)
+	if err != nil {
+		return refuse(err)
+	}
+	if tried.Answer.Outcome != queue.Applied {
+		return refuse(errors.New(tried.Answer.Why))
+	}
+	for _, g := range groups {
+		pkg := api.CharterCheckPackage{At: g.at}
+		before, after := tried.Heads[g.at], tried.After[g.at]
+		for name, n := range after.Rules {
+			switch was, stood := before.Rules[name]; {
+			case !stood:
+				pkg.Added = append(pkg.Added, "rules."+name)
+			case was != n:
+				pkg.Changed = append(pkg.Changed, "rules."+name)
+			}
+		}
+		for name := range before.Rules {
+			if _, stays := after.Rules[name]; !stays {
+				pkg.Removed = append(pkg.Removed, "rules."+name)
+			}
+		}
+		for name, l := range after.Levels {
+			switch was, stood := before.Levels[name]; {
+			case !stood:
+				pkg.Added = append(pkg.Added, "strata."+name)
+			case !bytes.Equal(encoded(was), encoded(l)):
+				pkg.Changed = append(pkg.Changed, "strata."+name)
+			}
+		}
+		for name := range before.Levels {
+			if _, stays := after.Levels[name]; !stays {
+				pkg.Removed = append(pkg.Removed, "strata."+name)
+			}
+		}
+		if confine, err := match.ParseAt(g.at); err == nil {
+			pkg.Held = waits[confine.Stamp()]
+		}
+		sort.Strings(pkg.Added)
+		sort.Strings(pkg.Changed)
+		sort.Strings(pkg.Removed)
+		sort.Strings(pkg.Held)
+		out.Packages = append(out.Packages, pkg)
+	}
+	// What the prune would take: every charter that stands and the request would leave with
+	// nothing, deepest first. One the tree names is never among them: a charter written with
+	// its fields is left with its declaration at the least (charterOf).
+	for where, h := range tried.Heads {
+		if headStands(h) && !headStands(tried.After[where]) {
+			out.Pruned = append(out.Pruned, where)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(out.Pruned)))
+	return out
+}
+
 // addCharterQueued is addCharter where rules run as records.
 func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs []*ir.Node, hold *taskCharter) {
 	q := r.URL.Query()
@@ -197,15 +311,9 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 			return
 		}
 	}
-	// A request a task's tools make says so, and what the task could hand on now: the queue
-	// keeps it beside the rule revisions the request creates, and each spawn of theirs is
-	// held within it when it is bound (bind.Rules.Trigger, Server.heldByItsTask).
-	if hold != nil {
-		req.Task = hold.task
-		if req.Within, err = codec.ToNode(systems.Environment{Systems: hold.environment.Systems}); err != nil {
-			charterError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	if err := stampedBy(&req, hold); err != nil {
+		charterError(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	n, err := queue.Add(s.firings.system, installer, req)
 	if err != nil {
@@ -324,12 +432,18 @@ func (s *Server) chartersStanding() ([]string, error) {
 	}
 	var out []string
 	for at, h := range heads {
-		if len(h.Rules) > 0 || len(h.Levels) > 0 || h.Declare != nil {
+		if headStands(h) {
 			out = append(out, at)
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// headStands reports whether a head is a charter that stands: it has a rule, a level or a
+// declaration. A charter uninstalled leaves a head with none.
+func headStands(h queue.Head) bool {
+	return len(h.Rules) > 0 || len(h.Levels) > 0 || h.Declare != nil
 }
 
 // queuedCharter is a charter as the queue's head has it: its rules as their authors wrote

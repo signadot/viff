@@ -300,7 +300,17 @@ that exists today on the other, so each can be tested beside the old engine befo
    unchanged.
 
    Two rules that each really change what the other reads go round for ever, as they do
-   today; today's throttle on that (`causal`) is not built here. **They no longer hold the
+   today. **Today's throttle on that (`causal`, `docs/cycle-throttle.md`) is built for the
+   reconciler** (2026-12-03, after Scott's correction that `tripDuration` paces firing
+   cycles and is not the queue's throttle): `obligation.Chains` and `bind.Chains`, in
+   memory, read `tripDuration` at each trip; a tripped firing waits at the gate and then
+   runs, or with `tripDuration: 0` is removed (`OBLIGATION-RECORD.md`, with the marks).
+   Tested by known answer: with two rules standing the fourth firing is the one that trips,
+   after writes of depth 1, 2 and 3, and the report names the four; by a clock the test
+   moves, one write for each pace that passes; and on a server at the default pace, at a
+   set one, and at zero (`TestRulesThatGoRoundAreHeldToThePace`). Thirty breakages,
+   each noticed (`s5-chains-mutations.log`). Measured there: a lap of two such rules takes
+   about 230ms beyond the pace, which is the reconciler's rate of looking, below. **They no longer hold the
    queue** (Scott's decision, 2026-12-03): an apply waits 10ms for each firing the engine
    could step, 30s at most, after the engine has looked at the last apply's commit
    (`RULE-REVISIONS.md`, section 3; `queue.Queue.wait`, `obligation.Engine.Pace`). Before,
@@ -416,6 +426,50 @@ that exists today on the other, so each can be tested beside the old engine befo
      both run over.
    - **`wait`**: an install can wait for its rules to be armed. A request that is applied has
      nothing left to wait for.
+   **What a records server still asks the old engine, the whole list** (an audit of every
+   use of the old engine in `internal/viffd`, 2026-12-03; N1 to N13). Scott's decisions on
+   it, the same day: tasks no rule started are kept in a small table in the server, from
+   their records (N9); the re-check of waiting rules when a runner is registered or removed
+   is dropped for now, a concession and not a standing decision (N11); nothing is built for
+   old rule records, because both engines over one store is never the case (N13); and
+   `tripDuration` is the pace of firing cycles and stays (N10).
+
+   | # | What | State |
+   |---|---|---|
+   | N10 | `tripDuration`, the cycle throttle | built: see the throttle, above |
+   | N6 | `POST /charter/check` | built: below |
+   | N4 | `GET /charter/{name}` | open |
+   | N5 | the "that name is over here" hint | open |
+   | N3 | trouble marks and schedules in `GET /charter` | open |
+   | N1 | `GET /status` | open |
+   | N7 | `POST /flow/say` by charter or subject | open |
+   | N2 | `GET /flow/tree` | open |
+   | N8 | per-rule advice in the install's answer | open |
+   | N12 | the autonomy answerers check | open: stateless, needs a home |
+   | N9 | tasks no rule started | open: decided |
+   | N11 | re-check on a runner's registration | dropped for now |
+   | N13 | old rule records | nothing to build |
+
+   Also to move: the waits at start on the old engine's restore, and `trigger.Check` and
+   `trigger.ErrNoOffer`, which the records path uses.
+
+   **N6, the charter check: built 2026-12-03.** Where rules run as records the check makes
+   the request an install of the tree with a prune would add, as the install makes it, and
+   tries it in the queue without adding it (`queue.Queue.Try`, `Server.checkCharterQueued`):
+   the same reading of the heads, the same check and the same `Beside`, and no write. The
+   verdict is the queue's, in the words the install is then refused with. What would change
+   is read off the heads as the request would leave them: a rule is added or changed where
+   it would be given a new revision, so a rule that would lose or gain a task's stamp, or
+   change owner, is changed. `runners=to-come` lets by a spawn no runner offers and lists
+   the rule as held; nothing else is ever held. To make a request triable before it is
+   written, the queue now compares contents as the store keeps them, keys in one order and
+   without comments or layout tags (`sameValue`), which for two documents read back from the
+   store is what it did before. Tested by the old check's scenario with the old check's
+   answers, and the queue's own cases (`TestTheCharterCheckSaysWhatTheQueueWouldDo`,
+   `TestARequestTriedIsAnsweredAsItWouldBeAndWritesNothing`, and a task's check in
+   `TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords`); twenty-nine breakages,
+   noticed (`s5-check-mutations.log`).
+
 6. The removal, and the end-to-end tests: about a hundred test files in `internal/trigger`
    are tests of the old engine's insides and go with it; those that say what a charter does
    are kept and listed where they change.

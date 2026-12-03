@@ -69,6 +69,10 @@ func (s *Server) checkCharter(w http.ResponseWriter, r *http.Request) {
 		writeOut(w, r, http.StatusOK, api.CharterCheck{At: at, Verdict: "refused", Refusal: err.Error()})
 		return
 	}
+	if s.firings != nil {
+		writeOut(w, r, http.StatusOK, s.checkCharterQueued(s.scopedStore(r), at, docs, hold, runners == trigger.RunnersToCome))
+		return
+	}
 	writeOut(w, r, http.StatusOK, s.checkCharterAt(s.scopedStore(r), r.URL.Query().Get("scope"), at, docs, hold, runners))
 }
 

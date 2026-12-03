@@ -35,6 +35,7 @@ import (
 	"go.viff.dev/viff/internal/resolver"
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/asking"
+	"go.viff.dev/viff/internal/trigger/causal"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -254,6 +255,17 @@ func (s *Server) SetTripPace(d time.Duration) {
 	for _, e := range engs {
 		e.SetTripPace(d)
 	}
+}
+
+// tripPaceNow is the cycle throttle's pace as set, or its default: what the reconciler's
+// throttle reads at each trip (bind.Chains).
+func (s *Server) tripPaceNow() time.Duration {
+	s.scopeMu.Lock()
+	defer s.scopeMu.Unlock()
+	if s.tripPaceSet {
+		return s.tripPace
+	}
+	return causal.DefaultTripPace
 }
 
 // scopeEngine is a per-scope engine plus the cancel that stops it (on scope delete).

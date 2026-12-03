@@ -1266,3 +1266,62 @@ func TestAPruneThatCancelsCancelsTheChartersItLeavesOut(t *testing.T) {
 		}
 	}
 }
+
+// A request tried is answered as it would be were it added now and processed next, with the
+// heads as they stand and as it would leave them, and nothing is written: the request then
+// added is given the number said and leaves the heads said.
+func TestARequestTriedIsAnsweredAsItWouldBeAndWritesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.applied(ana, apply("sdlc", map[string]string{"a": "1", "b": "1"}))
+	req := Request{Kind: Apply, At: "sdlc", Prune: true, Charters: map[string]Charter{"sdlc": charter(map[string]string{"a": "1", "c": "new"})}}
+	head := w.rev()
+	tr, err := w.q.Try(ana, req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.N != 2 || tr.Answer.Outcome != Applied {
+		t.Fatalf("tried: request %d, %+v; want request 2, applied", tr.N, tr.Answer)
+	}
+	if got, want := tr.Heads["sdlc"].Rules, map[string]int64{"a": 1, "b": 1}; !maps.Equal(got, want) {
+		t.Errorf("the head as it stands: %v, want %v", got, want)
+	}
+	if got, want := tr.After["sdlc"].Rules, map[string]int64{"a": 1, "c": 2}; !maps.Equal(got, want) {
+		t.Errorf("the head as it would be left: %v, want %v", got, want)
+	}
+	if w.rev() != head || w.processed() != 1 {
+		t.Fatalf("trying wrote: %d commits, processed %d", w.rev()-head, w.processed())
+	}
+	w.wantRules("sdlc", map[string]int64{"a": 1, "b": 1})
+	if saw := w.saw[2]; saw.By != ana || saw.N != 2 {
+		t.Errorf("the check was given %+v, want request 2 by ana", saw)
+	}
+	if n := w.applied(ana, req); n != 2 {
+		t.Fatalf("the request added after is %d, want 2", n)
+	}
+	w.wantRules("sdlc", tr.After["sdlc"].Rules)
+
+	// What the check refuses is rejected with its reason; a check given in its place is the
+	// one asked.
+	w.refuse[ben] = "ben may not"
+	if tr, err := w.q.Try(ben, apply("other", map[string]string{"x": "1"}), nil); err != nil || tr.Answer.Outcome != Rejected || tr.Answer.Why != "ben may not" {
+		t.Errorf("tried by ben: %+v %v, want rejected: ben may not", tr.Answer, err)
+	}
+	if tr, err := w.q.Try(ben, apply("other", map[string]string{"x": "1"}), func(Checking) error { return nil }); err != nil || tr.Answer.Outcome != Applied {
+		t.Errorf("tried by ben with a check that passes: %+v %v, want applied", tr.Answer, err)
+	}
+	if tr, err := w.q.Try(ana, apply("other", map[string]string{"x": "1"}), func(Checking) error { return errors.New("not this") }); err != nil || tr.Answer.Why != "not this" {
+		t.Errorf("tried with a check that refuses: %+v %v", tr.Answer, err)
+	}
+	// A request that fails of itself is rejected as it would be.
+	if tr, err := w.q.Try(ana, Request{Kind: Remove, At: "nowhere", Rule: "a"}, nil); err != nil || tr.Answer.Outcome != Rejected || !strings.Contains(tr.Answer.Why, `no charter is installed at "nowhere"`) {
+		t.Errorf("a remove where nothing stands, tried: %+v %v", tr.Answer, err)
+	}
+	// It is numbered after every request that stands, processed or not.
+	w.add(ana, apply("later", map[string]string{"x": "1"}))
+	if tr, err := w.q.Try(ana, apply("sdlc", map[string]string{"d": "1"}), nil); err != nil || tr.N != 4 || tr.After["sdlc"].Rules["d"] != 4 {
+		t.Errorf("tried behind a request not processed: request %d, d@%d, %v; want 4 and 4", tr.N, tr.After["sdlc"].Rules["d"], err)
+	}
+	if _, err := w.q.Try("", req, nil); err == nil {
+		t.Error("a request tried for nobody is not refused")
+	}
+}

@@ -235,6 +235,7 @@ func (e *Engine) Once(limit int) (did int, err error) {
 		return did, err
 	}
 	unreached = len(recs)
+	e.forget(recs)
 	for _, r := range recs {
 		if full() {
 			return did, nil

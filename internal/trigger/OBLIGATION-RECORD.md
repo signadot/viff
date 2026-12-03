@@ -900,8 +900,9 @@ rules, levels and declaration are now written as data (`queue`, with a test).
 - **A patch that leaves the subject null removes it.**
 - **A hook whose task's record is gone is skipped with trouble.**
 
-**Not built**: the throttle on a rule that keeps waking itself through the store (today's
-`causal`), which section 1 leaves to memory. `onDenied` reads the refusal through a function
+**The throttle on rules that keep firing each other through the store** (`causal`,
+`docs/cycle-throttle.md`) is built, in memory as section 1 says (`obligation.Chains`,
+`bind.Chains`; described with the marks, below). `onDenied` reads the refusal through a function
 the asks fill in (`Rules.Denied`).
 
 ## 16. The real tasks, as built (2026-12-03)
@@ -1069,8 +1070,28 @@ change to what a rule reads is under `@sys.charter.<any rule>.made` on a subject
 nobody. Everything else wakes as before: another rule's trouble there, and a lift, which
 writes the suspension's record and no mark.
 
-Rules that each really change what the other reads go round for ever, as today; today's
-throttle (`causal`) is not built. They no longer hold the queue: an apply waits by how many
+Rules that each really change what the other reads go round for ever, as today, and are
+held to the cycle throttle's pace as today (`docs/cycle-throttle.md`), built 2026-12-03:
+
+- Every write a rule makes for a firing, its patch and each derive, is recorded in memory
+  with its depth: one more than the commit the firing matched at, where that commit changed
+  the firing's subject, the rule has no gate that waits, and no task of the firing's has
+  ended; else 1 (`bind.Chains`, over the same `causal.Tracker`).
+- A firing just taken, whose subject still matches, is asked of the throttle once, before
+  its first step. Where the commit it matched at is deeper than the number of rule revisions
+  standing, it trips: it waits `tripDuration` (a second unless config says) at the gate and
+  then runs as any firing does; with `tripDuration: 0` it is removed as one whose subject no
+  longer matches is, and nothing is written. The trip is reported once for a chain, naming
+  the rules (`obligation.Engine.throttled`, `Step`).
+- While it waits it is a record at the gate like any other: its subject stopping matching
+  removes it, a suspension holds it, a cancel ends it. A match turned away by its hold is
+  owed and taken after it, as always.
+- All of it is memory. An engine that has just started knows no chain, so a firing then
+  runs without waiting, which is what today's does after a restart.
+- The bound is the number of rule revisions standing in the whole store, where today's is
+  one engine's, a package's: one reconciler walks every charter's rules.
+
+They no longer hold the queue: an apply waits by how many
 firings the engine could step, 10ms each and 30s at most, and not for the engine to have
 nothing to do (`RULE-REVISIONS.md`, section 3; decided by Scott, 2026-12-03). So an install
 is applied while they go round, and so is the uninstall that stops them
