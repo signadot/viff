@@ -6,7 +6,6 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -19,6 +18,12 @@ import (
 
 // Checks is what the check of a charter request asks of the server it runs in.
 type Checks struct {
+	// Vet is today's vetting of a charter's rules, all of one owner, against its levels: it
+	// refuses with an error, and says of each rule it would hold what that rule waits for. It
+	// is trigger.CheckHeld with the runners checked, given here because nothing below the
+	// engine's package imports it.
+	Vet func(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
+		rules []rules.Trigger, offer func(runner.Launch) error) (held map[string]string, err error)
 	// Offer says whether a runner offers a launch; nil asks nobody.
 	Offer func(runner.Launch) error
 	// Sends says whether a place a charter declares it sends to is an io's out place; nil
@@ -141,7 +146,10 @@ func (c Checks) charter(k queue.Checking, at string, head queue.Head) error {
 		byOwner[owner] = append(byOwner[owner], t)
 	}
 	for _, owner := range sorted(byOwner) {
-		held, err := trigger.CheckHeld(k.Store, confine, reads, owner, levels, byOwner[owner], c.Offer, trigger.RunnersChecked)
+		if c.Vet == nil {
+			return fmt.Errorf("the check of a charter request was given no vetting of rules")
+		}
+		held, err := c.Vet(k.Store, confine, reads, owner, levels, byOwner[owner], c.Offer)
 		if err != nil {
 			return err
 		}
