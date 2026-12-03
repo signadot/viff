@@ -330,7 +330,15 @@ that exists today on the other, so each can be tested beside the old engine befo
      telling the cache a perms change landed is not noticed in viffd, where a watch brings
      the cache up anyway (it is noticed in `pkg/entity`).
      Not changed: removing one schedule by name is still the direct write it is today.
-   - **A charter's `ttl`.** A timer uninstalls the charter. It could add an uninstall request.
+   - **A charter's `ttl`: built 2026-12-03.** The instant it is over is in the charter's
+     declaration, which the head keeps, stood from when the request was made (today: from
+     when the install ran). When it passes, the timer adds an uninstall of the charter at
+     that address alone, as the system, with its rules cancelled (`queue.Request.Only`: one
+     under it is a charter of its own, as today), and only while the charter still declares
+     that expiry (`Request.Expires`, read by viffd's hook: installed again since, the
+     request is rejected). Timers are set when a declaration lands and from the heads at a
+     start. Tested with a clock the test moves (`TestAQueuedCharterGoesWhenItsTTLIsOver`)
+     and in `queue`; twelve breakages, noticed.
    - **`sends`: built 2026-12-03**, the same way as schedules. The head's declaration
      keeps `sends`; the check refuses a place no registered io reads; and the commit that
      applies a request holds each outbox it now declares out to its io, in place of what it

@@ -1157,3 +1157,31 @@ func TestWhatARequestWritesBesidesTheHeadsLandsWithIt(t *testing.T) {
 		t.Errorf("the hook was asked for: %s", kinds)
 	}
 }
+
+// An uninstall of the charter at an address alone leaves one under it, which is a charter of
+// its own; without that it takes both. What it says of an expiry is kept for whoever reads it.
+func TestAnUninstallOfOneAddressAloneLeavesWhatIsUnderIt(t *testing.T) {
+	w := newWorld(t)
+	w.applied(ana, apply("sdlc", map[string]string{"review": "1"}))
+	under := w.applied(ana, apply("sdlc.drift", map[string]string{"watch": "1"}))
+	var saw Request
+	w.q.Beside = func(c Checking) (Beside, error) { saw = c.Request; return Beside{}, nil }
+	n := w.add(ana, Request{Kind: Uninstall, At: "sdlc", Only: true, Cancel: true, Expires: "2026-12-03T10:00:00Z"})
+	if a := w.step(n); a.Outcome != Applied {
+		t.Fatalf("the uninstall of one address: %+v", a)
+	}
+	if !saw.Only || !saw.Cancel || saw.Expires != "2026-12-03T10:00:00Z" {
+		t.Errorf("the request as it was read back: %+v", saw)
+	}
+	if got, want := w.standing(), []string{"sdlc.drift.watch@" + seg(under)}; !slices.Equal(got, want) {
+		t.Errorf("standing after it = %v, want %v", got, want)
+	}
+	w.applied(ana, apply("sdlc", map[string]string{"review": "1"}))
+	m := w.add(ana, Request{Kind: Uninstall, At: "sdlc"})
+	if a := w.step(m); a.Outcome != Applied {
+		t.Fatalf("the uninstall: %+v", a)
+	}
+	if got := w.standing(); len(got) != 0 {
+		t.Errorf("standing after an uninstall of the address and under = %v, want nothing", got)
+	}
+}

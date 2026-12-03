@@ -317,7 +317,7 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 		c.heads[req.At], after[req.At] = head, next
 	case Uninstall:
 		for at, h := range hs {
-			if !under(at, req.At) {
+			if !under(at, req.At) || (req.Only && at != req.At) {
 				continue
 			}
 			if req.Cancel {

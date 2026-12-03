@@ -107,23 +107,6 @@ func TestARejectedInstallChangesNothing(t *testing.T) {
 	}
 }
 
-// What has no home yet where rules run as records is refused, saying which, and changes nothing.
-func TestWhatIsNotCarriedAsRecordsIsRefused(t *testing.T) {
-	_, ts, system := recordsServer(t)
-	rule := `rules: [{name: r, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {seen: true}}}]`
-	for what, c := range map[string][2]string{
-		"a charter's ttl": {"", `{at: demo, ttl: 1h, reads: [demo], ` + rule + `}`},
-	} {
-		code, body := install(t, ts, c[0], c[1])
-		if code != http.StatusNotImplemented || !strings.Contains(body, what) {
-			t.Errorf("%s: answered %d: %s", what, code, body)
-		}
-	}
-	if got := headRules(t, system, "demo"); len(got) != 0 {
-		t.Errorf("the head of demo: %v, want nothing", got)
-	}
-}
-
 // A scope has no charter where rules run as records: every charter command about one is
 // refused, and nothing of the scope's or the tree's is changed.
 func TestACharterCommandAboutAScopeIsRefused(t *testing.T) {

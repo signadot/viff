@@ -118,7 +118,7 @@ func (s *Server) installAsSystemQueued(docs []*ir.Node) error {
 	if err != nil {
 		return err
 	}
-	req, err := requestOf(groups, "", "")
+	req, err := requestOf(groups, "", "", s.now())
 	if err != nil {
 		return err
 	}
