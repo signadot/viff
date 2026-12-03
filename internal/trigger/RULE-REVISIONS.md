@@ -1,7 +1,7 @@
 # Rule and charter revisions
 
-Status: design, nothing built. Written 2026-12-02. Section 12 has the decisions and what is
-left.
+Status: the queue and the heads are built, in `internal/trigger/queue` (section 13); nothing
+uses them yet. Written 2026-12-02. Section 12 has the decisions and what is left.
 
 This is written from first principles, not from the code as it stands. It is the companion of
 `OBLIGATION-RECORD.md` (the firing obligation as one durable record) and uses its terms.
@@ -164,9 +164,9 @@ queued ──applied──▶ standing ──a later request leaves it out, or i
 
 - **One way.** A revision is never used twice, so a retired rule revision never stands again.
 - **Retired is not a step of its own.** It means no head names it, or it is cancelled.
-- **Done is not a step.** It can be observed, and once the engine's cursor has passed the
-  commit that retired the revision it stays true: no new record can appear under it. Nothing
-  waits for it.
+- **Done is not a step.** It can be observed, and it stays true once no new record can
+  appear under the revision: the engine's cursor has passed the commit that retired it, or it
+  is cancelled, since a take under a cancelled revision does not land. Nothing waits for it.
 - **Cancelled** is a mark on a rule revision, written directly and at once. It is permanent,
   and a cancelled revision is retired from that commit on, whatever its head says.
 
@@ -292,7 +292,7 @@ it carry on under their retired revisions until each is over. So:
 | `Matched` | the revision that stood at a commit the cursor is still behind, or none |
 | `Up` | the processor is running |
 
-**The model is written and searched**: `design/revisions`, 550 states. It holds: requests in
+**The model is written and searched**: `design/revisions`, 588 states. It holds: requests in
 order and answered once; the head names an applied rule; retired is for ever; a firing is
 taken only under the revision that stood at the commit it matched, and not under a cancelled
 one; done, once the cursor has passed, stays done; and neither the queue nor the cursor waits
@@ -414,3 +414,65 @@ What else can happen:
 3. **Who may add to the queue.** Adding is cheap and unchecked by design; whether the caller
    may do what they ask is checked when the request is processed. Whether anybody at all may
    add is a permissions question outside this design.
+
+## 13. As built (2026-12-03)
+
+`internal/trigger/queue`, with no engine. Three commits, one function each:
+
+| Function | The commit | Conditional on |
+|---|---|---|
+| `Add` | request `n`'s record, sealed for whoever asked | `n-1` stands; `n` does not, nor a record for it |
+| `Queue.Step` | every head the request changes, the marks of an uninstall and cancel, the request's answer, `processed` = `n` | `processed` is `n-1`; every cancel mark read is as read |
+| `Cancel` | the revision's mark | no mark stands; the request's answer says applied |
+
+**Where the records stand**, all under `mirror.trigger`:
+
+| Place | Holds |
+|---|---|
+| `queue` | `processed` |
+| `request.<n>` | what was asked, sealed; then `answer`, written by the processor |
+| `head.<address>` | `rules` (name to revision), `levels`, `declare`, `revision`, `lastError`, `lastErrorRevision`. The address is one name; the root's charter is `"."` |
+| `cancel.<n>.<address>.<rule>` | a rule revision's cancel mark |
+
+A rule revision's content is at `request.<n>.charters.<address>.rules.<rule>`, and the
+revision acts as `via:` that place, which the permissions resolve to whoever the request is
+sealed for (`pkg/entity/sealed.go`).
+
+**What the engine reads:** `Standing` (from the store, or from a snapshot at a commit),
+`Content`, `Done`, and the condition `Rev.NotCancelled`. **What it gives:** `Queue.Behind`.
+
+**How it is known to be right.**
+
+- `TestTheCodeDoesWhatTheModelDoes` takes every step the model can take from every state it
+  can reach, against the real store, and reads the store back after each: 588 states, 1,983
+  steps, 1,396 runs, 12,979 steps against the store, about four minutes. With `-short`,
+  every state and not every step: 294 runs, under a minute. In every state it also asks the
+  code for what the model does not allow there. The cursor and the firing obligation
+  records are a stand-in that uses this package's reads.
+- One test per promise of section 9, per row of section 5, and per wrong variant; the worked
+  example of section 11 as written; and the crash rows. Fourteen ways of breaking the code
+  were tried, and each is noticed by a test, except one that the shape of the commit makes
+  impossible (a rejection carrying head changes).
+
+**What the replay found.** Two faults in `Done` as first written (a request that carried no
+rule was called done; the record was read before the cancel mark), and one place where the
+model was stricter than the design: a cancelled revision takes nothing more, so it is done
+once no record carries it, wherever the cursor is. The model says so now (588 states, from
+550), and section 4 does.
+
+**Not as the design said:**
+
+- `Add` is made by the system for the caller, not by the caller. A place where creating
+  gives no ownership turned out to be a record that says its node is sealed, written with
+  the node in one commit, and only the system can write that. Whether the caller may ask at
+  all is the door's to decide before `Add`; section 12, "Left", 3 is still open.
+- Every rule revision may read every cancel mark: one grant on the marks' place, where the
+  design had one per revision. A mark says a revision is cancelled and nothing else. The
+  owner in person reads none (tested).
+- A rejection says why on the head at the request's address, so an address nothing was ever
+  installed at can have a head that holds only an error.
+- The check is one function the processor is given (`Queue.Check`). What a charter change
+  is checked for today is not moved into it yet: that is stage 5. Any error from it rejects.
+- `Done` asks whether the revision stood in the state at the cursor's commit, which is
+  exactly "the cursor has passed the commit that retired it" and needs nothing recorded.
+- `Run` and `Wait` ask again after a pause. Nothing depends on the pause.

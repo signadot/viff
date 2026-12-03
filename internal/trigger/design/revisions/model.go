@@ -287,7 +287,10 @@ func (s *Charter) See() bool {
 	was := *s
 	for n := uint8(1); n <= 2; n++ {
 		if s.Ruled(n) && !s.Standing(n) {
-			done := !*s.rec(n) && (s.Matched != n || wrong.DoneIgnoresCursor)
+			// No record carries it, and none can come to: the cursor is not behind a
+			// commit it matched at, or it is cancelled, and a take under a cancelled
+			// revision does not land.
+			done := !*s.rec(n) && (s.Matched != n || *s.cancelled(n) || wrong.DoneIgnoresCursor)
 			if n == 1 {
 				s.Ret1, s.Done1 = true, s.Done1 || done
 			} else {
