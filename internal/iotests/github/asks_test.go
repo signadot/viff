@@ -6,21 +6,26 @@ import (
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	stdio "io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"go.viff.dev/viff/internal/viffd"
 	"go.viff.dev/viff/pkg/client"
+	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	viffio "go.viff.dev/viff/pkg/io"
 	"go.viff.dev/viff/pkg/io/github"
 	"go.viff.dev/viff/pkg/mirror"
+	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/task"
 )
 
@@ -531,5 +536,124 @@ func TestAPullRequestToMainIsAskedAboutAndHeldUntilAnswered(t *testing.T) {
 	}
 	if pr.reviews[1].state != "DISMISSED" {
 		t.Fatalf("the hold once nothing is asked: %+v", pr.reviews)
+	}
+}
+
+// An input naming a TASK (`asksOf`) shows the newest question that task raised, read again each
+// pass: before it has one, the text and a line saying none stands yet, the commit status posted
+// all the same; then its question, answered by a reply; then a later run's question, a record of
+// its own (`<task>~r<run>.<n>`), which the comment is redrawn with and the next reply answers.
+// `asksOf: ""` names none.
+func TestAnInputNamingATaskShowsItsNewestQuestion(t *testing.T) {
+	r := newAsksRig(t)
+	const taskID = "propose@pr-42"
+	// The runner holding the task, which hears an answer under the id it minted.
+	var mu sync.Mutex
+	var heard []string
+	held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPost || req.URL.Path != "/tasks/"+taskID+"/resolve" {
+			http.NotFound(w, req)
+			return
+		}
+		var body runner.ResolveRequest
+		b, _ := stdio.ReadAll(req.Body)
+		if err := codec.Unmarshal(b, &body, codec.Tony); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		heard = append(heard, body.ID)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(held.Close)
+	onRun := func(run int64) {
+		t.Helper()
+		entitytest.Set(t, r.store, mirror.Ref(taskID),
+			entity.Obj{"status": "running", "runner": held.URL, "occurrence": run}.Payload())
+	}
+	ask := func(run int64, n, says string, posedAt time.Time) string {
+		t.Helper()
+		id := mirror.QualifyID(taskID+"~"+n, run)
+		if !mirror.PostFrameQuestion(r.srv.Store, task.Event{Kind: task.EventPending, ID: id, Gate: "question-ask",
+			Tool: "question-ask", Text: says}, taskID, "", run, "", nil, nil) {
+			t.Fatalf("question %s was not posed", id)
+		}
+		if _, _, err := r.store.Write(entity.Write{At: mirror.QuestionRef(id).At("posedAt"),
+			Value: entity.Val(posedAt.UTC().Format(time.RFC3339))}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ref := entity.RefAt("github", "signadot", "viff", "out", "propose")
+	in := entity.Obj{
+		"to": "pr.42", "text": "Install these?", "asksOf": taskID,
+		"commitStatus": entity.Obj{"viff": entity.Obj{"state": "pending", "description": "waiting for an answer"}},
+	}
+	set := func() { t.Helper(); entitytest.Set(t, r.store, ref, in.Payload()) }
+
+	// Not started: the text, and that no question stands yet; the status is posted all the same.
+	set()
+	r.pass(t)
+	got := r.fake.commentsOn("signadot/viff", 42)
+	if len(got) != 1 || !strings.Contains(got[0], "Install these?") || !strings.Contains(got[0], "has no question standing yet") {
+		t.Fatalf("before the task asks: comments %q", got)
+	}
+	if st := r.fake.statusesOn("signadot/viff"); len(st) != 1 || st[0].state != "pending" {
+		t.Fatalf("before the task asks: statuses %+v", st)
+	}
+
+	// Its first run asks: the comment is redrawn with the question, and a reply answers it.
+	onRun(5)
+	first := ask(5, "1", "Install the charters at tree a?", time.Now().Add(-time.Minute))
+	r.pass(t)
+	got = r.fake.commentsOn("signadot/viff", 42)
+	if len(got) != 1 || !strings.Contains(got[0], "Install the charters at tree a?") || !strings.Contains(got[0], "`/viff proceed`") ||
+		strings.Contains(got[0], "no question standing") {
+		t.Fatalf("once the task asks: comments %q", got)
+	}
+	r.bind(t, "101", "user:ana@example.com")
+	r.reflect(t, 9600, "ana", 101, "/viff proceed")
+	r.pass(t)
+	e, _, _ := r.store.Get(mirror.QuestionRef(first))
+	if entity.Str(e.Payload, "verdict") != "proceed" || entity.Str(e.Payload, "by") != "user:ana@example.com" {
+		t.Fatalf("ana's reply to the first question: %v", e.Payload)
+	}
+
+	// A later run asks again under the same number: a record of its own, which the comment now shows
+	// and the next reply answers, the first left as it settled.
+	onRun(6)
+	second := ask(6, "1", "Install the charters at tree b?", time.Now())
+	if second == first {
+		t.Fatalf("the later run's question has the earlier one's id %s", first)
+	}
+	r.pass(t)
+	got = r.fake.commentsOn("signadot/viff", 42)
+	if !strings.Contains(got[0], "tree b?") || strings.Contains(got[0], "tree a?") || !strings.Contains(got[0], "`/viff proceed`") {
+		t.Fatalf("once a later run asks: comment %q", got[0])
+	}
+	r.reflect(t, 9700, "ana", 101, "/viff deny not yet")
+	r.pass(t)
+	e, _, _ = r.store.Get(mirror.QuestionRef(second))
+	if entity.Str(e.Payload, "verdict") != "deny" {
+		t.Fatalf("ana's reply to the later question: %v", e.Payload)
+	}
+	e, _, _ = r.store.Get(mirror.QuestionRef(first))
+	if entity.Str(e.Payload, "verdict") != "proceed" {
+		t.Fatalf("the later reply touched the first question: %v", e.Payload)
+	}
+	mu.Lock()
+	if want := []string{taskID + "~1", taskID + "~1"}; strings.Join(heard, " ") != strings.Join(want, " ") {
+		t.Errorf("the runner heard %q, want each answer under the id it minted", heard)
+	}
+	mu.Unlock()
+
+	// Naming no task: no question.
+	in["asksOf"] = ""
+	set()
+	r.pass(t)
+	got = r.fake.commentsOn("signadot/viff", 42)
+	if strings.Contains(got[0], "> ") {
+		t.Fatalf("with asksOf empty: comment %q, want the text alone", got[0])
 	}
 }

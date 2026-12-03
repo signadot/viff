@@ -22,7 +22,8 @@ import (
 // A question asked on a pull request, and answered there (git-issue 934azhtjh12kr7mtqsn0 step 5;
 // zvf8y5n7h12kr5tgr1n0 S3).
 //
-// An input carrying `asks` names questions, and the comment this io keeps for it says what each
+// An input carrying `asks` names questions, or `asksOf` a task whose newest question it is about
+// (asksOf), and the comment this io keeps for it says what each
 // asks and how to answer: a comment saying `/viff <option>` on a line of its own. Each pass
 // reads the replies on the pull request — the comments after this io's own, as the in half
 // reflects them under the repository's place — and answers one AS ITS AUTHOR: the author's GitHub account is looked
@@ -71,20 +72,90 @@ func shownEdits(asks []asked, status entity.Payload) []asked {
 
 // question is what the comment says of a question, as its record says it.
 type question struct {
-	id, pose, about, status, verdict, by string
-	edit                                 int
-	opts                                 []string
-	standing                             bool
+	id, pose, about, status, verdict, by, why string
+	edit                                      int
+	opts                                      []string
+	standing                                  bool
 }
 
-// asksBody is the comment's text: what the input says, then each question and how to answer it.
-func (k *Sink) asksBody(ctx context.Context, text string, ids []string) (string, []asked, error) {
+// named is the questions an input names: by id (`asks`), and the newest question a task raised
+// (`asksOf`), after them; and the tasks named that have raised none yet.
+type named struct {
+	ids, notYet []string
+}
+
+// none says the input names no question at all.
+func (n named) none() bool { return len(n.ids) == 0 && len(n.notYet) == 0 }
+
+// asksOf reads the questions an input names. A task's question is found by the task, each pass,
+// as the newest `question-ask` record it raised (GET /asks?task=), whatever became of it: a
+// charter cannot know its id ahead of the run that asks it, which numbers it
+// (`<task>~r<run>.<n>`), and a later run's question is a record of its own.
+func (k *Sink) asksOf(in viffio.Input) (named, error) {
+	n := named{ids: viffio.Strs(entity.Get(in.Value, "asks"))}
+	task := strings.TrimSpace(entity.Str(in.Value, "asksOf"))
+	if task == "" {
+		return n, nil
+	}
+	id, err := k.newestQuestionOf(task)
+	if err != nil {
+		return n, err
+	}
+	if id == "" {
+		n.notYet = append(n.notYet, task)
+	} else {
+		n.ids = append(n.ids, id)
+	}
+	return n, nil
+}
+
+// questionAsk is the tool a task's own question is raised by, which is what `asksOf` shows of the
+// asks a task raised: a gate on one of its steps is answered where the task is watched, and an ask
+// it raised for its owner is the owner's.
+const questionAsk = "question-ask"
+
+// newestQuestionOf is the id of the newest question-ask task raised, "" where it has raised none
+// this io can read.
+func (k *Sink) newestQuestionOf(task string) (string, error) {
+	if k.Viff == nil {
+		return "", viffio.Permanent(fmt.Errorf("this io was given no viff to read task %s's questions from", task))
+	}
+	resp, err := k.Viff.Get("/asks", url.Values{"task": {task}})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", client.StatusError(resp, "the asks of task "+task)
+	}
+	var rows []viffapi.AskRow
+	if err := client.Decode(resp, &rows); err != nil {
+		return "", err
+	}
+	id := ""
+	for _, r := range rows { // oldest first
+		if r.Tool == questionAsk {
+			id = r.ID
+		}
+	}
+	return id, nil
+}
+
+// asksBody is the comment's text: what the input says, then each question and how to answer it,
+// and, for a task named that has raised none yet, that none stands.
+func (k *Sink) asksBody(ctx context.Context, text string, n named) (string, []asked, error) {
 	var lines []string
 	if text != "" {
 		lines = append(lines, text)
 	}
 	var out []asked
-	for _, id := range ids {
+	for _, task := range n.notYet {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "> `"+task+"` has no question standing yet.")
+	}
+	for _, id := range n.ids {
 		q, err := k.question(id)
 		if err != nil {
 			return "", nil, err
@@ -104,6 +175,11 @@ func (k *Sink) asksBody(ctx context.Context, text string, ids []string) (string,
 		switch {
 		case settled && q.by != "":
 			lines = append(lines, fmt.Sprintf("> **%s**, by %s.", q.verdict, strings.TrimPrefix(q.by, "user:")))
+		case settled && q.verdict == "" && q.why != "":
+			// Settled with nobody's decision (orphaned): what it is, and why.
+			lines = append(lines, fmt.Sprintf("> **%s**: %s", q.status, q.why))
+		case settled && q.verdict == "":
+			lines = append(lines, fmt.Sprintf("> **%s**.", q.status))
 		case settled:
 			lines = append(lines, fmt.Sprintf("> **%s**.", q.verdict))
 		default:
@@ -141,6 +217,7 @@ func (k *Sink) question(id string) (question, error) {
 		q.pose = id
 	}
 	q.status, q.verdict, q.by = entity.Str(doc, "status"), entity.Str(doc, "verdict"), entity.Str(doc, "by")
+	q.why = entity.Str(doc, "why")
 	q.edit = mirror.EditOf(doc)
 	// OptionsOf answers the default pair for a record naming none.
 	for _, o := range mirror.OptionsOf(doc) {
