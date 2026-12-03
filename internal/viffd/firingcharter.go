@@ -17,6 +17,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -332,8 +333,10 @@ func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
 }
 
 // fill adds the charter to its node of the listing, after whatever the old engine listed
-// there. The marks a listing puts on a rule (suspended, held, troubled) are not made here.
-func (q queuedCharter) fill(node *charterNode, at string) error {
+// there. A rule that suspensions hold whole is marked `suspended` with them, as today. The
+// other marks of a listing are not made: `held` is a rule written down and not armed, which
+// a request applied or rejected whole does not leave; `trouble` is not read from records yet.
+func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table) error {
 	if !node.here {
 		node.here, node.writes = true, "anywhere"
 		if at != "" {
@@ -348,8 +351,27 @@ func (q queuedCharter) fill(node *charterNode, at string) error {
 	}
 	// Added to the lists as they stand, so that the marks on what the old engine listed stay.
 	var err error
+	before := 0
+	if node.triggers != nil && node.triggers.Type == ir.ArrayType {
+		before = len(node.triggers.Values)
+	}
 	if node.triggers, err = listedAfter(node.triggers, q.rules); err != nil {
 		return fmt.Errorf("charter at %q: %w", at, err)
+	}
+	if segs, err := entity.PathSegs(at); (err == nil || at == "") && susp != nil && node.triggers != nil && node.triggers.Type == ir.ArrayType {
+		for _, rule := range node.triggers.Values[before:] {
+			_, whole := susp.Covering(segs, entity.Str(rule, "name"), entity.Ref{}, true, false)
+			if len(whole) == 0 || rule.Type != ir.ObjectType {
+				continue
+			}
+			var held []string
+			for _, sus := range whole {
+				held = append(held, sus.ID())
+			}
+			sort.Strings(held)
+			rule.Fields = append(rule.Fields, ir.FromString("suspended"))
+			rule.Values = append(rule.Values, strNodes(held))
+		}
 	}
 	if node.strata, err = listedAfter(node.strata, q.levels); err != nil {
 		return fmt.Errorf("charter at %q: %w", at, err)

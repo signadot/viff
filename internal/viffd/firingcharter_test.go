@@ -350,6 +350,24 @@ func TestTheListingShowsTheQueuesCharters(t *testing.T) {
 	if code, one := listing("?path=demo.rules.one"); code != http.StatusOK || fmt.Sprint(one["stratum"]) != "work" {
 		t.Errorf("the path to one rule answered %d: %v", code, one)
 	}
+	// A rule that a suspension holds whole says so, and the others do not.
+	if code, body := flowDo(t, ts, "suspend", `{charter: "demo:one", why: a test}`); code != http.StatusOK {
+		t.Fatalf("the suspension answered %d: %s", code, body)
+	}
+	if code, body := flowDo(t, ts, "suspend", `{charter: "demo:two", subject: demo.pr.9, why: a test}`); code != http.StatusOK {
+		t.Fatalf("the suspension about one subject answered %d: %s", code, body)
+	}
+	_, tree = listing("?at=demo")
+	for _, e := range tree["rules"].([]any) {
+		rule := e.(map[string]any)
+		got, want := fmt.Sprint(rule["suspended"]), "<nil>"
+		if rule["name"] == "one" {
+			want = "[demo:one@*]"
+		}
+		if got != want {
+			t.Errorf("the rule %v is listed as suspended by %s, want %s", rule["name"], got, want)
+		}
+	}
 	if code, body := remove(t, ali, ts.URL+"/charter/two?at=demo"); code != http.StatusNoContent {
 		t.Fatalf("the removal answered %d: %s", code, body)
 	}

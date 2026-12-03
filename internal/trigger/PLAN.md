@@ -228,7 +228,35 @@ that exists today on the other, so each can be tested beside the old engine befo
       Tested over HTTP against a started server. 28 breakages, each noticed
       (`s5-5b-mutations.log`, and five in `bind`). Not tested: a charter a task installs
       (the refusal), prune over HTTP, the marks a listing puts on a rule.
-   c. The views: `flows`, troubles, status, suspensions.
+   c. (Done in part.) The views, with the option (`internal/viffd/firingviews.go`):
+      - `flows` lists a firing's task as it lists a rule's task today: id, charter, subject,
+        and the suspensions that cover it; by task and by selection.
+      - A suspension's row counts what it holds among the firings: tasks, firings at their
+        gates, firings yet to start; and whether it names a rule that stands.
+      - Suspend and resume by selection are today's commands unchanged: the suspension's
+        record is what the reconciler reads. An operator's cancel of one task is today's
+        command unchanged: the task ends cancelled on its runner and the reconciler reads
+        that end. Both tested over HTTP.
+      - The charter listing marks a queued rule `suspended` with the suspensions that hold
+        it whole.
+      20 breakages, each noticed (`s5-5c-mutations.log`).
+
+      Not built, each a decision or a piece of design that is missing:
+      - **An operator's hold on one task of a firing's.** Section 1 of OBLIGATION-RECORD.md
+        says it is a mark the engine reads; where the mark stands and what the reconciler
+        does with it is not written, and it is not built. Placed on the runner alone, the
+        reconciler resumes the task at its next round (tested: 200ms). With the option the
+        command is refused with 501.
+      - **Troubles in the listing.** A firing's record says why a step did not happen (`Why`),
+        and a subject says which write was skipped (`TroubleOn`). Today's trouble row also
+        has a time and a count, which neither keeps.
+      - **The flow tree** (`GET /flow/tree`), which today is built in memory from the old
+        engine's events.
+      - **`held` in the listing and in an install's answer**: a rule written down and not
+        armed. A request is applied or rejected whole, so nothing is left held.
+      - **Who may hold.** Today a suspension holds a rule only while one of its holders may
+        hold it (`mayHold`, asked each time). The reconciler asks only that somebody holds
+        the suspension. The permission is asked when the suspension is placed.
 
    **Found in item 5, not fixed: two rules that keep matching one subject never settle.**
    Each firing's write leaves its mark on the subject (OBLIGATION-RECORD.md, section 4). A
