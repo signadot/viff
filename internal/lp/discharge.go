@@ -72,6 +72,7 @@ type Comparison struct {
 	Wrong                                 []string // discharges that may not be made as they were
 	Unmarked                              map[string]int
 	Windows                               map[string][]string
+	Premises                              []string // what the model the runs were set beside rests on (Model.Premises)
 }
 
 // Stale is what was said and not needed.
@@ -87,7 +88,7 @@ func (v Comparison) Stale() []*Discharged {
 
 // Compare follows every run in the trace that about says the model is about.
 func (r Result[S]) Compare(m Model[S], marked []AnyFact[S], tr Trace, about func(Run) bool) Comparison {
-	v := Comparison{Open: map[string][]string{}, Unmarked: map[string]int{}, Windows: map[string][]string{}}
+	v := Comparison{Open: map[string][]string{}, Unmarked: map[string]int{}, Windows: map[string][]string{}, Premises: r.Premises}
 	reason := func(e Event) string {
 		var s string
 		json.Unmarshal(e.Value, &s)
@@ -200,6 +201,10 @@ func (c Comparison) Report(things string, strict bool, log, fail func(format str
 	log("%d %s; %d steps the code marked, %d more not compared after one had left", c.Runs, things, c.Steps, c.Lost)
 	log("%d follow the model; %d start from a state a test arranged that the model cannot reach; %d leave it",
 		c.Followed, c.Arranged, c.Runs-c.Followed-c.Arranged)
+	log("resting on, and not shown here:")
+	for _, p := range c.Premises {
+		log("  %s", p)
+	}
 	log("steps of the model the code takes without marking them:")
 	for _, k := range slices.Sorted(maps.Keys(c.Unmarked)) {
 		log("  %4d  %s", c.Unmarked[k], k)

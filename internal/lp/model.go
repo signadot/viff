@@ -1,8 +1,10 @@
 package lp
 
-import "slices"
-
-import "sort"
+import (
+	"fmt"
+	"slices"
+	"sort"
+)
 
 // Model is one concern: its state, where each part of it lives, what may
 // happen to it, and what is always true of it.
@@ -35,8 +37,10 @@ type Model[S comparable] struct {
 	// name, a statement that whoever calls the code of the step has made
 	// true, and that the code of the step does not look at. The code of a
 	// step is asked to take it only where the model can from the states
-	// where this holds. It is not thereby shown: it is owed at each place
-	// the step's code is called from, and is to be checked there.
+	// where this holds, and is not required to elsewhere (Must). Exploring
+	// does not show it: it is a premise of whatever is found (Premises). A
+	// run shows it where the run takes the step: Follow finds a step taken
+	// where what its caller owes cannot hold.
 	Requires map[string]Statement[S]
 
 	// Dies says what a process's death takes with it beyond its own memory: a
@@ -184,6 +188,7 @@ type Result[S comparable] struct {
 	Writes   map[string][]string // fact -> "by: step", for every step seen to change it
 	Dead     []string            // steps that were never possible
 	Ruled    int                 // steps not taken because a Given would not hold after
+	Premises []string            // what the verdicts rest on and do not show (Model.Premises)
 	reach    []S
 	next     map[S][]edge[S]
 }
@@ -215,6 +220,7 @@ type edge[S any] struct {
 // Explore visits every state the model reaches, breadth first, so a trace to
 // a broken statement is a shortest one.
 func Explore[S comparable](m Model[S]) Result[S] {
+	m.checkRequires()
 	steps, always := m.AllSteps(), m.AllStatements()
 	res := Result[S]{Writes: map[string][]string{}, next: map[S][]edge[S]{}}
 	type from struct {
@@ -294,6 +300,10 @@ func Explore[S comparable](m Model[S]) Result[S] {
 			}
 		}
 		res.Verdicts = append(res.Verdicts, v)
+	}
+	res.Premises = m.Premises()
+	if res.Ruled > 0 {
+		res.Premises = append(res.Premises, fmt.Sprintf("%s: %d steps not taken, because a Given would not hold after them", m.Name, res.Ruled))
 	}
 	return res
 }
