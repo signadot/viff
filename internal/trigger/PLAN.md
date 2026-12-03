@@ -199,7 +199,42 @@ that exists today on the other, so each can be tested beside the old engine befo
    `OBLIGATION-RECORD.md` section 13 and `TASK-RECORDS.md` step 4.
 5. viffd: the charter commands add to the queue and wait for the answer; one `obligation`
    engine and one queue processor replace the engines per package; the views (`flows`,
-   troubles, held rules) read records.
+   troubles, held rules) read records. In parts:
+
+   a. (Done.) A server made `WithReconciler` runs one queue processor and one reconciler
+      over its store, with the real rules, tasks and asks and today's checks as the queue's
+      check (`internal/viffd/firing.go`). It walks a round when the store has a commit it has
+      not seen, and every second besides. The start leaves the tasks that firing obligation
+      records name to the reconciler: it resumed or orphaned them. Tested with a started
+      server and nothing stepped from outside, and across a restart with one task running
+      and one placed and never asked. Six breakages, each noticed. Without the option the
+      server runs as before, and its tests pass unchanged.
+   b. The charter commands, with the option, through the queue: install, remove, uninstall,
+      prune, and the listing read from the heads.
+   c. The views: `flows`, troubles, status, suspensions.
+
+   **What the charter commands do today that neither design mentions**, found reading them
+   for (b). Each needs a home before the old engine can go; none is decided:
+
+   - **Scopes.** A scope is a store of its own with an engine of its own. The designs say
+     one queue for the tree. The mechanical reading is a queue and a reconciler for each
+     scope's store.
+   - **Schedules** in a charter file. They are the schedule daemon's records, not the
+     engine's, and could stay as they are, installed beside the request.
+   - **A charter's `ttl`.** A timer uninstalls the charter. It could add an uninstall request.
+   - **`sends`.** Installing a declaration also holds out each outbox to the io that reads it.
+     The queue's check reads the declaration; nothing makes the grants.
+   - **A charter a task installs.** Its rules are marked with the task and the task's
+     environment, and a spawn of theirs is held within it. The mark is on the rule as the
+     engine holds it, not in what the author wrote; a rule revision's content is what the
+     author wrote.
+   - **Who owns a package's address**, taken at the first install there.
+   - **An install is undone whole on a refusal** today, across several charters. A request is
+     applied or rejected whole, so this comes for free.
+   - **Prune uninstalls the charters a request leaves out, and cancels their tasks first.**
+     The queue's prune takes them off the heads and cancels nothing.
+   - **`wait`**: an install can wait for its rules to be armed. A request that is applied has
+     nothing left to wait for.
 6. The removal, and the end-to-end tests: about a hundred test files in `internal/trigger`
    are tests of the old engine's insides and go with it; those that say what a charter does
    are kept and listed where they change.

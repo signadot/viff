@@ -27,6 +27,7 @@ const (
 	phaseResume      = "re-attached tasks"
 	phaseSuspensions = "loaded the suspensions"
 	phaseTasks       = "reconciled tasks"
+	phaseFirings     = "started the reconciler"
 	phaseCharter     = "restored the charter"
 	phasePackages    = "restored packages"
 	phaseSettle      = "settled tasks and claims"
@@ -240,6 +241,15 @@ func (s *Server) Start(ctx context.Context) {
 	// and its cursor/steering control plane remain in the engine, dormant, for
 	// reintroduction when engine-wide steering is wired.
 	s.Eng.ObserveScoped(ctx)
+	if s.firings != nil {
+		phase(phaseFirings, func() error {
+			if err := s.firings.init(); err != nil {
+				return entity.Unread(err)
+			}
+			go s.firings.run(ctx, time.Second)
+			return nil
+		})
+	}
 
 	// The durable charter: the engine follows its records from the moment it observes
 	// (internal/trigger/follow.go), so the program a restart comes back to is the one it went down with,
