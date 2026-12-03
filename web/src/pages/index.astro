@@ -190,10 +190,15 @@ const jsonLd = {
         <div class="reveal">
           <div class="kicker"><span class="no">05</span><span class="eyebrow">The whole picture</span></div>
           <div class="section-head"><h2>Systems in, the store at the centre, actions back out.</h2>
-            <p>The architecture as one graph — drag a node, scroll to zoom. An <span class="mono-accent">iod</span> mirrors each system into the store; a charter reacts; a gate decides; the action writes data and acts back out.</p></div>
+            <p>The architecture as one graph. An <span class="mono-accent">iod</span> mirrors each system into the store; a charter reacts; a gate decides; the action writes data and acts back out.</p></div>
         </div>
         <div class="reveal" style="margin-top:32px">
-          <ArchitectureFlow client:visible />
+          <ArchitectureFlow client:visible>
+            <div slot="fallback" class="arch-fallback" aria-label="Loading the architecture diagram">
+              <span class="arch-fallback-dots"><i></i><i></i><i></i></span>
+              <p class="arch-fallback-txt">rendering the graph…</p>
+            </div>
+          </ArchitectureFlow>
         </div>
       </div>
     </section>
