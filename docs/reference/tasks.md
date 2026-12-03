@@ -220,13 +220,13 @@ that ignored a spawn's `autonomy:` would silently disobey a charter that asks to
 ```sh
 viff question                              # task questions, and engine gates that ASK
 # - gate: autonomy[1]
-#   id: run-f3e31ed0390f~d1
-#   from: {task: run-f3e31ed0390f}
+#   id: run-f3e31ed0390f~r4821.d1
+#   from: {task: run-f3e31ed0390f, run: 4821}
 #   reason: "files.write path=docs/x.md"
 #   step: files.write
 #   fields: {path: docs/x.md}
 #   tool: write_file
-viff question approve run-f3e31ed0390f~d1 --as you@example.com  # or: task approve run-… run-…~d1
+viff question approve run-f3e31ed0390f~r4821.d1 --as you@example.com  # or: task approve run-… run-…~r4821.d1
 ```
 
 A question names the row that asked it: the row's `name`, or its place in the list, such as
@@ -234,7 +234,14 @@ A question names the row that asked it: the row's `name`, or its place in the li
 `turn`, `ask` and `question-ask` name the questions that are no row's, a conversation's turn and
 a task's own. `environment` names the refusal of a step outside the environment, which no row
 decides. So no row takes one of those four names.
-The `~` between the task and the gate needs no quotes, in a shell or in a URL.
+A task's question id is the task's, a `~`, the run it was asked in, and the number its runner
+gave it: `run-f3e31ed0390f~r4821.d1` is the first question of the run whose task record stands at
+occurrence 4821 (`from.run`). A later run of the same task numbers its questions from one again,
+and its questions are new records, so an answer to one run's question never lands on another's.
+An answer to a question an earlier run asked, while the task is on a later run, is refused (409,
+`asked by an earlier run`), and so is one to a question that settled with nobody's decision (409,
+`settled without an answer`). Read a task's questions by `from: {task: …}`, not by guessing the id.
+The `~`, the letter, the digits and the dot need no quotes, in a shell or in a URL.
 
 **Viff checks who may answer before it delivers the answer** ([tasks and
 gates](../perms.md#tasks-and-gates)). The worker that works the task may not answer the question
@@ -359,7 +366,7 @@ EOF
 viff task run -f tests.tony                                      # run-4e919ce01f99
 viff question
 # - gate: shell
-#   id: run-4e919ce01f99~d1
+#   id: run-4e919ce01f99~r4830.d1
 #   reason: "commands.run command=go test ./..."
 #   step: commands.run
 #   fields: {command: "go test ./..."}
@@ -367,7 +374,7 @@ viff question
 #   deadline:
 #     default: deny
 #     within: 10m
-viff question approve run-4e919ce01f99~d1 --as ana@example.com   # the command runs
+viff question approve run-4e919ce01f99~r4830.d1 --as ana@example.com   # the command runs
 viff task get run-4e919ce01f99                                   # status: done
 ```
 
@@ -402,13 +409,13 @@ acts for nobody, such as a rule's task without `as: subject`, asks the docket. A
 how a system charter's script asks anybody at all. Its one option, `reply`, takes words:
 
 ```sh
-viff question run-4708ef20b92d~2 --answer reply --say "the second one" --as you@example.com
+viff question run-4708ef20b92d~r4842.2 --answer reply --say "the second one" --as you@example.com
 ```
 
 Attached, you see the question as a prompt:
 
 ```
-{cursor: 4 kind: pending id: run-4708ef20b92d~2 tool: question-ask text: "which one?" …}
+{cursor: 4 kind: pending id: run-4708ef20b92d~r4842.2 tool: question-ask text: "which one?" …}
   ❓ which one?
   > the second one
   → sent
@@ -469,7 +476,7 @@ If the run has a finisher, it runs once, after the end.
 
 ```
 {cursor: 2 kind: say task: run-… text: "Hey there! What's on your mind?"}
-{cursor: 3 gate: turn id: run-…~t1 kind: pending options: [{id: reply says: "say something"} {id: end says: "end the conversation"}] text: "your turn" …}
+{cursor: 3 gate: turn id: run-…~r<run>.t1 kind: pending options: [{id: reply says: "say something"} {id: end says: "end the conversation"}] text: "your turn" …}
   > tell me a joke
   → sent
 ```
@@ -568,8 +575,8 @@ docket beside every other ask. The task points at it (`pending: mirror.ask.<id>`
 
 ```tony
 payload:
-  id:      review@demo.pr.1~d3
-  from:    {task: review@demo.pr.1}
+  id:      review@demo.pr.1~r5112.d3
+  from:    {task: review@demo.pr.1, run: 5112}
   gate:    write-guard
   status:  pending
   subject: demo.pr.1

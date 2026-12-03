@@ -29,7 +29,7 @@ import (
 // Somebody (a person, a charter) writes an INPUT at `slack.<ws>.out.<target>.<name>`:
 //
 //	text: "the review of demo.pr.1 is waiting on you"
-//	asks: "review@demo.pr.1~d3"   # optional: the question(s) this message is about
+//	asks: "review@demo.pr.1~r5112.d3"   # optional: the question(s) this message is about
 //
 // and this answers with its STATUS at the sibling `slack.<ws>.out.<target>.<name>~status`:
 //
@@ -45,7 +45,7 @@ import (
 //
 // A SIBLING, NOT A CHILD. An input is the writer's document and grows structure (blocks, buttons);
 // a status inside it would one day collide with a field of the same name. `~` is viff's mark for
-// a name derived from another (a question id is `<task>~<gate>`), and a name ending in `~status` is
+// a name derived from another (a question id is `<task>~<gate>`, `<task>~r<run>.<n>` for a task's), and a name ending in `~status` is
 // never an input.
 //
 // The status is this program's alone by the permissions model rather than by convention: it holds
