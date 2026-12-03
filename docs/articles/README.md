@@ -1,8 +1,8 @@
 # Articles
 
 Prose about viff written for somewhere other than these docs: a post, a piece for a
-publication, a talk written out. An article is kept here so its drafts have history, and it is
-read in the repository; the site does not publish this directory.
+publication, a talk written out. An article is kept here so its drafts have history; it is read
+in the repository and on the site under the Articles tab.
 
 An article is not documentation. It argues for a reader who has not installed viff, and it is
 true as of when it was written rather than kept true as the tree moves. What viff does is in

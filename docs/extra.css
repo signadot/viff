@@ -1,7 +1,251 @@
-/* The brand in the navbar is the logo (docs/overrides/main.html): sized to the bar, so the bar is
-   no taller than it is with the site's name in it. */
-.navbar-brand img {
-    height: 32px;
-    width: auto;
-    display: block;
+/* ===================================================================
+ * viff — site theme.
+ *
+ * The site ships on the stock mkdocs theme (Bootstrap 5, with its own
+ * light/dark toggle via [data-bs-theme]). This file is loaded last in
+ * the <head>, so it restyles that theme without forking it: it defines
+ * one viff palette, feeds it into Bootstrap's --bs-* tokens for each
+ * mode, and restyles the chrome (navbar, side nav, content, code,
+ * tables, admonitions). The landing page's own styles live in home.css.
+ *
+ * The identity is viff's: steel-ink neutrals carried from the logo
+ * (#8A94A1 wordmark, #1F2A37->#667383 ring) and the three gate modes as
+ * a signal palette — auto (go/green), ask (attention/amber), park
+ * (held/slate). Colour appears where the product's meaning is.
+ * =================================================================== */
+
+/* ---- palette: dark is the default mode (mkdocs color_mode: dark) ---- */
+:root,
+:root[data-bs-theme="dark"] {
+  --viff-ground:     #070B10;
+  --viff-ground-2:   #0A1119;
+  --viff-panel:      #111A24;
+  --viff-panel-2:    #0D151D;
+  --viff-panel-3:    #18242F;
+  --viff-line:       #253341;
+  --viff-line-soft:  #1A2630;
+  --viff-ink:        #EAF0F6;
+  --viff-ink-dim:    #9DABBA;
+  --viff-ink-faint:  #5F6E7D;
+  --viff-brand:      #6FB8E0;
+  --viff-brand-bright:#A6E0F5;
+  --viff-brand-ghost: rgba(111,184,224,0.13);
+  --viff-auto:       #3BD79A;
+  --viff-ask:        #FFC24B;
+  --viff-park:       #94A2C6;
+  --viff-auto-rgb:   59, 215, 154;
+  --viff-ask-rgb:    255, 194, 75;
+  --viff-park-rgb:   148, 162, 198;
+  --viff-brand-rgb:  111, 184, 224;
+  --viff-nav-bg:     rgba(8,13,19,0.80);
+  --viff-grid:       rgba(255,255,255,0.035);
+  --viff-shadow:     0 1px 2px rgba(0,0,0,.45), 0 24px 50px -24px rgba(0,0,0,.8);
+  --viff-shadow-lift:0 2px 6px rgba(0,0,0,.55), 0 40px 80px -32px rgba(0,0,0,.9);
 }
+
+:root[data-bs-theme="light"] {
+  --viff-ground:     #EBEEF3;
+  --viff-ground-2:   #E3E8EF;
+  --viff-panel:      #FFFFFF;
+  --viff-panel-2:    #F4F6FA;
+  --viff-panel-3:    #E9EDF3;
+  --viff-line:       #D5DCE5;
+  --viff-line-soft:  #E2E7EE;
+  --viff-ink:        #10202E;
+  --viff-ink-dim:    #45586A;
+  --viff-ink-faint:  #7C8C9B;
+  --viff-brand:      #246A94;
+  --viff-brand-bright:#16567E;
+  --viff-brand-ghost: rgba(36,106,148,0.10);
+  --viff-auto:       #0E9A68;
+  --viff-ask:        #B07512;
+  --viff-park:       #566589;
+  --viff-auto-rgb:   14, 154, 104;
+  --viff-ask-rgb:    176, 117, 18;
+  --viff-park-rgb:   86, 101, 137;
+  --viff-brand-rgb:  36, 106, 148;
+  --viff-nav-bg:     rgba(12,21,30,0.90);
+  --viff-grid:       rgba(20,30,41,0.045);
+  --viff-shadow:     0 1px 2px rgba(20,30,41,.06), 0 12px 32px -16px rgba(20,30,41,.28);
+  --viff-shadow-lift:0 2px 4px rgba(20,30,41,.08), 0 24px 56px -22px rgba(20,30,41,.36);
+}
+
+/* ---- feed viff tokens into Bootstrap's theme variables ---- */
+:root,
+:root[data-bs-theme="dark"],
+:root[data-bs-theme="light"] {
+  --bs-body-bg: var(--viff-ground);
+  --bs-body-color: var(--viff-ink-dim);
+  --bs-emphasis-color: var(--viff-ink);
+  --bs-heading-color: var(--viff-ink);
+  --bs-secondary-bg: var(--viff-panel);
+  --bs-secondary-bg-subtle: var(--viff-panel-2);
+  --bs-tertiary-bg: var(--viff-panel-3);
+  --bs-border-color: var(--viff-line);
+  --bs-border-color-translucent: var(--viff-line-soft);
+  --bs-secondary-border-subtle: var(--viff-line);
+  --bs-link-color: var(--viff-brand);
+  --bs-link-hover-color: var(--viff-brand-bright);
+  --bs-code-color: var(--viff-brand-bright);
+  --bs-primary: var(--viff-brand);
+  --bs-secondary-color: var(--viff-ink-faint);
+}
+
+/* ---- base ---- */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  color: var(--viff-ink-dim);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+/* the stock theme paints a faint grid.png strip; replace with a layered steel
+   atmosphere — a flat deep ground with two faint aurora glows. The homepage adds
+   its own animated signal mesh on top of this (home.css / home.html). */
+body::before {
+  background:
+    radial-gradient(55% 40% at 85% -2%, rgba(var(--viff-brand-rgb), 0.12), transparent 60%),
+    radial-gradient(45% 40% at 5% 12%, rgba(var(--viff-auto-rgb), 0.05), transparent 62%),
+    var(--viff-ground) !important;
+}
+
+h1, h2, h3, h4, h5 { color: var(--viff-ink); letter-spacing: -0.02em; font-weight: 650; }
+.col-md-9 h1 { font-size: 2.1rem; margin-bottom: .6rem; }
+.col-md-9 h2 { margin-top: 2.2rem; padding-top: .4rem; }
+a { text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* inline code */
+:not(pre) > code {
+  background: var(--viff-panel-3);
+  color: var(--viff-brand-bright);
+  border: 1px solid var(--viff-line-soft);
+  border-radius: 5px;
+  padding: .12em .4em;
+  font-size: .86em;
+}
+
+/* ---- navbar: a steel control bar, consistent in both modes ---- */
+.navbar.fixed-top {
+  background: var(--viff-nav-bg) !important;
+  backdrop-filter: saturate(140%) blur(12px);
+  -webkit-backdrop-filter: saturate(140%) blur(12px);
+  border-bottom: 1px solid var(--viff-line);
+  box-shadow: 0 1px 0 rgba(0,0,0,.2);
+  min-height: 3.5rem;
+}
+.navbar-brand img { height: 32px; width: auto; display: block; }  /* brand lockup */
+.navbar .nav-link { color: #B7C2CE !important; font-size: .95rem; transition: color .15s; }
+.navbar .nav-link:hover,
+.navbar .nav-link.active { color: #fff !important; }
+.navbar .dropdown-menu {
+  background: var(--viff-panel); border: 1px solid var(--viff-line);
+  box-shadow: var(--viff-shadow); border-radius: 10px; padding: 6px;
+}
+.navbar .dropdown-item { color: var(--viff-ink-dim); border-radius: 7px; }
+.navbar .dropdown-item:hover,
+.navbar .dropdown-item.active { background: var(--viff-brand-ghost); color: var(--viff-ink); }
+.navbar .dropdown-item.active { color: var(--viff-brand-bright); }
+
+/* ---- side navigation (table of contents) ---- */
+.bs-sidebar.card {
+  background: transparent !important;
+  border: none !important;
+}
+.bs-sidebar .nav > li > a {
+  color: var(--viff-ink-dim);
+  font-size: .9rem;
+  padding: 4px 12px;
+  border-left: 2px solid transparent;
+  border-radius: 0 6px 6px 0;
+  transition: all .14s;
+}
+.bs-sidebar .nav > li > a:hover,
+.bs-sidebar .nav > li > a:focus {
+  color: var(--viff-ink);
+  background: var(--viff-brand-ghost);
+  border-left-color: var(--viff-line);
+  text-decoration: none;
+}
+.bs-sidebar .nav > li > a.active,
+.bs-sidebar .nav > li > a.active:hover,
+.bs-sidebar .nav > li > a.active:focus {
+  color: var(--viff-brand-bright);
+  background: var(--viff-brand-ghost);
+  border-left-color: var(--viff-brand);
+  font-weight: 600;
+}
+
+/* ---- content: tables, quotes, rules ---- */
+.col-md-9 table.data,
+.col-md-9 table {
+  border-collapse: collapse;
+  border: 1px solid var(--viff-line);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: .92rem;
+}
+.col-md-9 table th {
+  background: var(--viff-panel-3);
+  color: var(--viff-ink);
+  font-weight: 600;
+  text-align: left;
+  border-bottom: 1px solid var(--viff-line);
+}
+.col-md-9 table td, .col-md-9 table th { padding: 9px 14px; border: 1px solid var(--viff-line-soft); }
+.col-md-9 table tr:nth-child(even) td { background: color-mix(in srgb, var(--viff-panel-2) 55%, transparent); }
+
+blockquote {
+  border-left: 3px solid var(--viff-brand);
+  background: var(--viff-brand-ghost);
+  color: var(--viff-ink-dim);
+  padding: 10px 18px;
+  border-radius: 0 8px 8px 0;
+  margin-inline: 0;
+}
+hr { border-color: var(--viff-line); opacity: 1; }
+
+/* admonitions (note/warning/...) */
+.admonition {
+  background: var(--viff-panel);
+  border: 1px solid var(--viff-line);
+  border-left: 3px solid var(--viff-brand);
+  border-radius: 10px;
+  box-shadow: var(--viff-shadow);
+}
+.admonition > .admonition-title {
+  background: var(--viff-brand-ghost);
+  color: var(--viff-ink);
+  font-weight: 600;
+}
+.admonition.warning { border-left-color: var(--viff-ask); }
+.admonition.warning > .admonition-title { background: rgba(242,180,60,.13); }
+.admonition.danger, .admonition.error { border-left-color: #E5685E; }
+
+/* code blocks keep their terminal-dark scheme (pygments.css); round + frame them */
+.codehilite {
+  border: 1px solid var(--viff-line) !important;
+  border-radius: 10px;
+  box-shadow: var(--viff-shadow);
+  overflow: hidden;
+}
+.codehilite pre { margin: 0; padding: 14px 16px; }
+
+/* ---- footer ---- */
+footer.col-md-12 {
+  color: var(--viff-ink-faint);
+  border-top: 1px solid var(--viff-line-soft);
+  margin-top: 3rem;
+}
+footer.col-md-12 a { color: var(--viff-brand); }
+
+/* buttons the stock theme renders (search, repo) */
+.btn-primary {
+  --bs-btn-bg: var(--viff-brand);
+  --bs-btn-border-color: var(--viff-brand);
+  --bs-btn-hover-bg: var(--viff-brand-bright);
+  --bs-btn-hover-border-color: var(--viff-brand-bright);
+  --bs-btn-color: #04141d;
+  --bs-btn-hover-color: #04141d;
+}
+
+:focus-visible { outline: 2px solid var(--viff-brand); outline-offset: 2px; }

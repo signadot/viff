@@ -1,0 +1,92 @@
+---
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
+import '../styles/global.css';
+import { ClientRouter } from 'astro:transitions';
+import Search from '../components/Search.astro';
+
+interface Props {
+  title?: string;
+  description?: string;
+  image?: string;
+  ogType?: 'website' | 'article';
+}
+const {
+  title,
+  description = "A shared runtime for a team's software delivery work — agents, scripts and people, under rules you write.",
+  image = '/og.png',
+  ogType = 'website',
+} = Astro.props;
+const fullTitle = title ? `${title} · viff` : 'viff — delivery work that runs itself, as far as you let it';
+
+// Absolute URLs (canonical + social need the full origin). Astro.site is set in astro.config.
+const site = Astro.site ?? new URL('https://viff.dev');
+const canonical = new URL(Astro.url.pathname, site).href;
+const ogImage = new URL(image, site).href;
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{fullTitle}</title>
+  <meta name="description" content={description} />
+  <link rel="canonical" href={canonical} />
+  <meta name="theme-color" content="#080D13" />
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/pygments.css" />
+
+  {/* Open Graph */}
+  <meta property="og:type" content={ogType} />
+  <meta property="og:site_name" content="viff" />
+  <meta property="og:title" content={fullTitle} />
+  <meta property="og:description" content={description} />
+  <meta property="og:url" content={canonical} />
+  <meta property="og:image" content={ogImage} />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="viff — delivery work that runs itself, as far as you let it" />
+  <meta property="og:locale" content="en_US" />
+
+  {/* Twitter */}
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content={fullTitle} />
+  <meta name="twitter:description" content={description} />
+  <meta name="twitter:image" content={ogImage} />
+  <slot name="head" />
+  <ClientRouter />
+  <script is:inline>
+    // Mark that JS is on (the landing hides its reveal sections until then) and
+    // apply the saved / preferred theme before paint — both on first load and
+    // after every view transition, since the swapped-in <html> resets the attribute.
+    (() => {
+      const applyTheme = () => {
+        const root = document.documentElement;
+        root.classList.add('js');
+        try {
+          const saved = localStorage.getItem('viff-theme');
+          if (saved) root.setAttribute('data-theme', saved);
+          else if (matchMedia('(prefers-color-scheme: light)').matches) root.setAttribute('data-theme', 'light');
+          else root.removeAttribute('data-theme');
+        } catch {
+          /* storage blocked (private mode) — fall back to the default theme */
+        }
+      };
+      applyTheme();
+      document.addEventListener('astro:after-swap', applyTheme);
+    })();
+  </script>
+</head>
+<body>
+  <slot />
+  <Search />
+  <script>
+    // Copy buttons, theme toggle, the table-of-contents highlight, and search.
+    import '../scripts/docs-ui.ts';
+    import { initSearch } from '../scripts/search.ts';
+    import { initMermaid } from '../scripts/mermaid.ts';
+    document.addEventListener('astro:page-load', initSearch);
+    document.addEventListener('astro:page-load', initMermaid);
+  </script>
+</body>
+</html>

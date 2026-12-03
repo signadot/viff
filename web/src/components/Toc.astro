@@ -1,0 +1,40 @@
+---
+import type { MarkdownHeading } from 'astro';
+
+interface Props { headings?: MarkdownHeading[] }
+const { headings = [] } = Astro.props;
+const items = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
+---
+{items.length > 0 && (
+  <aside class="toc">
+    <p class="toc-title">On this page</p>
+    <nav>
+      <ul>
+        {items.map((h) => (
+          <li class={h.depth === 3 ? 'sub' : ''}>
+            <a href={`#${h.slug}`} data-slug={h.slug}>{h.text.replace(/\s*#\s*$/, '')}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  </aside>
+)}
+
+<style>
+  .toc {
+    position: sticky; top: var(--nav-h); align-self: start;
+    height: calc(100vh - var(--nav-h)); overflow-y: auto; padding: 32px 0 60px 8px;
+  }
+  .toc-title { margin: 0 0 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-faint); }
+  .toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line-soft); }
+  .toc li { margin: 0; }
+  .toc li.sub a { padding-left: 24px; font-size: 12.5px; }
+  .toc a {
+    display: block; padding: 4px 14px; font-size: 13px; color: var(--ink-faint);
+    margin-left: -1px; border-left: 2px solid transparent; transition: all .13s; line-height: 1.4;
+  }
+  .toc a:hover { color: var(--ink); text-decoration: none; }
+  .toc a.active { color: var(--brand); border-left-color: var(--brand); }
+  @media (max-width: 1200px) { .toc { display: none; } }
+</style>
+<!-- The active-link highlighting lives in src/scripts/docs-ui.ts (wireTableOfContents). -->

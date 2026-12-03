@@ -1,0 +1,341 @@
+{
+  "_note": "Generated from pkg/systems/documents/*.tony by scripts/gensystems — do not edit. Run: make generate",
+  "counts": {
+    "systems": 15,
+    "verbs": 48
+  },
+  "systems": [
+    {
+      "name": "agent",
+      "description": "The sub-agents a doer may call: each call starts a child run inside the runner, on the task's own stream and under its policy, with no record of its own.",
+      "verbs": [
+        {
+          "name": "call-sub-agent",
+          "description": "Call a sub-agent by name: a child run inside the runner, on this task's stream, under its policy."
+        }
+      ]
+    },
+    {
+      "name": "commands",
+      "description": "The commands a doer runs in the task's shell, in its own process. A runner that intercepts them stops each before it runs, so a gate may ask about it; the command matches as one string.",
+      "verbs": [
+        {
+          "name": "run",
+          "description": "Run a command in the task's shell."
+        }
+      ]
+    },
+    {
+      "name": "files",
+      "description": "The files of the task's workspace, which a doer reads and writes in its own process. A runner that intercepts the write stops it before it happens, so a gate may ask about it.",
+      "verbs": [
+        {
+          "name": "write",
+          "description": "Write a file under the workspace root."
+        }
+      ]
+    },
+    {
+      "name": "git",
+      "description": "A git repository the task checked out: what the runner fetched from the forge into the task's workspace, on the task's own branch. Its verbs are the runner's acts on the remote with the runner's credential, which the task never holds.",
+      "attributes": [
+        {
+          "name": "from",
+          "description": "the branch the workspace starts at (`main`); absent, the repository's default branch"
+        },
+        {
+          "name": "repo",
+          "description": "the repository, as `host/owner/name` in lower case (`github.com/acme/app`), whichever way the spawn named it"
+        }
+      ],
+      "verbs": [
+        {
+          "name": "fetch",
+          "description": "Bring the checkout's view of the remote up to date: the mirror/* refs move to where the remote's branches are, and nothing of the task's own is touched."
+        },
+        {
+          "name": "push",
+          "description": "Push a branch of the checkout to the remote, or delete one there. Fast-forward unless the push says force; a branch this run created it may rewrite. The runner fills `exists` and `own` from the forge, so a row can keep a task to branches it makes and branches it made."
+        }
+      ]
+    },
+    {
+      "name": "git-issue",
+      "description": "A repository's own issue tracker: the issues `git issue` keeps as refs in the repository, distributed as its code is. The task files, comments and closes in its checkout with no credential, as it commits; push is what sends the tracker to the remote, with the runner's credential, and pull brings the remote's tracker into the checkout.",
+      "attributes": [
+        {
+          "name": "repo",
+          "description": "the repository, as `host/owner/name` in lower case (`github.com/acme/app`), whichever way the spawn named it"
+        }
+      ],
+      "verbs": [
+        {
+          "name": "close",
+          "description": "Close an issue in the checkout's tracker, by its id, naming the commit that closed it when there is one."
+        },
+        {
+          "name": "comment",
+          "description": "Comment on an issue in the checkout's tracker, by its id."
+        },
+        {
+          "name": "create",
+          "description": "File an issue in the checkout's tracker. Nothing has left until push."
+        },
+        {
+          "name": "pull",
+          "description": "Bring the remote's tracker into the checkout: its issue refs, fetched by the runner and set here."
+        },
+        {
+          "name": "push",
+          "description": "Send the checkout's tracker to the remote: every issue filed or changed here, as one push the runner makes with its credential."
+        }
+      ]
+    },
+    {
+      "name": "github",
+      "description": "GitHub as the forge of a repository the task checked out: pull requests, which are the forge's and not git's, opened, updated, read, commented on and closed. The runner acts with its credential for the repository.",
+      "attributes": [
+        {
+          "name": "repo",
+          "description": "the repository, as `host/owner/name` in lower case (`github.com/acme/app`), whichever way the spawn named it"
+        }
+      ],
+      "verbs": [
+        {
+          "name": "close-pr",
+          "description": "Close a pull request without merging it, by its number. A number that is an issue, or nothing, is refused, and so is a merged pull request; one already closed is left as it is."
+        },
+        {
+          "name": "comment-pr",
+          "description": "Comment on a pull request's conversation, by its number. A number that is an issue, or nothing, is refused."
+        },
+        {
+          "name": "create-pr",
+          "description": "Open a pull request from a branch the task pushed into a base branch; one already open from that branch is found rather than opened twice."
+        },
+        {
+          "name": "list-prs",
+          "description": "Read the repository's open pull requests: each one's number, title, author, branches, when it last changed, and whom a review is waiting on. A read: nothing at the forge changes."
+        },
+        {
+          "name": "read-pr",
+          "description": "Read one pull request by its number: its fields, whom a review is waiting on, the reviews given so far, what CI says of its head, its description, and its comments, those on its conversation and those on lines of its diff, each with its id. What its author and reviewers wrote comes into the task as they wrote it."
+        },
+        {
+          "name": "reply-comment",
+          "description": "Reply in the thread of an inline review comment on a pull request, by the comment's id. A reply to a reply goes to its thread. A conversation comment has no thread and is refused, as is a comment on another pull request."
+        },
+        {
+          "name": "update-pr",
+          "description": "Change the open pull request from a branch the task pushed: its title, body or base."
+        }
+      ]
+    },
+    {
+      "name": "github-issue",
+      "description": "The issues of a repository at GitHub. Each verb is a call the runner makes to the forge with its credential for the repository.",
+      "attributes": [
+        {
+          "name": "repo",
+          "description": "the repository, as `host/owner/name` in lower case (`github.com/acme/app`), whichever way the spawn named it"
+        }
+      ],
+      "verbs": [
+        {
+          "name": "close",
+          "description": "Close an issue at the repository, by its number. A pull request's number is refused: github's close-pr closes a pull request."
+        },
+        {
+          "name": "comment",
+          "description": "Comment on an issue at the repository, by its number. A pull request's number is refused: github's comment-pr comments on a pull request."
+        },
+        {
+          "name": "create",
+          "description": "Open an issue at the repository, with a title and body."
+        },
+        {
+          "name": "list",
+          "description": "Read the repository's open issues: each one's number, title, author, labels, assignees, how many comments it has, and when it last changed. A read: nothing at the forge changes."
+        },
+        {
+          "name": "read",
+          "description": "Read one issue by its number: its fields, its description and its comments. What its author and commenters wrote comes into the task as they wrote it. A pull request's number is refused: github's read-pr reads a pull request."
+        },
+        {
+          "name": "update",
+          "description": "Change an issue at the repository, by its number: its title or body. What the update does not name stays as it is. A pull request's number is refused: github's update-pr changes a pull request."
+        }
+      ]
+    },
+    {
+      "name": "linear-issue",
+      "description": "The issues of a Linear workspace. Each verb is a call the runner makes to Linear with the credential it holds, which the task never has; a runner without one offers none of them.",
+      "verbs": [
+        {
+          "name": "close",
+          "description": "Close an issue, by its identifier: it moves to its team's completed state."
+        },
+        {
+          "name": "comment",
+          "description": "Comment on an issue, by its identifier."
+        },
+        {
+          "name": "create",
+          "description": "Create an issue in a team, named by its key, with a title and description."
+        },
+        {
+          "name": "list",
+          "description": "Read a team's open issues, those in no completed or canceled state: each one's identifier, title, state, priority, assignee, labels, and when it last changed. A read: nothing at Linear changes."
+        },
+        {
+          "name": "read",
+          "description": "Read one issue by its identifier: its fields, its description and its comments. What its author and commenters wrote comes into the task as they wrote it."
+        },
+        {
+          "name": "update",
+          "description": "Change an issue, by its identifier: its title or description. What the update does not name stays as it is."
+        }
+      ]
+    },
+    {
+      "name": "mcp",
+      "description": "The tools of a remote MCP server the runner's operator names, called by the runner, which holds the server's credential: the task never reaches the server. A block names one server; its shapes say which of its tools, and with which arguments. Every call is decided at the runner by the environment, the autonomy and the ceiling, and a server's own word for which tools read and which write is not trusted: a ceiling names tools.",
+      "attributes": [
+        {
+          "name": "server",
+          "description": "the server's name in the runner's configuration (linear): lower case letters, digits and `_`. A server's name is public, as a runner's description is"
+        }
+      ],
+      "verbs": [
+        {
+          "name": "call",
+          "description": "Call one tool of the server with its arguments, as the server's own list describes them. What the task reads back is the text of the tool's result, which is the server's word and no instruction."
+        }
+      ]
+    },
+    {
+      "name": "network",
+      "description": "What a task's run may reach on the network, which the runner builds when the run starts: no network, the runner's own (open), or only the hosts it allows, through a proxy the runner serves the task. Under allow, each connection goes through that proxy, and the runner decides it as a step.",
+      "attributes": [
+        {
+          "name": "mode",
+          "description": "none: no network; open: the runner's own network, which it does not see into; allow: only what the proxy lets through. Fixed when the run starts."
+        }
+      ],
+      "verbs": [
+        {
+          "name": "tcp-client",
+          "description": "Open a connection to a host, through the runner's proxy. The proxy sees the host and the port, never what is said over the connection: for https, not the path, the method or the body. A connection does not wait for an answer, so a row on it allows or denies, and never asks."
+        }
+      ]
+    },
+    {
+      "name": "pkg",
+      "description": "Tools the runner installs into the task's prefix, a directory of the runner's bound read-only into the task at its start: the runner resolves a package's name against the signed index of the repositories its operator trusts, fetches by the index's hash, extracts it with none of the package's own scripts run, and writes the tool into the prefix, where the task sees it through the bind. The task only asks; every install is decided at the runner by the environment, the autonomy and the ceiling. A shape that pins the package is installed before the process starts; a pattern admits installs the task asks for as it runs.",
+      "verbs": [
+        {
+          "name": "install",
+          "description": "Install one package into the task's prefix, onto its PATH. The version is the index's: a step that names none takes the index's candidate, and what was installed is answered exactly. Nothing outside the task's own prefix changes, and an install runs no code of the package's."
+        }
+      ]
+    },
+    {
+      "name": "question",
+      "description": "The questions a task puts to people: a doer's own act of handing the turn over, waiting on the docket for an answer. The question a runner poses before a step under the task's gates is not this system's: it is the policy's own act, and no call of the doer's.",
+      "verbs": [
+        {
+          "name": "ask",
+          "description": "Put a question to the person the task runs for, or to the answerers named, and wait for the answer, which is the call's result. With options, the answer is one of them; with a deadline, silence settles on the default."
+        }
+      ]
+    },
+    {
+      "name": "secret",
+      "description": "One command run by the runner with one secret of its store, which the task never holds: the runner reads the secret, starts the command in a sandbox of its own over the task's workspace and under the task's network, and gives the task the command's exit status and its output as a stream, the secret's value redacted. A block names the secret and the variable it is given in; its shapes say which commands, where, and with which plain variables beside it. A command that needs no secret is `commands.run`.",
+      "attributes": [
+        {
+          "name": "as",
+          "description": "the variable the secret is given in (`NPM_TOKEN`), for every command of the block. No plain variable of a call may name it"
+        },
+        {
+          "name": "name",
+          "description": "the secret's name in the runner's store (`npm-token`): lower case letters, digits, `-`, `_` and `.`. A literal in the environment and in the ceiling both; a name is public, and must not be a secret itself"
+        }
+      ],
+      "verbs": [
+        {
+          "name": "exec",
+          "description": "Run one command, as a list of arguments and never a shell line, with the block's secret in its environment under `as`. The program is found on the command's PATH and must be the runner's: under a system directory or a `readOnly` path, never in the workspace. It runs over the live tree, which the task may change while it runs."
+        }
+      ]
+    },
+    {
+      "name": "slack",
+      "description": "The channels of a Slack workspace that the runner's bot is in. Each verb is a call the runner makes to Slack with its bot token, which the task never holds, and every message it writes ends with a footer naming the task. A channel is named by its name, without the `#`; the bot's membership is what makes a channel reachable at all.",
+      "verbs": [
+        {
+          "name": "post",
+          "description": "Post a message in a channel. What you read back is the message's ts, which a reply and a reaction name, and its link."
+        },
+        {
+          "name": "react",
+          "description": "Add a reaction to a message, by the message's ts and the emoji's name."
+        },
+        {
+          "name": "read",
+          "description": "Read a channel's recent messages, or a thread's, newest last; since a ts, when one is given. What a person wrote comes into the task's context as it is."
+        },
+        {
+          "name": "reply",
+          "description": "Reply in a thread of a channel, under the message whose ts is the thread's."
+        }
+      ]
+    },
+    {
+      "name": "viff",
+      "description": "Viff itself, acted on by a task as the person it runs for would act on it: each verb is a verb of `viff` and of `viff mcp`, made through viff's API. The runner carries the request with its own token, naming the task, and viff admits it as the task's owner, only while the task runs. A task's own questions, which it waits on as a task, are the question system's.",
+      "verbs": [
+        {
+          "name": "ask-create",
+          "description": "Raise an ask as the person the task runs for, as `viff ask` and viff_ask_create do, and go on without waiting: the call answers `raised question \u003cid\u003e: \u003cquestion\u003e`, and the ask stands after the task ends. The rows of its `on` run as that person when it settles, and a spawn among them reaches no further than the task does, less charter-install, on its runner and with its credential."
+        },
+        {
+          "name": "ask-get",
+          "description": "Read one of the asks of the person the task runs for, by the name it was asked under or its id, as `viff ask \u003cname|id\u003e` and viff_ask_get do: whether it was answered (`status`, and `answer`, `pending` until it settles, or `why` where it settled with no answer), what it asked and of whom, its due, and what its `on` ran."
+        },
+        {
+          "name": "ask-list",
+          "description": "List the asks of the person the task runs for, as `viff ask` and viff_ask_list do: each with its id, question, who is asked, its due, its `status`, and its `answer`, `pending` until it settles."
+        },
+        {
+          "name": "charter-check",
+          "description": "Ask whether charters would install at an address, as `viff charter --check` and viff_charter_check do: each charter's verdict, and what the install would add, change and take away. Nothing is installed."
+        },
+        {
+          "name": "charter-get",
+          "description": "Read the charter at a path as the person the task runs for would, as `viff charter` and viff_charter do: an installed charter as its file, with notes saying what the file cannot (a rule held, suspended or in trouble, and the charters under it), a rule or level as it stands, or with paths one kinded path per rule and level."
+        },
+        {
+          "name": "charter-install",
+          "description": "Install charters as the person the task runs for, as `viff charter -a` and viff_charter_install do: each a fielded charter at its own `at:` (with `ttl:`, it is removed when that is over), or a bare rule list at an address, applied as one step, with a prune taking what the charters given leave out under the address. Answers what was installed. A spawn among its rules reaches no further than the task does, less this verb, with no looser autonomy and the task's credential where it spends one, on any runner: what the task installs cannot install charters."
+        },
+        {
+          "name": "charter-remove",
+          "description": "Remove what stands in the charters as the person the task runs for, as `viff charter -r` and viff_charter_remove do: a whole charter by its address, or one rule, level or schedule of it by its path."
+        },
+        {
+          "name": "data-get",
+          "description": "Read the store at an address as the person the task runs for, as `viff data` and viff_data do: the document stored there, or with paths the addresses beneath it, chosen by an if pattern and trimmed to what a trim names."
+        },
+        {
+          "name": "data-put",
+          "description": "Write a value at an address as the person the task runs for, as `viff data \u003caddress\u003e --put` and viff_data_put do: merged into what stands there, on create, update or expect only on that condition, with grants for a node it creates. Answers what stands there after the write."
+        },
+        {
+          "name": "data-rm",
+          "description": "Remove what stands at an address as the person the task runs for, an entity or one field of one, as `viff data \u003caddress\u003e --rm` and viff_data_rm do."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+/* ===================================================================
+ * viff.dev — theme.
+ * Steel-ink neutrals from the viff logo; the three gate modes as the
+ * signal accents (auto green / ask amber / park slate). Dark-first,
+ * with a full light palette. Fonts: Inter (text), JetBrains Mono (code).
+ * =================================================================== */
+
+:root, :root[data-theme='dark'] {
+  --ground:     #080D13;
+  --ground-2:   #0B131B;
+  --panel:      #111A24;
+  --panel-2:    #0E1821;
+  --panel-3:    #18242F;
+  --line:       #223040;
+  --line-soft:  #18222D;
+  --ink:        #EAF0F6;
+  --ink-dim:    #9FADBC;
+  --ink-faint:  #637282;
+  --brand:      #6FB8E0;
+  --brand-bright:#A6E0F5;
+  --brand-ghost: rgba(111,184,224,.12);
+  --auto:       #3BD79A;
+  --ask:        #FFC24B;
+  --park:       #94A2C6;
+  --auto-rgb:   59,215,154;
+  --ask-rgb:    255,194,75;
+  --park-rgb:   148,162,198;
+  --brand-rgb:  111,184,224;
+  --sel:        rgba(111,184,224,.26);
+  --on-brand:   #04131b; /* text on a brand-filled button (light-blue in dark mode) */
+  --overlay:    rgba(2,6,10,.62); /* modal backdrop */
+  --shadow:     0 1px 2px rgba(0,0,0,.4), 0 22px 48px -24px rgba(0,0,0,.8);
+  color-scheme: dark;
+}
+:root[data-theme='light'] {
+  --ground:     #F4F6F9;
+  --ground-2:   #EDF1F5;
+  --panel:      #FFFFFF;
+  --panel-2:    #F6F8FB;
+  --panel-3:    #ECF0F5;
+  --line:       #D7DEE7;
+  --line-soft:  #E6EBF1;
+  --ink:        #0F1C28;
+  --ink-dim:    #46586A;
+  --ink-faint:  #77889A;
+  --brand:      #1F6694;
+  --brand-bright:#17567E;
+  --brand-ghost: rgba(31,102,148,.10);
+  --auto:       #0C9463;
+  --ask:        #A86E12;
+  --park:       #55638A;
+  --auto-rgb:   12,148,99;
+  --ask-rgb:    168,110,18;
+  --park-rgb:   85,99,138;
+  --brand-rgb:  31,102,148;
+  --sel:        rgba(31,102,148,.16);
+  --on-brand:   #ffffff; /* text on a brand-filled button (dark-blue in light mode) */
+  --overlay:    rgba(20,30,41,.38); /* modal backdrop */
+  --shadow:     0 1px 2px rgba(20,30,41,.06), 0 18px 40px -22px rgba(20,30,41,.28);
+  color-scheme: light;
+}
+
+:root {
+  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --nav-h: 104px;
+  --sidebar-w: 268px;
+  --toc-w: 220px;
+  --max: 1360px;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--nav-h) + 20px); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; background: var(--ground); color: var(--ink-dim);
+  font-family: var(--font-sans); font-size: 16px; line-height: 1.68;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+::selection { background: var(--sel); }
+a { color: var(--brand); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+h1,h2,h3,h4 { color: var(--ink); letter-spacing: -.02em; line-height: 1.18; font-weight: 640; }
+
+/* scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--ink-faint); }
+
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; border-radius: 3px; }
+
+/* ---------- prose (rendered markdown) ---------- */
+.prose { color: var(--ink-dim); font-size: 16.5px; }
+.prose > :first-child { margin-top: 0; }
+.prose h1 { font-size: clamp(30px, 4vw, 40px); font-weight: 680; margin: 0 0 .5em; }
+.prose h2 { font-size: 1.55rem; margin: 2.4em 0 .7em; padding-top: .3em; font-weight: 660; }
+.prose h3 { font-size: 1.2rem; margin: 1.9em 0 .5em; }
+.prose h4 { font-size: 1.02rem; margin: 1.6em 0 .4em; }
+.prose p { margin: 0 0 1.15em; }
+.prose strong { color: var(--ink); font-weight: 650; }
+.prose ul, .prose ol { margin: 0 0 1.2em; padding-left: 1.4em; }
+.prose li { margin: .35em 0; }
+.prose li::marker { color: var(--ink-faint); }
+.prose a { font-weight: 500; }
+.prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.4em 0; }
+.prose blockquote {
+  margin: 1.4em 0; padding: 2px 20px; border-left: 3px solid var(--brand);
+  background: var(--brand-ghost); border-radius: 0 10px 10px 0; color: var(--ink-dim);
+}
+.prose blockquote p { margin: .7em 0; }
+
+/* inline code */
+.prose :not(pre) > code {
+  font-family: var(--font-mono); font-size: .86em;
+  background: var(--panel-3); color: var(--brand-bright);
+  border: 1px solid var(--line-soft); border-radius: 5px; padding: .1em .4em;
+}
+
+/* heading anchors */
+.prose :is(h1,h2,h3,h4) { position: relative; }
+.prose .hanchor {
+  position: absolute; left: -1.1em; width: 1em; text-align: center;
+  color: var(--ink-faint); opacity: 0; text-decoration: none; font-weight: 400;
+  transition: opacity .15s;
+}
+.prose :is(h1,h2,h3,h4):hover .hanchor { opacity: 1; }
+
+/* tables */
+.prose table {
+  width: 100%; border-collapse: collapse; margin: 1.5em 0; font-size: .94em;
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+}
+.prose th, .prose td { text-align: left; padding: 10px 15px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.prose thead th { background: var(--panel-3); color: var(--ink); font-weight: 600; }
+.prose tbody tr:nth-child(2n) td { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+.prose td code, .prose th code { white-space: nowrap; }
+
+/* ---------- code cards ---------- */
+.codecard {
+  margin: 1.5em 0; border: 1px solid var(--line); border-radius: 12px;
+  overflow: hidden; background: #1b1b1b; box-shadow: var(--shadow);
+}
+.codebar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 15px;
+  background: var(--panel-2); border-bottom: 1px solid var(--line-soft);
+  font-family: var(--font-mono); font-size: 11.5px;
+}
+.codelang { color: var(--brand); letter-spacing: .06em; text-transform: lowercase; }
+.codebar::before {
+  content: ""; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--park); box-shadow: 15px 0 0 var(--ask), 30px 0 0 var(--auto); margin-right: 26px;
+}
+.copybtn {
+  margin-left: auto; font-family: var(--font-mono); font-size: 11px; cursor: pointer;
+  color: var(--ink-dim); background: var(--panel-3); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px; transition: all .14s;
+}
+.copybtn:hover { color: var(--ink); border-color: var(--brand); }
+.copybtn.copied { color: var(--auto); border-color: color-mix(in srgb, var(--auto) 45%, transparent); }
+.codecard .codehilite { border: 0 !important; border-radius: 0; margin: 0; box-shadow: none; }
+.codecard .codehilite pre { margin: 0; padding: 15px 17px; overflow-x: auto; font-size: 13.2px; line-height: 1.7; }
+
+/* mermaid */
+.mermaid { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin: 1.5em 0; text-align: center; overflow-x: auto; }
+.mermaid svg { max-width: 100%; height: auto; }
+
+/* ---------- motion ---------- */
+@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.fade-up { animation: fadeUp .5s cubic-bezier(.2,.7,.2,1) both; }
+@media (prefers-reduced-motion: reduce) { .fade-up { animation: none; } }
+
+/* ---------- aliases for the landing styles (src/styles/home.css) ----------
+ * home.css was written against --viff-* names; map them onto the tokens above
+ * so the landing tracks the same palette and themes. */
+:root {
+  --viff-ground: var(--ground);      --viff-ground-2: var(--ground-2);
+  --viff-panel: var(--panel);        --viff-panel-2: var(--panel-2);
+  --viff-panel-3: var(--panel-3);    --viff-line: var(--line);
+  --viff-line-soft: var(--line-soft);--viff-ink: var(--ink);
+  --viff-ink-dim: var(--ink-dim);    --viff-ink-faint: var(--ink-faint);
+  --viff-brand: var(--brand);        --viff-brand-bright: var(--brand-bright);
+  --viff-brand-ghost: var(--brand-ghost);
+  --viff-auto: var(--auto);          --viff-ask: var(--ask);          --viff-park: var(--park);
+  --viff-auto-rgb: var(--auto-rgb);  --viff-ask-rgb: var(--ask-rgb);  --viff-park-rgb: var(--park-rgb);
+  --viff-brand-rgb: var(--brand-rgb);
+  --viff-shadow: var(--shadow);      --viff-shadow-lift: var(--shadow);
+}

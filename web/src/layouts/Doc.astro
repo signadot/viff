@@ -1,0 +1,62 @@
+---
+import Base from './Base.astro';
+import Navbar from '../components/Navbar.astro';
+import Sidebar from '../components/Sidebar.astro';
+import Toc from '../components/Toc.astro';
+import Demo from '../components/Demo.astro';
+import { getTabs, flatten } from '../data/nav';
+import { demos } from '../data/demos';
+import type { MarkdownHeading } from 'astro';
+
+interface Props { title?: string; description?: string; headings?: MarkdownHeading[] }
+const { title, description, headings = [] } = Astro.props;
+const current = Astro.url.pathname.replace(/\/$/, '');
+const demo = demos[current.replace(/^\//, '')]; // the page's animated demo, if any
+const flat = flatten(await getTabs());
+const idx = flat.findIndex((i) => `/${i.slug}` === current);
+const prev = idx > 0 ? flat[idx - 1] : null;
+const next = idx >= 0 && idx < flat.length - 1 ? flat[idx + 1] : null;
+---
+<Base title={title} description={description} ogType="article">
+  <Navbar />
+  <div class="docs-grid">
+    <Sidebar />
+    <main class="doc-main">
+      {demo && <div class="doc-demo fade-up"><Demo title={demo.title} lines={demo.lines} /></div>}
+      <article class="prose fade-up">
+        <slot />
+      </article>
+      <nav class="prevnext">
+        {prev ? <a class="pn" href={`/${prev.slug}`}><span>← Previous</span><b>{prev.label}</b></a> : <span></span>}
+        {next ? <a class="pn right" href={`/${next.slug}`}><span>Next →</span><b>{next.label}</b></a> : <span></span>}
+      </nav>
+      <footer class="doc-foot">
+        <a href={`https://github.com/signadot/viff/edit/main/docs`}>Edit on GitHub</a>
+        <span>·</span>
+        <span>viff is a shared runtime for a team's software delivery work.</span>
+      </footer>
+    </main>
+    <Toc headings={headings} />
+  </div>
+</Base>
+
+<style>
+  .docs-grid {
+    display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--toc-w);
+    gap: 0 44px; max-width: var(--max); margin-inline: auto; padding: 0 24px; align-items: start;
+  }
+  .doc-main { min-width: 0; padding: 40px 0 80px; }
+  .prose { max-width: 76ch; }
+  .prevnext { display: flex; justify-content: space-between; gap: 16px; margin-top: 56px; padding-top: 28px; border-top: 1px solid var(--line-soft); }
+  .pn {
+    display: flex; flex-direction: column; gap: 4px; padding: 14px 18px; border: 1px solid var(--line);
+    border-radius: 12px; min-width: 180px; transition: border-color .15s, transform .15s; background: var(--panel);
+  }
+  .pn:hover { border-color: var(--brand); transform: translateY(-2px); text-decoration: none; }
+  .pn.right { text-align: right; margin-left: auto; }
+  .pn span { font-size: 12px; color: var(--ink-faint); font-family: var(--font-mono); }
+  .pn b { color: var(--ink); font-weight: 600; font-size: 14.5px; }
+  .doc-foot { margin-top: 40px; display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--ink-faint); }
+  @media (max-width: 1200px) { .docs-grid { grid-template-columns: var(--sidebar-w) minmax(0,1fr); } }
+  @media (max-width: 1000px) { .docs-grid { grid-template-columns: 1fr; } }
+</style>

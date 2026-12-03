@@ -1,0 +1,58 @@
+---
+import { getTabs, findActiveTab } from '../data/nav';
+import Icon from './Icon.astro';
+const current = Astro.url.pathname.replace(/\/$/, '');
+const isActive = (slug: string) => current === `/${slug}`;
+const sections = findActiveTab(await getTabs(), Astro.url.pathname).sections; // active tab only
+---
+<aside class="sidebar">
+  <nav class="side-nav">
+    {sections.map((section) => (
+      <div class="side-section">
+        <p class="side-title">{section.title}</p>
+        <ul>
+          {section.items.map((item) => (
+            <li>
+              <a href={`/${item.slug}`} class={isActive(item.slug) ? 'active' : ''}>
+                <Icon name={item.icon} />
+                <span>{item.label}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
+  </nav>
+</aside>
+
+<style>
+  .sidebar {
+    position: sticky; top: var(--nav-h); align-self: start;
+    height: calc(100vh - var(--nav-h)); overflow-y: auto;
+    padding: 26px 16px 60px 0; border-right: 1px solid var(--line-soft);
+  }
+  .side-section { margin-bottom: 24px; }
+  /* bold, plain section headers (Blacksmith style) */
+  .side-title {
+    margin: 0 0 6px; padding-left: 12px;
+    font-size: 13px; font-weight: 700; color: var(--ink); letter-spacing: -.005em;
+  }
+  .side-nav ul { list-style: none; margin: 0; padding: 0; }
+  .side-nav li { margin: 1px 0; }
+
+  /* icon + label row, with a rounded pill highlight on the active item */
+  .side-nav a {
+    display: flex; align-items: center; gap: 11px;
+    padding: 7px 12px; border-radius: 9px;
+    font-size: 14.5px; color: var(--ink-dim); transition: background .13s, color .13s;
+  }
+  .side-nav a :global(.nav-icon) { flex: none; color: var(--ink-faint); transition: color .13s; }
+  .side-nav a:hover { background: var(--panel-3); color: var(--ink); text-decoration: none; }
+  .side-nav a:hover :global(.nav-icon) { color: var(--ink-dim); }
+  .side-nav a.active {
+    background: var(--panel-3); color: var(--ink); font-weight: 600;
+  }
+  .side-nav a.active :global(.nav-icon) { color: var(--brand); }
+
+  @media (max-width: 1000px) { .sidebar { display: none; } }
+</style>

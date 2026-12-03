@@ -25,3 +25,8 @@ __pycache__/
 
 # pitchfork.toml is the local viff instance; a personal override goes here
 pitchfork.local.toml
+
+# Astro docs site (web/)
+web/node_modules/
+web/dist/
+web/.astro/
