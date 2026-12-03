@@ -149,6 +149,9 @@ func (e *Engine) Once(limit int) (did int, err error) {
 		e.busy = did > 0
 		e.mu.Unlock()
 	}()
+	e.mu.Lock()
+	e.stale = false
+	e.mu.Unlock()
 	full := func() bool { return limit > 0 && did >= limit }
 	cursor, err := Cursor(e.System)
 	if err != nil {
@@ -257,7 +260,8 @@ func (e *Engine) Behind() (bool, string) {
 	return false, ""
 }
 
-// Run runs rounds until the context ends: again at once while a round did something, else
+// Run runs rounds until the context ends: again at once while a round did something or had a
+// write refused as stale, else
 // after idle, the slow timer that is the backstop for anything it was not told of.
 func (e *Engine) Run(ctx context.Context, limit int, idle time.Duration) error {
 	for {
@@ -265,7 +269,7 @@ func (e *Engine) Run(ctx context.Context, limit int, idle time.Duration) error {
 		if err != nil {
 			return err
 		}
-		if did > 0 {
+		if did > 0 || e.Stale() {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

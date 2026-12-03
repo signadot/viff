@@ -685,11 +685,14 @@ func (ap *Applier) ApplyOne(a action.Action, chain string, oc firing.Occasion, s
 	return h, err
 }
 
-// applyClaimed is applyOne past the claim: the write, then the spawn.
-func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+// Resolve works out an action's writes about one subject and makes none of them: root, what its
+// expressions read by name; its patch to the subject, expanded, nil where it has none; and every
+// entity it derives, in the order the action declares them. It reads the store (Store, or the
+// occasion's reader) and asks nothing else of the applier but Trace.
+func (ap *Applier) Resolve(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (root, patch entity.Payload, derived []Derived, err error) {
 	// What expressions read by name: the cause's payload for a hook, the subject's own otherwise.
 	// Resolved once, so a patch and a spawn in one action cannot disagree about what `x` means.
-	root := firing.RefPayload(ap.Store, oc.Event, subj, src)
+	root = firing.RefPayload(ap.Store, oc.Event, subj, src)
 
 	// EVERYTHING IS RESOLVED BEFORE ANYTHING IS WRITTEN. The patch is what takes the subject
 	// out of the rule's selection, so a patch that lands ahead of a derive that then fails is
@@ -702,7 +705,6 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 	// The writes themselves are still one commit each, with no transaction between them: a
 	// store that fails partway leaves what landed. Resolving first is what makes that the
 	// store's failure and not the charter's.
-	var patch entity.Payload
 	if a.Patch != nil {
 		// Evaluate expressions against the payload that fired this action, so a patch can
 		// write a value it read (a completed task's `.[result]`, a nested
@@ -714,15 +716,24 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 		sn, err := firing.SubjectFor(ap.Store, oc, subj, refs.WantsOf(a.Patch))
 		if err != nil {
 			ap.Trace("trigger %s: %v; not spawning", chain, err)
-			return nil, err
+			return nil, nil, nil, err
 		}
 		patch, err = refs.ExpandPatch(a.Patch, oc.BindDenied(refs.RefEnv(root, sn, src)), firing.ReaderFor(ap.Store, oc))
 		if err != nil {
 			ap.Trace("trigger %s: patch on %s could not be resolved (%v); not spawning", chain, subj, err)
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
-	derived, err := ap.resolveDerives(a, chain, oc, subj, root, src)
+	derived, err = ap.resolveDerives(a, chain, oc, subj, root, src)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return root, patch, derived, nil
+}
+
+// applyClaimed is applyOne past the claim: the write, then the spawn.
+func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+	root, patch, derived, err := ap.Resolve(a, chain, oc, subj, src)
 	if err != nil {
 		return nil, err
 	}
@@ -750,8 +761,8 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 		// level. Losing it would not loosen the throttle's bound — a chain never returns to a
 		// stratum it has left, so a per-segment count still trips — but it would truncate the
 		// report, which names the rules that looped by walking back parents (causal.go).
-		if err := ap.Writer.PatchSubject(chain, oc.Parent, subj, d.ref, d.payload); err != nil {
-			ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.ref, err)
+		if err := ap.Writer.PatchSubject(chain, oc.Parent, subj, d.Ref, d.Payload); err != nil {
+			ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.Ref, err)
 			return nil, err
 		}
 	}
@@ -803,8 +814,8 @@ func (ap *Applier) spawnSubjectValue(chain string, oc firing.Occasion, subj enti
 // resolved against a root holding nothing else. What the engine adds beyond that is the
 // linkage — which subject this derivation is about — on the precedent the spawn sets for its
 // own subject.
-func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
-	var out []derivedWrite
+func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]Derived, error) {
+	var out []Derived
 	for _, d := range a.Derives() {
 		// A FAN-OUT: one derived entity per element of `over`, addressed by `key`.
 		//
@@ -849,7 +860,7 @@ func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occas
 					ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
 					return nil, err
 				}
-				out = append(out, derivedWrite{ref: ref, payload: payload})
+				out = append(out, Derived{Ref: ref, Payload: payload})
 			}
 			continue
 		}
@@ -891,7 +902,7 @@ func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occas
 			ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
 			return nil, err
 		}
-		out = append(out, derivedWrite{ref: ref, payload: payload})
+		out = append(out, Derived{Ref: ref, Payload: payload})
 	}
 	return out, nil
 }
@@ -1146,10 +1157,10 @@ var errParked = errors.New("a suspension holds the launch until it lifts")
 // otherwise take a nil handle for.
 var errHeld = errors.New("a task of this action holds the subject until its hook has run")
 
-// derivedWrite is one entity an action derives, resolved: where it goes and what it holds.
-type derivedWrite struct {
-	ref     entity.Ref
-	payload entity.Payload
+// Derived is one entity an action derives, resolved: where it goes and what it holds.
+type Derived struct {
+	Ref     entity.Ref
+	Payload entity.Payload
 }
 
 // ownerSettle is how long a firing spawning `as: subject` waits for the subject's owner record to

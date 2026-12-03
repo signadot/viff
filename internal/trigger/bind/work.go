@@ -1,0 +1,170 @@
+package bind
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	tony "github.com/signadot/tony-format/go-tony"
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/firing"
+	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/obligation"
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/writes"
+	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/mirror"
+)
+
+// Chain is the chain of the action at a position, as a task's id and a derived entity's address
+// spell it: the rule's name, then the position, an element as `.seq[i]`.
+func Chain(rule string, at obligation.Pos) string {
+	return rule + strings.ReplaceAll(string(at), "[", "."+"seq"+"[")
+}
+
+// inDenied reports whether the position is in the rule's onDenied.
+func inDenied(at obligation.Pos) bool { return strings.HasPrefix(string(at), "."+rules.DeniedField) }
+
+// Work is the writes of the record's position, worked out now and not made: the patch as what
+// is merged at the subject to make it what the patch says, conditional on the subject as it was
+// read; and what the position derives.
+//
+// What they are worked out from depends on the position (OBLIGATION-RECORD.md, section 6). The
+// rule's own action and its elements read the state at the commit the firing matched at. A hook
+// reads the subject as it stands, and the record of the task whose end brought the firing there;
+// onDenied reads the subject as it stands, and the refusal. All of it is read as the revision
+// reads, which is as whoever it is sealed for.
+//
+// A patch or a derive that cannot be worked out, or that the charter may not make where it would
+// land, is trouble: the position's writes are skipped. A store that does not answer is an
+// error, and the question is asked again.
+func (r *Rules) Work(rec obligation.Record) (obligation.Work, error) {
+	var none obligation.Work
+	t, err := r.Trigger(rec.Rev)
+	if err != nil {
+		return none, err
+	}
+	chain := Chain(t.Name, rec.At)
+	act, ok := rules.Navigate(t, chain)
+	if !ok {
+		return none, fmt.Errorf("rule %s has no action at %q", rec.Rev, rec.At)
+	}
+	store := r.as(rec.Rev)
+	subj := rec.Subject
+	oc := firing.Occasion{Commit: entity.Commit{Rev: rec.Matched}, Snap: &firing.SnapCache{}, Within: rules.FiringWithin(t), Reader: store}
+	src := refs.FromSubject
+	if rec.At.Hook() {
+		oc.Commit.Rev = r.head()
+	}
+	// The reads a store may fail to answer are made here, so that what fails below is the
+	// rule's own: a reference that names nothing, a patch that does not land.
+	if _, err := oc.Snapshot(store); errors.Is(err, entity.ErrReplayTooOld) {
+		return obligation.Work{Trouble: fmt.Sprintf("the store no longer keeps commit %d, which this firing reads at", oc.Commit.Rev)}, nil
+	} else if err != nil {
+		return none, err
+	}
+	switch {
+	case rec.At.Hook() && !inDenied(rec.At):
+		src = refs.FromCause
+		if rec.Ended != "" {
+			e, ok, err := r.System.Get(mirror.Ref(rec.Ended))
+			if err != nil {
+				return none, err
+			}
+			if !ok {
+				return obligation.Work{Trouble: fmt.Sprintf("the record of the task that ended, %s, is not there to read", rec.Ended)}, nil
+			}
+			oc.Event = entity.Event{Ref: mirror.Ref(rec.Ended), To: e.Payload}
+		}
+	default:
+		if inDenied(rec.At) && r.Denied != nil {
+			if oc.Denied, err = r.Denied(rec); err != nil {
+				return none, err
+			}
+		}
+		value, err := firing.SubjectValueAt(store, oc, subj)
+		if err != nil {
+			return none, err
+		}
+		oc.Event = entity.Event{Ref: subj, To: value}
+	}
+	ap := &apply.Applier{Store: store, Trace: func(string, ...any) {}}
+	_, patch, derived, err := ap.Resolve(*act, chain, oc, subj, src)
+	if err != nil {
+		return obligation.Work{Trouble: err.Error()}, nil
+	}
+
+	var w obligation.Work
+	may, err := r.mayWrite(rec.Rev)
+	if err != nil {
+		return none, err
+	}
+	for _, d := range derived {
+		if why := may(d.Ref); why != "" {
+			return obligation.Work{Trouble: "derive into " + d.Ref.String() + ": " + why}, nil
+		}
+		w.Derives = append(w.Derives, obligation.Derived{At: d.Ref, Value: d.Payload})
+	}
+	if act.Patch == nil {
+		return w, nil
+	}
+	if why := may(subj); why != "" {
+		return obligation.Work{Trouble: why}, nil
+	}
+	// The patch is applied to the subject as the rule reads it, and what is written makes that
+	// the whole of the subject, on the condition that nothing changed in between: what
+	// entity.Modify does, as one write the mark can ride on.
+	cur, exists, err := store.Get(subj)
+	if err != nil {
+		return none, err
+	}
+	base, asRead := ir.Null(), entity.Require{Absent: true}
+	if exists {
+		base, asRead = cur.Payload, entity.Require{Pattern: entity.Unchanged(cur.Payload)}
+	}
+	if err := entity.PatchLands(base, patch); err != nil {
+		return obligation.Work{Trouble: err.Error()}, nil
+	}
+	next, err := tony.Patch(base, patch)
+	if err != nil {
+		return obligation.Work{Trouble: err.Error()}, nil
+	}
+	w.When = []entity.Require{asRead}
+	switch {
+	case next != nil && next.Type != ir.NullType:
+		w.Patch = entity.Replacing(next, cur.Payload)
+	case exists:
+		w.Removes = true
+	}
+	return w, nil
+}
+
+// mayWrite is the check every write a charter's rule makes passes at the moment it is made, as
+// writes.Writer makes it today: inside the address the charter is installed at, and not in
+// viff's own half unless the revision is the system's. It answers why not, "" where it may.
+func (r *Rules) mayWrite(rev queue.Rev) (func(entity.Ref) string, error) {
+	confine, err := match.ParseAt(rev.At)
+	if err != nil {
+		return nil, err
+	}
+	_, owner, ok, err := queue.Content(r.System, rev)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("rule %s has no content on record", rev)
+	}
+	return func(ref entity.Ref) string {
+		if confine.Confined() && !confine.Covers(ref) {
+			return fmt.Sprintf("%s is outside %s: this charter may only write inside the address it was installed at", ref, confine)
+		}
+		if ref.Reserved() && !entity.IsSystem(owner) {
+			return fmt.Sprintf("%s: %v", ref, writes.ErrReservedWrite)
+		}
+		return ""
+	}, nil
+}

@@ -24,6 +24,9 @@ type Rules struct {
 	System entity.Store
 	// As is the store a rule revision's principal reads through; entity.As of System if nil.
 	As func(principal string) entity.Store
+	// Denied is the refusal a firing at its rule's onDenied reads as `denied`: the gate, the
+	// option chosen and by whom, from the asks' records. nil binds none.
+	Denied func(r obligation.Record) (map[string]any, error)
 
 	mu       sync.Mutex
 	triggers map[queue.Rev]rules.Trigger

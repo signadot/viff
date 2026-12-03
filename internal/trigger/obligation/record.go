@@ -88,6 +88,19 @@ func (r Record) markAt() entity.Path {
 	return r.Subject.At(append(r.marks(), posKey(r.At))...)
 }
 
+// TroubleOn is the last trouble a rule had about a subject, read from the subject: the position
+// whose writes were skipped, why, and the firing. ok is false where its last write was made.
+func TroubleOn(subject entity.Payload, rev queue.Rev) (at Pos, why, firing string, ok bool) {
+	t := entity.Get(entity.Get(entity.Get(entity.Get(subject, "@sys"), "charter"), ruleToken(rev)), "trouble")
+	if t == nil {
+		return "", "", "", false
+	}
+	if at = Pos(entity.Str(t, "at")); at == "." {
+		at = ""
+	}
+	return at, entity.Str(t, "why"), entity.Str(t, "firing"), true
+}
+
 // marks is the path below the subject of every mark this firing makes.
 func (r Record) marks() []string {
 	return []string{"@sys", "charter", ruleToken(r.Rev), "made", fmt.Sprintf("%d.%d", r.Rev.N, r.Matched)}
