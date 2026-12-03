@@ -70,6 +70,12 @@ type Request struct {
 	Rule, Level string
 	// Uninstall.
 	Cancel bool // and every rule revision that stood there is cancelled
+	// Task is the task whose tools made an apply request, "" for one a person or the system
+	// made, and Within what that task could hand on when it did. The queue reads neither: it
+	// keeps them with the request, which is beside every rule revision the request creates
+	// (InstalledBy), and a rule applied again with another stamp, or none, is a new revision.
+	Task   string
+	Within entity.Payload
 	Only   bool // the charter at this address alone: one under it is a charter of its own
 	// Expires is the expiry the charter at At declared when its uninstall was asked for, for an
 	// uninstall made because that instant passed. The queue does not read it; what reads the
@@ -257,6 +263,12 @@ func (r Request) payload() (entity.Payload, error) {
 		if r.Prune {
 			v["prune"] = true
 		}
+		if r.Task != "" {
+			v["task"] = r.Task
+			if r.Within != nil {
+				v["within"] = entity.Raw(r.Within)
+			}
+		}
 	case Remove:
 		if (r.Rule == "") == (r.Level == "") {
 			return nil, errors.New("a remove names one rule or one level")
@@ -302,7 +314,8 @@ func request(r entity.Reader, n int64) (req Request, answer *Answer, ok bool, er
 	p := e.Payload
 	req = Request{Kind: Kind(entity.Str(p, "kind")), At: entity.Str(p, "at"), Rule: entity.Str(p, "rule"), Level: entity.Str(p, "level"),
 		Prune: truth(entity.Get(p, "prune")), Cancel: truth(entity.Get(p, "cancel")),
-		Only: truth(entity.Get(p, "only")), Expires: entity.Str(p, "expires")}
+		Only: truth(entity.Get(p, "only")), Expires: entity.Str(p, "expires"),
+		Task: entity.Str(p, "task"), Within: entity.Get(p, "within")}
 	if cs := entity.Fields(entity.Get(p, "charters")); len(cs) > 0 {
 		req.Charters = map[string]Charter{}
 		for k, c := range cs {
@@ -339,6 +352,16 @@ func Content(s entity.Store, rev Rev) (content entity.Payload, owner string, ok 
 	}
 	owner, err = entity.OwnerOf(s, requestRef(rev.N))
 	return content, owner, err == nil, err
+}
+
+// InstalledBy is the task whose tools made the request that created a rule revision, and what
+// that task could hand on then: "" and nil for a revision a person or the system made.
+func InstalledBy(r entity.Reader, rev Rev) (task string, within entity.Payload, err error) {
+	req, _, there, err := request(r, rev.N)
+	if err != nil || !there {
+		return "", nil, err
+	}
+	return req.Task, req.Within, nil
 }
 
 // Heads is every charter's head as r has it, by address.

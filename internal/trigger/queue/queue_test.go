@@ -1185,3 +1185,51 @@ func TestAnUninstallOfOneAddressAloneLeavesWhatIsUnderIt(t *testing.T) {
 		t.Errorf("standing after an uninstall of the address and under = %v, want nothing", got)
 	}
 }
+
+// A request a task's tools made says so, and the stamp is beside the revisions it creates: a
+// rule applied again with the same stamp is the same revision, and with another stamp, or with
+// none, by the same owner and with the same content, a new one that carries what its own
+// request said.
+func TestATasksStampIsBesideTheRevisionsItsRequestCreates(t *testing.T) {
+	w := newWorld(t)
+	within := entity.Obj{"systems": entity.Obj{"network": entity.Obj{"mode": "open"}}}.Payload()
+	stamped := func(task string, within entity.Payload) Request {
+		r := apply("sdlc", map[string]string{"review": "1"})
+		r.Task, r.Within = task, within
+		return r
+	}
+	by := func(n int64) (string, entity.Payload) {
+		t.Helper()
+		task, in, err := InstalledBy(w.q.System, Rev{At: "sdlc", Rule: "review", N: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task, in
+	}
+	first := w.applied(ana, stamped("installer", within))
+	if task, in := by(first); task != "installer" || !entity.Equal(in, within) {
+		t.Fatalf("the revision's stamp: task %q within %v, want installer and what it could hand on", task, in)
+	}
+	w.applied(ana, stamped("installer", within))
+	if got, want := w.standing(), []string{"sdlc.review@" + seg(first)}; !slices.Equal(got, want) {
+		t.Fatalf("applied again with the same stamp, standing = %v, want %v", got, want)
+	}
+	narrower := w.applied(ana, stamped("installer", entity.Obj{"systems": entity.Obj{}}.Payload()))
+	if got, want := w.standing(), []string{"sdlc.review@" + seg(narrower)}; !slices.Equal(got, want) {
+		t.Fatalf("applied with what the task could hand on changed, standing = %v, want %v", got, want)
+	}
+	other := w.applied(ana, stamped("another", entity.Obj{"systems": entity.Obj{}}.Payload()))
+	if got, want := w.standing(), []string{"sdlc.review@" + seg(other)}; !slices.Equal(got, want) {
+		t.Fatalf("applied by another task, standing = %v, want %v", got, want)
+	}
+	person := w.applied(ana, stamped("", nil))
+	if got, want := w.standing(), []string{"sdlc.review@" + seg(person)}; !slices.Equal(got, want) {
+		t.Fatalf("applied by a person over the task's, standing = %v, want %v", got, want)
+	}
+	if task, in := by(person); task != "" || in != nil {
+		t.Errorf("the person's revision's stamp: task %q within %v, want none", task, in)
+	}
+	if task, _ := by(first); task != "installer" {
+		t.Errorf("the first revision's stamp became %q", task)
+	}
+}

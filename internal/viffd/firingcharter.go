@@ -22,6 +22,7 @@ import (
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/schedule"
+	"go.viff.dev/viff/pkg/systems"
 )
 
 // The charter commands of a server that runs rules as records (WithReconciler): each is a
@@ -112,6 +113,29 @@ func charterOf(g charterGroup) (queue.Charter, error) {
 	return c, nil
 }
 
+// checkQueuedRules is what the installer is asked of each rule of a group before its request is
+// added, as an install is asked today: a rule a task's tools install launches within the task
+// (taskCharter.holds), and a rule whose task acts as whoever wrote its subject selects only in
+// a place the installer may take (rules.Trigger.ActsAsSubjectOver).
+func checkQueuedRules(store entity.Store, installer string, hold *taskCharter, g charterGroup) (int, error) {
+	for _, def := range g.rules {
+		var t rules.Trigger
+		if err := codec.FromNode(def, &t); err != nil {
+			return http.StatusBadRequest, err
+		}
+		if err := hold.holds(t); err != nil {
+			return http.StatusForbidden, err
+		}
+		if place, ok := t.ActsAsSubjectOver(); ok {
+			if code, err := checkPlace(store, installer, place,
+				fmt.Sprintf("rule %q acting as the owner of what it selects under it", t.Name)); err != nil {
+				return code, err
+			}
+		}
+	}
+	return 0, nil
+}
+
 // requestOf is the apply a charter install is: its groups as charters by address, at the
 // address the install names, or at the root a prune names.
 func requestOf(groups []charterGroup, at, prune string, now time.Time) (queue.Request, error) {
@@ -160,9 +184,6 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 	case installer == "":
 		http.Error(w, "a charter names who installs it: its rules act as their installer", http.StatusBadRequest)
 		return
-	case hold != nil:
-		http.Error(w, errNotAsRecords{"a charter a task installs"}.Error(), http.StatusNotImplemented)
-		return
 	}
 	groups, err := charterFilesPruning(docs, at, prune)
 	if err != nil {
@@ -182,6 +203,20 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 	for _, g := range groups {
 		if code, err := checkPackageAddress(store, installer, g.at); err != nil {
 			charterError(w, err.Error(), code)
+			return
+		}
+		if code, err := checkQueuedRules(store, installer, hold, g); err != nil {
+			charterError(w, err.Error(), code)
+			return
+		}
+	}
+	// A request a task's tools make says so, and what the task could hand on now: the queue
+	// keeps it beside the rule revisions the request creates, and each spawn of theirs is
+	// held within it when it is bound (bind.Rules.Trigger, Server.heldByItsTask).
+	if hold != nil {
+		req.Task = hold.task
+		if req.Within, err = codec.ToNode(systems.Environment{Systems: hold.environment.Systems}); err != nil {
+			charterError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
@@ -349,6 +384,9 @@ func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
 			if err := codec.FromNode(def, &t); err != nil {
 				return nil, fmt.Errorf("rule %s: %w", rev, err)
 			}
+			if t.Task, _, err = queue.InstalledBy(s.firings.system, rev); err != nil {
+				return nil, err
+			}
 			q.rules = append(q.rules, t)
 		}
 		for _, name := range sortedKeys(h.Levels) {
@@ -401,6 +439,9 @@ func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table) e
 	}
 	if node.triggers, err = listedAfter(node.triggers, q.rules); err != nil {
 		return fmt.Errorf("charter at %q: %w", at, err)
+	}
+	if node.triggers != nil && node.triggers.Type == ir.ArrayType {
+		markTaskRules(q.rules, &ir.Node{Type: ir.ArrayType, Values: node.triggers.Values[before:]})
 	}
 	if susp != nil && node.triggers != nil && node.triggers.Type == ir.ArrayType {
 		for _, rule := range node.triggers.Values[before:] {

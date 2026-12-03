@@ -352,10 +352,28 @@ that exists today on the other, so each can be tested beside the old engine befo
      not change.
      A timer or a cache is set once the commit has landed, by the processor; the answer to
      the request does not wait for that, so it can come a moment before.
-   - **A charter a task installs.** Its rules are marked with the task and the task's
-     environment, and a spawn of theirs is held within it. The mark is on the rule as the
-     engine holds it, not in what the author wrote; a rule revision's content is what the
-     author wrote.
+   - **A charter a task installs: decided by Scott, 2026-12-03, and built.** The server
+     checks each rule against the task as an install does today (403), and sets on the
+     request the task and what it could hand on (`queue.Request.Task`, `Within`). The queue
+     keeps them with the request, which is beside every rule revision the request creates
+     (`queue.InstalledBy`); a rule applied again with another stamp, or with none, is a new
+     revision though its content and owner are the same. `bind.Rules.Trigger` reads the
+     stamp into the rule, and each spawn, bound, is held within it by the check the old
+     engine uses (`Server.heldByItsTask`). The listing marks such rules `task: <id>`.
+     Tested end to end and in `queue`
+     (`TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords`,
+     `TestATasksStampIsBesideTheRevisionsItsRequestCreates`); twelve breakages, noticed.
+     **Found on the way and fixed:** the queued install did not ask whether a rule whose
+     task acts as whoever wrote its subject (`as: subject`) selects only in a place the
+     installer may take; it does now, as an install does today
+     (`TestAQueuedRuleActsAsTheSubjectOnlyInItsInstallersPlace`).
+     **Found and not changed:** (1) a spawn the reconciler refuses starts no task: the
+     position ends failed and the reason goes to the rule's `onFailed`; a rule with no
+     `onFailed` leaves no trace of the refusal, where the old engine leaves a failed task
+     record. (2) Measured in this test: with a task whose runner reports about 200 events a
+     second, each a commit, the reconciler looked at about 25 commits a second and fell
+     behind without bound until the task was cancelled. The runner is a test's; the rate
+     of looking is the reconciler's.
    - **Who owns a package's address**, taken at the first install there.
    - **An install is undone whole on a refusal** today, across several charters. A request is
      applied or rejected whole, so this comes for free.
@@ -381,8 +399,7 @@ that exists today on the other, so each can be tested beside the old engine befo
 
    **Not done, and not to be done until the decisions above are made.** The old engine still
    runs in every server, and with `WithReconciler` it still holds the base charter and the
-   system charters. Removing it now would remove, with nothing in their place: scopes, a
-   charter a task installs, a charter's `ttl` and `sends`, the base and system charters, an
+   system charters. Removing it now would remove, with nothing in their place: scopes (refused now, by decision), an
    operator's hold on one task, troubles in the listing, and the flow tree. So the option stays off by default, and no test of the old engine was
    removed or changed.
 
