@@ -108,7 +108,7 @@ func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
 			}
 		}
 		if q, ok := queued[addr]; ok {
-			if err := q.fill(node, addr); err != nil {
+			if err := q.fill(node, addr, s.susp); err != nil {
 				return nil, err
 			}
 		}
