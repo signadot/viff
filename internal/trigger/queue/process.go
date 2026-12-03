@@ -229,14 +229,20 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 				keep := false
 				if r, stands := h.Rules[name]; stands {
 					was := Rev{At: at, Rule: name, N: r}
-					// Unchanged is the same content and the same owner, and a cancelled
-					// revision does not count as there.
+					// Unchanged is the same content, the same owner and the same task's
+					// stamp, and a cancelled revision does not count as there.
 					if !read(was) {
 						old, owner, ok, err := Content(q.System, was)
 						if err != nil {
 							return nil, err
 						}
-						keep = ok && owner == by && entity.Equal(old, content)
+						task, within, err := InstalledBy(q.System, was)
+						if err != nil {
+							return nil, err
+						}
+						stamped := task == req.Task && (within == nil) == (req.Within == nil) &&
+							(within == nil || entity.Equal(within, req.Within))
+						keep = ok && owner == by && entity.Equal(old, content) && stamped
 					}
 					if keep {
 						next.Rules[name] = r

@@ -13,6 +13,7 @@ import (
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
+	"go.viff.dev/viff/pkg/systems"
 )
 
 // Rules is what the rule revisions of the charters say, for the reconciler (obligation.Rules):
@@ -65,6 +66,19 @@ func (r *Rules) Trigger(rev queue.Rev) (rules.Trigger, error) {
 	}
 	if err := codec.FromNode(def, &t); err != nil {
 		return t, fmt.Errorf("rule %s: %w", rev, err)
+	}
+	// A revision a task's tools made carries the task and what it could hand on then, which
+	// each spawn of the rule is held within when it is bound.
+	task, within, err := queue.InstalledBy(r.System, rev)
+	if err != nil {
+		return t, err
+	}
+	if t.Task = task; task != "" && within != nil {
+		var env systems.Environment
+		if err := env.FromTonyIR(within); err != nil {
+			return t, fmt.Errorf("rule %s: what task %s could hand on: %w", rev, task, err)
+		}
+		t.TaskEnvironment = &env
 	}
 	r.mu.Lock()
 	if r.triggers == nil {
