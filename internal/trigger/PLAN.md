@@ -178,8 +178,8 @@ in `internal/trigger/bind`, beside it:
 - `Checks.Check`: today's charter checks as the queue's check, made of the charters as a
   request would leave them, each rule vetted as whoever its revision is sealed for. A rule
   that would be held today is rejected, with what it waits for. Tested through the real
-  queue. It calls the old engine's vetting (`trigger.CheckHeld`), which has to be moved out
-  of the old engine before that is removed.
+  queue. The vetting itself is handed in: it is the old engine's (`trigger.CheckHeld`),
+  and has to be moved out of the old engine before that is removed.
 
 Left, in the order to build them. Each is the reconciler's interface on one side and code
 that exists today on the other, so each can be tested beside the old engine before the switch:
