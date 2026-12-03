@@ -35,7 +35,11 @@ type world struct {
 	refuse map[any]string
 	mu     sync.Mutex
 	saw    map[int64]Checking // what the check was given, by request
-	behind string             // the engine is behind, and how
+	// What the engine says of itself: it has looked up to the head unless unlooked, and could
+	// step this many firings. now is the processor's clock.
+	steppable int
+	unlooked  bool
+	now       time.Time
 }
 
 func newWorld(t *testing.T) *world {
@@ -64,7 +68,13 @@ func (w *world) processor() *Queue {
 			}
 			return nil
 		},
-		Behind: func() (bool, string) { return w.behind != "", w.behind },
+		Pace: func() Pace {
+			if w.unlooked {
+				return Pace{Steppable: w.steppable}
+			}
+			return Pace{Looked: w.system.(interface{ Rev() int64 }).Rev(), Steppable: w.steppable}
+		},
+		Now: func() time.Time { return w.now },
 	}
 }
 
@@ -791,27 +801,34 @@ func TestDoneWaitsForTheCursor(t *testing.T) {
 	}
 }
 
-// Section 3, pacing: an apply is not taken up while the engine is behind, and what is queued
-// behind it waits with it. A remove or an uninstall at the front does not wait, and neither
-// does a cancel, which is not in the queue. It is shown.
+// Section 3, pacing: an apply waits ten milliseconds for each firing the engine could step,
+// counted from when it reached the front of the queue, and what is queued behind it waits with
+// it. A remove or an uninstall at the front does not wait, and neither does a cancel, which is
+// not in the queue. It is shown.
 func TestOnlyAnApplyWaitsForTheEngine(t *testing.T) {
 	w := newWorld(t)
+	w.now = time.Unix(1000, 0)
 	one := w.applied(ana, apply("sdlc", map[string]string{"review": "1", "deploy": "1"}))
-	w.behind = "41 firings it could step now"
+	w.steppable = 41
+	const waits = "waiting for the engine: 41 firings it could step now; taken up in "
 
 	// A remove at the front is processed at once.
 	rm := w.add(ana, Request{Kind: Remove, At: "sdlc", Rule: "deploy"})
 	if a := w.step(rm); a.Outcome != Applied {
-		t.Fatalf("a remove with the engine behind: %+v", a)
+		t.Fatalf("a remove with the engine busy: %+v", a)
 	}
-	// An apply waits, and an uninstall behind it waits with it.
+	// An apply waits 410ms, and an uninstall behind it waits with it.
 	ap := w.add(ana, apply("sdlc.drift", map[string]string{"watch": "1"}))
 	un := w.add(ben, Request{Kind: Uninstall, At: ""})
 	other := w.add(ben, apply("other", map[string]string{"x": "1"}))
-	for i := 0; i < 3; i++ {
+	for _, c := range []struct {
+		after time.Duration
+		want  string
+	}{{0, waits + "410ms at most"}, {0, waits + "410ms at most"}, {400 * time.Millisecond, waits + "10ms at most"}, {9 * time.Millisecond, waits + "1ms at most"}} {
+		w.now = w.now.Add(c.after)
 		n, did, waiting, err := w.q.Step()
-		if err != nil || did || n != ap || waiting != "waiting for the engine: 41 firings it could step now" {
-			t.Fatalf("with the engine behind: n=%d did=%v waiting=%q err=%v", n, did, waiting, err)
+		if err != nil || did || n != ap || waiting != c.want {
+			t.Fatalf("with the engine busy: n=%d did=%v waiting=%q err=%v; want %q", n, did, waiting, err, c.want)
 		}
 	}
 	if got := w.processed(); got != rm {
@@ -828,24 +845,78 @@ func TestOnlyAnApplyWaitsForTheEngine(t *testing.T) {
 		"other":      {{N: un, Kind: Uninstall, At: "", By: ben}, {N: other, Kind: Apply, At: "other", By: ben}},
 	} {
 		rep, err := w.q.Report(at)
-		if err != nil || !slices.Equal(rep.Pending, want) || rep.Waiting != "waiting for the engine: 41 firings it could step now" {
+		if err != nil || !slices.Equal(rep.Pending, want) || rep.Waiting != waits+"1ms at most" {
 			t.Errorf("the report at %q: pending %+v waiting %q (%v); want %+v", at, rep.Pending, rep.Waiting, err, want)
 		}
 	}
 	if rep, _ := w.q.Report("sdlc"); rep.Revision != rm || !maps.Equal(rep.Rules, map[string]int64{"review": one}) || !slices.Equal(rep.Cancelled, []string{"review"}) {
 		t.Errorf("the report at sdlc: %+v", rep)
 	}
-	// The engine catches up: the queue goes on, in order.
-	w.behind = ""
-	for _, n := range []int64{ap, un, other} {
-		w.step(n)
+	// The 410ms are up: the apply is taken up, with the engine no less busy, and the
+	// uninstall after it at once. The next apply's wait starts when it reaches the front.
+	w.now = w.now.Add(time.Millisecond)
+	w.step(ap)
+	w.step(un)
+	if n, did, waiting, err := w.q.Step(); err != nil || did || n != other || waiting != waits+"410ms at most" {
+		t.Fatalf("the next apply: n=%d did=%v waiting=%q err=%v", n, did, waiting, err)
 	}
+	// The engine works through them: the wait is what is left of what it could step now.
+	w.now, w.steppable = w.now.Add(100*time.Millisecond), 10
+	w.step(other)
 	if got, want := w.standing(), []string{"other.x@" + seg(other)}; !slices.Equal(got, want) {
 		t.Fatalf("standing = %v, want %v", got, want)
 	}
 	if rep, _ := w.q.Report("sdlc"); len(rep.Pending) != 0 || rep.Waiting != "" {
 		t.Errorf("with the queue empty the report says %+v", rep)
 	}
+}
+
+// An apply waits thirty seconds at most for what the engine could step, however much that is
+// and for however long: rules that set each other off for ever do not hold the queue. And it
+// waits, for as long as it takes, until the engine has looked at the last apply's commit, so
+// that what that one set off is counted; a processor that has just begun waits for the head.
+func TestAnApplysWaitIsBoundedAndCountsWhatTheLastOneSetOff(t *testing.T) {
+	w := newWorld(t)
+	w.now = time.Unix(1000, 0)
+	head := func() int64 { return w.system.(interface{ Rev() int64 }).Rev() }
+	// A processor that has just begun: the engine is to look up to the head as it was.
+	w.unlooked = true
+	first := w.add(ana, apply("sdlc", map[string]string{"review": "1"}))
+	began := head()
+	w.now = w.now.Add(time.Hour)
+	if n, did, waiting, err := w.q.Step(); err != nil || did || n != first || waiting != fmt.Sprintf("waiting for the engine: it has looked up to commit 0 of %d", began) {
+		t.Fatalf("with an engine that has looked at nothing: did=%v waiting=%q err=%v", did, waiting, err)
+	}
+	w.unlooked = false
+	w.step(first)
+	applied := head()
+	// The next apply waits for the engine to look at that commit, whatever the clock says.
+	w.unlooked = true
+	second := w.add(ana, apply("other", map[string]string{"x": "1"}))
+	for range 2 {
+		if _, did, waiting, err := w.q.Step(); err != nil || did || waiting != fmt.Sprintf("waiting for the engine: it has looked up to commit 0 of %d", applied) {
+			t.Fatalf("before the engine has looked at the last apply: did=%v waiting=%q err=%v", did, waiting, err)
+		}
+		w.now = w.now.Add(time.Hour)
+	}
+	// It has looked, and could step a million firings. The request has been at the front for
+	// two hours, which is more than the thirty seconds: it is taken up at once.
+	w.unlooked, w.steppable = false, 1_000_000
+	w.step(second)
+	// A third reaches the front now, and waits thirty seconds and no more.
+	third := w.add(ana, apply("third", map[string]string{"x": "1"}))
+	for _, c := range []struct {
+		after time.Duration
+		want  string
+	}{{0, "30s"}, {29*time.Second + 999*time.Millisecond, "1ms"}} {
+		w.now = w.now.Add(c.after)
+		want := "waiting for the engine: 1000000 firings it could step now; taken up in " + c.want + " at most"
+		if _, did, waiting, err := w.q.Step(); err != nil || did || waiting != want {
+			t.Fatalf("a million firings to step: did=%v waiting=%q err=%v; want %q", did, waiting, err, want)
+		}
+	}
+	w.now = w.now.Add(time.Millisecond)
+	w.step(third)
 }
 
 // Section 11's crash rows: the processor keeps nothing but `processed`. One that stops before

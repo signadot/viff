@@ -144,9 +144,33 @@ const passEvery = 64
 // (0 is no limit). It reports how many steps it took. Which records, and how many, is pacing:
 // nothing here is remembered that a new engine would need.
 func (e *Engine) Once(limit int) (did int, err error) {
+	// What the round says of itself for pacing: the firings it stepped, and those it did not
+	// reach (-1: it did not get as far as counting them).
+	stepped, unreached := 0, -1
 	defer func() {
+		if err != nil {
+			return
+		}
+		pace := queue.Pace{Steppable: stepped}
+		if unreached < 0 {
+			recs, rerr := Records(e.System)
+			if rerr != nil {
+				return
+			}
+			unreached = len(recs)
+		}
+		pace.Steppable += unreached
+		g, ok, gerr := ReadGap(e.System)
+		cursor, cerr := Cursor(e.System)
+		if gerr != nil || cerr != nil {
+			return
+		}
+		if ok {
+			pace.Steppable += len(g.Rules)
+		}
 		e.mu.Lock()
-		e.busy = did > 0
+		pace.Looked = max(cursor, e.looked)
+		e.pace = pace
 		e.mu.Unlock()
 	}()
 	e.mu.Lock()
@@ -210,6 +234,7 @@ func (e *Engine) Once(limit int) (did int, err error) {
 	if err != nil {
 		return did, err
 	}
+	unreached = len(recs)
 	for _, r := range recs {
 		if full() {
 			return did, nil
@@ -218,8 +243,10 @@ func (e *Engine) Once(limit int) (did int, err error) {
 		if err != nil {
 			return did, fmt.Errorf("the firing %s: %w", r.ID(), err)
 		}
+		unreached--
 		if step != "" {
 			did++
+			stepped++
 		}
 	}
 	// A gap's rules look one at a time, each when the engine is no longer behind.
@@ -237,27 +264,14 @@ func (e *Engine) Once(limit int) (did int, err error) {
 	return did, nil
 }
 
-// Behind is the engine's side of pacing, which the queue of charter requests asks before it
-// applies a request that can make a rule stand: whether the engine still has commits to look
-// at, a gap's rules to let look, or steps it took in its last round.
-func (e *Engine) Behind() (bool, string) {
-	cursor, err := Cursor(e.System)
-	if err != nil {
-		return true, err.Error()
-	}
+// Pace is the engine's side of pacing, which the queue of charter requests asks before it
+// applies a request that can make a rule stand: how far the engine had looked at the end of
+// its last round, and how many firings it could step then (queue.Pace). An engine that has
+// run no round has looked at nothing. A round that failed leaves what the last one said.
+func (e *Engine) Pace() queue.Pace {
 	e.mu.Lock()
-	at, busy := max(cursor, e.looked), e.busy
-	e.mu.Unlock()
-	if head := e.head(); at < head {
-		return true, fmt.Sprintf("it has looked up to commit %d of %d", at, head)
-	}
-	if _, ok, err := ReadGap(e.System); err != nil || ok {
-		return true, "rules have yet to look at the state standing after a gap in history"
-	}
-	if busy {
-		return true, "firings were stepped in its last round"
-	}
-	return false, ""
+	defer e.mu.Unlock()
+	return e.pace
 }
 
 // Run runs rounds until the context ends: again at once while a round did something or had a
