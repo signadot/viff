@@ -1065,3 +1065,95 @@ func TestARulesContentIsReadBackAsGiven(t *testing.T) {
 		t.Errorf("the level read back is\n%s\nthe declaration\n%s\nand both were given as\n%s", text(h.Levels["work"]), text(h.Declare), text(level))
 	}
 }
+
+// What a request's commit writes besides the heads lands with it or not at all: with an
+// applied request, never with a rejected one; a condition of it that does not hold is a commit
+// that does not land, and the request is decided again; an error rejects the request with its
+// words. It is asked for every kind of request, with the request as it was added, its
+// schedules included, and told once when its commit has landed.
+func TestWhatARequestWritesBesidesTheHeadsLandsWithIt(t *testing.T) {
+	w := newWorld(t)
+	side := entity.RefAt("elsewhere", "arranged")
+	var asked []Checking
+	landed, refuse, stale := 0, "", false
+	w.q.Beside = func(c Checking) (Beside, error) {
+		asked = append(asked, c)
+		if refuse != "" {
+			return Beside{}, errors.New(refuse)
+		}
+		b := Beside{Write: entity.Obj{"elsewhere": entity.Obj{"arranged": entity.Obj{"by": seg(c.N)}}}, Landed: func() { landed++ }}
+		if stale {
+			b.When = []entity.Require{{At: side.At(), Pattern: entity.Obj{"by": "nobody"}.Payload()}}
+		}
+		return b, nil
+	}
+	arranged := func() string {
+		t.Helper()
+		e, ok, err := w.system.Get(side)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			return ""
+		}
+		return entity.Str(e.Payload, "by")
+	}
+	// An apply, with a schedule: the hook is given it, and what it writes lands with the head.
+	req := apply("sdlc", map[string]string{"review": "1"})
+	c := req.Charters["sdlc"]
+	c.Schedules = map[string]entity.Payload{"nightly": entity.Obj{"every": "24h"}.Payload()}
+	req.Charters["sdlc"] = c
+	one := w.applied(ana, req)
+	if got := asked[len(asked)-1]; got.N != one || got.By != ana || entity.Str(got.Request.Charters["sdlc"].Schedules["nightly"], "every") != "24h" || got.After["sdlc"].Rules["review"] != one {
+		t.Errorf("the hook was given %+v", got)
+	}
+	if arranged() != seg(one) || landed != 1 {
+		t.Errorf("after an apply: arranged by %q, landed %d times; want by %d, once", arranged(), landed, one)
+	}
+	// A rejected request writes nothing beside, and is not told it landed: by the check, and
+	// by the hook itself.
+	w.refuse[ben] = "not ben's"
+	two := w.add(ben, apply("sdlc", map[string]string{"review": "2"}))
+	if a := w.step(two); a.Outcome != Rejected {
+		t.Fatalf("the request the check refuses: %+v", a)
+	}
+	refuse = "the io it sends to is not registered"
+	three := w.add(ana, apply("sdlc", map[string]string{"review": "3"}))
+	if a := w.step(three); a.Outcome != Rejected || a.Why != refuse {
+		t.Fatalf("the request the hook refuses: %+v", a)
+	}
+	if arranged() != seg(one) || landed != 1 || w.head("sdlc").Rules["review"] != one {
+		t.Errorf("after two rejections: arranged by %q, landed %d times, review at %d", arranged(), landed, w.head("sdlc").Rules["review"])
+	}
+	// A condition of it that does not hold: the commit does not land, nothing is answered, and
+	// the request is decided again when it is next looked at.
+	refuse, stale = "", true
+	four := w.add(ana, Request{Kind: Remove, At: "sdlc", Rule: "review"})
+	for range 2 {
+		if n, did, _, err := w.q.Step(); err != nil || did || n != four {
+			t.Fatalf("a commit whose side condition does not hold: n=%d did=%v err=%v", n, did, err)
+		}
+	}
+	if w.processed() != three || arranged() != seg(one) || landed != 1 || w.head("sdlc").Rules["review"] != one {
+		t.Errorf("after a commit that did not land: processed %d, arranged by %q, landed %d, review at %d", w.processed(), arranged(), landed, w.head("sdlc").Rules["review"])
+	}
+	stale = false
+	if a := w.step(four); a.Outcome != Applied {
+		t.Fatalf("the remove, decided again: %+v", a)
+	}
+	// And an uninstall.
+	five := w.add(ana, Request{Kind: Uninstall, At: "sdlc"})
+	if a := w.step(five); a.Outcome != Applied {
+		t.Fatalf("the uninstall: %+v", a)
+	}
+	if arranged() != seg(five) || landed != 3 {
+		t.Errorf("after a remove and an uninstall: arranged by %q, landed %d times; want by %d, three times", arranged(), landed, five)
+	}
+	kinds := ""
+	for _, c := range asked {
+		kinds += string(c.Request.Kind) + " "
+	}
+	if kinds != "apply apply remove remove remove uninstall " {
+		t.Errorf("the hook was asked for: %s", kinds)
+	}
+}

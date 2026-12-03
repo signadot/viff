@@ -53,6 +53,10 @@ type Charter struct {
 	Rules   map[string]entity.Payload
 	Levels  map[string]entity.Payload
 	Declare entity.Payload // nil leaves the declaration that stands
+	// Schedules are the schedules the charter declares, by name. They are the schedule
+	// daemon's records and no head keeps them: the request carries them to what writes
+	// those records in the commit that applies it (Queue.Beside).
+	Schedules map[string]entity.Payload
 }
 
 // Request is one thing asked of the charters.
@@ -239,6 +243,9 @@ func (r Request) payload() (entity.Payload, error) {
 			if c.Declare != nil {
 				one["declare"] = entity.Raw(c.Declare)
 			}
+			if len(c.Schedules) > 0 {
+				one["schedules"] = named(c.Schedules)
+			}
 			cs[key(at)] = one
 		}
 		v["charters"] = cs
@@ -287,7 +294,8 @@ func request(r entity.Reader, n int64) (req Request, answer *Answer, ok bool, er
 	if cs := entity.Fields(entity.Get(p, "charters")); len(cs) > 0 {
 		req.Charters = map[string]Charter{}
 		for k, c := range cs {
-			req.Charters[unkey(k)] = Charter{Rules: entity.Fields(entity.Get(c, "rules")), Levels: entity.Fields(entity.Get(c, "levels")), Declare: entity.Get(c, "declare")}
+			req.Charters[unkey(k)] = Charter{Rules: entity.Fields(entity.Get(c, "rules")), Levels: entity.Fields(entity.Get(c, "levels")), Declare: entity.Get(c, "declare"),
+				Schedules: entity.Fields(entity.Get(c, "schedules"))}
 		}
 	}
 	if a := entity.Get(p, "answer"); a != nil {
