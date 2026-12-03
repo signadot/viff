@@ -207,11 +207,44 @@ that exists today on the other, so each can be tested beside the old engine befo
       not seen, and every second besides. The start leaves the tasks that firing obligation
       records name to the reconciler: it resumed or orphaned them. Tested with a started
       server and nothing stepped from outside, and across a restart with one task running
-      and one placed and never asked. Six breakages, each noticed. Without the option the
+      and one placed and never asked. Four breakages, each noticed. Without the option the
       server runs as before, and its tests pass unchanged.
-   b. The charter commands, with the option, through the queue: install, remove, uninstall,
-      prune, and the listing read from the heads.
+   b. (Done, but for what is listed below as having no home.) The charter commands, with
+      the option, through the queue (`internal/viffd/firingcharter.go`): an install is an
+      apply request, a prune an apply with prune, a removal a remove request, an uninstall an
+      uninstall request that cancels the revisions that stood. Each waits for the queue's
+      answer and answers as it did: 201 or 204 on applied, 400 with the reason on rejected,
+      403 where the reason is a refusal. The listing shows the queue's charters beside what
+      the server installed itself. A charter written with its fields declares its `reads`,
+      and that it reads nothing where it says none, as today; bare rules leave the
+      declaration. Refused with 501, saying which, and changing nothing: a scope's charter, a
+      charter a task installs, a schedule in a charter file, a `ttl`, `sends`.
+      **Who may change what stands** is now part of the queue's check (`bind.Checks`): a
+      rule revision is replaced or removed by its owner, as a rule is today; a level or a
+      declaration that stands is changed by whoever owns the charter's address; adding needs
+      neither; the system may change anything. Neither design said who may; this is today's
+      rule for rules, and my reading for levels and declarations, which today are the
+      package's.
+      Tested over HTTP against a started server. 28 breakages, each noticed
+      (`s5-5b-mutations.log`, and five in `bind`). Not tested: a charter a task installs
+      (the refusal), prune over HTTP, the marks a listing puts on a rule.
    c. The views: `flows`, troubles, status, suspensions.
+
+   **Found in item 5, not fixed: two rules that keep matching one subject never settle.**
+   Each firing's write leaves its mark on the subject (OBLIGATION-RECORD.md, section 4). A
+   rule is kept from waking by its own bookkeeping there and by nobody else's
+   (`edge.onlyOwnBookkeeping`), so one rule's mark is a change to the other. Two rules whose
+   conditions both still hold after they act, such as two with a path and no value, fire
+   about the subject in turn for ever: about twenty commits a second in the test. Today's
+   engine settles, because a patch that changes nothing writes nothing. While they go round
+   the reconciler is never caught up, and the queue waits for it, so no request is applied,
+   the uninstall of those rules included. Shown by
+   `TestTwoRulesThatKeepMatchingOneSubjectSettle` (viffd), which is skipped and fails as
+   described when it is not. An experiment, put back: with no rule woken by a commit that
+   changed only bookkeeping under `@sys.charter`, any rule's, the same charter settles in
+   two firings each. What wakes a rule is a design decision, and so is whether the queue
+   should wait on a reconciler that may never be caught up; neither is made here. The models
+   in `design/firing` have one rule, which is why they did not show it.
 
    **What the charter commands do today that neither design mentions**, found reading them
    for (b). Each needs a home before the old engine can go; none is decided:
@@ -233,6 +266,9 @@ that exists today on the other, so each can be tested beside the old engine befo
      applied or rejected whole, so this comes for free.
    - **Prune uninstalls the charters a request leaves out, and cancels their tasks first.**
      The queue's prune takes them off the heads and cancels nothing.
+   - **The base charter and the system charters**, which the server installs itself, as the
+     system, at every start, and installs again later where one waited for something. With
+     the option they still go to the old engine.
    - **`wait`**: an install can wait for its rules to be armed. A request that is applied has
      nothing left to wait for.
 6. The removal, and the end-to-end tests: about a hundred test files in `internal/trigger`

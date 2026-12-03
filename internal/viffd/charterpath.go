@@ -43,8 +43,14 @@ import (
 func (s *Server) splitCharterPath(segs []string) (at string, rest []string) {
 	// SEGMENT BY SEGMENT: an installed address is a kinded path, so `viff-dev.drift` typed as
 	// ONE step is a place whose name holds a dot and reaches no two-segment package.
+	addrs := s.packagesSeen()
+	if s.firings != nil {
+		// Rules run as records: the charters that stand are the queue's heads.
+		standing, _ := s.chartersStanding()
+		addrs = append(addrs, standing...)
+	}
 	var places [][]string
-	for _, addr := range s.packagesSeen() {
+	for _, addr := range addrs {
 		if p, err := entity.PathSegs(addr); err == nil {
 			places = append(places, p)
 		}

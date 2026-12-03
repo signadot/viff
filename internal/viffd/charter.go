@@ -76,7 +76,20 @@ func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
 	for _, row := range rows {
 		schedules[row.At] = append(schedules[row.At], row)
 	}
-	for _, addr := range append([]string{""}, s.packagesSeen()...) {
+	seen := s.packagesSeen()
+	addrs := append([]string{""}, seen...)
+	// Where rules run as records, the charters that stand are the queue's heads; what the
+	// server installs itself is still the old engine's, and the two are listed together.
+	queued, err := s.queuedCharters()
+	if err != nil {
+		return nil, err
+	}
+	for _, addr := range sortedKeys(queued) {
+		if !slices.Contains(addrs, addr) {
+			addrs = append(addrs, addr)
+		}
+	}
+	for _, addr := range addrs {
 		rest, under := belowAddr(addr, segs)
 		if !under {
 			continue
@@ -89,8 +102,15 @@ func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
 		for _, seg := range rest {
 			node = node.child(seg)
 		}
-		if err := s.fillCharter(node, addr, schedules[addr]); err != nil {
-			return nil, err
+		if addr == "" || slices.Contains(seen, addr) {
+			if err := s.fillCharter(node, addr, schedules[addr]); err != nil {
+				return nil, err
+			}
+		}
+		if q, ok := queued[addr]; ok {
+			if err := q.fill(node, addr); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if !found {
@@ -411,6 +431,25 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if s.firings != nil && r.URL.Query().Get("scope") == "" {
+		// Rules run as records: a rule or a level is removed by a request on the queue. A name
+		// that is neither may be a schedule's, which is removed as it is today.
+		if s.removeQueued(w, r, r.URL.Query().Get("at"), "", r.PathValue("name")) {
+			return
+		}
+		removed, err := s.removeScheduleNamed(s.scopedStore(r), r.URL.Query().Get("at"), r.PathValue("name"))
+		switch {
+		case errors.Is(err, entity.ErrForbidden):
+			http.Error(w, err.Error(), http.StatusForbidden)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		case removed:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+		return
+	}
 	eng, err := s.engForRequest(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -509,6 +548,10 @@ func (s *Server) addCharter(w http.ResponseWriter, r *http.Request) {
 	hold, err := s.taskCharterOf(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if s.firings != nil {
+		s.addCharterQueued(w, r, docs, hold)
 		return
 	}
 	q := r.URL.Query()
@@ -1421,6 +1464,10 @@ func (s *Server) deleteCharter(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "engine not started", http.StatusServiceUnavailable)
 		return
 	}
+	if s.firings != nil && r.URL.Query().Get("scope") == "" {
+		s.uninstallQueued(w, r, at, r.URL.Query().Get("recurse") == "true")
+		return
+	}
 	if !s.packagesSeenAt(at) && len(s.packagesUnder(at)) == 0 {
 		http.NotFound(w, r)
 		return
@@ -1483,6 +1530,12 @@ func (s *Server) deleteCharterAt(w http.ResponseWriter, r *http.Request, at stri
 			http.Error(w, s.charterPathNotFound(at, rest), http.StatusNotFound)
 		default:
 			w.WriteHeader(http.StatusNoContent)
+		}
+		return
+	}
+	if s.firings != nil && r.URL.Query().Get("scope") == "" {
+		if !s.removeQueued(w, r, at, kind, name) {
+			http.Error(w, s.charterPathNotFound(at, rest), http.StatusNotFound)
 		}
 		return
 	}
