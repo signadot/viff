@@ -104,8 +104,9 @@ func poseRecord(store entity.Store, q task.GateQuestion, taskID string) error {
 // under its own id when the firing comes back to it, so where the question standing is not
 // pending, this is a new asking and the record is rewritten to say who answers it
 // (entity.Reestablish). Where it stands pending it is the same asking reported a second time — a
-// local run posts from the registry and again from the frame — and the record is left as it is:
-// a resolver it has been handed to since keeps it.
+// frame reporting it again, as a replay after the mirror subscribes again, or a re-pose after a
+// pause or a lifted suspension — and the record is left as it is: a resolver it has been handed to
+// since keeps it.
 //
 // AN ASK ABOUT SOMETHING IS READ AND ANSWERED AS THAT THING IS (9ce3bva0, D3): whoever may read
 // its subject reads it, and where it names nobody, whoever may write its subject answers it —
@@ -828,9 +829,10 @@ func anyStrings(ss []string) []any {
 // is the honest one — nobody classified this action WHERE THE RECORD IS BEING WRITTEN, which
 // is different from classifying it to nothing.
 //
-// A local run posts twice, once from each writer. That is not a conflict: a write merges, so
-// the frame's post cannot erase the effects the registry's post already recorded, and every
-// field the two share they agree on.
+// A task's question reaches the docket only as a frame: every task runs on a runner, and viffd's
+// own registry takes only a charter's gates, a person's asks and their edits. The same frame can
+// reach it more than once — replayed after the mirror subscribes again, or re-posed after a pause
+// or a lifted suspension — and a write merges, so every field the two posts share they agree on.
 //
 // occurrence is the run of the task that asked, as its record stands at (FromTask): the id the frame
 // carries is already qualified with it (QualifyID).
@@ -846,12 +848,12 @@ func PostFrameQuestion(store entity.Store, ev task.Event, taskID, run string, oc
 	}
 	// A QUESTION THAT HAS ALREADY SETTLED IS NOT RE-POSED BY A LATE FRAME.
 	//
-	// A local run posts twice — once from the registry (PostQuestion above) and once from the
-	// frame — and the comment above says every field the two share they agree on. They do not
-	// agree on `status` once an ANSWER lands between them: this write merges `pending` over
-	// `answered` and leaves a record that says both, with a verdict, a `by` and an `answeredAt`
-	// sitting under `status: pending`. A person reading the docket then sees a question to
-	// decide, already stamped with who decided it.
+	// A frame can be replayed — the mirror subscribing again from below a frame it already
+	// wrote — and the comment above says every field the two posts share they agree on. They do
+	// not agree on `status` once an ANSWER lands between the frame and its replay: this write
+	// merges `pending` over `answered` and leaves a record that says both, with a verdict, a `by`
+	// and an `answeredAt` sitting under `status: pending`. A person reading the docket then sees
+	// a question to decide, already stamped with who decided it.
 	//
 	// PostQuestion guards this with clearPriorAnswer, which is the RE-ASK case: a genuinely new
 	// asking clears the old answer and marks `askedAgain`. This is not that — it is the same
@@ -859,7 +861,8 @@ func PostFrameQuestion(store entity.Store, ev task.Event, taskID, run string, oc
 	// contradict it are dropped.
 	//
 	// It surfaced as a flaky test (git-issue nkptp9b3h12ksx3kg9n0): under load the answer lands
-	// inside the window between the two posts, which on an unloaded machine it never does.
+	// inside the window between a frame and its replay, which on an unloaded machine it never
+	// does.
 	//
 	// SO THE TWO FIELDS THAT CAN CONTRADICT ARE WRITTEN CONDITIONALLY, and the rest is not.
 	// `status` and `posedAt` land only while the record does not already say it settled;

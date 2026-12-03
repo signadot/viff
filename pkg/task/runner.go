@@ -3,26 +3,23 @@ package task
 import "time"
 
 // Runner runs and governs tasks on some substrate; viff (the engine) is its
-// client. The only implementation today is the in-process local supervisor (a runnerd
-// wrapper); remote runners addressed by a base URL — k8s, lambda, another viff instance — come
-// later, all behind this same seam. See docs/task-control.md.
+// client. Every Runner is a runnerd reached over HTTP at a base URL (pkg/runner/client) — the
+// one `viff up` starts, registered as `local`, is a runnerd process like any other — and viffd
+// hosts no tasks of its own. See docs/task-control.md.
 //
-// Keeping even the local case behind the interface is deliberate: there is no privileged
-// in-memory path, so the contract stays complete and local ≡ remote.
+// There is no in-process supervisor behind this seam and no privileged in-memory path, so the
+// contract stays complete.
 //
 // It starts nothing: starting a task is the runner client's (pkg/runner/client's Launcher, which
 // sends a runner.Launch).
 type Runner interface {
 	// Attach re-attaches to an already-running task by id — the resume path on
-	// restart, when the work outlived viff (a remote runner). Its handle's read plane
-	// replays from the start so the mirror re-derives current state. A local (in-process)
-	// runner has nothing to re-attach to after a restart and returns nil (the caller
-	// orphans).
+	// restart, when the work outlived viff. Its handle's read plane replays from the start so
+	// the mirror re-derives current state. Nil is no task to attach to (the caller orphans).
 	Attach(id string) Handle
 
 	// Ref identifies this runner on the task:instance entity, so a restart can
-	// reconstruct it and decide resume-vs-orphan: "local" for the in-process supervisor,
-	// else the base URL.
+	// reconstruct it and decide resume-vs-orphan: its base URL.
 	Ref() string
 }
 
@@ -54,10 +51,9 @@ type Lister interface {
 }
 
 // Handle is viff's governing handle on one running task — the control plane
-// (pause/resume/cancel/say/set-autonomy) plus the read plane (Subscribe). It hides whether
-// the task runs in-process or behind a URL, so the engine tracks handles, not the
-// concrete *Task. The local handle is *Task itself; a remote handle wraps an HTTP
-// client of a runner base URL.
+// (pause/resume/cancel/say/set-autonomy) plus the read plane (Subscribe), so the engine tracks
+// handles, not tasks. viff's handle wraps an HTTP client of the runner's base URL; inside a
+// runner, the hosted *Task is the handle.
 type Handle interface {
 	Subscribe() (<-chan Event, func())
 	// SubscribeSince resumes: the frames after that cursor, then live, with an EventGap first
@@ -99,7 +95,7 @@ type Accepting interface {
 	SubscribeAccepted(since int64, within time.Duration) (<-chan Event, func())
 }
 
-// *Task is the local Handle.
+// *Task is the Handle a runner holds on a task it hosts.
 var _ Handle = (*Task)(nil)
 
 // FailedHandle is the Handle for work that never started: a launch that could not be issued

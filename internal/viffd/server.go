@@ -1119,8 +1119,8 @@ func (s *Server) resumeTasks(store entity.Store, scope string, mine func(id stri
 				continue
 			}
 		}
-		// Its runtime was this process: the task ended with the viff instance that ran it, and its
-		// record says so. Only how it ended is written;
+		// No runner to follow it on again: its record names none viff can reach it on, so nothing
+		// is left to say how it ends, and its record says it ended with the viff before. Only how it ended is written;
 		// the rest of what the task recorded stands.
 		if _, _, err := store.Write(entity.Write{At: ent.Ref.At(), Value: mirror.Orphaned(mirror.OrphanedWithViff).Payload()}); err != nil {
 			fmt.Fprintf(os.Stderr, "viff: reconcile: write %s: %v\n", ent.Ref, err)
@@ -1423,8 +1423,8 @@ func (s *Server) Handler() http.Handler {
 	rt.handle("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
 		s.taskEvents(w, r)
 	}, "", stream("viff-task-event"))
-	// cancel/say are runner-agnostic: local tasks go to the runtime, remote
-	// ones to the runner's handle — so `task cancel`/`say` work wherever a task runs.
+	// cancel/say go to the handle of the runner the task's record names — so `task cancel`/`say`
+	// work on whichever runner a task runs.
 	rt.handle("POST /tasks/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		s.taskControl(w, r, "cancel")
 	}, "viff-cancel", nothing)
@@ -1451,8 +1451,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.answerQuestion(w, r, body, r.PathValue("id"), s.scopedStore(r))
 	}, "viff-resolve", one("viff-recorded"))
-	// a new autonomy for a running task — runner-agnostic like cancel/say: the handle relays
-	// it, in process or over the wire, and it applies to the task's later steps and not to a
+	// a new autonomy for a running task, like cancel/say: the runner's handle relays it over
+	// the wire, and it applies to the task's later steps and not to a
 	// question already waiting.
 	rt.handle("PUT /tasks/{id}/autonomy", func(w http.ResponseWriter, r *http.Request) {
 		s.taskControl(w, r, "autonomy")
@@ -3389,8 +3389,9 @@ func (s *Server) engForRequest(r *http.Request) (*trigger.Engine, error) {
 type taskLister = task.Lister
 
 // gateResolver is a Handle that can answer a gate its worker raised, by relaying the
-// outcome to that worker. It is optional on Handle because only a runner with a worker leg
-// has one to relay to — a local task resolves through its own registry instead.
+// outcome to that worker over the runner's POST /tasks/{id}/resolve. It is optional on Handle
+// because a handle with no runner behind it (task.FailedHandle, work that never started) has
+// nothing to relay to.
 //
 // It is NAMED, and that is the point. It was written inline at both of its call sites, and a
 // structural assertion is checked with `, ok`: widening the signature on one side alone does
@@ -3644,9 +3645,8 @@ func taskRows(store entity.Store) []entity.Entity {
 
 // taskCount is how many tasks this viff instance has a record of — the number `viff task` lists.
 //
-// It counts the mirror rather than the in-process runtime, and the difference is the whole
-// point: the runtime's map holds the tasks THIS PROCESS hosts, so a viff instance that runs its work
-// on a remote runner hosts none of them and would report 0 over a full docket. `status` is
+// It counts the mirror, because viffd hosts no tasks: every task runs on a runner, and the mirror
+// is viff's one account of all of them, wherever they run. `status` is
 // read as the cheap orientation and `viff task` as the detail, in that order, by somebody
 // deciding whether anything is happening at all — so the two must not be able to disagree.
 //

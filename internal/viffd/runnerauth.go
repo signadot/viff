@@ -40,8 +40,8 @@ import (
 //
 // A RUNNER IS NEVER TAKEN AT ITS WORD. A header naming a `runner:` with no bearer that proves it
 // is refused at the door, on the name alone and without reading the registrations, under every
-// mode. `viff up`'s local runner, like any runner off Kubernetes, proves itself with a static
-// token.
+// mode. The runner `viff up` starts (registered as LocalRunnerName) is a runnerd process like
+// any other, and, like any runner off Kubernetes, proves itself with a static token.
 //
 // WHY IT MATTERS NOW. Viffd writes a task's reports as the runner itself, from what it mirrors
 // off the runner's stream, so a runner has never had to call viff and nothing at the door has

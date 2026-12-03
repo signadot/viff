@@ -181,7 +181,7 @@ type Meta struct {
 	// As is the principal the runner acts as, when the runner is known at spawn — a runner
 	// reached by url carries its identity on its entity. The mirror then, at the first
 	// reflection, lists it as a runner, grants it the task, and writes every report as it.
-	// Empty for a local task, whose mirror is the system's.
+	// Empty where no runner was known at spawn; the worker that claims the task is granted it then.
 	As string
 	// HeldBy says who holds the task at its boundary — `operator` for `flow suspend --task`, and the
 	// suspensions that paused it — asked at every write, since the engine holding the task is
@@ -1127,7 +1127,8 @@ const OrphanedField = "orphaned"
 const (
 	// OrphanedUnanswered: the mirror stopped waiting on a runner that did not answer.
 	OrphanedUnanswered = "the runner did not answer, and viff stopped waiting on it"
-	// OrphanedWithViff: the task ran in viff's own process, which ended.
+	// OrphanedWithViff: the record says the task was running when viff restarted, and names no
+	// runner viff could reach it on again, so nothing is left to follow it.
 	OrphanedWithViff = "its runtime ended with viff"
 	// OrphanedNoAccount: a rule holds its subject for a task nothing is running and no record
 	// says the end of.

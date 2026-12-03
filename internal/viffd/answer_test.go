@@ -32,9 +32,9 @@ func answerable(t *testing.T, srv *Server, id string) chan task.Resolution {
 
 // settledQuestion waits for a question's record to SETTLE, and answers it.
 //
-// The record is written by more than one path — a local run posts it from the registry and again
-// from its frame, and the answer is a third writer — so a read taken the instant an answer's
-// route returns 204 can catch the record between them, saying `status: pending` with a verdict
+// The record is written by more than one path — a task's question by its frame, which may be
+// replayed, a charter's gate by the registry, and the answer by the route — so a read taken the
+// instant an answer's route returns 204 can catch the record between them, saying `status: pending` with a verdict
 // and a `by` already on it. Waiting for the condition is the boundary; a fixed sleep is a margin
 // sized for an unloaded machine, and that is what made two tests here flaky under the full suite
 // (git-issue nkptp9b3h12ksx3kg9n0).
