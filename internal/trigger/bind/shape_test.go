@@ -40,8 +40,11 @@ func TestTheShapeOfARule(t *testing.T) {
 		{"a rule that only writes", "name: r\n" + cond + "action:\n  patch: {stage: x}\n",
 			&obligation.Shape{Action: w}, ""},
 		{"a gate with no name is named for its rule; one with a name, by it",
-			"name: r\n" + cond + "gates:\n- {}\n- {name: security}\naction:\n  patch: {stage: x}\nonDenied:\n  patch: {stage: no}\n",
+			"name: r\n" + cond + "gates:\n- {mode: ask}\n- {name: security, mode: ask}\naction:\n  patch: {stage: x}\nonDenied:\n  patch: {stage: no}\n",
 			&obligation.Shape{Gates: []string{"r", "security"}, Action: w, OnDenied: w}, ""},
+		{"a gate that does not block asks nobody, and is no ask of the walk's",
+			"name: r\n" + cond + "gates:\n- {name: lint}\n- {name: security, pose: \"ship?\"}\n- {name: style, mode: auto}\naction:\n  patch: {stage: x}\n",
+			&obligation.Shape{Gates: []string{"security"}, Action: w}, ""},
 		{"a sequence of two with an onDone, and an element's off-ramps",
 			"name: r\n" + cond + "action:\n  seq:\n  - patch: {a: 1}\n    spawn: {prompt: one}\n    onCancelled:\n      patch: {a: 0}\n" +
 				"  - patch: {b: 1}\n    spawn: {prompt: two}\n    onFailed:\n      patch: {b: 0}\n  onDone:\n    patch: {c: 1}\n    spawn: {prompt: three}\n",

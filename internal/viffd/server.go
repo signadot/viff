@@ -1199,6 +1199,11 @@ func (s *Server) reconcileQuestions() {
 		if mirror.PrincipalFrom(ent.Payload) != "" {
 			continue
 		}
+		// A FIRING OBLIGATION RECORD poses it, and waits on it across a restart: nothing was
+		// lost with the process, so it is left as it stands (firingasks.go).
+		if entity.Str(ent.Payload, mirror.FiringField) != "" {
+			continue
+		}
 		taskID := mirror.TaskFrom(ent.Payload)
 		if taskID != "" {
 			e, ok, err := s.Store.Get(mirror.Ref(taskID))
@@ -2720,6 +2725,11 @@ func (s *Server) settle(store entity.Store, id string, res task.Resolution, owne
 	// registry, or settled already, has nobody for one to go to: refused as the delivery would
 	// refuse it, and the record untouched. A task's question is asked of the task, which says.
 	if owner == "" && s.Reg.WaiterCount(id) == 0 {
+		// A FIRING'S ASK has nobody waiting in this process by design: its record is the
+		// waiter, and the answer is one write (firingasks.go).
+		if mine, err := s.settleFiringAsk(store, id, res); mine || err != nil {
+			return err
+		}
 		// A question still pending under a claim, its waiter gone, has its answer: the claim's,
 		// said as a task's question says it (unheardErr), and delivered when it is posed again.
 		standing, ok, err := standingClaim(store, id)

@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/apply"
+	"go.viff.dev/viff/internal/trigger/asking"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
@@ -632,49 +633,5 @@ func (e *Engine) CheckAutonomyAnswerers(p task.Autonomy) error {
 }
 
 func (e *Engine) checkGateAnswerers(answerers []string, need int, options []task.Option) error {
-	if len(answerers) == 0 {
-		return nil
-	}
-	bounded := true
-	for _, a := range answerers {
-		if a == task.PrincipalAnswerer {
-			continue // one person, whom the task acts for: refused where it acts for nobody (validate)
-		}
-		g, err := entity.ParseGrantee(a)
-		if err != nil {
-			return fmt.Errorf("answerer %w", err)
-		}
-		var stands entity.Ref
-		switch {
-		case g.Kind == entity.Everyone, g.ID == entity.Everyone:
-			bounded = false
-		case g.Kind == entity.GroupKind:
-			stands, bounded = entity.GroupRef(g.ID), false // a group may stand for any number
-		case g.Kind == entity.ViaKind && g.Path[len(g.Path)-1] == entity.Everyone:
-			bounded = false
-		case g.Kind == entity.ViaKind:
-			stands = entity.RefAt(g.Path...)
-		}
-		// A person, an agent or a runner is taken at their word; a group or a place is a record
-		// somebody installed, and one that is not there is a question nobody is held out to.
-		if len(stands.Segs()) > 0 {
-			if _, ok, gerr := e.store.Get(stands); gerr != nil || !ok {
-				return fmt.Errorf("answerer %q: nothing stands at %s", a, stands)
-			}
-		}
-	}
-	if !bounded {
-		return nil
-	}
-	most := need
-	for _, o := range options {
-		if o.Need > most {
-			most = o.Need
-		}
-	}
-	if most > len(answerers) {
-		return fmt.Errorf("a threshold of %d over %d answerer(s) is a question nobody can settle: "+
-			"each answerer casts one ballot", most, len(answerers))
-	}
-	return nil
+	return asking.CheckAnswerers(e.store, answerers, need, options)
 }

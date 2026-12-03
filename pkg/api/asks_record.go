@@ -82,6 +82,9 @@ type AskRecord struct {
 	// the same asking replayed.
 	PosedRun    string `tony:"field=posedRun,omitzero"`
 	PosedCursor int64  `tony:"field=posedCursor,omitzero"`
+	// Firing is, on a rule's ask, the firing obligation record that poses it.
+	Firing string `tony:"field=firing,omitzero"`
+
 	// Suspended says a suspension withdrew it; Expires when a settled record goes.
 	Suspended bool   `tony:"field=suspended,omitzero"`
 	Expires   string `tony:"field=expires,omitzero"`

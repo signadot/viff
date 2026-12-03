@@ -26,6 +26,10 @@ func ShapeOf(t rules.Trigger) (*obligation.Shape, error) {
 			return nil, fmt.Errorf("rule %s: two gates are named %q, and an ask is named by its gate", t.Name, name)
 		}
 		seen[name] = true
+		// A gate that does not block asks nobody: it passes without an ask, as today.
+		if m, err := g.ModeOf(); err == nil && !m.Blocks() {
+			continue
+		}
 		s.Gates = append(s.Gates, name)
 	}
 	if err := s.Check(); err != nil {

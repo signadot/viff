@@ -190,11 +190,12 @@ Left, in the order to build them. Each is the reconciler's interface on one side
 that exists today on the other, so each can be tested beside the old engine before the switch:
 
 1. (Done.) `Rules.Matched`, `Matches`, `Standing`.
-2. (Done, but for `onDenied`'s refusal, which the asks fill in at 4.) `Rules.Work`.
+2. (Done.) `Rules.Work`.
 3. (Done: `OBLIGATION-RECORD.md`, section 16.) `Tasks`: `Spec` and its refusals from
    `apply.Launch` and the offer check; `Runner`, `Work`, `Hold`, `Resume`, `Cancel` over the
    runner client; `Lost` and `Overdue`.
-4. `Asks` over the asks' records (`asking`, `gate`), with the conditional answer write of
+4. (Done: `OBLIGATION-RECORD.md`, section 17.) `Asks` over the asks' records (`asking`,
+   `gate`), with the conditional answer write of
    `OBLIGATION-RECORD.md` section 13 and `TASK-RECORDS.md` step 4.
 5. viffd: the charter commands add to the queue and wait for the answer; one `obligation`
    engine and one queue processor replace the engines per package; the views (`flows`,
