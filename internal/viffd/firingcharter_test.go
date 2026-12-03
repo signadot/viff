@@ -377,16 +377,13 @@ func TestTheListingShowsTheQueuesCharters(t *testing.T) {
 	}
 }
 
-// FOUND, NOT FIXED (PLAN.md, stage 5, "Found in item 5"). Two rules that both still match a
-// subject after acting on it wake each other for ever: each firing's write leaves its mark on
-// the subject, a rule is kept from waking only by its OWN bookkeeping there, and so the
-// other's mark is a change to it. Today's engine settles, because a patch that changes
-// nothing writes nothing. While they go round the reconciler is never caught up, and the
-// queue applies nothing, their own uninstall included.
-//
-// What wakes a rule is a design decision, so this is left skipped, as the reproduction.
+// Two rules that both still match a subject after acting on it settle: each fires about it
+// when the other's write changed it, and no more. A firing marks its write on the subject
+// whether or not the write changed anything, and no rule is woken by a mark
+// (edge.onlyOwnBookkeeping). Were it, the two would wake each other for ever, the reconciler
+// would never be caught up, and the queue would apply nothing, their own uninstall included:
+// so the uninstall is asked here too.
 func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
-	t.Skip("does not hold: the two rules wake each other through their firings' marks; see PLAN.md, stage 5")
 	srv, ts, system := recordsServer(t)
 	if code, body := install(t, ts, "", `{at: demo, rules: [
   {name: one, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {one: true}}},
@@ -406,5 +403,20 @@ func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
 	}
 	if behind, why := srv.firings.engine.Behind(); behind {
 		t.Errorf("the reconciler is behind (%s): the queue applies nothing", why)
+	}
+	if recs, err := obligation.Records(system); err != nil || len(recs) != 0 {
+		t.Errorf("%d firings stand (%v), want none", len(recs), err)
+	}
+	// A write that changes the subject wakes both again, once.
+	if _, _, err := entity.As(system, "user:"+ali).Write(entity.Write{At: entity.RefAt("demo", "pr", "1").At(),
+		Value: entity.Obj{"stage": "open", "more": true}.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "both rules to have written again", func() bool {
+		e, ok, err := system.Get(entity.RefAt("demo", "pr", "1"))
+		return err == nil && ok && entity.Get(e.Payload, "one") != nil && entity.Get(e.Payload, "two") != nil
+	})
+	if code, body := remove(t, ali, ts.URL+"/charter?at=demo"); code != http.StatusNoContent {
+		t.Fatalf("the uninstall answered %d: %s", code, body)
 	}
 }

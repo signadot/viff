@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/entity"
@@ -127,9 +128,20 @@ func TestWhatARuleMatchesAtEachCommit(t *testing.T) {
 	want["stage"][w.write(ana, "demo.pr.2", "{stage: done, note: x}")] = "demo.pr.1 demo.pr.3"
 	// `when` comes to hold.
 	want["open"][w.write(ana, "demo.flag.open", "{is: true}")] = "demo.pr.1 demo.pr.2 demo.pr.3"
-	// A rule is not woken by its own bookkeeping; another rule is, as by any change.
-	c := w.writeAt(ana, entity.RefAt("demo", "pr", "1").At("@sys", "charter", obligation.Book(stage), "made"), "{x: 1}")
+	// No rule is woken by a firing's marks, its own or another rule's.
+	w.writeAt(ana, entity.RefAt("demo", "pr", "1").At("@sys", "charter", obligation.Book(stage), charter.MadeKey), "{x: 1}")
+	// A rule is not woken by the rest of its own bookkeeping; another rule is, as by any change.
+	c := w.writeAt(ana, entity.RefAt("demo", "pr", "1").At("@sys", "charter", obligation.Book(stage), "trouble"), "{why: x}")
 	want["open"][c] = "demo.pr.1 demo.pr.2 demo.pr.3"
+	// A mark and another rule's other bookkeeping in one commit: the other rule is woken.
+	c = w.writeAt(ana, entity.RefAt("demo", "pr", "1").At("@sys", "charter", obligation.Book(stage)), "{made: {x: 2}, trouble: {why: y}}")
+	want["open"][c] = "demo.pr.1 demo.pr.2 demo.pr.3"
+	// A field of the subject's own that is called `made` is the subject's, and a change.
+	c = w.write(ana, "demo.pr.3", `{stage: new, made: 1, "@sys": {charter: {"`+obligation.Book(open)+`": {made: {y: 0}}}}}`)
+	want["stage"][c], want["open"][c] = "demo.pr.1 demo.pr.3", "demo.pr.1 demo.pr.2 demo.pr.3"
+	// A commit that changes the subject and a mark together is a change.
+	c = w.write(ana, "demo.pr.3", `{stage: new, n: 1, "@sys": {charter: {"`+obligation.Book(open)+`": {made: {y: 1}}}}}`)
+	want["stage"][c], want["open"][c] = "demo.pr.1 demo.pr.3", "demo.pr.1 demo.pr.2 demo.pr.3"
 	// What the rule's owner may not read is not selected. A change to it still wakes the rule,
 	// as today: it is beneath a place the owner reads, and that is how fine the question is.
 	hidden := entity.RefAt("demo", "pr", "9")

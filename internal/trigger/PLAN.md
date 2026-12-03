@@ -258,21 +258,31 @@ that exists today on the other, so each can be tested beside the old engine befo
         hold it (`mayHold`, asked each time). The reconciler asks only that somebody holds
         the suspension. The permission is asked when the suspension is placed.
 
-   **Found in item 5, not fixed: two rules that keep matching one subject never settle.**
+   **Found in item 5, and fixed: two rules that kept matching one subject never settled.**
    Each firing's write leaves its mark on the subject (OBLIGATION-RECORD.md, section 4). A
-   rule is kept from waking by its own bookkeeping there and by nobody else's
-   (`edge.onlyOwnBookkeeping`), so one rule's mark is a change to the other. Two rules whose
-   conditions both still hold after they act, such as two with a path and no value, fire
-   about the subject in turn for ever: about twenty commits a second in the test. Today's
-   engine settles, because a patch that changes nothing writes nothing. While they go round
-   the reconciler is never caught up, and the queue waits for it, so no request is applied,
-   the uninstall of those rules included. Shown by
-   `TestTwoRulesThatKeepMatchingOneSubjectSettle` (viffd), which is skipped and fails as
-   described when it is not. An experiment, put back: with no rule woken by a commit that
-   changed only bookkeeping under `@sys.charter`, any rule's, the same charter settles in
-   two firings each. What wakes a rule is a design decision, and so is whether the queue
-   should wait on a reconciler that may never be caught up; neither is made here. The models
-   in `design/firing` have one rule, which is why they did not show it.
+   rule was kept from waking by its own bookkeeping there and by nobody else's, so one rule's
+   mark was a change to the other, and two rules whose conditions both still held after they
+   acted fired in turn for ever, about twenty commits a second. Today's engine settles,
+   because a patch that changes nothing writes nothing. While they went round the reconciler
+   was never caught up, and the queue, which waits for it, applied nothing, their uninstall
+   included. The model in `design/firing` has one rule and one subject, and did not show it.
+
+   Scott's decision, 2026-12-03: **the marks that firings leave wake no rule**; changing the
+   semantics is fine. As built (`edge.onlyOwnBookkeeping`): a commit whose only change to
+   what a rule reads is under `@sys.charter.<any rule>.made` on a subject names nobody.
+   Nothing else is left out: another rule's other bookkeeping there (its trouble) wakes a
+   rule as before, and so does a commit that changes a mark and anything else. A lift writes
+   no mark: it changes the suspension's record, which is the system's and not on a subject,
+   and a firing held through a suspension has its record and goes on from it. Tested:
+   `TestTwoRulesThatKeepMatchingOneSubjectSettle` (viffd, no longer skipped: the two settle,
+   a real change wakes both once more, and their uninstall is applied) and the known-answer
+   history in `bind` (`TestWhatARuleMatchesAtEachCommit`); four breakages, each noticed
+   (`s5-marks-mutations.log`). The old engine writes no such mark, and its suite passes
+   unchanged.
+
+   Still open: two rules that each really change what the other reads go round for ever, as
+   they do today, and the queue then waits on a reconciler that is never caught up. Today's
+   throttle on that (`causal`) is not built here.
 
    **What the charter commands do today that neither design mentions**, found reading them
    for (b). Each needs a home before the old engine can go; none is decided:
@@ -307,9 +317,7 @@ that exists today on the other, so each can be tested beside the old engine befo
    runs in every server, and with `WithReconciler` it still holds the base charter and the
    system charters. Removing it now would remove, with nothing in their place: scopes, a
    charter a task installs, a charter's `ttl` and `sends`, the base and system charters, an
-   operator's hold on one task, troubles in the listing, and the flow tree. And the
-   reconciler has a defect today's engine does not have (two rules that keep matching one
-   subject, above). So the option stays off by default, and no test of the old engine was
+   operator's hold on one task, troubles in the listing, and the flow tree. So the option stays off by default, and no test of the old engine was
    removed or changed.
 
    Done towards it, changing nothing in what either engine does:

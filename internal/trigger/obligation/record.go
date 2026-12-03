@@ -103,7 +103,7 @@ func TroubleOn(subject entity.Payload, rev queue.Rev) (at Pos, why, firing strin
 
 // marks is the path below the subject of every mark this firing makes.
 func (r Record) marks() []string {
-	return []string{"@sys", "charter", ruleToken(r.Rev), "made", fmt.Sprintf("%d.%d", r.Rev.N, r.Matched)}
+	return []string{"@sys", "charter", ruleToken(r.Rev), charter.MadeKey, fmt.Sprintf("%d.%d", r.Rev.N, r.Matched)}
 }
 
 func posKey(p Pos) string {
