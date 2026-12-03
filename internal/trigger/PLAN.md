@@ -377,8 +377,14 @@ that exists today on the other, so each can be tested beside the old engine befo
    - **Who owns a package's address**, taken at the first install there.
    - **An install is undone whole on a refusal** today, across several charters. A request is
      applied or rejected whole, so this comes for free.
-   - **Prune uninstalls the charters a request leaves out, and cancels their tasks first.**
-     The queue's prune takes them off the heads and cancels nothing.
+   - **Prune uninstalls the charters a request leaves out, and cancels their tasks: built
+     2026-12-03.** A pruning apply that says `Cancel` cancels every rule revision of a
+     charter it leaves out, in the commit that applies it, as an uninstall does (the answer
+     comes when it is applied and the tasks are cancelled after, as decided for uninstall);
+     the server's prune says it. A rule taken off a charter the request still names is
+     removed and not cancelled, as a removed rule is. Tested in `queue` and over HTTP
+     (`TestAPruneThatCancelsCancelsTheChartersItLeavesOut`,
+     `TestAPruningInstallCancelsTheCharterItLeavesOut`); four breakages, noticed.
    - **The base charter and the system charters: decided by Scott, 2026-12-03, and
      built.** With the option the start adds each to the queue as the system and waits for
      its answer (`Server.installAsSystemQueued`); the reconciler runs their rules and the

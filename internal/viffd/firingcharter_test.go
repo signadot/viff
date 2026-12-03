@@ -502,3 +502,43 @@ func TestRulesThatGoRoundForEverDoNotHoldTheQueue(t *testing.T) {
 		t.Errorf("after the uninstall the store is still moving with nobody writing, at commit %d", rev())
 	}
 }
+
+// A pruning install over HTTP uninstalls the charter it leaves out and cancels that charter's
+// rule revisions, as an uninstall's are; a rule it takes off the charter it names is removed
+// and not cancelled.
+func TestAPruningInstallCancelsTheCharterItLeavesOut(t *testing.T) {
+	_, ts, system := recordsServer(t)
+	rule := func(name, at string) string {
+		return `{name: ` + name + `, condition: {subject: {path: "` + at + `.pr.*", value: {stage: open}}}, action: {patch: {stage: seen}}}`
+	}
+	for _, file := range []string{
+		`{at: demo, reads: [demo], rules: [` + rule("keep", "demo") + `, ` + rule("drop", "demo") + `]}`,
+		`{at: demo.sub, reads: [demo.sub], rules: [` + rule("under", "demo.sub") + `]}`,
+	} {
+		if code, body := install(t, ts, "", file); code != http.StatusCreated {
+			t.Fatalf("install = %d %s", code, body)
+		}
+	}
+	keep, drop, under := headRules(t, system, "demo")["keep"], headRules(t, system, "demo")["drop"], headRules(t, system, "demo.sub")["under"]
+	if keep == 0 || drop == 0 || under == 0 {
+		t.Fatalf("before the prune: keep@%d drop@%d under@%d, want all standing", keep, drop, under)
+	}
+	if code, body := install(t, ts, "?prune=demo", `{at: demo, reads: [demo], rules: [`+rule("keep", "demo")+`]}`); code != http.StatusCreated {
+		t.Fatalf("the pruning install = %d %s", code, body)
+	}
+	if got := headRules(t, system, "demo"); len(got) != 1 || got["keep"] != keep {
+		t.Errorf("after the prune demo's rules are %v, want keep@%d alone", got, keep)
+	}
+	if got := headRules(t, system, "demo.sub"); len(got) != 0 {
+		t.Errorf("after the prune demo.sub's rules are %v, want none", got)
+	}
+	for rev, want := range map[queue.Rev]bool{
+		{At: "demo.sub", Rule: "under", N: under}: true,
+		{At: "demo", Rule: "drop", N: drop}:       false,
+		{At: "demo", Rule: "keep", N: keep}:       false,
+	} {
+		if gone, err := queue.Cancelled(system, rev); err != nil || gone != want {
+			t.Errorf("%s is cancelled = %v (%v), want %v", rev, gone, err, want)
+		}
+	}
+}

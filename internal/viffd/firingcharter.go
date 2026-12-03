@@ -141,7 +141,7 @@ func checkQueuedRules(store entity.Store, installer string, hold *taskCharter, g
 func requestOf(groups []charterGroup, at, prune string, now time.Time) (queue.Request, error) {
 	req := queue.Request{Kind: queue.Apply, At: at, Charters: map[string]queue.Charter{}}
 	if prune != "" {
-		req.At, req.Prune = prune, true
+		req.At, req.Prune, req.Cancel = prune, true, true
 	}
 	for i := range groups {
 		// A ttl is stood from when the request is made, and the declaration says when it is

@@ -286,6 +286,15 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 				if _, said := req.Charters[at]; said || !under(at, req.At) {
 					continue
 				}
+				// A charter the request leaves out is uninstalled, and with Cancel every rule
+				// revision that stood there is cancelled, as an uninstall's are.
+				if req.Cancel {
+					for name, r := range h.Rules {
+						if rev := (Rev{At: at, Rule: name, N: r}); !read(rev) {
+							c.marks = append(c.marks, rev)
+						}
+					}
+				}
 				c.heads[at], after[at] = emptied(h, n), Head{Revision: n, LastError: h.LastError, LastErrorRevision: h.LastErrorRevision}
 			}
 		}
