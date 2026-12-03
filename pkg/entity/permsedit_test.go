@@ -219,3 +219,74 @@ func TestAnOwnerEditLandsWithTheCommitThatMakesTheNode(t *testing.T) {
 		t.Errorf("the node made twice is %q's (%v), want %s", owner, err, ana)
 	}
 }
+
+// The perms records at a node and beneath it leave in the commit that removes the node, and no
+// others do: the next maker there takes a place that is nobody's. Left standing, the record
+// refuses them.
+func TestForgetEditsLeaveWithTheCommitThatRemovesTheNode(t *testing.T) {
+	const ana, ben = "user:ana@example.com", "user:ben@example.com"
+	system := entity.As(entitytest.OpenStore(t), entity.SystemDefault)
+	open := entity.RefAt("commons")
+	if _, _, err := system.Write(entity.Write{At: open.At(), Value: entity.Obj{}.Payload(),
+		Grants: []entity.Grant{{At: open.Segs(), Below: true, To: map[entity.Level][]string{entity.OwnerLevel: {entity.Everyone}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	make := func(who string, at entity.Ref) error {
+		_, _, err := entity.As(system, who).Write(entity.Write{At: at.At(), Value: entity.Obj{"by": who}.Payload()})
+		return err
+	}
+	gone, beneath, beside := entity.RefAt("commons", "gone"), entity.RefAt("commons", "gone", "part"), entity.RefAt("commons", "gone2")
+	for _, at := range []entity.Ref{gone, beside} {
+		if err := make(ana, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := entity.Claim(system, gone, ana); err != nil {
+		t.Fatal(err)
+	}
+	if err := make(ana, beneath); err != nil {
+		t.Fatal(err)
+	}
+	if err := entity.Claim(system, beneath, ana); err != nil {
+		t.Fatal(err)
+	}
+	removal := func(edits []entity.PermsEdit) entity.Write {
+		trees := []entity.Obj{{"commons": entity.Obj{"gone": entity.Removed()}}}
+		var when []entity.Require
+		for _, e := range edits {
+			trees = append(trees, e.Nested())
+			when = append(when, e.When)
+		}
+		return entity.Write{At: entity.Path{}, Value: merged(trees...).Payload(), When: when}
+	}
+	// Removed with its records left: ben is refused the place.
+	if _, _, err := system.Write(removal(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := make(ben, gone); !errors.Is(err, entity.ErrForbidden) {
+		t.Fatalf("making a node where a record was left standing: %v; want it refused, or this test shows nothing", err)
+	}
+	// Removed with them: two records leave, the one beside stays, and the place is ben's to take.
+	edits, err := entity.ForgetEdits(system, gone)
+	if err != nil || len(edits) != 2 {
+		t.Fatalf("the edits that forget %s: %d of them (%v), want 2", gone, len(edits), err)
+	}
+	if ok, _, err := system.Write(removal(edits)); err != nil || !ok {
+		t.Fatalf("the commit that removes the node and its records: %v %v", ok, err)
+	}
+	for _, e := range edits {
+		e.Landed(system)
+	}
+	if err := make(ben, gone); err != nil {
+		t.Errorf("making a node where the records left with it: %v", err)
+	}
+	if owner, err := entity.OwnerOf(system, gone); err != nil || owner != ben {
+		t.Errorf("the node made again is %q's (%v), want %s", owner, err, ben)
+	}
+	if owner, err := entity.OwnerOf(system, beside); err != nil || owner != ana {
+		t.Errorf("the node beside is %q's (%v), want %s still", owner, err, ana)
+	}
+	if edits, err := entity.ForgetEdits(system, entity.RefAt("commons", "never")); err != nil || len(edits) != 0 {
+		t.Errorf("forgetting a node with no records: %d edits (%v)", len(edits), err)
+	}
+}
