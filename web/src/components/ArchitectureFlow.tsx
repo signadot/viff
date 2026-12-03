@@ -2,8 +2,6 @@ import {
   ReactFlow,
   Background,
   BackgroundVariant,
-  Controls,
-  MiniMap,
   Handle,
   Position,
   MarkerType,
@@ -147,16 +145,16 @@ const edges: Edge[] = [
   forward('e-cg', 'charter', 'gate'),
   forward('e-ga', 'gate', 'action'),
   {
-    id: 'r-writes', source: 'action', target: 'store', sourceHandle: 'sb', targetHandle: 'tb',
-    animated: true, label: 'writes data → the loop closes through the store',
+    id: 'r-writes', type: 'smoothstep', source: 'action', target: 'store', sourceHandle: 'sb', targetHandle: 'tb',
+    animated: true, label: 'writes data',
     labelStyle: { fill: COLOR.brand, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11 },
     labelBgStyle: { fill: '#0b131b' }, labelBgPadding: [6, 3], labelBgBorderRadius: 4,
     style: { stroke: COLOR.brand, strokeWidth: 1.6, strokeDasharray: '5 4' },
     markerEnd: { type: MarkerType.ArrowClosed, color: COLOR.brand, width: 15, height: 15 },
   },
   {
-    id: 'r-out', source: 'action', target: 'github', sourceHandle: 'st', targetHandle: 'tt',
-    animated: true, label: '…and back out — a comment, a tag, a PR',
+    id: 'r-out', type: 'smoothstep', source: 'action', target: 'github', sourceHandle: 'st', targetHandle: 'tt',
+    animated: true, label: 'acts back out — a comment, a tag, a PR',
     labelStyle: { fill: COLOR.auto, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11 },
     labelBgStyle: { fill: '#0b131b' }, labelBgPadding: [6, 3], labelBgBorderRadius: 4,
     style: { stroke: COLOR.auto, strokeWidth: 1.6, strokeDasharray: '5 4' },
@@ -172,14 +170,22 @@ export default function ArchitectureFlow() {
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.18 }}
-        minZoom={0.3}
-        maxZoom={1.8}
+        fitViewOptions={{ padding: 0.2 }}
+        minZoom={0.4}
+        maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
+        /* a presentation figure, not an editor: no chrome, and the page
+           keeps scrolling past it instead of the wheel zooming the canvas */
+        nodesDraggable={false}
+        nodesConnectable={false}
+        elementsSelectable={false}
+        zoomOnScroll={false}
+        zoomOnDoubleClick={false}
+        panOnScroll={false}
+        panOnDrag={false}
+        preventScrolling={false}
       >
         <Background variant={BackgroundVariant.Dots} gap={26} size={1} color="#223040" />
-        <MiniMap pannable zoomable maskColor="rgba(7,11,16,.7)" style={{ background: '#0b131b', border: `1px solid ${COLOR.line}` }} />
-        <Controls showInteractive={false} />
       </ReactFlow>
     </div>
   );
