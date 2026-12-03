@@ -309,6 +309,16 @@ func (s *Server) suspensionRow(sus suspend.Suspension) api.FlowRow {
 		out.Holding.Launches += launches
 		covers = covers || eng.Names(sus)
 	}
+	if s.firings != nil && sus.Scope == "" {
+		// Rules run as records: what it holds is read from the firings' records. Unreadable,
+		// it is left out of the count, and the listing still answers.
+		if tasks, questions, launches, names, err := s.firingHolds(sus); err == nil {
+			out.Holding.Tasks += tasks
+			out.Holding.Questions += questions
+			out.Holding.Launches += launches
+			covers = covers || names
+		}
+	}
 	out.Covers = &covers
 	head := s.Store.Head()
 	for _, who := range sus.Holders() {
