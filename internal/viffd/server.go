@@ -36,6 +36,7 @@ import (
 	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/asking"
 	"go.viff.dev/viff/internal/trigger/causal"
+	"go.viff.dev/viff/internal/trigger/flowtree"
 	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
@@ -4121,6 +4122,16 @@ func (s *Server) flowTree(w http.ResponseWriter, r *http.Request) {
 		active = &a
 	default:
 		http.Error(w, "active is true, false, or absent for every tree", http.StatusBadRequest)
+		return
+	}
+	if s.firings != nil && r.URL.Query().Get("scope") == "" {
+		// Rules run as records: drawn from the charters' heads and the firings' records.
+		views, err := s.firingTreeViews()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		writeOut(w, r, http.StatusOK, flowtree.Across(views, m, active))
 		return
 	}
 	writeOut(w, r, http.StatusOK, trigger.FlowTreesAcross(engines, m, active))
