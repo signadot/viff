@@ -170,6 +170,36 @@ the gap after an answer, and the charter commands.
 Done when: the existing end-to-end tests pass against the new engine, with each one that
 had to change listed and the reason given; and nothing imports the removed packages.
 
+**Begun 2026-12-03, not done.** viffd still runs the old engine; nothing is removed. Built,
+in `internal/trigger/bind`, beside it:
+
+- `ShapeOf`: a real rule as the walk's shape. Every rule in the documented examples (59) has
+  one; none would start being refused.
+- `Checks.Check`: today's charter checks as the queue's check, made of the charters as a
+  request would leave them, each rule vetted as whoever its revision is sealed for. A rule
+  that would be held today is rejected, with what it waits for. Tested through the real
+  queue. It calls the old engine's vetting (`trigger.CheckHeld`), which has to be moved out
+  of the old engine before that is removed.
+
+Left, in the order to build them. Each is the reconciler's interface on one side and code
+that exists today on the other, so each can be tested beside the old engine before the switch:
+
+1. `Rules.Matched`, `Matches`, `Standing`: a rule's condition at a commit, from the old
+   engine's dispatch (`engine.go`, `stratum.go`, `match`, `condition`), confined and scoped
+   as today. This is also where looking at every commit is made cheap.
+2. `Rules.Work`: a position's patch and derives, `each` included, from `apply.applyClaimed`
+   and `resolveDerives`; `onDenied` reading the refusal from the asks' records.
+3. `Tasks`: `Spec` and its refusals from `apply.Launch` and the offer check; `Runner`,
+   `Work`, `Hold`, `Resume`, `Cancel` over the runner client; `Lost` and `Overdue`.
+4. `Asks` over the asks' records (`asking`, `gate`), with the conditional answer write of
+   `OBLIGATION-RECORD.md` section 13 and `TASK-RECORDS.md` step 4.
+5. viffd: the charter commands add to the queue and wait for the answer; one `obligation`
+   engine and one queue processor replace the engines per package; the views (`flows`,
+   troubles, held rules) read records.
+6. The removal, and the end-to-end tests: about a hundred test files in `internal/trigger`
+   are tests of the old engine's insides and go with it; those that say what a charter does
+   are kept and listed where they change.
+
 ## Stage 6. The docs
 
 A pass over the docs which updates the reference material with the full designs and
