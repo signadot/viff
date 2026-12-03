@@ -168,6 +168,14 @@ func (s *Server) flowCount(scope string) api.FlowCount {
 			subjects[lt.Subject] = true
 		}
 	}
+	if s.firings != nil && scope == "" {
+		// The tasks the firings have in hand.
+		rows, _ := s.firingFlows(everything, "")
+		for _, row := range rows {
+			out.Tasks++
+			subjects[row.Subject] = true
+		}
+	}
 	out.Subjects = len(subjects)
 	return out
 }
@@ -440,6 +448,17 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 			tasks = append(tasks, reached{eng, lt.ID})
 		}
 	}
+	if s.firings != nil && scope == "" {
+		// The tasks the firings the selection covers have in hand, each reached on its runner.
+		rows, err := s.firingFlows(sel, "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		for _, row := range rows {
+			tasks = append(tasks, reached{nil, row.Task})
+		}
+	}
 	if len(tasks) == 0 {
 		if holders := s.flowHolders(scope, sel); len(holders) > 0 {
 			inherited(w, r, "the live work "+sel.ID()+" names", scope, holders)
@@ -454,7 +473,13 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, t := range tasks {
 		// Words to each task the flow reaches, each an ask to that task (9ce3bva0, stage 6).
-		if h, ok := t.eng.Handle(t.id); ok {
+		var h task.Handle
+		if t.eng != nil {
+			h, _ = t.eng.Handle(t.id)
+		} else {
+			h = s.attach(t.id)
+		}
+		if h != nil {
 			if _, err := s.sayTo(r, t.id, h, b.Text, sayer(r, b.By)); err == nil {
 				out.Affected++
 			}

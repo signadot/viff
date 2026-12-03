@@ -76,18 +76,25 @@ func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
 	for _, row := range rows {
 		schedules[row.At] = append(schedules[row.At], row)
 	}
-	seen := s.packagesSeen()
-	addrs := append([]string{""}, seen...)
-	// Where rules run as records, the charters that stand are the queue's heads; what the
-	// server installs itself is still the old engine's, and the two are listed together.
+	var seen []string
+	addrs := []string{""}
+	// Where rules run as records, the charters that stand are the queue's heads, and the
+	// listing is read from them and from nothing else: the root and each head that stands. A
+	// schedule is declared by a charter's request, so its address has a head.
 	queued, err := s.queuedCharters()
 	if err != nil {
 		return nil, err
 	}
-	for _, addr := range sortedKeys(queued) {
-		if !slices.Contains(addrs, addr) {
-			addrs = append(addrs, addr)
+	if s.firings == nil {
+		seen = s.packagesSeen()
+		addrs = append(addrs, seen...)
+	} else {
+		for _, addr := range sortedKeys(queued) {
+			if !slices.Contains(addrs, addr) {
+				addrs = append(addrs, addr)
+			}
 		}
+		sort.Strings(addrs)
 	}
 	for _, addr := range addrs {
 		rest, under := belowAddr(addr, segs)
@@ -102,13 +109,14 @@ func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
 		for _, seg := range rest {
 			node = node.child(seg)
 		}
-		if addr == "" || slices.Contains(seen, addr) {
-			if err := s.fillCharter(node, addr, schedules[addr]); err != nil {
+		if s.firings != nil {
+			if err := queued[addr].fill(node, addr, s.susp, schedules[addr], s.firings.troublesOf); err != nil {
 				return nil, err
 			}
+			continue
 		}
-		if q, ok := queued[addr]; ok {
-			if err := q.fill(node, addr, s.susp); err != nil {
+		if addr == "" || slices.Contains(seen, addr) {
+			if err := s.fillCharter(node, addr, schedules[addr]); err != nil {
 				return nil, err
 			}
 		}
@@ -405,6 +413,30 @@ func (s *Server) getCharter(w http.ResponseWriter, r *http.Request) {
 // rule called `reflected` learns nothing good either.
 func (s *Server) getCharterItem(w http.ResponseWriter, r *http.Request) {
 	if s.scopeRefused(w, r) {
+		return
+	}
+	if s.firings != nil {
+		// Rules run as records: the rule as its author wrote it, or the level, read from the
+		// head of the charter at the address.
+		queued, err := s.queuedCharters()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		q, name := queued[r.URL.Query().Get("at")], r.PathValue("name")
+		for _, t := range q.rules {
+			if t.Name == name {
+				writeOut(w, r, http.StatusOK, t)
+				return
+			}
+		}
+		for _, st := range q.levels {
+			if st.Name == name {
+				writeOut(w, r, http.StatusOK, st)
+				return
+			}
+		}
+		http.NotFound(w, r)
 		return
 	}
 	eng, err := s.engForRequest(r)

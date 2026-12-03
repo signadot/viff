@@ -71,23 +71,9 @@ func (s *Server) firingFlows(sel suspend.Suspension, task string) ([]api.FlowRow
 // firings it covers at their gates, whose asks it withdrew, and those it covers that have yet
 // to start their work. covers says whether a rule some holder's hold is on still stands.
 func (s *Server) firingHolds(sus suspend.Suspension) (tasks, questions, launches int, covers bool, err error) {
-	recs, err := obligation.Records(s.firings.system)
+	tasks, questions, launches, _, err = s.heldAmongFirings([]suspend.Suspension{sus})
 	if err != nil {
 		return 0, 0, 0, false, err
-	}
-	one := []suspend.Suspension{sus}
-	for _, r := range recs {
-		if len(covering(one, r)) == 0 {
-			continue
-		}
-		switch {
-		case r.At == obligation.Gate:
-			questions++
-		case len(r.Outside) > 0:
-			tasks += len(r.Outside)
-		default:
-			launches++
-		}
 	}
 	heads, err := queue.Heads(s.firings.system)
 	if err != nil {
@@ -99,6 +85,32 @@ func (s *Server) firingHolds(sus suspend.Suspension) (tasks, questions, launches
 		}
 	}
 	return tasks, questions, launches, covers, nil
+}
+
+// heldAmongFirings is what the suspensions hold among the firings, each firing counted once
+// however many of them cover it: its tasks, or at its gate its withdrawn asks as one question,
+// or the start it has yet to make; and the subject of each firing whose tasks are held, which
+// two firings may share.
+func (s *Server) heldAmongFirings(by []suspend.Suspension) (tasks, questions, launches int, subjects []string, err error) {
+	recs, err := obligation.Records(s.firings.system)
+	if err != nil {
+		return 0, 0, 0, nil, err
+	}
+	for _, r := range recs {
+		if len(covering(by, r)) == 0 {
+			continue
+		}
+		switch {
+		case r.At == obligation.Gate:
+			questions++
+		case len(r.Outside) > 0:
+			tasks += len(r.Outside)
+			subjects = append(subjects, r.Subject.String())
+		default:
+			launches++
+		}
+	}
+	return tasks, questions, launches, subjects, nil
 }
 
 // rulesHeld is the rules a hold on a suspension is on, by key and in order: those standing now

@@ -9,6 +9,8 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -194,6 +196,23 @@ type held struct {
 // no read.
 func (s *Server) charterHolding(name string) []held {
 	var out []held
+	if s.firings != nil {
+		// Rules run as records: asked of the charters' heads.
+		queued, err := s.queuedCharters()
+		if err != nil {
+			return nil
+		}
+		for _, at := range sortedKeys(queued) {
+			q := queued[at]
+			if slices.ContainsFunc(q.rules, func(t rules.Trigger) bool { return t.Name == name }) {
+				out = append(out, held{at: at, kind: "rules"})
+			}
+			if slices.ContainsFunc(q.levels, func(st strata.Stratum) bool { return st.Name == name }) {
+				out = append(out, held{at: at, kind: "strata"})
+			}
+		}
+		return out
+	}
 	look := func(at string, eng *trigger.Engine) {
 		if eng == nil {
 			return

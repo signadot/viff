@@ -438,11 +438,11 @@ that exists today on the other, so each can be tested beside the old engine befo
    |---|---|---|
    | N10 | `tripDuration`, the cycle throttle | built: see the throttle, above |
    | N6 | `POST /charter/check` | built: below |
-   | N4 | `GET /charter/{name}` | open |
-   | N5 | the "that name is over here" hint | open |
-   | N3 | trouble marks and schedules in `GET /charter` | open |
-   | N1 | `GET /status` | open |
-   | N7 | `POST /flow/say` by charter or subject | open |
+   | N4 | `GET /charter/{name}` | built: the reads, below |
+   | N5 | the "that name is over here" hint | built: the reads, below |
+   | N3 | trouble marks and schedules in `GET /charter` | built: the reads, below |
+   | N1 | `GET /status` | built: the reads, below |
+   | N7 | `POST /flow/say` by charter or subject | built: the reads, below |
    | N2 | `GET /flow/tree` | open |
    | N8 | per-rule advice in the install's answer | open |
    | N12 | the autonomy answerers check | open: stateless, needs a home |
@@ -452,6 +452,38 @@ that exists today on the other, so each can be tested beside the old engine befo
 
    Also to move: the waits at start on the old engine's restore, and `trigger.Check` and
    `trigger.ErrNoOffer`, which the records path uses.
+
+   **N1, N3, N4, N5, N7, the reads: built 2026-12-03.** Where rules run as records these
+   ask no engine. The listing (`GET /charter`) is the root and each head that stands, with
+   the schedules declared at each address and each rule's `trouble`; one rule or one level
+   (`GET /charter/{name}`) and the hint of where a name is are read from the same heads.
+   The status's census is counted off the heads, its flows and what its suspensions hold off
+   the firings' records (one count, `Server.heldAmongFirings`, shared with the flows
+   listing), `fired` is the firings that left their gate for their action since the server
+   started (`obligation.Engine.Fired`), and `firings.failed` is the troubles under the
+   revisions that stand. Words said to what a charter or a subject selects reach the tasks
+   of the firings it covers, each on its runner, as words said to a task by its id do.
+
+   Trouble: the reconciler tells whoever asks (`obligation.Engine.Troubled`) what went
+   wrong at a position and leaves no task to say it, once each: a skip when it is written,
+   a write the store refuses when the record first says so, a spawn that cannot start when
+   the firing moves on. The server keeps the latest of each kind per rule revision, in
+   memory, as the old engine does per rule (`internal/trigger/trouble`); a restart forgets
+   it, as there. A rule installed again corrected is a new revision and reads clean. (The
+   last skip about a subject also stands on the subject, section 4; the listing does not
+   read it, since it is per subject and the listing is per rule.)
+
+   Measured while testing, and as `bind.Rules.Matched` says: a rule is asked about every
+   subject it selects at each commit that changes something it reads, so a rule whose patch
+   cannot be worked out, and so keeps matching, fires and fails again each time another
+   subject under its path changes. The old engine dispatches the same way.
+
+   Tested: `TestWhatGoesWrongAtAFiringIsToldOnce`, `TestFiredCountsFiringsThatLeftTheGateForTheirAction`
+   (obligation); `TestWhatARecordsServerSaysOfItsCharters`, `TestTheStatusAndASayReachAFiringsTask`,
+   and the status in `TestASuspensionCountsAFiringAtItsGate` (viffd). 42 breakages, each
+   noticed (`s5-reads-mutations*.log`); two pieces of code no test could tell from their
+   absence were removed (listing an address from its schedules alone: a schedule's address
+   always has a head; a second dedupe of held subjects).
 
    **N6, the charter check: built 2026-12-03.** Where rules run as records the check makes
    the request an install of the tree with a prune would add, as the install makes it, and
