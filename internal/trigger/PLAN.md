@@ -1,6 +1,6 @@
 # Putting the three designs in place
 
-Status: plan, nothing built. Written 2026-12-02.
+Status: stages 0 to 3 done; see each stage. Written 2026-12-02.
 
 ## Why
 
@@ -109,6 +109,11 @@ Done when: each has a test with its answer known beforehand, including the refus
 rule's owner in person reads none of the granted places; a caller cannot change a request
 it added.
 
+**Done 2026-12-03.** `pkg/entity/sealed.go` and `sealed_test.go`. 2 and 3 are one thing: a
+record that says its node is sealed, which only the system changes, and beneath which a
+place acts as the node's owner. 1 and 4 needed no new code, and are tested. Seven ways of
+breaking the code were tried, and each is noticed by a test.
+
 ## Stage 3. The queue and the heads
 
 `RULE-REVISIONS.md`. A new package, with no engine: add a request, process it, heads, cancel
@@ -118,6 +123,10 @@ calls, which in this stage is a stub that tests set.
 Done when: every statement of the `design/revisions` model is a test against the real store,
 and so is each of its four wrong variants, as a test that the wrong thing is refused; and
 the worked example of section 11 runs as written.
+
+**Done 2026-12-03**, in `internal/trigger/queue`: `RULE-REVISIONS.md`, section 13. The
+checks a charter change is put through today are not in it; the processor takes them as one
+function, filled in at stage 5.
 
 ## Stage 4. The reconciler
 

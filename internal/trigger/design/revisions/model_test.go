@@ -22,7 +22,7 @@ func TestTheSearchLooks(t *testing.T) {
 		want []string
 	}{
 		{"take ignores the head", Wrong{TakeIgnoresHead: true}, []string{"done stays done", "taken only under what stood at the commit matched, and not cancelled"}},
-		{"take ignores a cancel", Wrong{TakeIgnoresCancel: true}, []string{"taken only under what stood at the commit matched, and not cancelled"}},
+		{"take ignores a cancel", Wrong{TakeIgnoresCancel: true}, []string{"done stays done", "taken only under what stood at the commit matched, and not cancelled"}},
 		{"done ignores the cursor", Wrong{DoneIgnoresCursor: true}, []string{"done stays done"}},
 		{"answer not guarded", Wrong{AnswerNotGuarded: true}, []string{"each request is answered once", "the head names an applied rule", "a commit matched under an applied rule", "a record's revision was applied"}},
 	} {
