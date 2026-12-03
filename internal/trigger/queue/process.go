@@ -19,6 +19,12 @@ type Queue struct {
 	// with the error as the reason, whatever the error is: a check that fails the same way
 	// every time must not hold the queue. Nil checks nothing.
 	Check func(Checking) error
+	// Beside is what else the commit that applies a request writes: what a charter arranges
+	// outside the heads, which is to stand exactly while the charter does (its schedules'
+	// records, what its outboxes hold out). It is asked once the check has passed, and what
+	// it answers lands with the request's commit or not at all. An error rejects the request,
+	// as a check's does. It writes nothing under the queue's own places. Nil writes nothing.
+	Beside func(Checking) (Beside, error)
 	// Pace is the engine's side of pacing: how far it has looked and how much it has to do. An
 	// apply waits on it (wait). It is read and decides nothing: it is no condition of any
 	// commit, and nothing of it is kept. Nil is an engine nothing waits for.
@@ -33,6 +39,19 @@ type Queue struct {
 	last  int64     // the commit the engine is to have looked at: the last apply's, or the head when this processor began
 	front int64     // the request at the front of the queue when last asked about
 	since time.Time // since when it has been
+}
+
+// Beside is what a request's commit writes besides the heads.
+type Beside struct {
+	// Write is a tree from the root, merged into the commit's one write.
+	Write entity.Obj
+	// When are conditions of the commit, besides its own: what Write was worked out from.
+	// One that does not hold is a commit that does not land, and the request is decided
+	// again.
+	When []entity.Require
+	// Landed is called once the commit has landed, by the processor that made it. It is for
+	// what is kept in memory only: a crash before it loses nothing a start does not rebuild.
+	Landed func()
 }
 
 // Pace is what the engine says of itself, as of the end of its last round.
@@ -135,6 +154,9 @@ func (q *Queue) Step() (n int64, did bool, waiting string, err error) {
 		q.last = max(q.last, rev)
 		q.mu.Unlock()
 	}
+	if committed && err == nil && c.beside != nil && c.beside.Landed != nil && c.answer.Outcome == Applied {
+		c.beside.Landed()
+	}
 	return n, committed && err == nil, "", err
 }
 
@@ -146,6 +168,25 @@ type commit struct {
 	heads  map[string]entity.Obj
 	marks  []Rev
 	when   []entity.Require
+	beside *Beside // what else an applied request writes, or nil
+}
+
+// merge puts src's tree into dst's: an object into the object that stands at its name, and
+// anything else in its place.
+func merge(dst, src entity.Obj) {
+	for k, v := range src {
+		sub, ok := v.(entity.Obj)
+		if d, stands := dst[k].(entity.Obj); ok && stands {
+			merge(d, sub)
+			continue
+		}
+		if ok {
+			d := entity.Obj{}
+			merge(d, sub)
+			v = d
+		}
+		dst[k] = v
+	}
 }
 
 // decide reads what stands and works out request n's commit. An error is the store not
@@ -299,6 +340,14 @@ func (q *Queue) decide(n int64, req Request) (*commit, error) {
 			return reject(err)
 		}
 	}
+	if q.Beside != nil {
+		b, err := q.Beside(Checking{N: n, By: by, Request: req, Heads: hs, After: after, Store: q.System})
+		if err != nil {
+			return reject(err)
+		}
+		c.beside = &b
+		c.when = append(c.when, b.When...)
+	}
 	c.answer = Answer{Outcome: Applied}
 	return c, nil
 }
@@ -359,7 +408,12 @@ func (c *commit) write(n, done int64) entity.Write {
 		trigger["cancel"] = marks
 	}
 	when := append([]entity.Require{{At: queueRef.At(), Pattern: entity.Obj{"processed": done}.Payload()}}, c.when...)
-	return entity.Write{At: entity.Path{}, Value: entity.Obj{entity.ViffRoot: entity.Obj{"trigger": trigger}}.Payload(), When: when}
+	root := entity.Obj{}
+	if c.beside != nil && c.answer.Outcome == Applied {
+		merge(root, c.beside.Write)
+	}
+	merge(root, entity.Obj{entity.ViffRoot: entity.Obj{"trigger": trigger}})
+	return entity.Write{At: entity.Path{}, Value: root.Payload(), When: when}
 }
 
 // Run processes the queue until ctx ends: each request as it can be taken up, and then the
