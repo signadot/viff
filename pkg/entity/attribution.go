@@ -290,6 +290,8 @@ type permsRecord struct {
 	// (hasChildGrants); a record that says nothing inherits.
 	childGrants    Levels
 	hasChildGrants bool
+	// sealed says only the system changes or removes the node (sealed.go).
+	sealed bool
 }
 
 // UnderField is the field of a perms record naming the node this node is ALSO under, for
@@ -435,6 +437,10 @@ func (a *attributed) Write(w Write) (bool, int64, error) {
 		if err := grantsOnCreate(w, ref); err != nil {
 			return false, 0, err
 		}
+	}
+	// AND NOT A SEALED NODE, whoever owns it or the nodes above it (sealed.go).
+	if err := a.unsealed(w.Principal, w.At, w.Value); err != nil {
+		return false, 0, err
 	}
 	return a.write(w, ref, need, act, !wholeDelete, 0)
 }
@@ -658,10 +664,14 @@ func withRecord(w Write, ref Ref, rec *permsRecord) Write {
 	segs := ref.Segs()
 	value := graft{}
 	value.put(segs, clone(w.Value))
-	value.put(PermsRef(ref).Segs(), Obj{
+	record := Obj{
 		OwnerField:  rec.owner,
 		GrantsField: GrantsPayload(SegsOf(ref), rec.grants),
-	}.Payload())
+	}
+	if rec.sealed {
+		record[SealedField] = true
+	}
+	value.put(PermsRef(ref).Segs(), record.Payload())
 	when := make([]Require, 0, len(w.When)+len(segs)+1)
 	for _, r := range w.When {
 		if r.atOwnPlace() {
@@ -1808,6 +1818,7 @@ func (a *attributed) readable(node *ir.Node, at []string) (*ir.Node, bool, error
 type placeTrie struct {
 	children map[string]*placeTrie
 	below    bool // a grant here covers what is beneath the node and not the node
+	sealed   bool // the node's record says it is sealed (sealed.go)
 }
 
 func (t *placeTrie) add(segs []string, below bool) {
@@ -1846,6 +1857,9 @@ func (a *attributed) places() (*placeTrie, error) {
 		}
 		if ref, err := ParseAddr(key); err == nil {
 			t.add(ref.Segs(), false)
+			if rec.sealed {
+				t.at(ref.Segs()).sealed = true
+			}
 		}
 		for _, g := range rec.grants {
 			t.add(g.At, g.Below)
@@ -2853,6 +2867,9 @@ func parseRecord(key string, payload Payload, root Levels) *permsRecord {
 		slog.Warn("perms: a record's grants do not parse, so it holds out nothing", "record", key, "err", err)
 	}
 	rec := &permsRecord{owner: Str(payload, OwnerField), under: Str(payload, UnderField), grants: grants}
+	if n := ir.Uncomment(Get(payload, SealedField)); n != nil && n.Type == ir.BoolType && n.Bool {
+		rec.sealed = true
+	}
 	rec.childGrants, rec.hasChildGrants, _ = readLevels(payload, ChildGrantsField)
 	if rec.owner != "" && Get(payload, GrantsField) == nil && len(root) > 0 {
 		if ref, err := ParseAddr(key); err == nil {
@@ -2900,6 +2917,22 @@ func (a *attributed) resolve(principal string) (string, error) {
 	rec, err := a.recordAt(ref.String(), false)
 	if err != nil {
 		return "", err
+	}
+	if rec == nil {
+		// A PLACE BENEATH A SEALED NODE ACTS AS THAT NODE'S OWNER. The nearest record above is
+		// refused in general, for the reason above: it is a way to act as whoever owns the
+		// place by having no record. A sealed node's record is not that: it was written with
+		// the node, names who the node was made for, and neither can be changed. A rule
+		// revision is such a place, inside the request that carried it.
+		segs := ref.Segs()
+		for i := len(segs) - 1; i >= 1 && rec == nil; i-- {
+			if rec, err = a.recordAt(RefAt(segs[:i]...).String(), false); err != nil {
+				return "", err
+			}
+		}
+		if rec != nil && !rec.sealed {
+			rec = nil
+		}
 	}
 	if rec == nil || rec.owner == "" {
 		return principal, nil
@@ -3068,6 +3101,10 @@ func CheckTake(s Store, principal string, ref Ref, act string) error {
 // in between is then its maker's by the record their write leaves, which the claim's own
 // absence condition loses to.
 func (a *attributed) mayTake(principal string, ref Ref, act string) (access, error) {
+	// A SEALED NODE'S RECORD IS NOT EDITED, by its owner or anybody above (sealed.go).
+	if err := a.sealedAt(principal, ref); err != nil {
+		return access{}, err
+	}
 	acc, err := a.checkFor(principal, OwnerLevel, ref, act, true)
 	if err != nil || !acc.byGrant {
 		return acc, err

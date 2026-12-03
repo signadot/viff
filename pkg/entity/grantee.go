@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"slices"
 	"fmt"
 	"strings"
 	"unicode"
@@ -82,7 +83,7 @@ const Everyone = "*"
 // `runner:<identity>`, so `via:mirror.runners.viff-runner` would look right and admit no one.
 // The owning packages import this one, so the names are spelled here and a test in viffd holds
 // them to the packages' own.
-var actors = map[string]string{"trigger": "rule", "iods": "", "resolvers": ""}
+var actors = map[string][]string{"trigger": {"rule", "request"}, "iods": nil, "resolvers": nil}
 
 // Grantee is a name in the grammar, parsed: the kind before the colon and what follows it.
 type Grantee struct {
@@ -180,9 +181,10 @@ func viaPath(s string) ([]string, error) {
 	if len(segs) < 2 || segs[0] != ViffRoot {
 		return nil, fmt.Errorf("a place that acts is in viff's own half, viff.<system>...")
 	}
-	kind, acts := actors[segs[1]]
-	if !acts || (kind != "" && len(segs) > 2 && segs[2] != Everyone && segs[2] != kind) {
+	kinds, acts := actors[segs[1]]
+	if !acts || (len(kinds) > 0 && len(segs) > 2 && segs[2] != Everyone && !slices.Contains(kinds, segs[2])) {
 		return nil, fmt.Errorf("nothing acts through %s: a rule acts as mirror.trigger.rule.<name>, "+
+			"a revision of one as a place in the request that carried it, mirror.trigger.request.<n>, "+
 			"a source as mirror.iods.<name>, a resolver as mirror.resolvers.<name>", s)
 	}
 	return segs, nil
