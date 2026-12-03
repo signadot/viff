@@ -41,6 +41,9 @@ import (
 // against a viff instance whose runners are not up yet. Without it, or with `checked`, the check vets as
 // the install does, whenever it is asked.
 func (s *Server) checkCharter(w http.ResponseWriter, r *http.Request) {
+	if s.scopeRefused(w, r) {
+		return
+	}
 	docs, err := codec.ReadNodes(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
