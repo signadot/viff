@@ -1,6 +1,9 @@
 package entity
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // PermsEdit is one change to a node's perms record, worked out and not written: for a caller
 // whose own commit is to carry it, so that what the commit does and what the node holds out
@@ -130,4 +133,31 @@ func OwnerEdit(s Store, ref Ref, principal string) (edit PermsEdit, changes bool
 	at := PermsRef(ref).At()
 	return PermsEdit{Node: ref, At: at, When: Require{At: at, Absent: true},
 		Value: Obj{OwnerField: acc.who, GrantsField: GrantsPayload(SegsOf(ref), grants)}.Payload()}, true, nil
+}
+
+// ForgetEdits is the removal of every perms record at ref and beneath it, where any stands:
+// what a whole delete of ref through an attributed store does after it (forget), for a caller
+// whose own commit REMOVES the node. A record left standing for a node that is gone owns an
+// address nothing stands at, and refuses the next maker there a place that is nobody's.
+func ForgetEdits(s Store, ref Ref) ([]PermsEdit, error) {
+	a, ok := s.(*attributed)
+	if !ok {
+		return nil, nil
+	}
+	recs, err := BelowErr(a.Store, func(r Ref) bool {
+		return r.Name() == ref.String() || strings.HasPrefix(r.Name(), ref.String()+".")
+	}, 1, ViffRoot, PermsSystem, PermsKind)
+	if err != nil {
+		return nil, fmt.Errorf("the perms records at %s: %w", ref, err)
+	}
+	var out []PermsEdit
+	for _, rec := range recs {
+		node, err := ParseAddr(rec.Ref.Name())
+		if err != nil {
+			return nil, fmt.Errorf("the perms record %s: %w", rec.Ref, err)
+		}
+		out = append(out, PermsEdit{Node: node, At: rec.Ref.At(), Value: Removed(),
+			When: Require{At: rec.Ref.At(), Pattern: Exactly(rec.Payload)}})
+	}
+	return out, nil
 }
