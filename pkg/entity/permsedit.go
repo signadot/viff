@@ -161,3 +161,38 @@ func ForgetEdits(s Store, ref Ref) ([]PermsEdit, error) {
 	}
 	return out, nil
 }
+
+// OwnerGrantEdit is GrantEdit at a node that may have no perms record yet, for a caller that
+// would Claim it for principal first: where none stands, the one record names principal its
+// owner, holds out what the default above says, and carries the lines of give besides. One
+// record is one write, so the claim and the grant cannot be two edits in one commit. Where a
+// record stands it is GrantEdit, and principal is not asked about. principal must be able to
+// take the node, as for Claim; a caller that grants anyway asks GrantEdit.
+func OwnerGrantEdit(s Store, ref Ref, principal string, take Levels, give []Grant) (edit PermsEdit, changes bool, err error) {
+	a, ok := s.(*attributed)
+	if !ok {
+		return PermsEdit{}, false, nil
+	}
+	at := PermsRef(ref).At()
+	if _, stands, err := a.Store.Get(PermsRef(ref)); err != nil {
+		return PermsEdit{}, false, fmt.Errorf("the grants at %s: %w", ref, err)
+	} else if stands {
+		return GrantEdit(s, ref, take, give)
+	}
+	for _, g := range give {
+		if err := g.check(); err != nil {
+			return PermsEdit{}, false, err
+		}
+	}
+	acc, err := a.mayTake(principal, ref, "taking it")
+	if err != nil {
+		return PermsEdit{}, false, err
+	}
+	grants, err := a.childGrants(ref)
+	if err != nil {
+		return PermsEdit{}, false, fmt.Errorf("the owner of %s: %w", ref, err)
+	}
+	grants = append(grants, give...)
+	return PermsEdit{Node: ref, At: at, When: Require{At: at, Absent: true},
+		Value: Obj{OwnerField: acc.who, GrantsField: GrantsPayload(SegsOf(ref), grants)}.Payload()}, true, nil
+}

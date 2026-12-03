@@ -290,3 +290,75 @@ func TestForgetEditsLeaveWithTheCommitThatRemovesTheNode(t *testing.T) {
 		t.Errorf("forgetting a node with no records: %d edits (%v)", len(edits), err)
 	}
 }
+
+// A place with no perms record is taken for its principal and holds a line out besides, in one
+// record and so one commit; where a record stands the line is added to it and whose the place
+// is does not change; and a principal who may not take the place is refused.
+func TestAnOwnerGrantEditIsOneRecord(t *testing.T) {
+	const ana, ben, io = "user:ana@example.com", "user:ben@example.com", "user:io@example.com"
+	system := entity.As(entitytest.OpenStore(t), entity.SystemDefault)
+	if _, _, err := entity.As(system, ana).Write(entity.Write{At: entity.RefAt("demo").At(), Value: entity.Obj{}.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := entity.Claim(system, entity.RefAt("demo"), ana); err != nil {
+		t.Fatal(err)
+	}
+	levels := entity.Levels{entity.Read: {io}, entity.OwnerLevel: {io}}
+	line := func(box entity.Ref) []entity.Grant {
+		return []entity.Grant{{At: box.Segs(), Below: true, To: levels}}
+	}
+	makes := func(who string, at entity.Ref) bool {
+		t.Helper()
+		_, _, err := entity.As(system, who).Write(entity.Write{At: at.At(), Value: entity.Obj{"by": who}.Payload()})
+		if err != nil && !errors.Is(err, entity.ErrForbidden) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	commit := func(e entity.PermsEdit) {
+		t.Helper()
+		if ok, _, err := system.Write(entity.Write{At: entity.Path{}, When: []entity.Require{e.When}, Value: e.Nested().Payload()}); err != nil || !ok {
+			t.Fatalf("the commit carrying the edit: %v %v", ok, err)
+		}
+		e.Landed(system)
+	}
+	// No record: taken for ana, and held out to the io beneath.
+	fresh := entity.RefAt("demo", "out")
+	if _, stands, _ := system.Get(entity.PermsRef(fresh)); stands {
+		t.Fatal("the place has a record before anything is asked: this test shows nothing")
+	}
+	e, changes, err := entity.OwnerGrantEdit(system, fresh, ana, levels, line(fresh))
+	if err != nil || !changes {
+		t.Fatalf("the edit at a place with no record: changes=%v err=%v", changes, err)
+	}
+	commit(e)
+	if owner, err := entity.OwnerOf(system, fresh); err != nil || owner != ana {
+		t.Errorf("the place is %q's (%v), want %s", owner, err, ana)
+	}
+	if !makes(io, entity.RefAt("demo", "out", "m1")) || makes(ben, entity.RefAt("demo", "out", "m2")) {
+		t.Error("beneath the outbox: the io is refused, or a stranger is not")
+	}
+	// A record stands, ben's: the line is added, and it is still ben's.
+	theirs := entity.RefAt("commons2")
+	if _, _, err := entity.As(system, ben).Write(entity.Write{At: theirs.At(), Value: entity.Obj{}.Payload()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := entity.Claim(system, theirs, ben); err != nil {
+		t.Fatal(err)
+	}
+	e, changes, err = entity.OwnerGrantEdit(system, theirs, ana, levels, line(theirs))
+	if err != nil || !changes {
+		t.Fatalf("the edit at a place with a record: changes=%v err=%v", changes, err)
+	}
+	commit(e)
+	if owner, err := entity.OwnerOf(system, theirs); err != nil || owner != ben {
+		t.Errorf("the place with a record is %q's (%v), want %s still", owner, err, ben)
+	}
+	if !makes(io, entity.RefAt("commons2", "m1")) {
+		t.Error("the io is refused beneath a place whose record gained its line")
+	}
+	// ben may not take a place under ana's.
+	if _, _, err := entity.OwnerGrantEdit(system, entity.RefAt("demo", "out2"), ben, levels, line(entity.RefAt("demo", "out2"))); !errors.Is(err, entity.ErrForbidden) {
+		t.Errorf("taking a place under somebody else's: %v, want it refused", err)
+	}
+}
