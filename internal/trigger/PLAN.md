@@ -1,6 +1,6 @@
 # Putting the three designs in place
 
-Status: stages 0 to 3 done; see each stage. Written 2026-12-02.
+Status: stages 0 to 3 done, and stage 4 against stand-ins; see each stage. Written 2026-12-02.
 
 ## Why
 
@@ -152,6 +152,12 @@ For every step, three kinds of test:
 Done when: every row of sections 7 and 8, and every row of "what else can happen" in
 section 11, is a test that passes; and every one of the model's nine wrong variants is a
 test that the code refuses to do the wrong thing.
+
+**Done 2026-12-03, against stand-ins**, in `internal/trigger/obligation`:
+`OBLIGATION-RECORD.md`, section 14. Every row of sections 7, 8 and 11 is a test, and so is
+each wrong variant; the whole model is replayed against the store. What a rule says, the
+runners and the asks are three interfaces the tests fill with stand-ins. The real ones are
+not written: they are the first part of stage 5.
 
 ## Stage 5. The switch
 
