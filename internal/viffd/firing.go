@@ -6,13 +6,13 @@ import (
 	"os"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/bind"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/runner"
 )
@@ -51,7 +51,7 @@ func (s *Server) newFirings() *firings {
 	checks := bind.Checks{
 		Vet: func(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
 			rs []rules.Trigger, offer func(runner.Launch) error) (map[string]string, error) {
-			return trigger.CheckHeld(store, confine, reads, as, levels, rs, offer, trigger.RunnersChecked)
+			return vet.Held(store, confine, reads, as, levels, rs, offer, vet.RunnersChecked)
 		},
 		Offer: s.offerCheck(),
 	}

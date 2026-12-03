@@ -1,7 +1,9 @@
 # The firing obligation as one durable record
 
 Status: the reconciler is built and tested against stand-ins for rules, runners and asks
-(section 14); viffd does not use it yet. Written 2026-12-02. Section 13 has the decisions and
+(section 14), and with the real ones (sections 15 to 17); a viffd made `WithReconciler` runs
+it beside the old engine (section 18), and no server is made so by default. Section 18 has a
+defect found there, not fixed. Written 2026-12-02. Section 13 has the decisions and
 what is still to confirm.
 
 This is written from first principles, not from the code as it stands, except where it says
@@ -1034,3 +1036,51 @@ store and its answer route):
   before `settle`, which is not changed. Not tested on this path.
 - **The clock after a restart** is armed by the start as today (`armDeadlines`), and by the
   first look of an engine at each open ask. Not tested across a restart here.
+
+## 18. In viffd, as built (2026-12-03)
+
+A server made `WithReconciler` runs one queue processor and one reconciler over its root
+store, beside the old engine (`internal/viffd/firing.go`). Without the option nothing runs
+differently. `PLAN.md`, stage 5, items 5 and 6, has what was built and tested, piece by piece.
+
+- **The loop.** The queue is stepped every 20ms. The reconciler walks a round when the store
+  has a commit it has not looked at, again at once after a round that did something, and
+  every second besides.
+- **The start** leaves to the reconciler the tasks that firing obligation records name, and
+  the asks that name a firing.
+- **The charter commands** add a request and wait for its answer
+  (`internal/viffd/firingcharter.go`). **The views** read the records
+  (`internal/viffd/firingviews.go`).
+- **The queue's check** is today's vetting (`internal/trigger/vet`), and who may change what
+  stands (`bind.Checks`).
+
+**Found here, not fixed: two rules that keep matching one subject never settle.** Section 4
+has a firing's write leave its mark on the subject, and says a rule is not woken by its own
+bookkeeping there. It is woken by another rule's. So two rules whose conditions still hold
+after they act, such as two with a path and no value, fire about the subject in turn for
+ever. Today's engine settles, because a patch that changes nothing writes nothing. The model
+in `design/firing` has one rule and one subject, and does not show it. While they go round,
+the reconciler is never caught up and the queue, which waits for it, applies nothing: not
+even the uninstall of those rules. The reproduction is
+`TestTwoRulesThatKeepMatchingOneSubjectSettle` in viffd, skipped. In an experiment, put back,
+no rule was woken by a commit that changed only bookkeeping under `@sys.charter`, and the
+same charter settled after two firings each. Two decisions are open, and are Scott's: what
+wakes a rule, and whether the queue should wait on a reconciler that may never be caught up.
+
+**Not as the design said, or not as today.** Each is Scott's to change.
+
+- **The old engine still runs**, and still holds the base charter and the system charters,
+  which the server installs itself.
+- **Only the root store.** A scope has a store and an engine of its own today; neither
+  design says what a scope is to the queue. A scope's charter is refused.
+- **Refused by name, changing nothing**: a charter a task installs, a schedule in a charter
+  file, a charter's `ttl`, `sends`, and an operator's hold on one task of a firing's. None
+  has a place in the queue's design or the record's; the last has a line in section 1 and
+  nothing after it.
+- **Who may change what stands** was not in either design. As built: a rule revision by its
+  owner, as a rule today; a level or a declaration by the owner of the charter's address.
+- **A suspension holds while somebody holds it.** Today it holds only while one of its
+  holders may hold the rule, asked each time.
+- **An uninstall answers when the request is applied**, and its rules' tasks are cancelled
+  after. Today it waits for them to end.
+- **Not shown**: troubles in the listing, the flow tree, `held` on a rule.

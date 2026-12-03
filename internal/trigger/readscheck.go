@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"go.viff.dev/viff/internal/trigger/match"
-	"go.viff.dev/viff/internal/trigger/rules"
 )
 
 // SetReads declares the subtrees this engine's charter may read outside its own confinement.
@@ -27,40 +26,6 @@ func (e *Engine) Reads() []match.Subtree {
 	e.readsMu.Lock()
 	defer e.readsMu.Unlock()
 	return append([]match.Subtree(nil), e.reads...)
-}
-
-// readable is everything this engine may read: its own address, and what it declares it reads.
-//
-// Its own address is always readable and is never written down — a package reading what it
-// wrote is not a dependency on anybody, and requiring it to be declared would make every
-// charter carry a line that says nothing.
-func (e *Engine) readable() match.Matches {
-	out := match.Matches{e.confine.Match()}
-	for _, im := range e.Reads() {
-		out = append(out, im.Match())
-	}
-	return out
-}
-
-// checkReads refuses a rule that reads outside what its package declares.
-//
-// Unconfined engines are unchecked: baseline has no address to be outside of, and a charter that
-// may write anywhere has nothing a reads graph would tell anybody.
-func (e *Engine) checkReads(t rules.Trigger) error {
-	if !e.confine.Confined() {
-		return nil
-	}
-	allowed := e.readable()
-	for _, st := range t.OutsideReads() {
-		if allowed.Contains(st.Match()) {
-			continue
-		}
-		return fmt.Errorf("rule %q reads %s, which %s does not declare: a charter installed at an "+
-			"address reads inside it and what it declares, so that the graph over packages can be "+
-			"checked for a cycle. Add it: `reads: [%s]`%s",
-			t.Name, st.ReadText(), e.confine, st.Stamp(), match.ReadsHint(e.Reads()))
-	}
-	return nil
 }
 
 // RecheckReads asks the reads check of every rule already installed, which is what an operator
