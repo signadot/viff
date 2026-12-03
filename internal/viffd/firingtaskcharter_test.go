@@ -6,7 +6,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -197,8 +199,8 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		t.Fatalf("the rule stands at revision %d, want the narrower request's %d", rev().N, n)
 	}
 	open("two")
-	// What is refused starts no task: the position ends failed with the reason, which the rule's
-	// onFailed writes on the subject.
+	// What is refused is never started: the position ends failed with the reason, which the
+	// rule's onFailed writes on the subject.
 	var stage, why string
 	eventually(t, "the firing about two ended", func() bool {
 		pr, _, _ := system.Get(entity.RefAt("repos", "r", "task", "pr", "two"))
@@ -207,6 +209,10 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 	})
 	if stage != "broken" || !strings.Contains(why, "installed by task installer") || !strings.Contains(why, "environment.systems.network") {
 		t.Errorf("a firing beyond the task left the subject %s: %q, want it broken, naming the task and the network", stage, why)
+	}
+	// And the task that could not be started has its record, failed, with the same reason.
+	if status, said := firingTaskOf(t, srv, "two"); status != "failed" || !strings.Contains(said, "installed by task installer") {
+		t.Errorf("the refused task's record is %s: %q, want it failed naming the task", status, said)
 	}
 
 	// Its owner installs the same rule over it: theirs, held by nothing the task was.
@@ -277,4 +283,58 @@ func codecString(t *testing.T, p entity.Payload) string {
 		t.Fatal(err)
 	}
 	return b.String()
+}
+
+// A spawn that is refused leaves the record of the task it would have started, failed, with
+// the reason, where the rule has no onFailed to read it: the firing's record goes, and the
+// refusal is on record all the same.
+func TestARefusedSpawnLeavesAFailedTaskWhereTheRuleHasNoOnFailed(t *testing.T) {
+	srv, _, system := recordsServer(t)
+	def, err := codec.ParseNode([]byte(`name: build
+condition: {subject: {path: "demo.pr.*", value: {stage: open}}}
+action:
+  patch: {stage: started}
+  spawn: {script: "true", environment: {systems: {network: {mode: open}}}}
+`), codec.Tony)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Installed, as it were, by a task that could hand on nothing: the spawn is beyond it.
+	n, err := queue.Add(system, "user:"+ali, queue.Request{Kind: queue.Apply, At: "demo",
+		Charters: map[string]queue.Charter{"demo": {Rules: map[string]entity.Payload{"build": def}}},
+		Task:     "installer", Within: entity.Obj{"systems": entity.Obj{}}.Payload()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := queue.Wait(t.Context(), system, n, 10*time.Millisecond); err != nil || a.Outcome != queue.Applied {
+		t.Fatalf("the request was answered %+v, %v", a, err)
+	}
+	var failed []entity.Entity
+	eventually(t, "the refused task's record", func() bool {
+		failed = failed[:0]
+		for _, e := range entity.Below(srv.Store, mirror.IsTaskish, 2, entity.ViffRoot, mirror.System) {
+			if e.Ref.Under(entity.ViffRoot, mirror.System, mirror.InstanceKind) && entity.Str(e.Payload, "status") == "failed" {
+				failed = append(failed, e)
+			}
+		}
+		return len(failed) > 0
+	})
+	eventually(t, "the firing's record gone", func() bool {
+		recs, err := obligation.Records(system)
+		return err == nil && len(recs) == 0
+	})
+	if len(failed) != 1 {
+		t.Fatalf("%d failed task records, want the one", len(failed))
+	}
+	got := failed[0].Payload
+	if why := entity.Str(got, "err"); !strings.Contains(why, "installed by task installer") || !strings.Contains(why, "environment.systems.network") {
+		t.Errorf("the refused task's record says %q, want the task and the network named", why)
+	}
+	if entity.Str(got, "flow") != entity.RefAt("demo", "pr", "1").String() || entity.Str(got, "chain") != "build" || entity.Str(got, "runner") != "" || entity.Str(got, "ended") == "" {
+		t.Errorf("the refused task's record is %s; want it about demo.pr.1, of the rule build, on no runner, and ended",
+			strings.ReplaceAll(codecString(t, got), "\n", " | "))
+	}
+	if got := stageOf(t, system, "1"); got != "started" {
+		t.Errorf("the subject is at %v, want started: the rule's patch was made before its spawn was refused", got)
+	}
 }

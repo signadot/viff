@@ -170,7 +170,8 @@ func TestARealRulesTaskIsStartedFollowedAndItsHookRun(t *testing.T) {
 				t.Errorf("demo.pr.3 failed without starting, saying %q; want why no runner took it", why)
 			}
 			// The tasks' records: one for each task that was started, named by the firing, saying
-			// its chain, its subject and the runner that ran it. What was refused has none.
+			// its chain, its subject and the runner that ran it. What was refused has one too,
+			// failed, and on no runner (decided 2026-12-03: a refusal is on record).
 			tasks := entity.Below(w.system, mirror.IsTaskish, 2, entity.ViffRoot, mirror.System)
 			got := map[string]string{}
 			for _, e := range tasks {
@@ -184,8 +185,9 @@ func TestARealRulesTaskIsStartedFollowedAndItsHookRun(t *testing.T) {
 				}
 			}
 			want := map[string]string{
-				"ok":    string(task.Done) + ` demo.pr."1" runner=true`,
-				"fails": string(task.Failed) + ` demo.pr."2" runner=true`,
+				"ok":      string(task.Done) + ` demo.pr."1" runner=true`,
+				"fails":   string(task.Failed) + ` demo.pr."2" runner=true`,
+				"nowhere": string(task.Failed) + ` demo.pr."3" runner=false`,
 			}
 			for chain, w := range want {
 				if got[chain] != w {
