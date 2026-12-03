@@ -54,6 +54,7 @@ func (s *Server) newFirings() *firings {
 			return vet.Held(store, confine, reads, as, levels, rs, offer, vet.RunnersChecked)
 		},
 		Offer: s.offerCheck(),
+		Sends: func(to string) bool { _, ok := ioFor(s.Store, to); return ok },
 	}
 	f.queue = &queue.Queue{System: system, Check: checks.Check, Pace: f.engine.Pace, Beside: s.beside}
 	return f

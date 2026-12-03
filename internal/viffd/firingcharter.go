@@ -96,7 +96,7 @@ func charterOf(g charterGroup) (queue.Charter, error) {
 			}
 			switch key.String {
 			case send.SendsField:
-				return c, errNotAsRecords{"a charter's sends"}
+				decl[send.SendsField] = n.Values[i].DeepCopy()
 			case charter.ReadsField:
 				decl[charter.ReadsField] = n.Values[i].DeepCopy()
 			}
@@ -307,6 +307,7 @@ type queuedCharter struct {
 	rules  []rules.Trigger
 	levels []strata.Stratum
 	reads  []match.Subtree
+	sends  []send.Send // as resolved: `from` under the charter's address
 }
 
 // queuedCharters is the charters that stand where rules run as records, by address; nothing
@@ -351,6 +352,9 @@ func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
 			if q.reads, err = match.ReadsFromNode(h.Declare); err != nil {
 				return nil, fmt.Errorf("the declaration at %q: %w", at, err)
 			}
+			if q.sends, err = send.FromNode(h.Declare, at); err != nil {
+				return nil, fmt.Errorf("the declaration at %q: %w", at, err)
+			}
 		}
 		out[at] = q
 	}
@@ -374,6 +378,7 @@ func (q queuedCharter) fill(node *charterNode, at string, susp *suspend.Table) e
 			node.reads = []string{}
 		}
 	}
+	node.sends = append(node.sends, relativeSends(q.sends, at)...)
 	// Added to the lists as they stand, so that the marks on what the old engine listed stay.
 	var err error
 	before := 0
