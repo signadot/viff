@@ -3204,28 +3204,7 @@ func Revoke(s Store, ref Ref, levels Levels) error {
 			return nil // nothing held out here to take back
 		}
 		grants, _ := readGrants(SegsOf(ref), cur.Payload)
-		kept := make([]Grant, 0, len(grants))
-		for _, g := range grants {
-			to := map[Level][]string{}
-			for level, names := range g.To {
-				gone := map[string]bool{}
-				for _, n := range levels[level] {
-					gone[n] = true
-				}
-				var rest []string
-				for _, n := range names {
-					if !gone[n] {
-						rest = append(rest, n)
-					}
-				}
-				if len(rest) > 0 {
-					to[level] = rest
-				}
-			}
-			if len(to) > 0 {
-				kept = append(kept, Grant{At: g.At, Below: g.Below, To: to})
-			}
-		}
+		kept := withoutGrantees(grants, levels)
 		// Written OVER what stands (GrantsOver): a line that lost its last grantee leaves, the
 		// ones beneath it move up, and a level taken off a line is gone from it — none of which
 		// a plain array write does, since it merges by position.
