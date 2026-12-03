@@ -303,6 +303,39 @@ that exists today on the other, so each can be tested beside the old engine befo
    are tests of the old engine's insides and go with it; those that say what a charter does
    are kept and listed where they change.
 
+   **Not done, and not to be done until the decisions above are made.** The old engine still
+   runs in every server, and with `WithReconciler` it still holds the base charter and the
+   system charters. Removing it now would remove, with nothing in their place: scopes, a
+   charter a task installs, a charter's `ttl` and `sends`, the base and system charters, an
+   operator's hold on one task, troubles in the listing, and the flow tree. And the
+   reconciler has a defect today's engine does not have (two rules that keep matching one
+   subject, above). So the option stays off by default, and no test of the old engine was
+   removed or changed.
+
+   Done towards it, changing nothing in what either engine does:
+
+   a. **The checks an install makes of a rule are a package of their own**,
+      `internal/trigger/vet`: `vet.Charter{Store, Confine, Reads, Strata, Offer}.Rule`, the
+      level discipline, the confinement, the reads, the answerers, a level joining an
+      ordering (`Joins`), and the charter check with no engine (`Held`). They were methods
+      of the old engine that read five of its fields; the code was moved by a script, not
+      retyped, and the old engine asks them through wrappers (`internal/trigger/vetting.go`).
+      The queue's check (`bind.Checks.Vet`, filled in `viffd/firing.go`) and its test no
+      longer go through the old engine's package. The old engine's suite, `bind`'s and
+      viffd's pass. The moved checks and the wrappers were broken eighteen ways
+      (`s5-6a-mutations.log`): fifteen noticed by the old engine's suite and `bind`'s, two
+      more only by viffd's (nothing reserved; any read declared), one only by a test added
+      to `vet` (the check's levels as a set), which is itself broken nine ways, each noticed.
+      **One is noticed by nothing, and was not before the move either**: where the check of
+      a gate's answerers cannot read the store, `vet.Charter.Rule` means to hold the rule for
+      a read, but the check under it (`asking.CheckAnswerers`) drops the read's error and
+      says "nothing stands at" the place, so the rule is refused and the branch that holds
+      is never taken. Left as it was.
+
+   What viffd still takes from the old engine's package, to be replaced before it can go:
+   67 of its methods, called from the server; 26 of viffd's test files drive it; and
+   `CheckAutonomyAnswerers`, which is now `vet.AutonomyAnswerers` behind a wrapper.
+
 ## Stage 6. The docs
 
 A pass over the docs which updates the reference material with the full designs and

@@ -33,9 +33,8 @@ import (
 	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
-	"go.viff.dev/viff/internal/trigger/refs"
-	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -114,7 +113,7 @@ func (e *Engine) InstallStratumAs(ctx context.Context, as string, s strata.Strat
 	if !ok {
 		return e.addStratumTaking(ctx, s, as, true)
 	}
-	if old.Level == s.Level && matchesText(old.Match) == matchesText(s.Match) {
+	if old.Level == s.Level && vet.MatchesText(old.Match) == vet.MatchesText(s.Match) {
 		return nil // the same level, declared again: the file has been applied twice
 	}
 	// Asked before anything moves, for the reason InstallTriggerAs asks: the swap writes the
@@ -170,7 +169,7 @@ func (e *Engine) replaceStratum(ctx context.Context, old, s strata.Stratum, as s
 	if err := e.recheckLevels(); err != nil {
 		e.swapStratum(old)
 		return fmt.Errorf("stratum %q cannot become level %d %s (it is level %d %s): %w",
-			s.Name, s.Level, matchesText(s.Match), old.Level, matchesText(old.Match), err)
+			s.Name, s.Level, vet.MatchesText(s.Match), old.Level, vet.MatchesText(old.Match), err)
 	}
 	// WRITTEN OVER. The spec is stored raw, so the write replaces it whole — a match that lost a
 	// dimension does not keep it — and nothing is deleted first: a delete would take the
@@ -214,40 +213,6 @@ func (e *Engine) recheckLevels() error {
 		if _, err := e.checkLevels(t); err != nil {
 			return fmt.Errorf("rule %q no longer fits: %w — it is installed, so change the level to "+
 				"keep it, or remove the rule first", t.Name, err)
-		}
-	}
-	return nil
-}
-
-// checkStrataSetLocked asks the two properties that are about the ORDERING s is joining rather
-// than about s itself: a name already taken, a level already held, and an overlap. Called with
-// trigMu HELD, so the check and the append or swap that follows it are one step.
-//
-// `replacing` names the stratum s stands in for, and is skipped: an edited level is not its own
-// neighbour, so comparing it with what it replaces would report every edit as a duplicate level.
-// Empty for a fresh install, where a name already there is the refusal.
-func (e *Engine) checkStrataSetLocked(s strata.Stratum, replacing string) error {
-	for _, x := range e.strata {
-		if replacing != "" && x.Name == replacing {
-			continue
-		}
-		if x.Name == s.Name {
-			return fmt.Errorf("stratum %q already exists (remove it first)", s.Name)
-		}
-		// The level is the ordering, and two strata holding one have not said which comes
-		// first. Refused rather than resolved: neither answer is the author's, and "strictly
-		// higher" stops being a question with one answer the moment it is ambiguous.
-		if x.Level == s.Level {
-			return fmt.Errorf("stratum %q wants level %d, which %q already holds: the level IS "+
-				"the ordering, so two strata at one level do not say which comes first. Give it "+
-				"its own (the gaps are there to be used)", s.Name, s.Level, x.Name)
-		}
-		// Without disjointness the ordering is vacuous: an entity landing in the intersection
-		// of two strata is both above and at, and a derive into it has two answers.
-		if match.Matches(x.Match).Overlaps(s.Match) {
-			return fmt.Errorf("stratum %q overlaps %q: an entity matching both would be at two "+
-				"levels at once, and \"strictly higher\" would have two answers for it. Strata "+
-				"must be pairwise disjoint", s.Name, x.Name)
 		}
 	}
 	return nil
@@ -452,139 +417,8 @@ func stratumOf(rec charter.Record) (strata.Stratum, error) {
 	return s, nil
 }
 
-// checkLevels is the level discipline at install: check #1 over the rule's subject, and check #2
-// over every derive in its action tree.
-//
-// It returns (installed, error). Not installed and no error is the DORMANT case — the rule names
-// a stratum that is not here yet — which is held rather than refused so that the order of two
-// independent installs does not matter. That is the property one-entity-per-rule exists to
-// protect, and refusing here would spend it.
-func (e *Engine) checkLevels(t rules.Trigger) (bool, error) {
-	if t.Stratum == "" {
-		// The implicit stratum: no pattern, so check #1 is vacuous, which is exactly today's
-		// semantics for a charter that declares no strata.
-		//
-		// A derive from here is REFUSED, though, and this is the one place the implicit stratum
-		// is not simply permissive. Check #2 wants a STRICTLY HIGHER stratum and an unstratified
-		// rule has no level, so the question has no answer rather than a lenient one. Reading it
-		// leniently would hand back the unchecked cross-entity write in the first release that
-		// has the feature — and a derive is the whole reason the ordering exists.
-		if d := t.Action.AllDerives(); len(d) > 0 {
-			return false, fmt.Errorf("action derives into %s but the rule declares no `stratum:`: "+
-				"a derive must land STRICTLY ABOVE the rule that writes it, and a rule outside "+
-				"the ordering has no level to be above. Put the rule in a stratum", d[0].Addr())
-		}
-		return true, nil
-	}
-	st, ok := e.stratum(t.Stratum)
-	if !ok {
-		return false, nil // dormant: held until its stratum arrives
-	}
-	if !match.Matches(st.Match).Contains(t.Condition.Subject) {
-		return false, fmt.Errorf("subject %s is outside stratum %q (%s): a rule acts on what it "+
-			"selects, and a stratum's pattern says which subjects it owns — a rule reaching past "+
-			"it is acting at a level it did not declare",
-			match.SubjectText(t.Condition.Subject), st.Name, matchesText(st.Match))
-	}
-	// A path read inside a DERIVE must resolve at or below this rule's own level. Derive
-	// inertness rests on the levels above being unable to influence what a derive writes, and a
-	// read reaching upward is precisely how they would: the thing above changes, the derive
-	// writes different bytes, the level above wakes, and it goes round — across a level, which
-	// is the cycle the ordering exists to exclude. At or below cannot do that, because an entity
-	// there is written only by rules at that level or derived into from below it.
-	//
-	// A patch is unconstrained: nothing downstream depends on a patch being reproducible.
-	for _, d := range t.Action.AllDerives() {
-		targets, err := refs.ReadTargets(d.Payload)
-		if err != nil {
-			return false, err // shape; Action.validate says it better, but this path sees hooks too
-		}
-		for _, rt := range targets {
-			at := e.stratumFor(rt.Place())
-			if at == nil {
-				return false, fmt.Errorf("derive into %s reads %s, which is in no stratum: a read "+
-					"inside a derive has to be at or below the rule's own level, and an entity "+
-					"outside the ordering has no level to compare. Put it in a stratum, or move the "+
-					"read into the `patch`, where nothing constrains it", d.Addr(), rt)
-			}
-			if at.Level > st.Level {
-				return false, fmt.Errorf("derive into %s reads %s, which is in stratum %q (level %d), "+
-					"above %q (level %d): a derive may READ at or below its own level and no higher. "+
-					"Reading upward is how a level above would change what this derive writes, and a "+
-					"derive that writes something new every lap wakes that level again — a cycle "+
-					"across a level, which is what the ordering rules out. A `patch` may read it",
-					d.Addr(), rt, at.Name, at.Level, st.Name, st.Level)
-			}
-		}
-	}
-	above := e.strataAbove(st.Level)
-	for _, d := range t.Action.AllDerives() {
-		target := d.Match()
-		var landed *strata.Stratum
-		for i := range above {
-			if match.Matches(above[i].Match).Contains(target) {
-				landed = &above[i]
-				break
-			}
-		}
-		if landed == nil {
-			// Told apart deliberately: landing nowhere is a missing stratum, landing at or below
-			// is a cycle waiting to happen, and they are different mistakes to have made.
-			if at := e.stratumFor(target); at != nil {
-				return false, fmt.Errorf("derive into %s lands in stratum %q (level %d), which is "+
-					"not above %q (level %d): a derive must strictly increase level — that is what "+
-					"makes a cascade finite, and a derive sideways or downward is a cycle the "+
-					"ordering was supposed to rule out",
-					d.Addr(), at.Name, at.Level, st.Name, st.Level)
-			}
-			return false, fmt.Errorf("derive into %s matches no stratum: every derived entity has "+
-				"to belong to a level, and there is none that owns %s (declared strata: %s)",
-				d.Addr(), d.Addr(), strataText(e.Strata()))
-		}
-	}
-	return true, nil
-}
-
-// strataAbove returns the strata strictly above a level, nearest first — so a derive lands in
-// the LOWEST stratum that owns it, which is the only answer disjointness leaves anyway.
-func (e *Engine) strataAbove(level int) []strata.Stratum {
-	var out []strata.Stratum
-	for _, s := range e.Strata() {
-		if s.Level > level {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// stratumFor finds the stratum owning a target, at any level — used only to say a better thing
-// about a derive that landed in the wrong place.
-func (e *Engine) stratumFor(target match.Match) *strata.Stratum {
-	all := e.Strata()
-	return strata.For(all, target)
-}
-
 // stratumForLocked is stratumFor for a caller already holding trigMu — Strata takes it.
 func (e *Engine) stratumForLocked(target match.Match) *strata.Stratum {
 	all := append([]strata.Stratum(nil), e.strata...)
 	return strata.For(all, target)
-}
-
-func matchesText(ms []match.Match) string {
-	parts := make([]string, 0, len(ms))
-	for _, m := range ms {
-		parts = append(parts, match.SubjectText(m))
-	}
-	return fmt.Sprintf("%v", parts)
-}
-
-func strataText(all []strata.Stratum) string {
-	if len(all) == 0 {
-		return "none"
-	}
-	parts := make([]string, 0, len(all))
-	for _, s := range all {
-		parts = append(parts, fmt.Sprintf("%s=%d %s", s.Name, s.Level, matchesText(s.Match)))
-	}
-	return fmt.Sprintf("%v", parts)
 }

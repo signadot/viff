@@ -10,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -399,7 +400,7 @@ func (e *Engine) placeStratumRecord(rec charter.Record) {
 	}
 	e.trigMu.Lock()
 	if old, stands := e.stratumLocked(s.Name); stands {
-		if old.Level == s.Level && matchesText(old.Match) == matchesText(s.Match) {
+		if old.Level == s.Level && vet.MatchesText(old.Match) == vet.MatchesText(s.Match) {
 			e.trigMu.Unlock()
 			return
 		}

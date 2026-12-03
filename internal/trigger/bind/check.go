@@ -20,7 +20,7 @@ import (
 type Checks struct {
 	// Vet is today's vetting of a charter's rules, all of one owner, against its levels: it
 	// refuses with an error, and says of each rule it would hold what that rule waits for. It
-	// is trigger.CheckHeld with the runners checked, given here because nothing below the
+	// is vet.Held with the runners checked, given here because nothing below the
 	// engine's package imports it.
 	Vet func(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
 		rules []rules.Trigger, offer func(runner.Launch) error) (held map[string]string, err error)

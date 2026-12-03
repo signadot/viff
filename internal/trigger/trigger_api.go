@@ -2,12 +2,9 @@ package trigger
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/asking"
@@ -16,7 +13,6 @@ import (
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/task"
 )
 
@@ -217,202 +213,6 @@ func (e *Engine) removeTrigger(ctx context.Context, principal, name string) (boo
 	return stood, e.followed(ctx, rev, func() { e.unplace(name) })
 }
 
-// vet is every check an install makes of a rule, and changes nothing. A rule that fails one
-// is REFUSED, with the error; one that passes them all is admitted, with no hold; and one whose
-// checks cannot all be made yet is HELD, with the cause that can clear (reconcile.go) — its
-// stratum not installed, a read that did not happen, and, where runners says the runners are
-// still to come, no runner offering its spawn. A refusal outranks a hold: a rule wrong in some
-// way that waiting will not cure is told about THAT.
-func (e *Engine) vet(t rules.Trigger, as string, runners Runners) (*cause, error) {
-	var hold *cause
-	holdFor := func(c cause) {
-		if hold == nil {
-			hold = &c
-		}
-	}
-	if err := ids.ValidName(t.Name); err != nil {
-		return nil, err
-	}
-	// A RULE THAT COULD NEVER MATCH IS REFUSED, not installed silent. The perms mirror is the
-	// system's, with no read held out on it, so a rule reading it matches nothing unless it is
-	// the system's own — and the one that should read it is exactly that one: a system charter
-	// watching policy change. Anybody else's is told so here rather than left to wonder.
-	if entity.PolicyOf(e.store) != nil {
-		for _, st := range t.Reads() {
-			if p := st.Path(); len(p) >= 2 && p[0] == entity.ViffRoot && p[1] == entity.PermsSystem {
-				ok, err := entity.Holds(e.store, as, entity.Read, entity.ViffRef(entity.PermsSystem))
-				if err != nil {
-					holdFor(cause{causeRead, err.Error()})
-				} else if !ok {
-					return nil, fmt.Errorf("trigger %q reads %s, which is the perms mirror: it is the "+
-						"system's and held out to nobody, so a rule of anyone else's reading it "+
-						"would never match. Policy is watched by the system's own charter", t.Name,
-						entity.JoinSegs(p))
-				}
-			}
-		}
-	}
-	if err := e.checkAnswerers(t); err != nil {
-		if !entity.IsUnread(err) {
-			return nil, err
-		}
-		holdFor(cause{causeRead, err.Error()})
-	}
-	if err := t.Condition.Validate(); err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	if err := t.Action.Validate(); err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	// AGAINST WHAT THE RUNNERS OFFER, where the author is present: a spawn a runner offers and
-	// none takes — a model none takes, repos on a forge none has, an environment over every
-	// ceiling — is refused here, with the offers named, rather than failing at its first firing.
-	// A spawn NO RUNNER OFFERS (ErrNoOffer) is refused the same, unless the caller says the
-	// runner may be still to come (RunnersToCome), as the engine's placing of a record does: then
-	// it is held for one (git-issue xf2pp5j0h12krh1ywxn0).
-	if e.offerCheck != nil {
-		// Every spawn is asked: a refusal of a later one outranks a hold for an earlier one.
-		var refused, unoffered error
-		t.Action.EachSpawnAt(t.Name, func(chain string, spec *launch.Spec) {
-			if refused != nil {
-				return
-			}
-			l, known := action.InstallLaunch(*spec)
-			if !known {
-				return // the doer is picked or bound at the firing, and routed then
-			}
-			// Held to the runner's ceilings on its environment AS WRITTEN: a `$` attribute is
-			// within where some binding of it could be (runnerd.CheckOfferAsWritten), which the
-			// stand-ins installLaunch writes for it, being no binding, never are. The launch is
-			// held to them again, bound.
-			l.Environment = spec.Environment
-			switch err := e.offerCheck(l); {
-			case err == nil:
-			case errors.Is(err, ErrNoOffer) && runners == RunnersToCome:
-				if unoffered == nil {
-					unoffered = fmt.Errorf("trigger %q: spawn: %w", chain, err)
-				}
-			default:
-				refused = fmt.Errorf("trigger %q: spawn: %w", chain, err)
-			}
-		})
-		if refused != nil {
-			return nil, refused
-		}
-		if unoffered != nil {
-			holdFor(cause{causeRunner, unoffered.Error()})
-		}
-	}
-	// A RULE THAT DOES NOTHING IS REFUSED. It installed, reported "installed 1 trigger(s)",
-	// rendered back with `action: {}`, and then watched its subtree for the life of the viff instance
-	// without ever writing anything (git-issue b2g9hsnfh12ks5vqg9n0).
-	//
-	// It is the failure every refusal around it exists to prevent — a rule that looks installed
-	// and is not — and a worse instance than the ones already caught, because there is no
-	// half-written field to notice: the whole action is missing. A gate does not rescue it
-	// either. A gate with no action poses a question whose answer nothing reads.
-	if !t.Action.Does() {
-		return nil, fmt.Errorf("trigger %q: the action does nothing — it has no patch, derive, spawn "+
-			"or seq, so the rule watches its subtree and writes nothing whatever it sees. Give "+
-			"it an action (a `patch` is one line), or remove the rule", t.Name)
-	}
-	if err := t.Action.NoNestedSeq(false); err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	// A CREDENTIAL SAYS WHICH GATE LET THE WORK THROUGH, so it is asked for where there is one to
-	// name: the rule's own spawn, of a rule that writes a gate. A gate written `auto` counts, and
-	// a rule with none does not: work that reaches another system unattended does so because its
-	// charter says so, where a reviewer reads it. Refused here, where the author is present, and
-	// not at the first firing, which would start a task only to fail it.
-	if where := t.Action.CredentialBeneath(""); where != "" {
-		return nil, fmt.Errorf("trigger %q: %s asks for a credential, and a credential goes to the "+
-			"spawn a gate let through, which is the rule's own: a hook or a sequence step starts "+
-			"after the answer was given. Make the promotion a rule of its own, with its own gate", t.Name, where)
-	}
-	if t.Action.Spawn != nil && t.Action.Spawn.Credential != nil && len(t.AllGates()) == 0 {
-		return nil, fmt.Errorf("trigger %q: the spawn asks for a credential, and the rule has no "+
-			"gate: a credential says which gate let the work through, so the rule writes one. "+
-			"`gates: [{name: …, mode: ask}]` has somebody answer; `mode: auto` asks nobody, and the "+
-			"credential says that too", t.Name)
-	}
-	// One spelling or the other, never both. `gates:` at the top level means
-	// `gating: {gates: …}`; a rule that writes both has said which gates it has twice, and
-	// picking one silently is how a charter comes to gate on something its author removed.
-	if t.Gating != nil && len(t.Gating.Gates) > 0 && len(t.Gates) > 0 {
-		return nil, fmt.Errorf("trigger %q: gates are written twice — at the top level and under "+
-			"`gating`. They are one field read two ways; keep one of them", t.Name)
-	}
-	for _, g := range t.AllGates() {
-		if err := g.Validate(); err != nil {
-			return nil, fmt.Errorf("trigger %q: gate %q: %w", t.Name, g.Name, err)
-		}
-		if _, err := g.ModeOf(); err != nil {
-			return nil, err
-		}
-	}
-	// WHAT A NO MEANS, however it was written (Denied): the rule's own field, or its gate's
-	// where that says the same thing, and refused where the two disagree or the gate's says
-	// something the rule's cannot. It is an ordinary action and faces every check one faces —
-	// including that ITS own completion hooks need a spawn. What it does not need is a spawn
-	// of its own: it is not a completion hook, it is what a refusal means.
-	denied, err := t.Denied()
-	if err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	if denied != nil {
-		if err := denied.Validate(); err != nil {
-			return nil, fmt.Errorf("trigger %q: onDenied: %w", t.Name, err)
-		}
-	}
-	// LEVEL DISCIPLINE: a subject inside its stratum's pattern, a derive inside some strictly
-	// higher one's. Syntactic like the rest, and neither reads the store.
-	//
-	// Before the latch check for the reason that check gives for being last — a charter wrong in
-	// some other way should be told about THAT — and a rule acting outside the level it declared
-	// is another way, and a more specific one.
-	//
-	// VIFF'S OWN HALF FIRST, which no rule but the system's writes (checkReserved): it is the
-	// more specific answer, and a rule told only that its derive needs a level would be given
-	// one and told this next.
-	if err := e.checkReserved(t, as); err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	// The verdict is held rather than acted on, because a rule whose stratum is not installed yet
-	// is not refused (see below) and must still face every check that does not depend on the
-	// ordering.
-	ok, levelErr := e.checkLevels(t)
-	if levelErr != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, levelErr)
-	}
-	if !ok {
-		holdFor(cause{causeStratum, t.Stratum})
-	}
-	// The confinement, before the ordering below: a rule that may not write where it acts is
-	// refused whatever its levels say, and "outside this charter's address" is the more
-	// specific answer of the two.
-	if err := e.checkConfined(t); err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	// And what it READS, against what the package declares. After the write check because the
-	// two answer different questions and the write one is the sharper failure: a rule reaching
-	// past its address to WRITE is a mistake, and one reaching past it to read is a dependency
-	// somebody has not written down. See reads.go.
-	if err := e.checkReads(t); err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	// LAST, and fatal. A charter that cannot stop spawning is refused rather than logged: it
-	// is not a style question but a rule with no end state, and the operator installing it is
-	// the one person positioned to fix it.
-	//
-	// Last so that a charter which is wrong in some other way is told about THAT. A nested
-	// sequence also fails this check, and "your action re-spawns" would be a true answer to
-	// the wrong question.
-	if err := rules.CheckLatch(t.Condition, t.Action); err != nil {
-		return nil, fmt.Errorf("trigger %q: %w", t.Name, err)
-	}
-	return hold, nil
-}
-
 // admit puts a vetted rule into the engine, in the stead of whatever stood under its name:
 // armed where nothing holds it and nothing is to be opened for it (baseline mode), pending
 // otherwise — for the pass it kicks, or with the cause vet held it for (reconcile.go).
@@ -591,45 +391,6 @@ func (e *Engine) idOwner() string {
 		at = e.confine.Path()
 	}
 	return ids.Owner(e.scope, at)
-}
-
-// checkAnswerers refuses a gate whose question nobody could settle, at install rather than at
-// the first firing: a threshold above the number of answerers named, when every one of them
-// is a single principal and so casts at most one ballot; and an answerer the grammar does not
-// read (entity.Grammar), or a group or a place acting that does not stand. A person is taken
-// at their word before they have ever presented themselves, since a gate is routed to somebody
-// before they act, not after.
-//
-// The spawn's own gates are checked the same way, since a task's questions are posed under
-// them; a hook's spawn beneath the action is not walked here.
-func (e *Engine) checkAnswerers(t rules.Trigger) error {
-	var policy task.Autonomy
-	if t.Action.Spawn != nil {
-		policy = t.Action.Spawn.Autonomy
-	}
-	for i, g := range t.AllGates() {
-		if err := e.checkGateAnswerers(g.Answerers, g.Need, nil); err != nil {
-			return fmt.Errorf("trigger %q gates[%d]: %w", t.Name, i, err)
-		}
-	}
-	if err := e.CheckAutonomyAnswerers(policy); err != nil {
-		return fmt.Errorf("trigger %q spawn.%w", t.Name, err)
-	}
-	return nil
-}
-
-// CheckAutonomyAnswerers checks each ask row's answerers as a gate's are checked (checkAnswerers):
-// for an autonomy a charter's spawn carries, a run started by hand, or a replacement.
-func (e *Engine) CheckAutonomyAnswerers(p task.Autonomy) error {
-	for i, r := range p {
-		if r.Then.Ask == nil {
-			continue
-		}
-		if err := e.checkGateAnswerers(r.Then.Ask.Answerers, r.Then.Ask.Need, nil); err != nil {
-			return fmt.Errorf("autonomy[%d]: %w", i, err)
-		}
-	}
-	return nil
 }
 
 func (e *Engine) checkGateAnswerers(answerers []string, need int, options []task.Option) error {

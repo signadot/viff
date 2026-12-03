@@ -1,12 +1,7 @@
 package trigger
 
 import (
-	"fmt"
-
 	"go.viff.dev/viff/internal/trigger/match"
-	"go.viff.dev/viff/internal/trigger/rules"
-	"go.viff.dev/viff/internal/trigger/writes"
-	"go.viff.dev/viff/pkg/entity"
 )
 
 // A CONFINED ENGINE may only write inside one subtree of the viff.
@@ -68,44 +63,6 @@ func (e *Engine) Confinement() match.Subtree { return e.confine }
 // and everything that stores one — a gate question's `from.rule` — stores half an identity
 // without it, which is why `from.at` sits beside it.
 func (e *Engine) At() string { return e.confine.KPath() }
-
-// checkReserved refuses, at install, a rule of anybody's but the system's that names an address
-// under `mirror` to write: a subject it patches, or a derive's target.
-func (e *Engine) checkReserved(t rules.Trigger, as string) error {
-	if entity.PolicyOf(e.store) == nil || entity.IsSystem(e.installer(as)) {
-		return nil
-	}
-	under := func(segs []string) bool { return len(segs) > 0 && segs[0] == entity.ViffRoot }
-	if t.WritesSubject() && under(t.Condition.Subject.Segs()) {
-		return fmt.Errorf("subject %s is patched by this rule: %w", match.SubjectText(t.Condition.Subject), writes.ErrReservedWrite)
-	}
-	for _, d := range t.Action.AllDerives() {
-		if under(d.Segs()) {
-			return fmt.Errorf("derive into %s: %w", d.Addr(), writes.ErrReservedWrite)
-		}
-	}
-	return nil
-}
-
-func (e *Engine) checkConfined(t rules.Trigger) error {
-	if !e.confine.Confined() {
-		return nil
-	}
-	outer := match.Matches{e.confine.Match()}
-	if t.WritesSubject() && !outer.Contains(t.Condition.Subject) {
-		return fmt.Errorf("subject %s is outside %s: a charter installed at an address may only "+
-			"write inside it, and this rule patches the subject it selects (a rule that only "+
-			"READS its subject — deriving elsewhere from it — may select anywhere)",
-			match.SubjectText(t.Condition.Subject), e.confine)
-	}
-	for _, d := range t.Action.AllDerives() {
-		if !outer.Contains(d.Match()) {
-			return fmt.Errorf("derive into %s is outside %s: a charter installed at an address "+
-				"may only write inside it", d.Addr(), e.confine)
-		}
-	}
-	return nil
-}
 
 // A STRATUM IS NOT CONFINED, and the charter we run is why: comment-drift's lowest level,
 // `reflected`, owns `system: git` — the source slice its rules select from and never write. A

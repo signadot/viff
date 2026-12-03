@@ -2,13 +2,13 @@ package trigger
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"sort"
 	"time"
 
 	"go.viff.dev/viff/internal/trigger/advise"
 	"go.viff.dev/viff/internal/trigger/rules"
+	"go.viff.dev/viff/internal/trigger/vet"
 )
 
 // A RULE OF THE CHARTER IS ARMED OR PENDING. Armed, it is in e.triggers with its watches
@@ -32,28 +32,14 @@ import (
 // suspension lifted, and what viffd sees: a runner registered or gone — and once a minute
 // regardless (git-issue wv2pp5j0).
 
-// ErrNoOffer marks an offer check's refusal of a spawn no runner offers at all, as against one
-// some runner offers and none takes. Both are refused where the author is present: an install,
-// and a check unless it asks otherwise. A rule the engine places from its record is held for a
-// runner instead (Runners).
-var ErrNoOffer = errors.New("no runner offers it")
+// ErrNoOffer, Runners and its two values are the vetting's (package vet).
+var ErrNoOffer = vet.ErrNoOffer
 
-// Runners is what a vet makes of a spawn no runner offers at all (ErrNoOffer).
-//
-// THE CALLER SAYS WHICH, so the answer depends on the call and never on when it is made: an
-// install made while viff is starting is refused as one made an hour later. The hold is the
-// placing's: a record was accepted, and a restore places the records' rules before the runners
-// have been heard from, so a spawn no runner offers then may be one whose runner is still to
-// come. A rule held so arms at the pass a runner's registration kicks.
-type Runners int
+type Runners = vet.Runners
 
 const (
-	// RunnersChecked refuses a spawn no runner offers, as every other offer failure is refused.
-	// An install's vet, and a check's unless it asks otherwise.
-	RunnersChecked Runners = iota
-	// RunnersToCome holds it, "waiting for a runner": the vet of a rule the engine places from
-	// its record or tries again in a pass, and a check that asks for it.
-	RunnersToCome
+	RunnersChecked = vet.RunnersChecked
+	RunnersToCome  = vet.RunnersToCome
 )
 
 // cause is why a pending rule is not armed.

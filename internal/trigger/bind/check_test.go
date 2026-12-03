@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
@@ -18,9 +18,9 @@ import (
 const ana = "user:ana@example.com"
 
 // vet is today's vetting, as viffd will give it.
-func vet(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
+func vetted(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
 	rs []rules.Trigger, offer func(runner.Launch) error) (map[string]string, error) {
-	return trigger.CheckHeld(store, confine, reads, as, levels, rs, offer, trigger.RunnersChecked)
+	return vet.Held(store, confine, reads, as, levels, rs, offer, vet.RunnersChecked)
 }
 
 func node(t *testing.T, src string) entity.Payload {
@@ -39,7 +39,7 @@ func TestTheQueueChecksACharterAsItIsCheckedToday(t *testing.T) {
 	if err := queue.Init(system); err != nil {
 		t.Fatal(err)
 	}
-	q := &queue.Queue{System: system, Check: Checks{Vet: vet}.Check}
+	q := &queue.Queue{System: system, Check: Checks{Vet: vetted}.Check}
 	rule := func(name, rest string) entity.Payload {
 		return node(t, "name: "+name+"\ncondition:\n  subject: {path: \"demo.pr.*\"}\n"+rest)
 	}
