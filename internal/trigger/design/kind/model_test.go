@@ -74,11 +74,10 @@ func search(t *testing.T) (broken []string) {
 		}
 		return s, false
 	}
-	whole, quietly := false, false
+	whole := false
 	stuck, unended := 0, 0
 	for _, s := range r.Reached() {
 		whole = whole || (!s.Rec && s.Through)
-		quietly = quietly || (s.Rec && s.At == Action && !s.Pending && s.Out == None && !s.Canc)
 		if !s.Up {
 			continue
 		}
@@ -114,9 +113,6 @@ func search(t *testing.T) (broken []string) {
 				unended++
 			}
 		}
-	}
-	if !quietly {
-		broken = append(broken, "no run comes to an action that starts nothing")
 	}
 	if !whole {
 		broken = append(broken, "no run carries a firing through its hook")

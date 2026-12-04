@@ -569,13 +569,26 @@ func (s *Firing) Start() bool {
 		s.remove()
 		return true
 	}
-	if s.Spawns {
-		s.Out = ToCreate
-	}
 	if s.InHook {
 		s.giveUp()
 	}
+	if s.Spawns {
+		s.Out = ToCreate
+		return true
+	}
+	// An action that starts nothing has ended done: the same commit is the move.
+	s.follow()
 	return true
+}
+
+// follow moves the record to what the rule's shape says follows where it is, or removes it.
+func (s *Firing) follow() {
+	if s.Next == NoNext {
+		s.remove()
+		return
+	}
+	s.InHook = s.Next == NextHook
+	s.move(Action, false)
 }
 
 // StartRefused: the position's task is refused (no runner offers it). The
@@ -585,12 +598,10 @@ func (s *Firing) StartRefused() bool {
 	if !s.startable() || s.Canc || !s.Spawns {
 		return false
 	}
-	if s.Next == NoNext {
-		s.remove()
-		return true
+	if s.InHook {
+		s.giveUp()
 	}
-	s.InHook = s.Next == NextHook
-	s.move(Action, false)
+	s.follow()
 	return true
 }
 
