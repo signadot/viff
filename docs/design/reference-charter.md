@@ -22,7 +22,7 @@ make them harmless:
   as the ones before it left it.
 
 So a firing never sees its rule change, no two requests overlap, and a request is applied whole
-or not at all. `internal/trigger/RULE-REVISIONS.md`, in the repository, has the whole design.
+or not at all. [How rules run](../platform/engine.md) has the whole design.
 
 ## No rule is installed and left waiting
 

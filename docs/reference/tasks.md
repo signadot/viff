@@ -619,13 +619,19 @@ task. A task you run by hand is a flow too: the flow of its spawn's `subject`, o
 it names none. The verbs, their flags, and how a hold differs from a suspension are in
 [control](../control.md). This section says what they do to a task.
 
+A task a rule started is named by its chain and its subject, `review@demo.pr.2`. Its whole id
+ends in its firing, `review@demo.pr.2@12.4480`, which you do not type. The name names the live
+task, or the task of the latest firing where none is live. Where several are live the command
+is refused and lists them, and the whole id names one. Every `viff task` and `viff flow`
+command takes either.
+
 ```sh
 viff flow                                     # live tasks and suspensions
 viff flow show demo.pr.2                      # the tree: what ran, what is running, what comes next
-viff flow suspend -task review@demo.pr.2@12.4480      # hold that run at its next boundary
-viff flow resume  -task review@demo.pr.2@12.4480
+viff flow suspend -task review@demo.pr.2      # hold that run at its next boundary
+viff flow resume  -task review@demo.pr.2
 viff flow say     -subject demo.pr.2 "hurry" # to every live task about it
-viff flow cancel  -task review@demo.pr.2@12.4480      # end that run (destructive)
+viff flow cancel  -task review@demo.pr.2      # end that run (destructive)
 ```
 
 `say` and `cancel` answer with how many tasks they reached, the selection, and the verb.
@@ -643,7 +649,7 @@ runs, and every *other* flow keeps going ([a hold on a run](../control.md#a-hold
 ```sh
 viff flow suspend -subject demo.pr.2 -why "a person is reviewing it by hand"
 viff flow show demo.pr.2                      # heldBy: [<the suspension>] on the live task
-viff flow resume -task review@demo.pr.2@12.4480       # refused, 409: a suspension holds it
+viff flow resume -task review@demo.pr.2       # refused, 409: a suspension holds it
 viff flow resume -subject demo.pr.2
 ```
 

@@ -66,9 +66,8 @@ The engine keeps nothing in memory that decides anything. A crash changes nothin
 restart has no path of its own: the engine reads the records and goes on. A spawn is hosted
 through task control and mirrored back into the store.
 
-The designs are in `internal/trigger/OBLIGATION-RECORD.md` (the firing obligation),
-`RULE-REVISIONS.md` (the queue and the revisions) and `TASK-RECORDS.md` (a task's record), in
-the repository. Each design has a model, in `internal/trigger/design/firing` and
+[How rules run](engine.md) is the design: the queue and the revisions, the firing
+obligation record, and a task's record. Each design has a model, in `internal/trigger/design/firing` and
 `internal/trigger/design/revisions`, written with `internal/lp` and searched whole. A test in
 each package, `TestTheCodeDoesWhatTheModelDoes`, walks the real code against the real store
 along the model's runs. By default it walks a sample; `VIFF_MODEL_EVERY_RUN=1` walks every

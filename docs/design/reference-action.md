@@ -100,4 +100,12 @@ Where a firing is, a sequence's position included, is on the firing obligation r
 is the system's. The subject is the author's document, and anybody who may write it could
 change a position written there. On the subject the engine keeps only the mark that a
 position's writes were made, because that mark must land in the same write as the patch it
-marks. `internal/trigger/OBLIGATION-RECORD.md`, in the repository, has the whole design.
+marks. [How rules run](../platform/engine.md) has the whole design.
+
+## Nobody types a firing
+
+A task's id ends in its firing, so that two firings down in the same hook have two tasks.
+The firing is two numbers no person knows. So a command takes the id without it, and the
+server finds the task: the live one, or the latest firing's where none is live. Where several
+are live it refuses and lists them, because picking one would act on a run the person did not
+mean.

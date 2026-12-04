@@ -989,7 +989,7 @@ func attachOn(p task.Runner, id string) task.Handle {
 // Handler returns the HTTP surface. Observation (read plane) and control are
 // deliberately distinct routes.
 func (s *Server) Handler() http.Handler {
-	rt := &router{mux: http.NewServeMux()}
+	rt := &router{mux: http.NewServeMux(), byTask: s.byTaskName}
 	// observation (read plane). The response of every route is declared as one/list/stream
 	// (or nothing), which is what the published table needs to be right about a listing and
 	// what the root schema is derived from — see rootSignature.
@@ -3446,7 +3446,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 func noSuchTask(w http.ResponseWriter, r *http.Request, id string) {
 	codec.HTTPError(w, r, http.StatusNotFound, fmt.Sprintf(
 		"no task %q — not in this viff instance's runtime, not on its runner, and no record of one. "+
-			"A SUBJECT is not a task id: a trigger names its task `<chain>@<subject>`. "+
+			"A SUBJECT is not a task id: a rule's task is named `<chain>@<subject>`. "+
 			"`viff flow` lists live tasks by id; "+
 			"`viff flow show %s` reads the flow.", id, id))
 }

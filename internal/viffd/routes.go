@@ -21,6 +21,9 @@ type router struct {
 	// unattributed is the patterns a request may WRITE through without saying who makes it
 	// (handleUnattributed). Everything else that is not a read is refused at the door.
 	unattributed map[string]bool
+	// byTask wraps the handler of every route on one task, /tasks/{id}: the task is taken by
+	// its name (taskname.go).
+	byTask func(http.HandlerFunc) http.HandlerFunc
 	// control is the patterns a trusted io may act through for a person it relays
 	// (handleControl): answering a question, saying on it, steering a task or a flow. Said at
 	// registration, so a route renamed or added carries its own answer to "may an io do this for
@@ -61,6 +64,9 @@ func (rt *router) handle(pattern string, h http.HandlerFunc, req string, ret ret
 	rt.routes = append(rt.routes, api.Route{
 		Method: method, Path: path, Request: req, Response: ret.sig, Returns: ret.returns,
 	})
+	if rt.byTask != nil && strings.Contains(path, "/tasks/{id}") {
+		h = rt.byTask(h)
+	}
 	rt.mux.HandleFunc(pattern, h)
 }
 

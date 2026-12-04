@@ -53,13 +53,18 @@ that rule about every subject, and `-subject demo.pr.2` is that subject for ever
 
 Only the listing covers everything when no flag narrows it, because the listing is a read.
 
+A task is named by its chain and its subject, `review@demo.pr.2`. Its whole id ends in its
+firing, `review@demo.pr.2@12.4480`, and the listing prints it. Nobody types the firing: the
+name names the live task, or the task of the latest firing where none is live. Where several
+are live the command is refused and lists them, and the whole id names one.
+
 ```sh
 viff flow                                           # every live task and every suspension
 viff flow -charter repos.viff.drift                # its live tasks, and its suspension about everything
-viff flow suspend -task review@demo.pr.2@12.4480            # hold one run at its next boundary
-viff flow resume  -task review@demo.pr.2@12.4480
+viff flow suspend -task review@demo.pr.2            # hold one run at its next boundary
+viff flow resume  -task review@demo.pr.2
 viff flow say     -subject 'demo.pr.*' "hurry"      # to every live task about a PR
-viff flow cancel  -task review@demo.pr.2@12.4480            # end one run (destructive)
+viff flow cancel  -task review@demo.pr.2            # end one run (destructive)
 
 viff flow suspend -charter repos.viff.drift -why "…"                        # a charter, about everything
 viff flow suspend -subject github.signadot.viff.pr.'"42"' -why "…"           # a subject, for every charter
