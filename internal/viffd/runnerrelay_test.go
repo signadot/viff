@@ -308,7 +308,7 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 	if rec, _, _ := srv.Store.Get(then.Ref); entity.Str(rec.Payload, "runnerName") != "mirror.runners.gpu" {
 		t.Errorf("its then runs on %q, want the task's runner", entity.Str(rec.Payload, "runnerName"))
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(10 * time.Millisecond) {
 		if o, _ := entity.OwnerOf(srv.Store, then.Ref); o == "user:"+tester {
 			break
 		}

@@ -3,6 +3,7 @@ package obligation
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -357,8 +358,9 @@ func TestTheCodeDoesWhatTheModelDoes(t *testing.T) {
 		}
 	}
 	total := len(paths)
-	if testing.Short() {
-		// A sample: every fortieth run, the deepest included.
+	if os.Getenv("VIFF_MODEL_EVERY_RUN") == "" {
+		// A sample: every fortieth run, the deepest included. Every run takes a quarter of
+		// an hour, and is asked for by name: VIFF_MODEL_EVERY_RUN=1.
 		var some [][]hop
 		for i := 0; i < len(paths); i += 40 {
 			some = append(some, paths[i])

@@ -66,7 +66,7 @@ func headRules(t *testing.T, system entity.Store, at string) map[string]int64 {
 // the queue has applied it, with the report an install gives today; the rule stands at its
 // charter's head as a revision, and is walked.
 func TestAnInstallIsARequestOnTheQueue(t *testing.T) {
-	srv, ts, system := recordsServer(t)
+	_, ts, system := recordsServer(t)
 	code, body := install(t, ts, "?at=demo", `{name: stage, condition: {subject: {path: "demo.pr.*", value: {stage: open}}}, action: {patch: {stage: seen}}}`)
 	if code != http.StatusCreated {
 		t.Fatalf("the install answered %d: %s", code, body)
@@ -82,10 +82,6 @@ func TestAnInstallIsARequestOnTheQueue(t *testing.T) {
 		t.Fatalf("the head of demo after the install: %v, want the rule stage at a revision", got)
 	}
 	eventually(t, "the rule walked", func() bool { return stageOf(t, system, "1") == "seen" })
-	// The old engines were not given it.
-	if _, held := srv.Eng.Rule("stage"); held || len(srv.packageEngines()) != 0 {
-		t.Errorf("the old engine holds the rule (%v), or a package engine was made (%d)", held, len(srv.packageEngines()))
-	}
 }
 
 // A request the queue rejects answers 400 with the reason, and nothing of it stands: here two
@@ -410,6 +406,7 @@ func TestTheListingShowsTheQueuesCharters(t *testing.T) {
 // would never be caught up, and the queue would apply nothing, their own uninstall included:
 // so the uninstall is asked here too.
 func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
+	serial(t) // it measures a pace, which the other tests running beside it would stretch
 	srv, ts, system := recordsServer(t)
 	if code, body := install(t, ts, "", `{at: demo, rules: [
   {name: one, condition: {subject: {path: "demo.pr.*"}}, action: {patch: {one: true}}},
@@ -453,6 +450,7 @@ func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
 // install is applied while they go round, and so is their uninstall, after which the store is
 // still.
 func TestRulesThatGoRoundForEverDoNotHoldTheQueue(t *testing.T) {
+	serial(t) // it measures a pace, which the other tests running beside it would stretch
 	srv, ts, system := recordsServer(t)
 	// The cycle throttle would hold the two to its pace, a second; here they are let go round
 	// as fast as they can, which is what would hold a queue that waited for them.
@@ -511,6 +509,7 @@ func TestRulesThatGoRoundForEverDoNotHoldTheQueue(t *testing.T) {
 // write for each. With the pace set to zero the firing that trips does not run, and the store
 // comes to rest.
 func TestRulesThatGoRoundAreHeldToThePace(t *testing.T) {
+	serial(t) // it measures a pace, which the other tests running beside it would stretch
 	srv, ts, system := recordsServer(t)
 	if code, body := install(t, ts, "", `{at: demo, rules: [
   {name: ping, condition: {subject: {path: "demo.pr.*", value: {a: ping}}}, action: {patch: {a: pong}}},

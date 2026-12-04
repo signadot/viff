@@ -115,7 +115,7 @@ func TestAThresholdOfTwoSettlesOnTheSecondBallot(t *testing.T) {
 
 	// The commit that settled is the commit that carried bob's ballot: no earlier commit
 	// had it. Read the stream up to the settle.
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		select {
 		case c := <-commits:

@@ -568,16 +568,6 @@ func (ak *Asker) liftSignal() <-chan struct{} {
 	return ak.lifted
 }
 
-// signalLift wakes everything waiting on a lift.
-func (ak *Asker) SignalLift() {
-	ak.liftMu.Lock()
-	defer ak.liftMu.Unlock()
-	if ak.lifted != nil {
-		close(ak.lifted)
-	}
-	ak.lifted = make(chan struct{})
-}
-
 // resumeClock gives a withdrawn question the time it had left, from now.
 func (ak *Asker) resumeClock(id string) {
 	if err := mirror.ResumeDeadline(ak.Store, id, time.Now()); err != nil {

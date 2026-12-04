@@ -791,7 +791,25 @@ func (e *Engine) Write(id string) (bool, error) {
 		w.When = append(when, entity.Require{At: r.markAt(), Absent: true})
 	}
 	w.When = append(w.When, work.When...)
-	committed, at, err := e.as(r.Rev).Write(w)
+	// A patch is the rule's write, made as the rule. Where the position patches nothing, what
+	// is written on the subject is the mark alone, which is the engine's: made as the system,
+	// so a rule that only derives or starts a task fires about a subject its owner may read
+	// and not write.
+	by := e.as(r.Rev)
+	if work.Patch == nil && !work.Removes {
+		by = e.System
+	}
+	if work.Patch != nil {
+		// A subject the patch makes is the system's where the rule is (entity.OwnedForSystem).
+		if _, stands, err := e.System.Get(r.Subject); err != nil {
+			return false, err
+		} else if !stands {
+			if err := entity.OwnedForSystem(e.System, r.Subject, r.Rev.Principal()); err != nil {
+				return false, err
+			}
+		}
+	}
+	committed, at, err := by.Write(w)
 	if committed && err == nil {
 		e.wrote(r, at)
 		if work.Trouble != "" {
@@ -875,7 +893,15 @@ func (e *Engine) Derive(id string) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			committed, rev, err := as.Write(entity.Write{At: at.At(), Value: entity.Raw(entity.Get(d, "value")), When: v.carrying()})
+			// What a rule of the system's makes in a place of the system's is the system's,
+			// by a record of its own (entity.OwnedForSystem), said before the node is made
+			// so that it never stands without it.
+			if err := entity.OwnedForSystem(e.System, at, r.Rev.Principal()); err != nil {
+				return false, err
+			}
+			// Merged at its address, as data: what else stands there stays, and an operator
+			// in the content is content.
+			committed, rev, err := as.Write(entity.Write{At: at.At(), Value: entity.AsData(entity.Get(d, "value")), When: v.carrying()})
 			if committed && err == nil {
 				e.wrote(r, rev)
 			}
@@ -1014,7 +1040,27 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 	if m.Occurrence == 0 {
 		m.Occurrence = r.Matched // the commit that woke the firing
 	}
-	return mirror.Create(e.as(r.Rev), r.Outside[i], m)
+	return mirror.Create(TaskAs(e.as, r.Rev, m.ActsFor), r.Outside[i], m)
+}
+
+// TaskAs is the store a firing's task record is written through: as the rule revision, or,
+// where the task acts for somebody (a spawn `as: subject`), as the pair of them and the
+// revision, so that the record is theirs.
+func TaskAs(as func(queue.Rev) entity.Store, rev queue.Rev, actsFor string) entity.Store {
+	s := as(rev)
+	if actsFor == "" || entity.IsSystem(actsFor) {
+		return s
+	}
+	return entity.As(s, entity.Pair(actsFor, rev.Principal()))
+}
+
+// taskActsFor is whom the task's record says it acts for, "" where nobody or no record.
+func (e *Engine) taskActsFor(id string) (string, error) {
+	ent, ok, err := e.System.Get(mirror.Ref(id))
+	if err != nil || !ok {
+		return "", err
+	}
+	return entity.Str(ent.Payload, "actsFor"), nil
 }
 
 // Place writes on the task's record the runner it is given to, before that runner is asked. It
@@ -1029,7 +1075,11 @@ func (e *Engine) Place(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return mirror.Place(e.as(v.r.Rev), v.r.Outside[0], v.out[0].run, addr, name, subject)
+	actsFor, err := e.taskActsFor(v.r.Outside[0])
+	if err != nil {
+		return false, err
+	}
+	return mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
 }
 
 // Ask asks for the i'th outside record to be taken in hand: the runner a task's record names to

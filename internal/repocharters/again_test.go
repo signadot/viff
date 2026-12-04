@@ -57,8 +57,8 @@ func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 	const tree, main, entry = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111", "1111111111111111111111111111111111111111", "e111111111111111111111111111111111111111"
 	installIn := entity.RefAt("repo-charters", "r", "install", tree)
 	mainAt(t, srv, main, tree)
-	qid := repocharters.QuestionID("r", tree)
-	waitQuestionID(t, srv, qid)
+	var qid string
+	qid = waitQuestionFor(t, srv, "r", tree)
 	if resp := postAs(t, "user:"+tester, ts.URL+answerPath(qid), "application/tony", "{choice: proceed}"); resp.StatusCode/100 != 2 {
 		t.Fatalf("answer = %s: %s", resp.Status, readBody(t, resp))
 	}
@@ -135,8 +135,8 @@ func TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls(t *testing.T) {
 	const tree2, main2, entry2 = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222", "2222222222222222222222222222222222222222", "e222222222222222222222222222222222222222"
 	installIn2 := entity.RefAt("repo-charters", "r", "install", tree2)
 	mainAt(t, srv, main2, tree2)
-	qid2 := repocharters.QuestionID("r", tree2)
-	waitQuestionID(t, srv, qid2)
+	var qid2 string
+	qid2 = waitQuestionFor(t, srv, "r", tree2)
 	if resp := postAs(t, "user:"+tester, ts.URL+answerPath(qid2), "application/tony", "{choice: proceed}"); resp.StatusCode/100 != 2 {
 		t.Fatalf("answer = %s: %s", resp.Status, readBody(t, resp))
 	}

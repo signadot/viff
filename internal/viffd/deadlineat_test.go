@@ -51,7 +51,7 @@ func rfc(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 // waitRuleQuestion waits for, and the stamp a moment after that; so this waits for the stamp.
 func stampOf(t *testing.T, srv *Server, qid string) time.Time {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(mirror.QuestionRef(qid)); ok {
 			if _, _, at := mirror.DeadlineOf(e.Payload); at != "" {
@@ -78,7 +78,7 @@ func settledByDeadline(t *testing.T, srv *Server, qid string, at time.Time) {
 	if d := at.Sub(clock.Now()); d > 0 {
 		clock.Advance(d)
 	}
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(mirror.QuestionRef(qid)); ok && entity.Str(e.Payload, "status") != mirror.QuestionPending {
 			if by, v := entity.Str(e.Payload, "by"), entity.Str(e.Payload, "verdict"); by != "deadline" || v != "proceed" {
@@ -131,7 +131,7 @@ func TestEditingTheRecordsDateMovesTheQuestionsDeadline(t *testing.T) {
 
 	soon := srv.now().Add(time.Minute)
 	entitytest.Set(t, srv.Store, ask, entity.Obj{"question": "q", "by": rfc(soon)}.Payload())
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for !stampOf(t, srv, qid).Equal(soon) {
 		select {
 		case <-deadline:
@@ -225,7 +225,7 @@ func TestAMovedDeadlineHoldsAcrossARestart(t *testing.T) {
 	}
 	soon := clock.Now().Add(time.Minute)
 	entitytest.Set(t, first.Store, ask, entity.Obj{"question": "q", "by": rfc(soon)}.Payload())
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for !stampOf(t, first, qid).Equal(soon) {
 		select {
 		case <-deadline:

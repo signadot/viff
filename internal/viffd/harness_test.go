@@ -37,9 +37,7 @@ func harnessServer(t *testing.T, modelURL string) *Server {
 	}`), &trig, codec.Tony); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Eng.AddTrigger(trig); err != nil {
-		t.Fatal(err)
-	}
+	queueRule(t, srv, trig)
 	return srv
 }
 
@@ -93,7 +91,7 @@ func TestTheHarnessFailsAnLLMSpawnWithNoModel(t *testing.T) {
 // waitUntil polls until cond holds, or fails the test.
 func waitUntil(t *testing.T, why string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

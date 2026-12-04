@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/runner"
@@ -81,7 +80,7 @@ func recordAt(t *testing.T, srv *Server, id string) map[string]any {
 
 func waitStatus(t *testing.T, srv *Server, id string, want task.Status) map[string]any {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		got := recordAt(t, srv, id)
 		if got["status"] == string(want) {
@@ -211,9 +210,8 @@ func TestARecordNoRunnerTookEndsOrphanedAtRestart(t *testing.T) {
 	if ok, err := mirror.Place(srv.Store, "placed", placedRun, r.ref, at.name, at.subject); err != nil || !ok {
 		t.Fatalf("place: %v %v", ok, err)
 	}
-	resumed, err := srv.resumeTasks(srv.Store, "", func(string) bool { return true }, func(string) *trigger.Engine { return nil })
-	if err != nil || len(resumed) != 0 {
-		t.Fatalf("resume: %d resumed, err %v, want none", len(resumed), err)
+	if err := srv.resumeTasks(); err != nil {
+		t.Fatalf("resume: %v", err)
 	}
 	for id, run := range map[string]mirror.Run{"unplaced": unplaced, "placed": placedRun} {
 		got := recordAt(t, srv, id)

@@ -57,11 +57,6 @@ func TestAnInstallerHoldingLessThanOwnerInstallsNothing(t *testing.T) {
 		resp *http.Response
 		at   entity.Ref
 	}{
-		{"a rule", installAs(t, carol, ts.URL, `{
-			name: carols,
-			condition: {subject: {path: "demo.pr.*", value: {stage: open}}},
-			action: {patch: {stage: seen}},
-		}`), charter.RuleRef("", "carols")},
 		{"a schedule", installAs(t, carol, ts.URL, `{name: carols-hour, every: 1h}`),
 			schedule.Ref(schedule.RecordID("", "carols-hour"))},
 		{"a resolver", postAs(t, carol, ts.URL+"/resolvers", "application/tony",
@@ -70,16 +65,19 @@ func TestAnInstallerHoldingLessThanOwnerInstallsNothing(t *testing.T) {
 			fmt.Sprintf(`{name: carols-repo, root: git, dir: %q}`, dir)), viffio.Ref("carols-repo")},
 	} {
 		body := bodyOf(t, c.resp)
-		if c.resp.StatusCode != http.StatusConflict || !strings.Contains(body, "act as nobody") {
-			t.Errorf("%s by somebody holding read-write there: %s %q, want 409 saying it would act as nobody",
+		// A schedule comes in a charter request, which is refused whole where she may not
+		// take the schedule's place; the others are made and then found to act as nobody.
+		refused := c.resp.StatusCode == http.StatusConflict && strings.Contains(body, "act as nobody")
+		if c.what == "a schedule" {
+			refused = c.resp.StatusCode == http.StatusBadRequest && strings.Contains(body, "needs owner") && strings.Contains(body, "nothing was installed")
+		}
+		if !refused {
+			t.Errorf("%s by somebody holding read-write there: %s %q, want it refused for acting as nobody",
 				c.what, c.resp.Status, body)
 		}
 		if _, stands, _ := srv.Store.Get(c.at); stands {
 			t.Errorf("%s was refused and still stands at %s", c.what, c.at)
 		}
-	}
-	if _, had := srv.Eng.Rule("carols"); had {
-		t.Error("the refused rule is in the engine")
 	}
 	srv.srcMu.Lock()
 	n := len(srv.ioRuns)
@@ -120,17 +118,9 @@ func TestAnInstallTheStoreDidNotRecordIsTakenBackOut(t *testing.T) {
 	}`
 
 	lose.Store(true)
-	resp := installAs(t, "alice@example.com", ts.URL, rule)
-	if body := bodyOf(t, resp); resp.StatusCode != http.StatusConflict || !strings.Contains(body, "act as nobody") {
-		t.Fatalf("an install whose record was lost: %s %q, want 409", resp.Status, body)
-	}
-	if _, stands, _ := srv.Store.Get(charter.RuleRef("", "watched")); stands {
-		t.Error("the rule stands, with no record to say whose")
-	}
-	if _, had := srv.Eng.Rule("watched"); had {
-		t.Error("the rule is in the engine")
-	}
-	resp = postAs(t, "alice@example.com", ts.URL+"/resolvers", "application/tony",
+	// A rule is not among them: its request is sealed for whoever asked in the one write that
+	// records it, so it cannot stand with no record to say whose.
+	resp := postAs(t, "alice@example.com", ts.URL+"/resolvers", "application/tony",
 		`{name: reviewer, match: {}, method: {driver: service}}`)
 	if body := bodyOf(t, resp); resp.StatusCode != http.StatusConflict {
 		t.Errorf("a resolver whose record was lost: %s %q, want 409", resp.Status, body)
@@ -144,12 +134,12 @@ func TestAnInstallTheStoreDidNotRecordIsTakenBackOut(t *testing.T) {
 	if resp := installAs(t, "alice@example.com", ts.URL, rule); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("the install, with the store answering: %s %s", resp.Status, bodyOf(t, resp))
 	}
-	if who, err := entity.ActsAs(srv.Store, charter.RuleRef("", "watched")); err != nil || who != "user:alice@example.com" {
-		t.Errorf("the rule acts as %q (%v), want alice", who, err)
+	if who, stands := ruleStands(t, srv, "", "watched"); !stands || who != "user:alice@example.com" {
+		t.Errorf("the rule is %q's (stands %v), want alice's", who, stands)
 	}
 	// What the system installs acts as the system, by its own record.
-	if who, err := entity.ActsAs(srv.Store, charter.RuleRef("", "clock")); err != nil || !entity.IsSystem(who) {
-		t.Errorf("the base charter's clock acts as %q (%v), want the system", who, err)
+	if who, stands := ruleStands(t, srv, "", "clock"); !stands || !entity.IsSystem(who) {
+		t.Errorf("the base charter's clock is %q's (stands %v), want the system's", who, stands)
 	}
 }
 

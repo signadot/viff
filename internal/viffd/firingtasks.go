@@ -8,6 +8,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/bind"
 	"go.viff.dev/viff/internal/trigger/flow"
 	"go.viff.dev/viff/internal/trigger/obligation"
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -49,7 +50,7 @@ func (ft *firingTasks) prepare(r obligation.Record, id string, mint bool) (p pre
 	}
 	spec.Refusal = refused
 	t, terr := ft.rules.Trigger(r.Rev)
-	p, refused = ft.s.prepare(ft.store, id, spec, spawning{by: by, rule: rule, charter: r.Rev.At, mint: mint,
+	p, refused = ft.s.prepare(ft.store, id, spec, spawning{by: by, rule: rule, charter: r.Rev.At, mint: mint, named: mirror.RuleRef(r.Rev.At, r.Rev.Rule).String(),
 		taskRule: func() (rules.Trigger, bool) { return t, terr == nil },
 		heldBy:   func() []string { return nil }})
 	return p, by, refused, nil
@@ -86,7 +87,7 @@ func (ft *firingTasks) Refuse(r obligation.Record, id, why string) error {
 	if m.Occurrence == 0 {
 		m.Occurrence = r.Matched
 	}
-	store := ft.as(r)
+	store := obligation.TaskAs(func(rev queue.Rev) entity.Store { return entity.As(ft.store, rev.Principal()) }, r.Rev, m.ActsFor)
 	if _, err := mirror.Create(store, id, m); err != nil {
 		return err
 	}
@@ -106,9 +107,14 @@ func (ft *firingTasks) Refuse(r obligation.Record, id, why string) error {
 	return nil
 }
 
-// as is the store the task's record is kept through: the rule revision's, which created it.
-func (ft *firingTasks) as(r obligation.Record) entity.Store {
-	return entity.As(ft.store, r.Rev.Principal())
+// as is the store the task's record is kept through: as whoever created it, the rule revision
+// or the pair with whom the task acts for (obligation.TaskAs), which its record says.
+func (ft *firingTasks) as(r obligation.Record, id string) entity.Store {
+	actsFor := ""
+	if ent, ok, err := entity.As(ft.store, entity.SystemDefault).Get(mirror.Ref(id)); err == nil && ok {
+		actsFor = entity.Str(ent.Payload, "actsFor")
+	}
+	return obligation.TaskAs(func(rev queue.Rev) entity.Store { return entity.As(ft.store, rev.Principal()) }, r.Rev, actsFor)
 }
 
 // Work asks the runner the task's record names to work it, and follows the run. A run this
@@ -118,7 +124,7 @@ func (ft *firingTasks) as(r obligation.Record) entity.Store {
 // credential may not be spent, is ended failed with the reason.
 func (ft *firingTasks) Work(r obligation.Record, id string) error {
 	defer ft.s.runs.lock(id)()
-	store := ft.as(r)
+	store := ft.as(r, id)
 	ent, ok, err := store.Get(mirror.Ref(id))
 	if err != nil {
 		return err

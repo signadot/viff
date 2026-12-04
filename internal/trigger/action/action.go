@@ -567,20 +567,6 @@ type Action struct {
 	OnCancelled *Action `tony:"field=onCancelled,omitzero"` // status cancelled
 }
 
-// hookFor returns the completion hook for a terminal status (nil if none). The three terminal
-// statuses map to the three onX fields; non-terminal statuses have no hook.
-func (a *Action) HookFor(s task.Status) *Action {
-	switch s {
-	case task.Done:
-		return a.OnDone
-	case task.Failed:
-		return a.OnFailed
-	case task.Cancelled:
-		return a.OnCancelled
-	}
-	return nil
-}
-
 // hookField is hookFor's other half: the NAME of the field a terminal status fires, which
 // is the segment a chain kpath descends by. `review` + status done → `review.onDone`, which
 // is the address of that hook inside the trigger — so a chain reads back as a lookup into

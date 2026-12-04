@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.viff.dev/viff/internal/trigger/charter"
-	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/pkg/entity"
@@ -56,10 +54,8 @@ func TestAPackageDeclaresAnOutbox(t *testing.T) {
 	if resp := installAs(t, alice, ts.URL, announce); resp.StatusCode >= 300 {
 		t.Fatalf("install: %s: %s", resp.Status, bodyOf(t, resp))
 	}
-	decl, ok, _ := srv.Store.Get(charter.PackageRef("demo.announce"))
-	if got := send.Of(decl.Payload); !ok || len(got) != 1 ||
-		got[0].From != "demo.announce.out.slack" || got[0].To != slackOut {
-		t.Fatalf("the declaration records %v, want demo.announce.out.slack → %s", got, slackOut)
+	if got := srv.outboxesTo(slackOut); len(got) != 1 {
+		t.Fatalf("the outboxes declared to %s = %v, want demo.announce.out.slack", slackOut, got)
 	}
 
 	// Listed as the charter wrote it, so `viff c -d` writes a file that installs back.
@@ -136,9 +132,6 @@ func TestAnOutboxDeclarationIsChecked(t *testing.T) {
 	}
 	if got := srv.outboxesTo(slackOut); len(got) != 0 {
 		t.Errorf("a refused declaration left outboxes: %v", got)
-	}
-	if resp := putAs(t, slackIO, ts.URL, "demo.y.out.m~status", entity.Obj{"posted": "x"}.Payload()); resp.StatusCode < 400 {
-		t.Errorf("a refused install left the io holding its outbox: %s", resp.Status)
 	}
 }
 

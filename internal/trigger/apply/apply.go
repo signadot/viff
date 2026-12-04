@@ -290,100 +290,6 @@ func (ap *Applier) FinishSeq(chain string, carrier action.Action, oc firing.Occa
 	}
 }
 
-// stopSeq ends the run an OFF-RAMP element belonged to: a sequence element that reached any
-// terminal status but `done`. It is a no-op for a chain that addresses no sequence element,
-// which is every ordinary completion hook.
-//
-// The run's conclusion is what stops it running again (seqConcluded), and not its claim: a
-// claim left standing would hold the subject, and a repeat policy that turns on whether
-// anybody restarted the server is not a policy.
-//
-// The record goes down BEFORE the claim comes back, for the reason startSeq takes the claim
-// before reading `done`: between the two there is a window, and whatever is not yet written in
-// it is a decision the next firing gets to make wrong. Ordered this way there is no state in
-// which the claim is free and the run's conclusion is unrecorded.
-//
-// `step` is not touched: advanceSeq advances it only when an element COMPLETES, so it already
-// names the last one that did, and the element that failed is `step`+1.
-func (ap *Applier) StopSeq(chain string, subj entity.Ref, status task.Status) {
-	carrier, idx, ok := ids.SeqIndexOf(chain)
-	if !ok {
-		return
-	}
-	// Only while `step` has not passed the element, as an advance is (resumeSeq): an end run a
-	// second time is not the run's to stop.
-	if step, ok := ap.seqStep(carrier, subj); ok && step > idx {
-		return
-	}
-	// No causing commit — an off-ramp is downstream of a task finishing, which is where a
-	// causal chain ends (causal.go), the same parent resumeSeq publishes progress under.
-	ap.PublishSeq(carrier, 0, subj, entity.Obj{SeqEnded: string(status)})
-	ap.Claims.Release(carrier, subj)
-}
-
-// resumeSeq continues the sequence a just-completed element belonged to. Returns false if the
-// chain does not address a sequence element, in which case the ordinary hook path applies.
-func (ap *Applier) ResumeSeq(chain string, subj entity.Ref, oc firing.Occasion) bool {
-	// oc is the completion's occasion, built by applyHook: the finished task's event for its
-	// references, and the head for reads at a revision — the viff instance as it is now that the task
-	// has ended, so an element sees what the elements before it wrote. A resumed element begins
-	// a fresh causal chain (oc.parent is 0).
-	carrierChain, idx, ok := ids.SeqIndexOf(chain)
-	if !ok {
-		return false
-	}
-	// The run's next steps are work that may launch, counted until they have run: a close waits
-	// for them, and a run whose element ends once its charter is being taken down ends here,
-	// cancelled, and starts nothing.
-	if !ap.Flow.Begin() {
-		ap.StopSeq(chain, subj, task.Cancelled)
-		return true
-	}
-	defer ap.Flow.Begun()
-	oc.Begun = true
-	t, ok := ap.Rule(mirror.TriggerOf(chain))
-	if !ok {
-		ap.Trace("seq %s: trigger gone; sequence cannot continue", chain)
-		ap.Claims.Release(carrierChain, subj)
-		return true // it WAS a sequence element; there is just nothing left to advance into
-	}
-	carrier, ok := rules.Navigate(t, carrierChain)
-	if !ok {
-		ap.Trace("seq %s: carrier %s no longer resolves; sequence stops", chain, carrierChain)
-		ap.Claims.Release(carrierChain, subj)
-		return true
-	}
-	// The charter may have moved under a running sequence — an inserted element shifts every
-	// index below it, so the successor at seq[idx+1] would be a DIFFERENT action than the one
-	// this sequence started under. The shape hash is what notices.
-	if want := ap.ShapeOf(carrierChain); !ap.shapeMatches(carrierChain, subj, want) {
-		ap.Trace("seq %s: the trigger's sequence changed while it was running; stopping rather "+
-			"than running whatever now sits at element %d", carrierChain, idx+1)
-		ap.Claims.Release(carrierChain, subj)
-		return true
-	}
-	// AN ELEMENT'S END ADVANCES THE RUN ONLY WHILE `step` HAS NOT PASSED THAT ELEMENT. An end can
-	// be run a second time: viff ended after the run had advanced and before the element's own
-	// claim was released, and the claim found at the next start is settled by ending its task
-	// again (settleClaim). Advancing again would run the next element beside its own live task.
-	// So the second end does nothing here, and the element's claim is released by the caller.
-	// A `step` that was not written (publishSeq) leaves the run to advance as it would have.
-	if step, ok := ap.seqStep(carrierChain, subj); ok && step > idx {
-		return true
-	}
-	ap.PublishSeq(carrierChain, oc.Parent, subj, entity.Obj{SeqStep: idx + 1})
-	// A resumed sequence is downstream of the task that just completed, so its elements
-	// read that task's facts — result and the rest — exactly as a hook does.
-	ap.advanceSeq(carrierChain, *carrier, idx+1, oc, subj, refs.FromCause, true)
-	return true
-}
-
-// seqStep is how many elements of the run at chain have completed about subj, as the subject
-// says it; ok is false where the subject says nothing.
-func (ap *Applier) seqStep(chain string, subj entity.Ref) (int, bool) {
-	return StepIn(ap.SeqFacts(chain, subj))
-}
-
 // seqConcluded reports whether this sequence has ALREADY RUN TO A CONCLUSION for this subject
 // at this shape. It is a repeat policy and nothing else: overlap is the claim's job (claimRun),
 // and separating the two is what let each shrink to something defensible.
@@ -439,17 +345,6 @@ func (ap *Applier) ReadSeqFacts(chain string, subj entity.Ref) (entity.Payload, 
 	return entity.Get(entity.Get(entity.Get(ent.Payload, ViffRoot), CharterKey), mirror.TriggerOf(chain)), nil
 }
 
-// shapeMatches reports whether the sequence a subject is partway through is still the one the
-// charter declares.
-func (ap *Applier) shapeMatches(chain string, subj entity.Ref, want string) bool {
-	p := ap.SeqFacts(chain, subj)
-	if p == nil {
-		return true // nothing recorded: nothing to contradict
-	}
-	got := entity.Str(p, SeqShape)
-	return got == "" || got == want
-}
-
 // publishSeq patches progress under the reserved root. It goes through the same patch path an
 // action's own write does, which is exactly why `patch` had to replace `set`: a shallow
 // overlay here would replace the whole `@sys` key and erase a sibling trigger's progress.
@@ -465,39 +360,6 @@ func (ap *Applier) PublishSeq(chain string, parent int64, subj entity.Ref, field
 	if err := ap.Writer.Patch(chain, parent, subj, patch); err != nil {
 		ap.Trace("seq %s: publishing progress on %s failed: %v", chain, subj, err)
 	}
-}
-
-// recordShapes fingerprints every sequence in a trigger, ONCE, at install — keyed by the
-// chain of the action carrying it.
-//
-// Computed here rather than on each completion for two reasons. The shape is a constant of the
-// charter, so recomputing it per step is work for nothing; and — the reason it is not merely
-// tidy — the generated ToTonyIR runs the action's nodes through ir.FromMap, which RE-PARENTS
-// them. Hashing an installed trigger from the completion path therefore mutates nodes another
-// goroutine may be reading, which the race detector duly caught. At install the trigger is not
-// yet live and nothing else holds it.
-func (ap *Applier) RecordShapes(t rules.Trigger) {
-	shapes := map[string]string{}
-	collectShapes(t.Name, &t.Action, shapes)
-	if len(shapes) == 0 {
-		return
-	}
-	ap.shapeMu.Lock()
-	for k, v := range shapes {
-		ap.Shapes[k] = v
-	}
-	ap.shapeMu.Unlock()
-}
-
-// forgetShapes drops a removed trigger's fingerprints.
-func (ap *Applier) ForgetShapes(name string) {
-	ap.shapeMu.Lock()
-	for k := range ap.Shapes {
-		if mirror.TriggerOf(k) == name {
-			delete(ap.Shapes, k)
-		}
-	}
-	ap.shapeMu.Unlock()
 }
 
 // shapeOf returns the fingerprint recorded for a sequence carrier, or "" if it holds none.

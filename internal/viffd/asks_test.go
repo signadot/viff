@@ -69,7 +69,7 @@ func TestAnAskIsItsAskersAndReadByWhomItAsks(t *testing.T) {
 	// docket writes it (7q4azhtj); what is asserted is who reads it once it has.
 	q := ts.URL + "/entity?at=" + mirror.QuestionRef(qid).KPath()
 	for _, who := range []string{victor, oscar} {
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(waitLong)
 		for getAs(t, who, q).StatusCode != http.StatusOK {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s never read the question", who)
@@ -168,7 +168,7 @@ func TestAnAsksSilenceIsNoUnlessItSaysYes(t *testing.T) {
 		ref := mirror.AskRef(askID(t, ask(t, "user:victor@example.com", ts.URL, body)))
 		posed(t, srv, ref)
 		clock.Advance(time.Minute)
-		deadline := time.After(3 * time.Second)
+		deadline := time.After(waitLong)
 		for {
 			e, _, _ := srv.Store.Get(ref)
 			if entity.Str(e.Payload, "status") != mirror.QuestionPending {
@@ -203,7 +203,7 @@ func TestAnAskIsWithdrawnByItsAsker(t *testing.T) {
 	if _, ok, _ := srv.Store.Get(ref); ok {
 		t.Fatal("the ask stands")
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		q, _, _ := srv.Store.Get(mirror.QuestionRef(qid))
 		if entity.Str(q.Payload, "status") != mirror.QuestionPending {

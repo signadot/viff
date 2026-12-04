@@ -11,7 +11,6 @@ import (
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/pkg/api"
-	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/schedule"
@@ -217,17 +216,5 @@ func TestAPackagesScheduleCarriesItsAddressAndLeavesWithIt(t *testing.T) {
 	}
 	if _, ok := scheduleRecord(t, srv, "drift:nightly"); ok {
 		t.Fatal("the package's schedule survived the uninstall")
-	}
-}
-
-func TestAScheduleIsNotAScopes(t *testing.T) {
-	srv := serverWith(t, runnerdtest.Scripted, entitytest.Store(t))
-	srv.Start(t.Context())
-	docs, err := codec.ParseNodes([]byte(`{name: mine, every: 1h}`), codec.Tony)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, code, err := srv.installCharterAs(srv.Store, "me", "", docs); err == nil || code != http.StatusBadRequest {
-		t.Fatalf("a scoped schedule: code %d err %v, want a refusal", code, err)
 	}
 }

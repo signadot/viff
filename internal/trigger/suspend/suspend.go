@@ -438,18 +438,6 @@ func (t *Table) Attach(l Listener) {
 	t.mu.Unlock()
 }
 
-// Detach drops an engine from the table, when the engine stops.
-func (t *Table) Detach(e Listener) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for i, x := range t.engines {
-		if x == e {
-			t.engines = append(t.engines[:i], t.engines[i+1:]...)
-			return
-		}
-	}
-}
-
 // Load fills the table from the records its scope's store holds, and marks it loaded.
 func (t *Table) Load(records []Suspension) {
 	t.mu.Lock()

@@ -35,7 +35,7 @@ func expiryOf(t *testing.T, srv *Server, ref entity.Ref) time.Time {
 // is armed by the watch that sees the expiry written, and a loaded suite delays that watch.
 func gone(t *testing.T, srv *Server, ref entity.Ref) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		if _, ok, _ := srv.Store.Get(ref); !ok {
 			return
@@ -207,7 +207,7 @@ func TestAGateFiredAgainIsANewAsk(t *testing.T) {
 	}
 
 	// Fired again, as a rule does when its latch is taken off.
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(20 * time.Millisecond) {
 		if e, _, _ := srv.Store.Get(pr); entity.Get(e.Payload, "landed") != nil {
 			break
 		}

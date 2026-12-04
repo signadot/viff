@@ -5,12 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/api"
+	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/runner"
@@ -36,14 +41,49 @@ var testIssuerKey = sync.OnceValue(func() *rsa.PrivateKey {
 // they run, or to change what it offers.
 var localRunners sync.Map // *Server → *runnerdtest.Runner
 
+// waitLong is how long a test waits for what it expects before it says it never came. It is
+// generous because the tests run beside each other, and a wait that is met costs nothing.
+const waitLong = 20 * time.Second
+
+// alone is the tests that have said they run by themselves (serial), and parallel those
+// already running beside the others.
+var alone, parallel sync.Map
+
+// serial says the test changes something the package's tests share, and runs by itself. It is
+// called before the test's server is made.
+func serial(t testing.TB) { alone.Store(t, true) }
+
+// inParallel runs the test beside the others: each has a store and a server of its own, and
+// the suite's time is the making of them. A test that said serial is left as it is.
+func inParallel(t testing.TB) {
+	tt, ok := t.(*testing.T)
+	if !ok {
+		return
+	}
+	if _, is := alone.Load(t); is {
+		return
+	}
+	if _, already := parallel.LoadOrStore(t, true); already {
+		return
+	}
+	tt.Parallel()
+}
+
 // serverWith is a server over store, with build served as its local runner: a runner like any
 // registered one, offering everything a test asks of it (runnerdtest.Everything), registered as
 // `local` as `viff up` registers its own. No task runs in a viff instance's process, so a test that runs
 // tasks hands the server a runner this way.
 func serverWith(t testing.TB, build runnerd.Builder, store entity.Store, opts ...Option) *Server {
 	t.Helper()
+	inParallel(t)
 	s := NewWithStore(store, opts...)
 	withRunner(t, s, build, runnerdtest.Everything())
+	// A test that never starts its server still installs charters and has their rules fire:
+	// the queue and the reconciler run from here, and Start takes the loop over where a test
+	// does start it.
+	if err := s.firings.start(t.Context(), time.Second); err != nil {
+		t.Fatalf("starting the queue and the reconciler: %v", err)
+	}
 	return s
 }
 
@@ -258,4 +298,56 @@ func waitEntity(t *testing.T, srv *Server, ref entity.Ref, want func(entity.Payl
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
+}
+
+// queueRule installs a rule at the root as the system, by a request on the queue, as a test
+// that has a rule in hand rather than a charter file does. On a server that has started it waits
+// for the queue's answer; on one that has not, the request is answered once it starts.
+func queueRule(t testing.TB, s *Server, trig rules.Trigger) {
+	t.Helper()
+	doc, err := codec.ToNode(trig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err := charterFiles([]*ir.Node{doc}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := requestOf(groups, "", "", s.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := queue.Add(s.firings.system, entity.SystemCharter, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := queue.Wait(t.Context(), s.firings.system, n, 5*time.Millisecond)
+	if err != nil || answer.Outcome != queue.Applied {
+		t.Fatalf("installing the rule %s: %+v, %v", trig.Name, answer, err)
+	}
+}
+
+// ruleStands reports whether a rule stands at a charter's address, and whose its revision is.
+func ruleStands(t testing.TB, s *Server, at, name string) (owner string, stands bool) {
+	t.Helper()
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		return "", false // the queue's places do not stand: nothing was ever installed
+	}
+	n, ok := heads[at].Rules[name]
+	if !ok {
+		return "", false
+	}
+	_, owner, _, err = queue.Content(s.firings.system, queue.Rev{At: at, Rule: name, N: n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return owner, true
+}
+
+// charterStands reports whether a charter stands at an address.
+func charterStands(t testing.TB, s *Server, at string) bool {
+	t.Helper()
+	standing, _ := s.chartersStanding()
+	return slices.Contains(standing, at)
 }

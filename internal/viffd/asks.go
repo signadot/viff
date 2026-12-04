@@ -669,23 +669,13 @@ func (s *Server) runThen(id string, ref entity.Ref, asker string, spec launch.Sp
 		answerers = []string{task.PrincipalAnswerer}
 	}
 	l.Provenance.Subject = ref.String()
-	eng := s.engineOf("")
 	h := s.launch(store, id, hostedTask{subject: ref.String(), principal: asker, answerers: answerers, autonomy: l.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, mirror.Meta{
 		Subject: ref.String(), Prompt: l.Prompt,
 		Agent: recordAgent(l.Agent), Script: l.Script != "", Autonomy: l.Autonomy, ActsFor: actsFor, Answerers: answerers,
 		Environment: &spec.Environment, VirtualKey: named, Lease: l.Lease,
-		HeldBy: func() []string {
-			if s.firings != nil {
-				return s.bareTaskHeldBy(id)
-			}
-			return eng.HeldBy(id)
-		},
+		HeldBy: func() []string { return s.bareTaskHeldBy(id) },
 	})
-	if s.firings != nil {
-		s.startBare(id, h) // rules run as records: a task no rule started (bare.go)
-	} else {
-		eng.Adopt(ref.String(), id, h)
-	}
+	s.startBare(id, h) // a task no rule started (bare.go)
 	return nil
 }
 

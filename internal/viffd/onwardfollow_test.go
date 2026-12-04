@@ -15,7 +15,7 @@ import (
 // waitWithdrawn waits for an ask to be withdrawn, and answers why.
 func waitWithdrawn(t *testing.T, srv *Server, id string) string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok && entity.Str(e.Payload, "status") == mirror.QuestionOrphaned {
 			return fmtPayload(e.Payload)
@@ -101,7 +101,7 @@ func TestAnOnwardAsksClockFollowsItsAsksSoonerClock(t *testing.T) {
 	if resp := change(t, "user:carol@example.com", ts.URL, served, `{due: "`+in24+`"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("carol's sooner date: %s: %s", resp.Status, bodyOf(t, resp))
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for dueOf() != in24 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

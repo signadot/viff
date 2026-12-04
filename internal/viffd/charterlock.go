@@ -125,8 +125,3 @@ func charterError(w http.ResponseWriter, msg string, code int) {
 	}
 	http.Error(w, msg, code)
 }
-
-// charterRefused is charterError for an error, with the code it is answered with (charterCode).
-func charterRefused(w http.ResponseWriter, err error) {
-	charterError(w, err.Error(), charterCode(err))
-}

@@ -99,7 +99,7 @@ func TestIssueNextProposesOnTheTick(t *testing.T) {
 // waitProposal waits for a record that ok accepts (nil: any), and returns it.
 func waitProposal(t *testing.T, store entity.Reader, ref entity.Ref, ok func(entity.Payload) bool) entity.Payload {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	var last entity.Payload
 	for time.Now().Before(deadline) {
 		if e, found, _ := store.Get(ref); found {

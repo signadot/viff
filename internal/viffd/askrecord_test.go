@@ -29,6 +29,9 @@ func checkAskRecords(t *testing.T, store entity.Reader) {
 			continue
 		}
 		for _, lost := range lostKeys(e.Payload, back, "") {
+			if lost == ".@sys" {
+				continue // the reconciler's marks on an ask a rule fired about: not the ask's
+			}
 			t.Errorf("%s holds %s, which api.AskRecord drops", e.Ref, lost)
 		}
 	}

@@ -33,6 +33,7 @@ type firingWorld struct {
 func newFiringWorld(t *testing.T) *firingWorld {
 	t.Helper()
 	srv := testServer(t)
+	srv.firings.halt() // the test takes the reconciler's steps itself, one at a time
 	system := entity.As(srv.Store, entity.SystemDefault)
 	if err := entity.Track(t.Context(), system); err != nil {
 		t.Fatal(err)

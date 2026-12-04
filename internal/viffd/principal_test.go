@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -96,8 +95,8 @@ func TestARequestsPrincipalOwnsWhatItCreates(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("install: %s", resp.Status)
 	}
-	if got := owner(t, srv, charter.RuleRef("", "review")); got != "user:walter@example.com" {
-		t.Fatalf("the rule record is owned by %q, want its installer", got)
+	if got, _ := ruleStands(t, srv, "", "review"); got != "user:walter@example.com" {
+		t.Fatalf("the rule is %q's, want its installer's", got)
 	}
 
 	// A put that names nobody is refused at the door, and nothing of it stands.
@@ -215,37 +214,4 @@ func sendAsTester(req *http.Request) (*http.Response, error) {
 		req.Header.Set(api.PrincipalHeader, tester)
 	}
 	return http.DefaultClient.Do(req)
-}
-
-// AND BEHIND THE DOOR, an install that names nobody is refused by the install. The engine
-// persists a rule through its own store, which is the system's, and an empty name there means
-// the engine's: admitted, a charter posted with no header would stand with no owner on record,
-// and `via:` it would hold read-write on the root's perms record.
-func TestAnInstallThatNamesNobodyIsRefusedByTheInstall(t *testing.T) {
-	srv := testServer(t)
-	docs, err := codec.ParseNodes([]byte(`{name: anon, condition: {subject: {path: "demo.anon.*",
-		value: {stage: open}}}, action: {patch: {stage: seen}}}`), codec.Tony)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, code, err := srv.installCharterAs(entity.As(srv.Store, ""), "", "", docs)
-	if err == nil || code != http.StatusBadRequest {
-		t.Fatalf("an install by nobody: %d %v, want 400", code, err)
-	}
-	rule := charter.RuleRef("", "anon")
-	if _, ok, _ := srv.Store.Get(rule); ok {
-		t.Fatal("the rule was refused and written anyway")
-	}
-	// …and a rule that does stand with no owner on record — put there by hand — acts as nobody.
-	if _, _, err := srv.Store.Write(entity.Write{At: rule.At(), Value: entity.Obj{"name": "anon"}.Payload()}); err != nil {
-		t.Fatal(err)
-	}
-	if got := owner(t, srv, rule); got != "" {
-		t.Fatalf("the fixture is wrong: the rule is %q's", got)
-	}
-	for _, at := range []entity.Ref{entity.PermsRef(entity.RefAt()), entity.RefAt("demo", "anon", "1")} {
-		if ok, _ := entity.Holds(srv.Store, entity.Via(rule), entity.Read, at); ok {
-			t.Errorf("a rule nobody owns holds read at %s", at)
-		}
-	}
 }

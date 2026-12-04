@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
-	"time"
 
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
@@ -109,24 +109,9 @@ func TestACharterOwnerAnswersWhatItsRuleAsked(t *testing.T) {
 	}
 	entitytest.Set(t, srv.Store, entity.RefAt("demo", "ask", "1"), entity.Obj{"stage": "open"}.Payload())
 
-	var qid string
-	deadline := time.After(3 * time.Second)
-	for qid == "" {
-		for _, p := range srv.Reg.Pending() {
-			if p.Question.Origin == "approve-ask" {
-				if _, ok, _ := srv.Store.Get(mirror.QuestionRef(p.Question.ID)); ok {
-					qid = p.Question.ID
-				}
-			}
-		}
-		select {
-		case <-deadline:
-			t.Fatal("the rule never asked")
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
+	qid := waitRuleQuestion(t, srv, "approve-ask", entity.RefAt("demo", "ask", "1").String())
 	rec, ok, _ := srv.Store.Get(entity.PermsRef(mirror.QuestionRef(qid)))
-	if !ok || entity.Str(rec.Payload, entity.UnderField) != mirror.RuleRef("", "approve-ask").String() {
+	if !ok || !strings.HasSuffix(entity.Str(rec.Payload, entity.UnderField), ".rules.approve-ask") {
 		t.Fatalf("the question is not linked under its rule: %v", rec.Payload)
 	}
 

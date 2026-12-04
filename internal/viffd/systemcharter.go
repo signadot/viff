@@ -88,22 +88,9 @@ func (s *Server) installAsSystem(what string, data []byte) error {
 		fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
 		return err
 	}
-	if s.firings != nil {
-		// Rules run as records: the system's charters are requests on the queue like anybody's,
-		// added as the system, and the reconciler runs their rules. The old engine is given none.
-		if err := s.installAsSystemQueued(docs); err != nil {
-			fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
-			return err
-		}
-		return nil
-	}
-	release, err := s.lockCharter(s.ctxOrBackground())
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
-		return err
-	}
-	defer release()
-	if _, _, err := s.installCharterAs(entity.As(s.Store, entity.SystemCharter), "", "", docs); err != nil {
+	// Rules run as records: the system's charters are requests on the queue like anybody's,
+	// added as the system, and the reconciler runs their rules. The old engine is given none.
+	if err := s.installAsSystemQueued(docs); err != nil {
 		fmt.Fprintf(os.Stderr, "viff: %s: %v\n", what, err)
 		return err
 	}

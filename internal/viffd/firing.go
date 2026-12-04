@@ -30,13 +30,17 @@ import (
 // It keeps nothing a restart needs: the queue carries on from what it has processed, and the
 // reconciler from its cursor and the records.
 type firings struct {
-	system entity.Store
-	queue  *queue.Queue
-	engine *obligation.Engine
-	rules  *bind.Rules
-	tasks  *firingTasks // the runners, asked by a task's id
-	chains *bind.Chains // the cycle throttle, in memory
-	checks bind.Checks  // the queue's check of a request
+	// The loop that runs now, if one does (start).
+	runMu   sync.Mutex
+	stop    context.CancelFunc
+	stopped chan struct{}
+	system  entity.Store
+	queue   *queue.Queue
+	engine  *obligation.Engine
+	rules   *bind.Rules
+	tasks   *firingTasks // the runners, asked by a task's id
+	chains  *bind.Chains // the cycle throttle, in memory
+	checks  bind.Checks  // the queue's check of a request
 
 	// troubles is what went wrong at the rules' firings, the latest of each kind for each rule
 	// revision, since this server started: what the old engine keeps for each rule
@@ -48,17 +52,28 @@ type firings struct {
 
 // troubled keeps what the reconciler says went wrong at a firing's position.
 func (f *firings) troubled(r obligation.Record, why string) {
+	f.troubleLog(r.Rev).Failed(bind.Chain(r.Rev.Rule, r.At), r.Subject, errors.New(why))
+}
+
+// unread keeps a commit at which a rule's condition read a place where nothing stands
+// (bind.Rules.Unread): the rule named nobody there.
+func (f *firings) unread(rev queue.Rev, commit int64, err error) {
+	f.troubleLog(rev).Unread(rev.Rule, commit, err)
+}
+
+// troubleLog is the log of a rule revision's troubles, made where there is none.
+func (f *firings) troubleLog(rev queue.Rev) *trouble.Log {
 	f.troubleMu.Lock()
+	defer f.troubleMu.Unlock()
 	if f.troubles == nil {
 		f.troubles = map[queue.Rev]*trouble.Log{}
 	}
-	log := f.troubles[r.Rev]
+	log := f.troubles[rev]
 	if log == nil {
 		log = &trouble.Log{Logger: slog.Default()}
-		f.troubles[r.Rev] = log
+		f.troubles[rev] = log
 	}
-	f.troubleMu.Unlock()
-	log.Failed(bind.Chain(r.Rev.Rule, r.At), r.Subject, errors.New(why))
+	return log
 }
 
 // troublesOf is what has gone wrong at a rule revision's firings, the latest of each kind.
@@ -74,10 +89,10 @@ func (f *firings) troublesOf(rev queue.Rev) []trouble.Record {
 
 // troubleCount is how many firings have failed under the rule revisions that stand, and it
 // drops what is kept for those that no longer do.
-func (f *firings) troubleCount() (failed int, err error) {
+func (f *firings) troubleCount() (failed, unread int, err error) {
 	stood, err := queue.Standing(f.system)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	f.troubleMu.Lock()
 	defer f.troubleMu.Unlock()
@@ -86,20 +101,19 @@ func (f *firings) troubleCount() (failed int, err error) {
 			delete(f.troubles, rev)
 			continue
 		}
-		n, _ := log.Counts()
-		failed += n
+		n, u := log.Counts()
+		failed, unread = failed+n, unread+u
 	}
-	return failed, nil
+	return failed, unread, nil
 }
 
 // cancelWithin is how long a task asked to cancel is given to end before the reconciler ends
 // its record cancelled.
 const cancelWithin = 30 * time.Second
 
-// WithReconciler has the server run rules as firing obligation records: charter requests go
-// through the queue, and the reconciler walks the firings. Without it the server runs the
-// engines it has run so far.
-func WithReconciler() Option { return func(o *options) { o.reconciler = true } }
+// WithReconciler is kept for callers that still pass it: every server runs rules as firing
+// obligation records now.
+func WithReconciler() Option { return func(*options) {} }
 
 func (s *Server) newFirings() *firings {
 	system := entity.As(s.Store, entity.SystemDefault)
@@ -112,6 +126,7 @@ func (s *Server) newFirings() *firings {
 	f.chains = bind.NewChains(rs, s.tripPaceNow)
 	f.engine.Chains = f.chains
 	f.engine.Troubled = f.troubled
+	rs.Unread = f.unread
 	checks := bind.Checks{
 		Vet: func(store entity.Store, confine match.Subtree, reads []match.Subtree, as string, levels []strata.Stratum,
 			rs []rules.Trigger, offer func(runner.Launch) error) (map[string]string, error) {
@@ -158,12 +173,54 @@ func (f *firings) init() error {
 	return obligation.Init(f.system)
 }
 
+// halt stops the loop start began, and waits for it; nothing where none runs. A test that
+// takes the reconciler's steps itself calls it.
+func (f *firings) halt() {
+	f.runMu.Lock()
+	defer f.runMu.Unlock()
+	if f.stop != nil {
+		f.stop()
+		<-f.stopped
+		f.stop = nil
+	}
+}
+
+// start makes the places stand and runs the loop under ctx, in place of a loop started before:
+// that one is stopped and waited for first, so one queue and one reconciler run at a time.
+func (f *firings) start(ctx context.Context, idle time.Duration) error {
+	if err := f.init(); err != nil {
+		return err
+	}
+	f.runMu.Lock()
+	defer f.runMu.Unlock()
+	if f.stop != nil {
+		f.stop()
+		<-f.stopped
+	}
+	ctx, f.stop = context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	f.stopped = stopped
+	go func() {
+		defer close(stopped)
+		f.run(ctx, idle)
+	}()
+	return nil
+}
+
 // run processes the queue and walks the firings until ctx ends. A round of the reconciler runs
 // when the store has a commit it has not seen, at once after a round that did something, when
 // a firing the cycle throttle held may go, and otherwise every idle, which is what notices
 // time passing: a cancel overdue, a task lost.
+// loopPause is how long the reconciler's loop waits before it asks the store where it is again.
+// Each asking is a read of the store (LogdStore.Rev opens a watch on the root where none
+// stands), so the pause is what an idle server costs.
+const loopPause = 20 * time.Millisecond
+
 func (f *firings) run(ctx context.Context, idle time.Duration) {
+	queueDone := make(chan struct{})
+	defer func() { <-queueDone }()
 	go func() {
+		defer close(queueDone)
 		if err := f.queue.Run(ctx, 20*time.Millisecond); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "viff: the queue of charter requests stopped: %v\n", err)
 		}
@@ -184,7 +241,7 @@ func (f *firings) run(ctx context.Context, idle time.Duration) {
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(loopPause):
 		}
 	}
 }

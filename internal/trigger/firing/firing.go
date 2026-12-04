@@ -270,13 +270,6 @@ func (fb *Flights) Release(name string, subj entity.Ref) *Occasion {
 	return f.again
 }
 
-// withdrawnBy is the suspensions the flight's questions stand withdrawn for, empty when they stand.
-func (f *Flight) WithdrawnBy() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.withdrawn...)
-}
-
 // deferred says whether a later occasion is kept for when the flight ends.
 func (f *Flight) Deferred() bool {
 	f.mu.Lock()

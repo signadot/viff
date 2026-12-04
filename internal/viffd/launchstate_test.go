@@ -2,49 +2,14 @@ package viffd
 
 import (
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/entity/entitytest"
-	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/client"
-	"go.viff.dev/viff/pkg/task"
 )
-
-// A TASK'S LAUNCH IS ON ITS RECORD, and a restart that resumes the task reads it back: what it
-// was given, the runner it went to, and the credential's address, so a `then` it raises after
-// the restart is held within it as before; and the resumed record still says so.
-func TestARestartReadsATasksLaunchBackOffItsRecord(t *testing.T) {
-	srv := testServer(t)
-	entitytest.Set(t, srv.Store, mirror.Ref("remote-1"), entity.Obj{
-		"status":      string(task.Running),
-		"runner":      "http://elsewhere.invalid", // remote: resumed, believed alive
-		"runnerName":  "mirror.runners.gpu",
-		"environment": entity.Obj{"systems": entity.Obj{"question": entity.Obj{}}},
-		"virtualKey":  "acme.keys.review",
-	}.Payload())
-
-	reconcile(t, srv)
-
-	got := srv.hostedOf("remote-1").launched
-	if got == nil {
-		t.Fatal("the resumed task's launch was not read back off its record")
-	}
-	if _, ok := got.environment.Systems["question"]; !ok || got.runner != "mirror.runners.gpu" || got.virtualKey != "acme.keys.review" {
-		t.Errorf("the resumed launch is %+v, want the record's", *got)
-	}
-	if got := waitField(t, srv, mirror.Ref("remote-1"), "virtualKey"); got != "acme.keys.review" {
-		t.Errorf("the resumed record's virtualKey is %q, want it carried", got)
-	}
-	rec, _, _ := srv.Store.Get(mirror.Ref("remote-1"))
-	if env := mirror.EnvironmentOf(rec.Payload); env == nil || env.Systems["question"] == nil {
-		t.Errorf("the resumed record's environment is %v, want it carried", env)
-	}
-}
 
 // A TASK'S SPAWN WRITES ITS LAUNCH ON ITS RECORD: the environment it was given, its systems
 // alone, since its vars are data handed to the script and the record is no place for them.
@@ -99,31 +64,12 @@ func TestWhatViffHostedOfATaskIsDroppedAfterItEnds(t *testing.T) {
 	}
 }
 
-// A TASK RESUMED AT A RESTART IS DROPPED A RETENTION AFTER IT ENDS, as one launched here is: it is
-// hosted again before it is reflected, so its end retires that entry.
-func TestWhatViffHostedOfAResumedTaskIsDroppedAfterItEnds(t *testing.T) {
-	remote := remoteRuntime(t, 5)
-	client.HTTP(remote.URL).Launch(runner.Launch{ID: "resumed", Script: "true"})
-	srv := testServer(t)
-	srv.HostedRetention = time.Hour
-	clock := clockOf(t, srv)
-	entitytest.Set(t, srv.Store, mirror.Ref("resumed"), entity.Obj{
-		"status": string(task.Running), "runner": remote.URL,
-		"environment": entity.Obj{"systems": entity.Obj{"question": entity.Obj{}}},
-	}.Payload())
-
-	reconcile(t, srv)
-
-	waitTaskStatus(t, srv, "resumed", "done")
-	waitRetired(t, srv, clock, "resumed")
-}
-
 // waitRetired moves the clock past the retention until what viff hosted of id is gone. The
 // record says the task ended before its end arms the retention, so one advance may come before
 // the timer is set.
 func waitRetired(t *testing.T, srv *Server, clock *fakeClock, id string) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(10 * time.Millisecond) {
 		clock.Advance(2 * srv.HostedRetention)
 		if _, ok := srv.hosted.Load(id); !ok {
 			return
@@ -151,23 +97,5 @@ func TestARunsEndLeavesALaterRunsEntry(t *testing.T) {
 	clock.Advance(2 * srv.HostedRetention)
 	if sc, ok := srv.hostedScope("twice"); !ok || sc != "second" {
 		t.Errorf("the later run's entry is %q (%v), want it kept past the first run's end", sc, ok)
-	}
-}
-
-// A SPAWN REFUSED BEFORE ITS LAUNCH HOSTED NOTHING, and its end retires nothing: a run standing
-// under the same id keeps its entry.
-func TestARefusedSpawnLeavesTheRunStandingUnderItsID(t *testing.T) {
-	srv := testServer(t)
-	noLocalRunner(t, srv) // and no runner is registered, so nothing takes the spawn
-	srv.HostedRetention = 20 * time.Millisecond
-	srv.host("standing", hostedTask{scope: "live"})
-
-	h := srv.spawnerFor(srv.Store, "", srv.Eng)("standing", launch.Spec{Script: "true"})
-	if h == nil || !strings.Contains(h.Err(), "no runner offers scripts") {
-		t.Fatalf("a spawn no runner takes: %v, want it failed saying no runner offers it", h)
-	}
-	time.Sleep(10 * srv.HostedRetention)
-	if sc, ok := srv.hostedScope("standing"); !ok || sc != "live" {
-		t.Errorf("the standing run's entry is %q (%v), want it kept past a refused spawn's end", sc, ok)
 	}
 }

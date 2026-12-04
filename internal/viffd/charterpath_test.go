@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	neturl "net/url"
-	"slices"
 	"strings"
 	"testing"
 
@@ -235,8 +234,8 @@ func TestACharterPath(t *testing.T) {
 		if code, body := deletePath(t, url, "notes", false); code != http.StatusNoContent {
 			t.Fatalf("uninstalling answered %d: %s", code, body)
 		}
-		if got := srv.packagesSeen(); slices.Contains(got, "notes") {
-			t.Errorf("the package is still listed: %v", got)
+		if charterStands(t, srv, "notes") {
+			t.Errorf("the package still stands")
 		}
 	})
 

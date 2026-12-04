@@ -145,7 +145,7 @@ func TestAnAskThatCannotBeAskedAgainSaysSo(t *testing.T) {
 	second := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr))
 	second.Start(t.Context())
 	t.Cleanup(second.stopAllIOs)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		e, _, _ := second.Store.Get(mirror.AskRef(id))
 		if s := entity.Str(e.Payload, "status"); s != "" && s != mirror.QuestionPending {

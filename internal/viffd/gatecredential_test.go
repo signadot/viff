@@ -11,11 +11,11 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/idptest"
-	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -67,7 +67,7 @@ func showsCredential(dir string) string {
 // record.
 func ruleTask(t *testing.T, srv *Server, subject string) map[string]any {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		for _, ent := range entity.Below(srv.Store, mirror.IsTask, 1, entity.ViffRoot, mirror.System, mirror.InstanceKind) {
 			p := entity.ToObj(ent.Payload)
@@ -154,7 +154,8 @@ func TestAGatedFiringsTaskHoldsACredentialThatNamesItsGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if claims.Rule != rule || claims.Subject != "demo.pr.\"1\"" || claims.Task != fmt.Sprint(rec["id"]) ||
-		claims.Principal != "via:"+rule || claims.JTI == "" {
+		// who the task acts as: the rule's revision, which stands in the request that carried it
+		claims.Principal != (queue.Rev{Rule: "deploy", N: 2}).Principal() || claims.JTI == "" {
 		t.Errorf("claims = %+v (task record id %v)", claims, rec["id"])
 	}
 	if len(claims.Gates) != 1 || claims.Gates[0].Question != mirror.QuestionRef(qid).String() || claims.Gates[0].Passed != "ballots" ||
@@ -296,58 +297,5 @@ func TestWhoGetsWhichCredential(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A launch the engine says no gate admitted gets no credential, whatever it asks for: a selection
-// resumed after a restart is one, since what its firing was told is not kept. And a gate that asked
-// and was let through by neither a ballot nor its clock vouches for nothing.
-func TestNoCredentialWithoutAnAnswerToVouchFor(t *testing.T) {
-	srv, _, _ := credentialServer(t)
-	spec := launch.Spec{Chain: "deploy", Subject: "demo.pr.1", Credential: &launch.Credential{Audience: credAudience}}
-	mint := func() (string, *mirror.Minted, error) {
-		return srv.mintCredential(srv.Store, srv.Eng.Principal(spec.Chain), srv.Eng.At(), "deploy@demo.pr.1", spec, "via:mirror.trigger.rule.deploy")
-	}
-	if _, _, err := mint(); err == nil || !strings.Contains(err.Error(), "no gate let this launch through") {
-		t.Errorf("a launch that passed no gate: %v", err)
-	}
-	spec.Passed = []launch.Passed{{Gate: "ok", Question: "q1", Choice: "proceed"}}
-	if _, _, err := mint(); err == nil || !strings.Contains(err.Error(), "neither a ballot nor its deadline") {
-		t.Errorf("a gate nobody and no clock settled: %v", err)
-	}
-
-	// What several gates come to: `deadline` if any that asked ran out its clock, `ballots` if
-	// every one that asked was answered, and `auto` only where none asked.
-	ballot := launch.Passed{Gate: "a", Question: "q1", Choice: "proceed", How: launch.PassedBallots, By: idAna}
-	clock := launch.Passed{Gate: "b", Question: "q2", Choice: "proceed", How: launch.PassedDeadline}
-	free := launch.Passed{Gate: "c", How: launch.PassedAuto}
-	const rule = "mirror.trigger.rule.deploy"
-	for want, passed := range map[string][]launch.Passed{
-		rule + ":ballots":  {free, ballot},
-		rule + ":deadline": {ballot, clock, free},
-		rule + ":auto":     {free},
-	} {
-		spec.Passed = passed
-		_, minted, err := mint()
-		if err != nil || minted.Sub != want || minted.Audience != credAudience || minted.JTI == "" || minted.Expires == "" {
-			t.Errorf("%+v: minted %+v, %v, want sub %s", passed, minted, err, want)
-		}
-	}
-}
-
-// A credential is for a system outside viff, and a runner is not one: a spawn declaring a
-// runner's subject as its audience is minted nothing, since the token would be one viff instance signed
-// for that runner's name.
-func TestNoCredentialForARunner(t *testing.T) {
-	srv, _, _ := credentialServer(t)
-	regs, _, err := readRunners(srv.Store)
-	if err != nil || len(regs) == 0 {
-		t.Fatalf("the local runner's registration: %v, %v", regs, err)
-	}
-	spec := launch.Spec{Chain: "deploy", Subject: "demo.pr.1", Credential: &launch.Credential{Audience: regs[0].Subject},
-		Passed: []launch.Passed{{Gate: "ok", How: launch.PassedAuto}}}
-	if _, _, err := srv.mintCredential(srv.Store, srv.Eng.Principal(spec.Chain), srv.Eng.At(), "deploy@demo.pr.1", spec, "via:mirror.trigger.rule.deploy"); err == nil ||
-		!strings.Contains(err.Error(), "which is the runner "+regs[0].Name) {
-		t.Errorf("a credential for the runner %s: %v, want a refusal naming it", regs[0].Name, err)
 	}
 }

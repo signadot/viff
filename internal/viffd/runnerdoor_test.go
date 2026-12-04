@@ -92,6 +92,7 @@ func TestARemovedRunnerIsRefusedAtOnce(t *testing.T) {
 // reach it, the ordinary pod start, is answered 503, so its backoff tries again; the hello that
 // reaches it is answered 200.
 func TestAHelloNothingCouldReachIsTriedAgain(t *testing.T) {
+	serial(t) // it changes how long a hello is retried, which every server reads
 	helloRetryWait = 10 * time.Millisecond
 	_, ts, cluster := runnerServer(t)
 	own := cluster.Token(iodAudience, runnerSub, nil)

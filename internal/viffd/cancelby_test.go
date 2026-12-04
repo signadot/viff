@@ -27,7 +27,7 @@ func TestACancelIsRecordedAsWhoeverMadeIt(t *testing.T) {
 	if code, msg := control(t, ts, "/tasks/run-1/cancel", "", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("a cancel = %d %q, want 204", code, msg)
 	}
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		e, ok, _ := srv.Store.Get(mirror.Ref("run-1"))
 		if err := entity.Str(e.Payload, "err"); ok && err != "" {

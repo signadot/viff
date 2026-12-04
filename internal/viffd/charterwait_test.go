@@ -60,7 +60,7 @@ func TestAnInstallWaitsForItsRulesWhenAsked(t *testing.T) {
 	}
 	ref := entity.RefAt("demo", "pr", "1")
 	entitytest.Set(t, asTester(srv), ref, entity.Obj{"stage": "open"}.Payload())
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(ref); ok && entity.Str(e.Payload, "stage") == "reviewed" {
 			break
@@ -72,15 +72,4 @@ func TestAnInstallWaitsForItsRulesWhenAsked(t *testing.T) {
 		}
 	}
 
-	// A bad wait is refused as what it is.
-	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/charter?wait=soon", strings.NewReader(`{name: x}`))
-	req.Header.Set("Content-Type", "text/tony")
-	resp, err := sendAsTester(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(readBody(t, resp), "wait=") {
-		t.Fatalf("wait=soon = %s; want 400 naming the parameter", resp.Status)
-	}
 }

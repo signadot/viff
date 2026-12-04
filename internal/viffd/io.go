@@ -1120,7 +1120,7 @@ func stillInstalled(ref entity.Ref) entity.Require {
 // the read it is (entity.IsUnread), so the phase asks again until the listing happens and the
 // sources start — a restart is not what it should take.
 func (s *Server) restoreSources() error {
-	if err := s.awaiting(phaseCharter, phasePackages); err != nil {
+	if err := s.awaiting(phaseFirings); err != nil {
 		return err
 	}
 	installed, err := viffio.ListErr(s.Store)

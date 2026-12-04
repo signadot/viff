@@ -4,46 +4,12 @@ import (
 	"sort"
 
 	"github.com/signadot/tony-format/go-tony/ir"
-
-	"go.viff.dev/viff/pkg/codec"
 )
 
 // Whether two declarations say the same thing, asked of a rule a record holds against the one
 // standing under its name (placeRecord): the same value is the same rule, with nothing to
 // place again, and the same value in other words is a rule whose record moved and whose
 // engine copy follows.
-
-// SameValue reports whether a and b say the same thing, as IR: keys in canonical order,
-// comments stripped, compared by value. Not by their encodings, which keep how a text was
-// written — `patch: {seen: a}` from a file and the same patch restored from the store print
-// differently and are one rule.
-func SameValue(a, b any) bool {
-	na, err := codec.ToNode(a)
-	if err != nil {
-		return false
-	}
-	nb, err := codec.ToNode(b)
-	if err != nil {
-		return false
-	}
-	return Canonical(ir.StripComments(na)).DeepEqual(Canonical(ir.StripComments(nb)))
-}
-
-// SameText is SameValue asked about the WORDS as well: the same thing said with the same
-// comments. A rule whose value is the same and whose text is not has had its reasons edited —
-// the lines its author wrote above it — which is a change to the record and not to what the
-// rule does (follow.go, placeRecord).
-func SameText(a, b any) bool {
-	na, err := codec.ToNode(a)
-	if err != nil {
-		return false
-	}
-	nb, err := codec.ToNode(b)
-	if err != nil {
-		return false
-	}
-	return canonicalise(na, true).DeepEqualWithComments(canonicalise(nb, true))
-}
 
 // Canonical is n with every object's keys in the ir's own order, at every depth: a sparse
 // array is an object whose keys are numbers, ordered as numbers, and ir.Compare is what orders

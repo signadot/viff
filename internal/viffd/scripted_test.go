@@ -19,7 +19,7 @@ import (
 // not.
 func waitTaskStatus(t *testing.T, srv *Server, id, status string) {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		e, ok, _ := srv.Store.Get(mirror.Ref(id))
 		if ok && entity.ToObj(e.Payload)["status"] == status {

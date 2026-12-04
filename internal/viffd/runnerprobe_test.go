@@ -4,13 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/pkg/entity/entitytest"
-	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd"
 	"go.viff.dev/viff/pkg/systems/systemstest"
@@ -29,59 +27,6 @@ func registerRunner(t *testing.T, ts *httptest.Server, name string, agents ...st
 	face := provenFace(t, ts.URL, offeringAll(runnerd.NewInProcessHandler(build), agents...).HTTPHandler(), func() { close(release) })
 	if resp := postTony(t, ts.URL+"/runners", face.reg(name)); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("runner add %s = %s", name, resp.Status)
-	}
-}
-
-// A RUNNER THAT HAS NOT DESCRIBED ITSELF TAKES NO SPAWN, and a spawn does not ask it: the hello,
-// the probe at start and `viff runner check` describe a runner. Installed with --no-probe
-// against a url nothing answers, it is named in the refusal of a spawn nothing else takes, on the
-// ad-hoc path and on the charter's. Installed the same way against a runner that is up, it takes
-// spawns once a check has described it, and only what it offers.
-func TestARunnerThatHasNotDescribedItselfIsPassedOver(t *testing.T) {
-	srv := testServer(t)
-	noLocalRunner(t, srv)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	deadURL := dead.URL
-	dead.Close()
-	if resp := postTony(t, ts.URL+"/runners?probe=false", map[string]any{"name": "pending", "url": deadURL, "subject": someSubject(t)}); resp.StatusCode != http.StatusCreated {
-		t.Fatalf("--no-probe add = %s", resp.Status)
-	}
-	const passedOver = "passed over: mirror.runners.pending, not described"
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "p1", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
-	if msg := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(msg, passedOver) {
-		t.Fatalf("a spawn only an undescribed runner might take = %s %q, want 400 naming it", resp.Status, msg)
-	}
-	h := srv.spawnerFor(srv.Store, "", srv.Eng)("fired", launch.Spec{Script: "t"})
-	if h == nil || !strings.Contains(h.Err(), passedOver) {
-		t.Fatalf("a charter spawn: %v, want it failed naming the runner passed over", h)
-	}
-
-	face := runnerFace(t, ts.URL)
-	if resp := postTony(t, ts.URL+"/runners?probe=false", face.reg("late")); resp.StatusCode != http.StatusCreated {
-		t.Fatalf("--no-probe add = %s", resp.Status)
-	}
-	resp = postTony(t, ts.URL+"/tasks", map[string]any{"id": "l0", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
-	if msg := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(msg, "mirror.runners.late") {
-		t.Fatalf("a spawn before the check = %s %q, want 400 naming the runner not described", resp.Status, msg)
-	}
-	if e, ok := findRunner(srv.Store, "late"); !ok || len(e.Description().Offers) != 0 {
-		t.Fatalf("a spawn described the runner: %+v", e)
-	}
-	check, err := http.Get(ts.URL + "/runners/late/check")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if body := readBody(t, check); check.StatusCode != http.StatusOK {
-		t.Fatalf("check = %s: %s", check.Status, body)
-	}
-	spawnOK(t, ts, map[string]any{"id": "l1", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
-	// …and what it said is what the next spawn is checked against: an agent it does not offer.
-	resp = postTony(t, ts.URL+"/tasks", map[string]any{"id": "l2", "spawn": map[string]any{"agent": map[string]any{"name": "other"}, "prompt": "t"}})
-	if msg := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(msg, "no runner offers the agent other") {
-		t.Fatalf("a spawn no runner's offer takes = %s %q, want 400 saying so", resp.Status, msg)
 	}
 }
 

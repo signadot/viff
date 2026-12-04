@@ -110,7 +110,7 @@ func sayTo(t *testing.T, url, as, id, words string) string {
 
 func waitAsk(t *testing.T, srv *Server, id, status string) entity.Payload {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok && entity.Str(e.Payload, "status") == status {
 			return e.Payload
@@ -144,7 +144,7 @@ func TestWordsToATaskWaitingOnYourTurnAnswerIt(t *testing.T) {
 	srv, ts := sayServer(t)
 	const alice = "user:alice@example.com"
 	spawnSaying(t, ts.URL, alice, "run-turn", "turn", true)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for srv.turnOf("run-turn") == "" && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -211,7 +211,7 @@ func TestWordsToAFlowAreAnAskToEachTask(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("flow say: %s: %s", resp.Status, bodyOf(t, resp))
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		for _, e := range entity.Below(srv.Store, mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem) {
 			if mirror.TaskTo(e.Payload) == "run-flow" && entity.Str(e.Payload, "answer") == mirror.Heard {

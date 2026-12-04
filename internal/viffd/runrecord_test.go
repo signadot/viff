@@ -125,7 +125,7 @@ func (d *failingDriver) Next(context.Context, task.StepResult) (task.ToolUse, bo
 // answers its occurrence.
 func waitRunAfter(t *testing.T, store entity.Store, id string, prev int64) int64 {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := store.Get(mirror.Ref(id)); ok {
 			p := entity.ToObj(e.Payload)
