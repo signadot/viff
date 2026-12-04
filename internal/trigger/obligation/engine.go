@@ -671,7 +671,7 @@ func (e *Engine) take(commit int64) (took, whole bool, err error) {
 			// commit, passed it, and seen a firing give up its hold with what it said was
 			// taken: the hold then reads as never taken, and only the cursor says otherwise.
 			t.require(entity.Require{At: cursorRef.At(), Pattern: entity.Obj{"at": cursor}.Payload()})
-			committed, _, err := t.commit(e.System)
+			committed, err := e.commitTakes(t)
 			if err != nil || !committed {
 				// A hold or a cancel mark changed under it: the commit is looked at again.
 				return took, false, err
@@ -723,6 +723,10 @@ func (e *Engine) TakeOwed(rule queue.Rev, subject entity.Ref) (bool, error) {
 	}
 	t.put(ref.At(), h.value())
 	committed, _, err := t.commit(e.System)
+	if committed && err == nil && !gone && lp.On {
+		kind.Rec.Set(keyOf(r), true)
+		kind.Holding.Set(keyOf(r), true)
+	}
 	return committed && err == nil, err
 }
 
