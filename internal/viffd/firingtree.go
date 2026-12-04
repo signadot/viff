@@ -27,6 +27,7 @@ type firingTree struct {
 	queued map[string]queuedCharter
 	recs   []obligation.Record
 	all    []suspend.Suspension
+	bare   []bareTask // the tasks no rule started, which the root's view draws
 }
 
 // firingTreeViews is the views a flow tree is drawn from.
@@ -39,7 +40,11 @@ func (s *Server) firingTreeViews() ([]*flowtree.View, error) {
 	if err != nil {
 		return nil, err
 	}
-	ft := &firingTree{s: s, queued: queued, recs: recs, all: s.susp.List()}
+	bare, err := s.bareTasks()
+	if err != nil {
+		return nil, err
+	}
+	ft := &firingTree{s: s, queued: queued, recs: recs, all: s.susp.List(), bare: bare}
 	views := []*flowtree.View{ft.view("")}
 	for _, at := range sortedKeys(queued) {
 		if at != "" {
@@ -78,12 +83,23 @@ func (ft *firingTree) view(at string) *flowtree.View {
 					}
 				}
 			}
+			for _, t := range ft.bare {
+				if m.MatchRef(flow.SubjectRef(t.subject)) {
+					out = append(out, flow.Task{ID: t.id, Subject: t.subject})
+				}
+			}
 			return out
 		},
 		HeldBy: func(id string) []string {
 			for r := range inHand {
 				if slices.Contains(r.Outside, id) {
 					held, _ := ft.s.firingTaskHeldBy(ft.all, r, id)
+					return held
+				}
+			}
+			for _, t := range ft.bare {
+				if t.id == id {
+					held, _ := ft.s.bareHeldBy(ft.all, t)
 					return held
 				}
 			}

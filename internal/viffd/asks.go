@@ -674,9 +674,18 @@ func (s *Server) runThen(id string, ref entity.Ref, asker string, spec launch.Sp
 		Subject: ref.String(), Prompt: l.Prompt,
 		Agent: recordAgent(l.Agent), Script: l.Script != "", Autonomy: l.Autonomy, ActsFor: actsFor, Answerers: answerers,
 		Environment: &spec.Environment, VirtualKey: named, Lease: l.Lease,
-		HeldBy: func() []string { return eng.HeldBy(id) },
+		HeldBy: func() []string {
+			if s.firings != nil {
+				return s.bareTaskHeldBy(id)
+			}
+			return eng.HeldBy(id)
+		},
 	})
-	eng.Adopt(ref.String(), id, h)
+	if s.firings != nil {
+		s.startBare(id, h) // rules run as records: a task no rule started (bare.go)
+	} else {
+		eng.Adopt(ref.String(), id, h)
+	}
 	return nil
 }
 
