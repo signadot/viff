@@ -15,13 +15,14 @@ import (
 // on. Such a read may have changed by the time of the commit.
 
 var (
-	looking = map[int64][][]string{} // by goroutine: what it has read since it began to look
-	said    = map[int64][]stands{}
-	sawn    = map[int64]map[string]bool{} // by goroutine: the facts its code said it read, since it began to look
-	unread  = map[string][]string{}       // by step: the facts it said it read, with no read of the store where they stand
-	reading = map[int64]*taking{}         // by goroutine: the taking it is in
-	loose   = map[string][]string{}       // by step: the reads its commits were not conditional on
-	tight   = map[string]int{}            // by step: how many takings were read
+	looking    = map[int64][][]string{} // by goroutine: what it has read since it began to look
+	said       = map[int64][]stands{}
+	lookWrites = map[int64][]Written{}       // by goroutine: what it has written since it began to look
+	sawn       = map[int64]map[string]bool{} // by goroutine: the facts its code said it read, since it began to look
+	unread     = map[string][]string{}       // by step: the facts it said it read, with no read of the store where they stand
+	reading    = map[int64]*taking{}         // by goroutine: the taking it is in
+	loose      = map[string][]string{}       // by step: the reads its commits were not conditional on
+	tight      = map[string]int{}            // by step: how many takings were read
 )
 
 // addrs is, for each fact said to stand at an address (At), the address it
@@ -98,9 +99,33 @@ func Unread() map[string][]string {
 	return out
 }
 
+// Judge says that what this goroutine read and wrote since it last began to
+// look was one taking of a step, about the thing key names. It is for code
+// whose steps are not marked from Begin to End: a test that drives the code
+// one step at a time says which step each call was.
+func Judge(step string, key any) {
+	g := goid()
+	mu.Lock()
+	ws := lookWrites[g]
+	delete(lookWrites, g)
+	mu.Unlock()
+	if len(ws) == 0 {
+		Look()
+		return
+	}
+	beginReads(step, key)
+	mu.Lock()
+	if t := reading[g]; t != nil {
+		t.wrote, t.writes = true, ws
+	}
+	mu.Unlock()
+	endReads(true)
+}
+
 func Look() {
 	g := goid()
 	mu.Lock()
+	delete(lookWrites, g)
 	delete(said, g)
 	delete(sawn, g)
 	looking[g] = [][]string{}
@@ -159,6 +184,9 @@ func wroteReads(w Written) {
 	defer mu.Unlock()
 	t := reading[g]
 	if t == nil {
+		if _, ok := looking[g]; ok {
+			lookWrites[g] = append(lookWrites[g], w)
+		}
 		return
 	}
 	t.wrote = true
@@ -198,7 +226,7 @@ func endReads(taken bool) {
 		for _, w := range t.writes {
 			held = held || covered(r, w)
 		}
-		if !held && (decided[name] || strings.HasPrefix(name, "no fact: ")) {
+		if !held && (len(decided) == 0 || decided[name] || strings.HasPrefix(name, "no fact: ")) {
 			t.left[name] = true
 		}
 	}
