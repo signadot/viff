@@ -1,4 +1,4 @@
-// Package firing is the model of OBLIGATION-RECORD.md: one firing of one rule
+// Package firing is the model of docs/platform/engine.md: one firing of one rule
 // about one subject, as a record in the store that the engine reconciles. A
 // position's writes are made by the rule in a commit of its own, with a mark
 // on the subject that they were made.

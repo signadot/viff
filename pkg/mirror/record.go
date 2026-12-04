@@ -11,7 +11,7 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// THE WRITES OF A TASK'S RECORD, one function each, and one commit each (TASK-RECORDS.md).
+// THE WRITES OF A TASK'S RECORD, one function each, and one commit each (docs/platform/engine.md).
 //
 //	Open     a new run's record, `created`: nothing stands at the id, or what stands has an end
 //	Place    the runner about to be asked: the record is this run's, `created`, and names none

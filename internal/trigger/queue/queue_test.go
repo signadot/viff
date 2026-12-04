@@ -19,7 +19,7 @@ import (
 )
 
 // Every test here is against the real store, and says beforehand what the answer is.
-// RULE-REVISIONS.md is the design; its section 9 is the promises, by number.
+// docs/platform/engine.md is the design; "What the queue promises" is the promises, by number.
 
 const (
 	ana = "user:ana@example.com"
@@ -535,7 +535,7 @@ func TestPruneRemoveAndUninstall(t *testing.T) {
 	}
 }
 
-// Promise 8, and section 5: a cancel is a mark, written at once and for good, of an applied
+// Promise 8: a cancel is a mark, written at once and for good, of an applied
 // revision only. It is not in the queue, and it touches no head.
 func TestCancelIsAMarkOnAnAppliedRevision(t *testing.T) {
 	w := newWorld(t)

@@ -180,7 +180,7 @@ func TestARunnerIsAskedOnlyOnceItsNameIsOnTheRecord(t *testing.T) { // NoRunnerO
 	}
 }
 
-// THE WORKED EXAMPLE (section 11), and each row of "what else can happen" that is not a crash
+// THE WORKED EXAMPLE of the design, and each row of "what else can happen" that is not a crash
 // (TestACrashAnywhere...) or one condition of one commit (TestEachConditionOfEachCommit).
 
 // counted is an engine whose commits are counted, the system's and the rule's.
@@ -469,7 +469,7 @@ func TestAPatchThatCannotBeWorkedOut(t *testing.T) {
 	}
 }
 
-// HISTORY THAT NO LONGER REACHES THE CURSOR (section 5), and pacing.
+// HISTORY THAT NO LONGER REACHES THE CURSOR (docs/platform/engine.md, "The cursor and the take"), and pacing.
 
 // forgetful is a store whose history does not reach before a commit.
 type forgetful struct {

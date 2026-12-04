@@ -12,7 +12,7 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// THE ORDER OF A LAUNCH (internal/trigger/TASK-RECORDS.md, steps 2 and 3): the task's record,
+// THE ORDER OF A LAUNCH (docs/platform/engine.md, "The task record"): the task's record,
 // then the runner written on the record, then the runner asked, then the run followed. So
 // whatever is asked of a runner has a record that says so, and a crash at any point leaves a
 // record that says how far the launch got.

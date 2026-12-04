@@ -31,7 +31,7 @@ import (
 
 // The charter commands of a server that runs rules as records (WithReconciler): each is a
 // request added to the queue, waited for, and answered as the queue answered it
-// (RULE-REVISIONS.md). A request is applied whole or rejected whole, so there is nothing to
+// (docs/platform/engine.md). A request is applied whole or rejected whole, so there is nothing to
 // undo here, and nothing to wait for once it is applied.
 
 // scopeRefused refuses a charter command about a scope where rules run as records, having
@@ -192,7 +192,7 @@ func stampedBy(req *queue.Request, hold *taskCharter) (err error) {
 //
 // With runners to come, a rule whose spawn no runner offers is let by and listed as held;
 // without, it is refused, as the install refuses it. Nothing else is ever held here: a rule
-// that would wait for anything is rejected (RULE-REVISIONS.md, section 10).
+// that would wait for anything is rejected (docs/platform/engine.md, "The queue").
 func (s *Server) checkCharterQueued(store entity.Store, at string, docs []*ir.Node, hold *taskCharter, runnersToCome bool) api.CharterCheck {
 	out := api.CharterCheck{At: at, Verdict: "installs"}
 	refuse := func(err error) api.CharterCheck {

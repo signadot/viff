@@ -13,7 +13,7 @@ import (
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
 
-// THE CODE DOES WHAT THE MODEL DOES. The model of RULE-REVISIONS.md (design/revisions) is
+// THE CODE DOES WHAT THE MODEL DOES. The model of docs/platform/engine.md (design/revisions) is
 // searched whole, and every step it can take from every state it can reach is taken here
 // against the real store, by the code where the step is the code's and by the test where it is
 // the world's. After each step the store is read back and must say what the model's state
@@ -369,7 +369,7 @@ func TestTheCodeDoesWhatTheModelDoes(t *testing.T) {
 			}
 			if runs%20 == 0 {
 				// A new store now and then: the test's requests are never removed, and a
-				// store's commits slow as it grows (OBLIGATION-RECORD.md, section 12).
+				// store's commits slow as it grows (docs/platform/engine.md).
 				system = entity.As(entitytest.OpenStore(t), entity.SystemDefault)
 				// The permission records are kept in memory, as viffd keeps them.
 				if err := entity.Track(t.Context(), system); err != nil {

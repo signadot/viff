@@ -14,8 +14,7 @@ import (
 	"go.viff.dev/viff/pkg/schedule"
 )
 
-// What a charter arranges outside its head, where rules run as records (PLAN.md, stage 5,
-// item 5): the records of the schedules it declares, and what each outbox it declares holds
+// What a charter arranges outside its head, where rules run as records: the records of the schedules it declares, and what each outbox it declares holds
 // out to the io that reads it. They are written, owned and removed in
 // the commit that applies the request (queue.Queue.Beside), so they stand exactly while the
 // charter does, whatever stops in between. What is kept in memory, a schedule's timer, is

@@ -16,7 +16,7 @@ import (
 // other for ever: each one's mark a change to the other, with nothing else changing. So a
 // commit whose only change to what a rule reads is marks, any rule's, fires nobody. Decided
 // 2026-12-03: found with the reconciler in viffd, where it also kept the queue from applying
-// anything (OBLIGATION-RECORD.md, section 18).
+// anything (docs/platform/engine.md).
 //
 // A RULE IS NOT WOKEN BY ITS OWN BOOKKEEPING. What the engine records about a rule on a subject,
 // @sys.charter.<rule> (a sequence's progress, a failed hook's record), is a fact about the

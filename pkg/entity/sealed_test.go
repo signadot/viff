@@ -9,7 +9,7 @@ import (
 )
 
 // What the store and the permissions offer the charter queue and the firing obligation
-// (internal/trigger/PLAN.md, stage 2). Each test's answers are known beforehand, the refusals
+// (docs/platform/engine.md, "The queue"). Each test's answers are known beforehand, the refusals
 // included.
 
 const (

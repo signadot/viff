@@ -36,7 +36,7 @@ func inDenied(at obligation.Pos) bool { return strings.HasPrefix(string(at), "."
 // is merged at the subject to make it what the patch says, conditional on the subject as it was
 // read; and what the position derives.
 //
-// What they are worked out from depends on the position (OBLIGATION-RECORD.md, section 6). The
+// What they are worked out from depends on the position (docs/platform/engine.md, "The walk"). The
 // rule's own action and its elements read the state at the commit the firing matched at. A hook
 // reads the subject as it stands, and the record of the task whose end brought the firing there;
 // onDenied reads the subject as it stands, and the refusal. All of it is read as the revision

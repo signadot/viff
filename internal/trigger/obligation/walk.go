@@ -1,5 +1,5 @@
 // Package obligation is the firing obligation as one record in the store, and the reconciler
-// of those records (OBLIGATION-RECORD.md). Every step is one function that makes one
+// of those records (docs/platform/engine.md). Every step is one function that makes one
 // conditional commit, or one repeatable ask that changes no record; memory decides nothing.
 package obligation
 
@@ -154,7 +154,7 @@ func enter(chain string, a *Action) Pos {
 
 // Next is the next position: a function of the rule, where the record is, and how things ended
 // there. ok is false where there is none, and the firing obligation is over. It is the only
-// place the shape of a rule is looked at (OBLIGATION-RECORD.md, section 6).
+// place the shape of a rule is looked at (docs/platform/engine.md, "The walk").
 func (s *Shape) Next(p Pos, how Ended) (next Pos, ok bool, err error) {
 	if p == Gate {
 		switch {

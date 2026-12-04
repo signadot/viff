@@ -9,7 +9,7 @@ import (
 	"go.viff.dev/viff/pkg/entity"
 )
 
-// exampleWorld is where RULE-REVISIONS.md section 11 starts: charter `sdlc`, `review@4`
+// exampleWorld is where the worked example of the queue's design starts: charter `sdlc`, `review@4`
 // standing, `processed` 6. Ben's requests fail their check.
 func exampleWorld(t *testing.T) *world {
 	t.Helper()

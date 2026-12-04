@@ -37,7 +37,7 @@ type Checks struct {
 // and every rule that would stand in it, each as whoever its revision is sealed for.
 //
 // A rule that would be held is rejected, with what it waits for: a request is whole and
-// ordered, so there is nothing to wait for the arrival of (RULE-REVISIONS.md, section 10).
+// ordered, so there is nothing to wait for the arrival of (docs/platform/engine.md, "The queue").
 func (c Checks) Check(k queue.Checking) error {
 	var changed []string
 	for at, after := range k.After {

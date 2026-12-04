@@ -1,4 +1,4 @@
-// Package revisions is the model of RULE-REVISIONS.md: a queue of charter
+// Package revisions is the model of docs/platform/engine.md: a queue of charter
 // requests, one head, two revisions of one rule, and the engine's cursor,
 // which may be behind a commit at which the rule matched. Nothing here is built;
 // the model is what the design says, small enough to search whole

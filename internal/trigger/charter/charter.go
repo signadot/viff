@@ -113,7 +113,7 @@ const (
 )
 
 // MadeKey is the field of a rule's bookkeeping on a subject, @sys.charter.<rule>.made, under
-// which its firings mark the writes they made (OBLIGATION-RECORD.md, section 4). No rule is
+// which its firings mark the writes they made (docs/platform/engine.md, "Who writes what"). No rule is
 // woken by a change there (edge.Look.At).
 const MadeKey = "made"
 
