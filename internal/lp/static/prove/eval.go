@@ -13,7 +13,7 @@ func (sys *System[S]) valuation(s S) map[z.Var]bool {
 	rv := reflect.ValueOf(s)
 	for i, c := range sys.cells {
 		if c.isInt {
-			n := rv.Field(i).Int()
+			n := intOf(rv.Field(i))
 			for k, l := range c.lits {
 				vals[l.Var()] = (n>>uint(k)&1 == 1) == l.IsPos()
 			}

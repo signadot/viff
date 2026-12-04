@@ -31,7 +31,7 @@ func (sys *System[S]) Agrees(n int) (int, error) {
 		rv := reflect.ValueOf(&s).Elem()
 		for k, c := range sys.cells {
 			if c.isInt {
-				rv.Field(k).SetInt(int64(rng.Intn(6)))
+				setInt(rv.Field(k), int64(rng.Intn(6)))
 			} else {
 				rv.Field(k).SetBool(rng.Intn(2) == 1)
 			}
@@ -83,7 +83,7 @@ func (sys *System[S]) Agrees(n int) (int, error) {
 					if ok && (lo || hi) {
 						// outside what the width says: so must the Go be
 						w := uint(len(c.lits))
-						if n := rt.Field(k).Int(); (lo && n >= -(1<<(w-1))) || (hi && n <= 1<<(w-1)-1) {
+						if n := intOf(rt.Field(k)); (lo && n >= -(1<<(w-1))) || (hi && n <= 1<<(w-1)-1) {
 							return compared, fmt.Errorf("%s from %+v: the Go leaves %s = %d; the circuit says it is outside %d bits", sc.name, s, c.name, n, w)
 						}
 						continue
@@ -94,7 +94,7 @@ func (sys *System[S]) Agrees(n int) (int, error) {
 				}
 				want := int64(0)
 				if c.isInt {
-					want = rt.Field(k).Int()
+					want = intOf(rt.Field(k))
 				} else if rt.Field(k).Bool() {
 					want = 1
 				}

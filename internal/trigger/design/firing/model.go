@@ -763,3 +763,8 @@ func Model() lp.Model[Firing] {
 		},
 	}
 }
+
+// AtGate and IsCreated are what the code reads of a position and of an
+// outside record where it reads less than the whole value.
+func AtGate(p Pos) bool    { return p == Gate }
+func IsCreated(o Out) bool { return o == Created }

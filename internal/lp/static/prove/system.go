@@ -198,7 +198,7 @@ func (sys *System[S]) buildState(shared map[string]sym.Value) error {
 			ci.lits, v = []z.Lit{l}, sym.Bool{L: l}
 		case basic && b.Info()&types.IsInteger != 0:
 			w := sys.Ev.Width
-			n := iv.Int()
+			n := intOf(iv)
 			if n < -(1<<uint(w-1)) || n > 1<<uint(w-1)-1 {
 				err = fmt.Errorf("%s.%s starts at %d: outside what %d bits say", rt.Name(), f.Name(), n, w)
 			}
@@ -472,4 +472,21 @@ func (sys *System[S]) holds(name string) (z.Lit, error) {
 		return z.LitNull, fmt.Errorf("statement %s: what it answers is not followed", name)
 	}
 	return b.L, nil
+}
+
+// intOf is an integer field's value, signed or not.
+func intOf(v reflect.Value) int64 {
+	if v.CanUint() {
+		return int64(v.Uint())
+	}
+	return v.Int()
+}
+
+// setInt sets an integer field, signed or not.
+func setInt(v reflect.Value, n int64) {
+	if v.CanUint() {
+		v.SetUint(uint64(n))
+		return
+	}
+	v.SetInt(n)
 }

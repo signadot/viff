@@ -171,7 +171,7 @@ func (sys *System[S]) decode(t *reach.Trace, tr func(z.Lit) z.Lit) []Moment[S] {
 		rv := reflect.ValueOf(&s).Elem()
 		for i, c := range sys.cells {
 			if c.isInt {
-				rv.Field(i).SetInt(signed(c.lits, func(l z.Lit) bool { return val(l, d) }))
+				setInt(rv.Field(i), signed(c.lits, func(l z.Lit) bool { return val(l, d) }))
 			} else {
 				rv.Field(i).SetBool(val(c.lits[0], d))
 			}
