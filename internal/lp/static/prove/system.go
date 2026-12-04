@@ -47,6 +47,9 @@ type System[S comparable] struct {
 	// read sees of a cell: its value at that read's own moment.
 	onSaw func(k, cell int) sym.Value
 
+	// OneByOne asks each thing of a taking as a question of its own from the
+	// start, and not first whether any of them can go wrong.
+	OneByOne bool
 	// Shallow reads only the functions that take a step themselves, and
 	// not the ways into the package: quicker, and blind to a change made
 	// outside every step.

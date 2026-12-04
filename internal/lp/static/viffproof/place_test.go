@@ -53,7 +53,13 @@ func proved(t *testing.T, fn string) {
 	}
 	t.Logf("compiled at %s", time.Since(began).Round(time.Millisecond))
 	sys.From = []string{fn}
+	sys.Coarse = os.Getenv("LP_COARSE") != ""
+	sys.OneByOne = os.Getenv("LP_ONEBYONE") != ""
+	sys.Shallow = os.Getenv("LP_SHALLOW") != ""
 	sys.Marked = []string{"Rec", "At", "InHook", "Out", "RNew", "ROpen", "RHeld", "ROK", "RBad", "RCanc", "Matches", "Asks", "HasDenied", "Runner", "Pending", "Canc", "Susp", "Cancelled", "Next", "HasCanc"}
+	if m := os.Getenv("LP_MARKED"); m != "" {
+		sys.Marked = strings.Fields(m)
+	}
 	fs, takings, err := sys.Code(voc)
 	if err != nil {
 		t.Fatal(err)

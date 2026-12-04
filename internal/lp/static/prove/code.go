@@ -808,6 +808,10 @@ func (sys *System[S]) compared(i int) bool {
 func (sys *System[S]) against(r *region, st *stepC) []Finding[S] {
 	var out []Finding[S]
 	C := sys.S
+	// Everything asked of a taking is first asked as one question: can any of it go wrong.
+	// Where none can, that is the one question; only where some can is each asked alone,
+	// to say which. together is that the first asking is under way, and all what it asks.
+	together, all := false, C.F
 	add := func(k Kind, pos token.Pos, bad z.Lit, cell int, code, want sym.Value) bool {
 		// A step's code runs only while its process does.
 		bad = C.And(bad, st.up)
@@ -819,6 +823,10 @@ func (sys *System[S]) against(r *region, st *stepC) []Finding[S] {
 		}
 		if sys.found != nil && sys.found(k, r.step, fact, sys.pos(pos)) {
 			return true
+		}
+		if together {
+			all = C.Or(all, bad)
+			return false
 		}
 		v := sys.reach("", bad)
 		if !v.Known || v.Holds {
@@ -850,39 +858,50 @@ func (sys *System[S]) against(r *region, st *stepC) []Finding[S] {
 	if v := sys.reach("", C.And(can, st.up)); v.Known && v.Holds {
 		return []Finding[S]{{Kind: Never, Step: r.step, Pos: sys.pos(r.began), Began: sys.pos(r.began)}}
 	}
-	for _, e := range r.exits {
-		if e.end {
-			if add(GoesOn, e.pos, C.Ands(e.cond, st.en.Not(), sys.requires(r.step)), -1, nil, nil) {
-				continue // what it leaves, where it should not be, says nothing more
+	each := func() {
+		for _, e := range r.exits {
+			if e.end {
+				if add(GoesOn, e.pos, C.Ands(e.cond, st.en.Not(), sys.requires(r.step)), -1, nil, nil) {
+					continue // what it leaves, where it should not be, says nothing more
+				}
+				for i := range sys.cells {
+					if !sys.compared(i) {
+						continue
+					}
+					eq, ok := sys.eq(e.facts[i], st.next[i])
+					if !ok {
+						continue
+					}
+					add(Leaves, e.pos, C.Ands(e.cond, st.en, eq.Not()), i, e.facts[i], st.next[i])
+				}
+				continue
 			}
+			touched := false
 			for i := range sys.cells {
 				if !sys.compared(i) {
 					continue
 				}
-				eq, ok := sys.eq(e.facts[i], st.next[i])
-				if !ok {
-					continue
+				if eq, ok := sys.eq(e.facts[i], sys.cur(i)); ok {
+					touched = add(Touches, e.pos, C.And(e.cond, eq.Not()), i, e.facts[i], sys.cur(i)) || touched
 				}
-				add(Leaves, e.pos, C.Ands(e.cond, st.en, eq.Not()), i, e.facts[i], st.next[i])
 			}
-			continue
-		}
-		touched := false
-		for i := range sys.cells {
-			if !sys.compared(i) {
-				continue
-			}
-			if eq, ok := sys.eq(e.facts[i], sys.cur(i)); ok {
-				touched = add(Touches, e.pos, C.And(e.cond, eq.Not()), i, e.facts[i], sys.cur(i)) || touched
+			// Given up where it could be taken: only where nothing but the
+			// facts decided it. Code may always decline for reasons of its own.
+			if !touched && len(sys.unseen(e.cond)) == 0 {
+				add(BacksOut, e.pos, C.And(e.cond, st.en), -1, nil, nil)
 			}
 		}
-		// Given up where it could be taken: only where nothing but the
-		// facts decided it. Code may always decline for reasons of its own.
-		if !touched && len(sys.unseen(e.cond)) == 0 {
-			add(BacksOut, e.pos, C.And(e.cond, st.en), -1, nil, nil)
+		add(Unended, r.began, r.open, -1, nil, nil)
+	}
+	if !sys.OneByOne {
+		together = true
+		each()
+		together = false
+		if v := sys.reach("", all); v.Known && v.Holds {
+			return nil
 		}
 	}
-	add(Unended, r.began, r.open, -1, nil, nil)
+	each()
 	return out
 }
 
