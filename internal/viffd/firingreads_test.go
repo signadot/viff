@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/pkg/api"
@@ -29,6 +30,14 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // not at an address is, and the status's census, count of firings and count of failures.
 func TestWhatARecordsServerSaysOfItsCharters(t *testing.T) {
 	_, ts, system := recordsServer(t)
+	// The base charter's clock fires at each minute of the wall clock, and the status counts
+	// it: a count is right from what the test's rules fired up to that and one more for each
+	// minute that began since here. One run in eight crossed a minute and counted one over.
+	began := time.Now().Truncate(time.Minute)
+	firedIs := func(got int64, want int64) bool {
+		ticks := int64(time.Now().Truncate(time.Minute).Sub(began) / time.Minute)
+		return got >= want && got <= want+ticks
+	}
 	// good fires about demo.pr.1, which the server's start wrote, and goes right. bad fires
 	// about demo.odd.2 and cannot work its patch out: it would land on a list. Neither reads
 	// what the other writes, so each fires once (a rule is asked again about every subject
@@ -59,7 +68,7 @@ rules:
 
 	// The status: one firing left its gate and went right, one left it and failed; the census.
 	st := statusOf(t, ts)
-	if st.Fired != 2 || st.Firings == nil || st.Firings.Failed != 1 || st.Firings.Unread != 0 {
+	if !firedIs(int64(st.Fired), 2) || st.Firings == nil || st.Firings.Failed != 1 || st.Firings.Unread != 0 {
 		t.Errorf("status: fired %d, firings %+v; want 2 fired, 1 failed", st.Fired, st.Firings)
 	}
 	census, err := codec.NodeBytes(st.Charter, codec.Tony)
@@ -145,7 +154,7 @@ rules:
 	if _, listing := get(t, ts, "/charter?at=demo&depth=0&format=tony"); strings.Contains(listing, "trouble") {
 		t.Errorf("the listing after the correction still says trouble: %s", oneLine(listing))
 	}
-	if st := statusOf(t, ts); st.Firings != nil || st.Fired != 3 {
+	if st := statusOf(t, ts); st.Firings != nil || !firedIs(int64(st.Fired), 3) {
 		// The marks say which rule fired about which subject, and at which commit it matched.
 		marks := func(at ...string) string {
 			return oneLine(fmt.Sprint(entity.ToObj(entity.Get(entity.Get(mustGet(t, system, entity.RefAt(at...)), "@sys"), "charter"))))

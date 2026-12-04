@@ -677,14 +677,21 @@ that exists today on the other, so each can be tested beside the old engine befo
    (its tests were of the old engine's package records, and it has none of its own now). The
    old engine's own 84.6% went with it.
 
-   Tests that depended on the machine's pace, found by running the server suite three times
-   over under coverage, and made to wait for what they are about: the claim test (wrote its
-   claim while the question's posting was still going), the two-rules settle test (allowed
-   two seconds for the last firing), and the deadline helpers (a fifty-millisecond deadline
-   passed between two looks; three seconds for a release). One is not explained:
-   `TestWhatARecordsServerSaysOfItsCharters` counted four firings where it says three, once
-   in about 1,500 test runs under that load and not again in 100 more of its own. Its
-   failure now prints the marks on its two subjects, which say which rule fired.
+   Tests that depended on the machine's pace or the wall clock, found by running the server
+   suite over and over under load, and made to wait for what they are about: the claim test
+   (wrote its claim while the question's posting was still going), the two-rules settle
+   test (allowed two seconds for the last firing), the deadline helpers (a fifty-millisecond
+   deadline passed between two looks; three seconds for a release), and the status test
+   (counted the base charter's clock, which fires when a minute begins).
+
+   **Found and left, since it is as it was before the removal.**
+   `TestWhatTheSystemMakesInItsOwnHalfIsNotAnybodysToTake` fails about one run in forty
+   under load, here and on the old engine alike (11 of 96 there): a task the system's rule
+   spawns, and the calendar it derives, stand for a moment with no owner record, and a
+   stranger's write inside in that moment is made and recorded as the stranger's. The
+   record and its owner are two writes. `TestAStrangersRemovalLeavesAScheduleTicking`
+   answered 403 to a schedule's owner once in a whole run and once in 48 under load, and
+   is not explained; its failure prints the refusal now.
 
    The models. `TestTheCodeDoesWhatTheModelDoes` in `obligation` and in `queue` walks the
    code along the model's runs: by default a sample (one run in forty; every state once),
