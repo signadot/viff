@@ -129,6 +129,5 @@ Nothing is started. Marking `Ask`, and so the run-time walk check, waits on this
 - gini's AIGER writer and reader did not round-trip these circuits, so there is no standalone
   reproducer for the reach issue.
 - The reach issue draft is at `~/Dev/scratch/viff-overnight-logs/reach-issue.md`. The earlier
-  `PLAN.md` is in the session scratchpad, which a reboot
-  can clear:
+  `PLAN.md` is in the session scratchpad, which a reboot can clear:
   `/private/tmp/claude-501/-Users-scott-Dev-scratch-proofex/73019f49-341d-40da-a552-b9effca1d8c0/scratchpad/`
