@@ -2,6 +2,7 @@ package prove
 
 import (
 	"fmt"
+	"hash/fnv"
 	"os"
 	"reflect"
 	"strings"
@@ -125,6 +126,17 @@ func (sys *System[S]) reach(claim string, bad z.Lit) Verdict[S] {
 	}
 	v.Took = time.Since(began)
 	if os.Getenv("LP_TIMES") != "" {
+		h := fnv.New64a()
+		for i := 0; i < trans.Len(); i++ {
+			m := trans.At(i)
+			x, y := trans.Ins(m)
+			fmt.Fprintf(h, "%d:%d:%d:%d;", m, trans.Type(m), x, y)
+		}
+		for _, l := range trans.Latches {
+			fmt.Fprintf(h, "L%d:%d:%d;", l, trans.Init(l), trans.Next(l))
+		}
+		fmt.Fprintf(h, "B%d", tr(bad))
+		fmt.Fprintf(os.Stderr, "circuit %x ", h.Sum64())
 		fmt.Fprintf(os.Stderr, "%6.1fs reach %-40.40s latches %d nodes %d holds %v known %v %v\n", time.Since(t0).Seconds(), claim, len(trans.Latches), trans.Len(), v.Holds, v.Known, v.Took.Round(time.Millisecond))
 	}
 	if v.Known && !v.Holds && v.Trace == nil {
