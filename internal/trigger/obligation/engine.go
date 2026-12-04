@@ -1179,7 +1179,14 @@ func (e *Engine) taskActsFor(id string) (string, error) {
 // is the rule's commit, conditional on the record being this task's, `created`, and naming no
 // runner.
 func (e *Engine) Place(id string) (bool, error) {
-	k := firing.Key(id)
+	// The firing is named by what its record says, read here only to name it: what Place
+	// decides on it reads again, inside the taking.
+	var k firing.Key
+	if lp.On {
+		if r, ok, err := Get(e.System, id); err == nil && ok {
+			k = keyOf(r)
+		}
+	}
 	sp := firing.Place.Begin(k)
 	landed, err := e.place(id, k)
 	if err != nil || !landed {

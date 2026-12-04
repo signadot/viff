@@ -42,8 +42,14 @@ const (
 	EndedCancelled // a task cancelled. An ask withdrawn for good: it could be put to nobody
 )
 
-// Key names a firing's rule and subject.
-type Key string
+// Key names a firing: its rule revision, its subject, and the commit it
+// matched at. Where each fact stands in the store is made from these.
+type Key struct {
+	At, Rule string // the charter's address, and the rule's name
+	N        int64  // the rule's revision
+	Subject  string // the subject's address
+	Matched  int64  // the commit it matched at
+}
 
 // Firing is everything the design keeps about one rule and one subject.
 type Firing struct {
