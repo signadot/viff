@@ -568,8 +568,8 @@ docket beside every other ask. The task points at it (`pending: mirror.ask.<id>`
 
 ```tony
 payload:
-  id:      review@demo.pr.1~d3
-  from:    {task: review@demo.pr.1}
+  id:      review@demo.pr.1@12.4480~d3
+  from:    {task: review@demo.pr.1@12.4480}
   gate:    write-guard
   status:  pending
   subject: demo.pr.1
@@ -622,10 +622,10 @@ it names none. The verbs, their flags, and how a hold differs from a suspension 
 ```sh
 viff flow                                     # live tasks and suspensions
 viff flow show demo.pr.2                      # the tree: what ran, what is running, what comes next
-viff flow suspend -task review@demo.pr.2      # hold that run at its next boundary
-viff flow resume  -task review@demo.pr.2
+viff flow suspend -task review@demo.pr.2@12.4480      # hold that run at its next boundary
+viff flow resume  -task review@demo.pr.2@12.4480
 viff flow say     -subject demo.pr.2 "hurry" # to every live task about it
-viff flow cancel  -task review@demo.pr.2      # end that run (destructive)
+viff flow cancel  -task review@demo.pr.2@12.4480      # end that run (destructive)
 ```
 
 `say` and `cancel` answer with how many tasks they reached, the selection, and the verb.
@@ -643,15 +643,13 @@ runs, and every *other* flow keeps going ([a hold on a run](../control.md#a-hold
 ```sh
 viff flow suspend -subject demo.pr.2 -why "a person is reviewing it by hand"
 viff flow show demo.pr.2                      # heldBy: [<the suspension>] on the live task
-viff flow resume -task review@demo.pr.2       # refused, 409: a suspension holds it
+viff flow resume -task review@demo.pr.2@12.4480       # refused, 409: a suspension holds it
 viff flow resume -subject demo.pr.2
 ```
 
 Every verb here needs `control` of each task it reaches ([who may](../control.md#who-may)).
-With `-scope`, a verb reaches only the tasks that the scope started
-([what a scope owns](scopes.md#what-a-scope-owns)). So
-`viff flow cancel -scope me -task review@demo.pr.2` never stops baseline's review of that pull
-request by accident. Drop the flag to address baseline.
+With `-scope`, a verb over one task reaches only the tasks that the scope started
+([what a scope owns](scopes.md#what-a-scope-owns)). Drop the flag to address baseline.
 
 ## Where a task runs is a seam
 

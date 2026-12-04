@@ -67,7 +67,7 @@ Comments need no flag: viff reads and writes them everywhere.
 
 | Command | What it does |
 |---|---|
-| `status` | the engine and the store, now. `restoring:` names the parts of a start that are still waiting on the store; `arming:` under a charter names armed rules whose watch the store is still opening, with what it is doing for each — in line, opening it, opening it again after a drop, or refused and asking again — and `pending:` the rules held for something else — a stratum, a runner — with what each waits for. All are absent on a viff instance that is up. |
+| `status` | the engine and the store, now. `restoring:` names the parts of a start that are still waiting on the store. It is absent on a viff instance that is up. Under `charter`, the count of rules is the rules that stand: no rule is installed and left waiting. |
 | `schema [<name>]` | the whole schema: the root, by top-level path, then every shape it names. A name prints that one definition. |
 
 ### data (d)
@@ -151,17 +151,15 @@ them, installs at the path. A directory of charter files is several packages
 
 | Form | What it does |
 |---|---|
-| `charter [<path>]` | the charter at a path, printed as the file that installs it (`at:` and all). stderr names the charters under it, marks rules that are held, suspended, in trouble or installed by a task, and says when a ttl ends. Bare: baseline's. |
+| `charter [<path>]` | the charter at a path, printed as the file that installs it (`at:` and all). stderr names the charters under it, marks rules that are suspended, in trouble or installed by a task, and says when a ttl ends. Bare: baseline's. |
 | `charter [<path>] -d <dir>` | every charter at or under the path, one file each: `<dir>/<address as directories>/charter.tony` |
 | `-depth <n>` | how far under it to go: `0` is that address alone, `-1` (the default) everything |
-| `-scope <name>` | a scope's own charter instead |
 | `-paths` · `-kpaths` | one line per rule and level, instead of the document. `-paths` answers in steps, so `c -paths \| xargs -L1 viff c` round-trips; `-kpaths` in one kinded path per line. A package that holds nothing yet prints itself. |
 | `charter <address> rules\|strata\|schedules [<name>]` | into the node there: its rules, its levels, one by name, and on into that one (`c repos.viff.drift rules claim action`). `c rules claim` is baseline's. A name that is elsewhere is named in the refusal, with the path that reaches it. |
-| `charter -a [<address>] -f <file>\|-` | **install** one charter from one file, as one step. Applying an edited file again is how a charter changes. |
+| `charter -a [<address>] -f <file>\|-` | **install** one charter from one file, as one request: applied whole or not at all. Applying an edited file again is how a charter changes. |
 | `charter -a -d <dir>` | every charter file under the directory, each at its own `at:`, all or none |
-| `charter -a <address> -d <dir> -prune` | the same, and **remove** what the directory leaves out at and under the address: a package with no file is uninstalled first, as `-R` does, then `-a -d` |
+| `charter -a <address> -d <dir> -prune` | the same, and **remove** what the directory leaves out at and under the address: a package with no file is taken down, as `-R` takes it down, in the same step |
 | `charter -check <address> -d <dir>` · `-check <address> -f <file>` | whether the charters would install as `-a <address> -d <dir> -prune` installs them, and what would change, installing nothing. `-f` is a directory holding that one file. A refusal is the answer, so the command succeeds either way ([the charter](charter.md)). |
-| `charter -a -scope <name>` | into a scope's own charter |
 | `charter -r <path>` | **remove** what the path names: a package, or one rule or level in it (`c -r repos.viff.drift rules claim`) |
 | `charter -R <address>` | the charter there and every charter under it. (`-R` is not `rm -r`: `-r` is the removal.) |
 | `charter <address> -- rules\|strata\|schedules` | where the address ends, for a package whose own address ends in `rules` or `strata` |

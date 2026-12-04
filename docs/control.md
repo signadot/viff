@@ -4,7 +4,7 @@ Two acts stop work without ending it. They differ in how long they last and in h
 reach.
 
 **A hold on a run** stops one task, at its next boundary. It lasts until somebody resumes the
-task, or until viff restarts.
+task, and it survives a restart.
 
 **A suspension** stops all the work about a charter and a subject: firings, tasks, questions,
 and what a hook would start. It lasts until somebody lifts it, and it survives a restart.
@@ -56,10 +56,10 @@ Only the listing covers everything when no flag narrows it, because the listing 
 ```sh
 viff flow                                           # every live task and every suspension
 viff flow -charter repos.viff.drift                # its live tasks, and its suspension about everything
-viff flow suspend -task review@demo.pr.2            # hold one run at its next boundary
-viff flow resume  -task review@demo.pr.2
+viff flow suspend -task review@demo.pr.2@12.4480            # hold one run at its next boundary
+viff flow resume  -task review@demo.pr.2@12.4480
 viff flow say     -subject 'demo.pr.*' "hurry"      # to every live task about a PR
-viff flow cancel  -task review@demo.pr.2            # end one run (destructive)
+viff flow cancel  -task review@demo.pr.2@12.4480            # end one run (destructive)
 
 viff flow suspend -charter repos.viff.drift -why "…"                        # a charter, about everything
 viff flow suspend -subject github.signadot.viff.pr.'"42"' -why "…"           # a subject, for every charter
@@ -97,8 +97,9 @@ A suspension says four things:
 
 - who holds it, why, and since when;
 - how far the store has moved while it stood;
-- what it holds now: tasks paused, questions withdrawn, launches parked;
-- whether it names anything that is installed.
+- what it holds now: tasks paused, firings waiting at their gates (`questions`), and firings
+  that have yet to start their next work (`launches`);
+- whether it names a rule that stands.
 
 A suspension usually holds work that is not running yet, so it is a row of its own, and not a
 field on a task.
@@ -123,8 +124,8 @@ To see everything that holds the work of a subject, however it is spelled, use
 `viff flow suspend -task <id>` holds one run at its next boundary. Use it to look at a run
 before it goes on. `viff flow resume -task <id>` lets the run continue from there.
 
-The hold is the operator's: the task's `heldBy` says `operator`, on its record and in
-`flow show`.
+The hold is the operator's: the task's `heldBy` says `operator`, in the listing and in
+`flow show`. The hold is a mark in the store, by the task's id.
 
 **It lands at a boundary.** A boundary is a point between two actions of a task.
 
@@ -137,9 +138,10 @@ When a hold lands, a question the task is asking is withdrawn, because a held ta
 a question in front of somebody. The task asks it again when it resumes. A pause is not an
 answer.
 
-**It does not last.** The hold holds that run and nothing else. The rule that spawned the run
+**It holds one run.** The hold holds that run and nothing else. The rule that spawned the run
 goes on firing, and may fire about the same subject again when the run has ended. A restart of
-viff does not keep the hold.
+viff keeps the hold. It goes when somebody resumes the run, or when the run's
+[firing](glossary.md#firing) moves on from it.
 
 **Three acts that are not a hold.**
 
@@ -154,15 +156,27 @@ viff does not keep the hold.
 A suspension is one record. It names a charter, a rule of the charter, and a subject. It
 covers **the work about that subject** in every form, by one test.
 
+Each firing has one record in the store, its
+[firing obligation](glossary.md#firing-obligation) record, which says where the firing is.
+While a suspension covers a firing, the engine takes no step for it.
+
 | Work about the subject | While suspended | When the suspension lifts |
 |---|---|---|
-| a rule about to fire | starts no firing | the rule is armed again |
+| a rule that matches the subject | the firing is taken, and waits at its gate. It asks nothing and does nothing. | it goes on if the rule still selects the subject, and is removed if not |
 | a firing waiting at its gate | its question is withdrawn and its ballots are kept. The firing waits. | it asks the same question again, if the rule still selects the subject |
 | a live task | holds at its next boundary. Its `heldBy` names the suspension. | resumes, unless an operator's hold holds it too |
-| a completion hook, or a `seq` step | its writes land. What it would start is parked. A sequence waits at a parked step, as at one whose task is running. | the parked launch starts, and a sequence goes on when that task ends |
+| a completion hook, or a `seq` step | nothing of it happens: its writes wait, and so does what it would start | the firing goes on from where it stood |
 | a deadline on a withdrawn question | its clock stops | it has the time it had left |
 
+The record of a withdrawn question says why:
+`its rule is suspended: it is asked again when the suspension is lifted`.
+
 `-why` is required. A suspension does not expire. It ends only when somebody lifts it.
+
+**A suspension holds the rules that stand when it is placed.** The rules it names, and that
+its holder may suspend then, are written on the hold. A rule installed later is not held. A
+suspension that names no such rule is refused, and nothing is suspended. The subject stays a
+pattern: it covers a subject that appears later.
 
 The same suspension held twice is one record with two holders, and each holder has a reason.
 A resume by a person lifts it, whoever holds it. A resume by the system removes only the
@@ -174,26 +188,21 @@ A suspension of every charter about every subject is refused.
 from a wider suspension. If you lift a suspension and a wider one covers the same work, the work
 stays held, and the answer names the wider one under `still`.
 
-**A lift acts on the world as it stands.** A lift goes in this order:
+**A lift acts on the world as it stands.** A lift removes the suspension's record. The engine
+then takes the next step of each firing that the suspension held: tasks resume, withdrawn
+questions are asked again, and a firing that waited at its gate looks at its subject again.
 
-1. The record is deleted, and the suspension drains. New firings about its work are still
-   refused.
-2. What it held is released. Tasks resume, parked launches start in order, and withdrawn
-   questions are asked again.
-3. The suspension is removed, and every rule it covered is armed again. An install and a
-   restart arm a rule in the same way.
-
-Nothing that happened during the suspension is replayed.
+A suspension loses no firing. A rule that matched during the suspension had its firing taken
+then, so nothing has to be replayed at the lift.
 
 | Rule | What it does at the lift |
 |---|---|
 | a level rule whose condition still holds | acts once |
-| a rule whose condition held and then stopped holding | does nothing |
-| a rule with an `on` edge that rose during the suspension | does not see the edge |
+| a rule whose condition held and then stopped holding | does nothing: its firing is removed |
+| a rule with an `on` edge that rose during the suspension | acts, if it still selects the subject |
 
-A wide lift costs as much evaluation as a restart, at a moment that somebody chose.
 [control.md](platform/control.md#suspending), in the repository, says how a suspension acts on
-rules, rule by rule.
+a firing.
 
 ## Whose hold it is
 
@@ -213,23 +222,16 @@ and so does the runner that its claim granted.
 A `say` over many tasks asks for `control` of each task before it says anything. If one is
 refused, the whole act is refused, and the refusal names that task.
 
-A suspension needs `control` over the charter or at the subject, both when it is written and
-every time it would apply ([suspending](reference/perms.md#suspending)).
+A suspension needs `control` over the charter or at the subject when it is placed
+([suspending](reference/perms.md#suspending)). Which rules its holder may suspend is worked
+out once, then.
 
 ## Scopes
 
-A scope owns what it creates ([scopes](reference/scopes.md#what-a-scope-owns)).
-
-| You act | What a verb reaches |
-|---|---|
-| with `-scope` | the runs that scope started. It does not reach runs that the scope only sees through the overlay. |
-| without `-scope` | the work of baseline and of every package |
-
-A verb addressed at the work of the other side is refused with `409`. The refusal names whose
-the work is, and how to address it.
-
-A suspension belongs to the scope it was made in, and covers the work of that scope only. A
-scope may not name the charter of a package, because a package belongs to baseline.
+No charter runs in a [scope](reference/scopes.md#scopes), so a scope has no firings to hold.
+`viff flow suspend` and `viff flow resume` with `-charter` or `-subject` are refused with
+`-scope`, and nothing is changed. Without `-scope`, a verb reaches the work of baseline and of
+every package.
 
 ## What is not held
 
@@ -237,19 +239,12 @@ scope may not name the charter of a package, because a package belongs to baseli
   from the task, which is its hooks. It does not hold the script that is already running.
 - **A step between deciding and doing.** An answer that was accepted a moment before a
   suspension lands still acts. So does a firing that had passed its checks.
-- **An `on` edge during a suspension**, for a firing that had not started.
-- **A parked launch whose record the store lost.** A parked launch is recorded, and a
-  restart finds it parked, as it finds the suspension. The store flushes the record to
-  disk just behind the write, so a store that goes down in between may come back without
-  it. Then the launch never starts. Where a claim was waiting on it, the restart settles
-  the claim as a task that was lost: a spawn with hooks runs its `onFailed`, and a
-  sequence parked at a step ends failed, with `orphaned: true`
-  ([completion hooks](reference/action.md#completion-hooks-one-trigger-chaining-visible)).
+- **A cancel.** A cancelled firing ends under a suspension too, and its `onCancelled` writes
+  land.
+- **A rule installed after the suspension was placed.**
 - **Names that moved.** A suspension names an address, a rule and a subject, and keeps those
   names. When a package moves or a rule is renamed, the suspension names nothing. The listing
   marks it `covers: false`.
-- **Work held by a holder whose authority ended.** A holder that loses its authority stops
-  covering new work. What it already held stays held until somebody resumes it.
 
 ## Seeing it
 
@@ -265,7 +260,7 @@ scope may not name the charter of a package, because a package belongs to baseli
 | Field | What it counts |
 |---|---|
 | `flows: {tasks, subjects}` | the live tasks, and the distinct subjects they are about |
-| `suspensions: {count, tasks, subjects, questions, launches}` | how many suspensions are in force, and what they hold: tasks, their subjects, questions withdrawn, launches parked. Each is counted once. The field is absent when nothing is suspended. |
+| `suspensions: {count, tasks, subjects, questions, launches}` | how many suspensions are in force, and what they hold: tasks, their subjects, firings waiting at their gates, and firings that have yet to start their next work. Each is counted once. The field is absent when nothing is suspended. |
 | `firings: {failed, unread}` | what has gone wrong at the firings of the rules ([when a rule does nothing](trigger-model.md#when-a-rule-does-nothing)) |
 
 **`viff flow show <subject>`** puts what holds the work of the subject at the top of the

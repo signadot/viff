@@ -19,7 +19,7 @@ The rest of this page says what those words mean, in the order you need them.
 
 | Word | Meaning |
 |---|---|
-| **node** | anything with an [address](glossary.md#address): `demo.pr.1`, a field of it (`demo.pr.1.stage`), or a rule (`mirror.trigger.rule.review`). An address has steps, so every node has nodes above it, up to the root. |
+| **node** | anything with an [address](glossary.md#address): `demo.pr.1`, a field of it (`demo.pr.1.stage`), or a record of viff's own (`mirror.task.instance.<id>`). An address has steps, so every node has nodes above it, up to the root. |
 | **principal** | who is acting: a person, an agent, a runner, or viff itself |
 | **record** | what viff keeps about a node: its owner, the grants on it, and the grants that a node created beneath it starts with. Only viff writes records. You read and set your own records with `viff perms`. |
 | **permission level** | what somebody may do at a node: `read`, `read-write` or `owner`. Each of the three includes the one before it. `control` is a fourth level beside them. It lets somebody steer work: run, cancel, pause, resume, say, change an autonomy, and suspend. |

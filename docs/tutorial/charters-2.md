@@ -212,14 +212,12 @@ An install that succeeds may print more lines. Read them:
 
 ```
   ttl: it is removed at 2026-11-01T09:00:00Z, as -r removes it; installing it again renews it.
-  held: rule triage-intake is waiting for stratum intake. It fires on nothing until then.
   note: rule approve-deploy: gate "approval" blocks, and its refusal does not advance the subject past its own predicate (stage): …
 ```
 
 `ttl:` is a charter that stands for a while: a charter file with `at:` and `ttl: 72h` is removed
 72 hours after it is installed, as `viff charter -r` removes it
-([the charter reference](../reference/charter.md)). `held:` is a rule that names a stratum
-nobody installed: it is stored, and it fires on nothing until the stratum is there. `note:` is a
+([the charter reference](../reference/charter.md)). `note:` is a
 rule that is legal and may not do what you meant; the
 note says why, and usually what to write instead.
 

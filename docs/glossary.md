@@ -150,8 +150,8 @@ See [The charter](reference/charter.md).
 
 A rule is one entry of a charter: a name, a [condition](#condition), a list of
 [gates](#gate-of-a-rule) and an [action](#action). When the condition holds and every gate
-passes, the action fires. An installed rule is data at `mirror.trigger.rule.<name>`, or
-`mirror.trigger.rule."<address>:<name>"` for a rule of a package.
+passes, the action fires. An installed rule never changes. An install of a rule that differs
+makes a new [rule revision](#rule-revision).
 
 Also written: trigger (the Go type `rules.Trigger`, and the output of an install).
 
@@ -166,8 +166,8 @@ See [Control](control.md#the-flags).
 
 ### package
 
-A package is a charter installed at an address: `viff charter -a notes -f notes.tony`. It
-runs in an engine of its own, and its rules write only inside that address.
+A package is a charter installed at an address: `viff charter -a notes -f notes.tony`. Its
+rules write only inside that address.
 
 See [The charter](reference/charter.md#a-charter-can-be-installed-at-an-address).
 
@@ -254,6 +254,32 @@ A firing is one reaction of one rule at one commit, about one address. A subject
 three addresses gives three firings.
 
 See [The charter reference](trigger-model.md#the-rule).
+
+### firing obligation
+
+A firing obligation is what a firing owes: to carry its rule through its gates and its action
+to the end, every hook included. It is one record in the store, the firing obligation record,
+from the moment the firing is taken to the end of its last hook. The record says where the
+firing is and what it waits on.
+
+See [The action of a rule](reference/action.md#a-rule-holds-its-subject).
+
+### rule revision
+
+A rule revision is one installed content of a rule, written `review@12`: what request 12
+carried for the rule `review`. It never changes. A firing reads the revision it started under
+for its whole life.
+
+See [The charter](reference/charter.md#an-install-is-a-request).
+
+### hold (of a rule on a subject)
+
+The hold of a rule on a subject keeps the rule from firing about that subject again while an
+earlier firing about it is at its gate or at work on the rule's own action.
+
+This is not a [hold](#hold) on a run.
+
+See [The action of a rule](reference/action.md#a-rule-holds-its-subject).
 
 ### action
 
@@ -368,16 +394,6 @@ The level of a stratum is a number that orders the strata of one charter. A rule
 into a stratum of a higher level than its own.
 
 See [Strata](strata.md#two-rules-and-they-are-the-whole-thing).
-
-### held rule
-
-A held rule is a rule that is installed but not armed: it names a stratum that is not
-installed, or it was restored with a spawn no runner offers yet. It fires on nothing until what
-it waits for arrives, and viff arms it then. `viff charter` prints it with `held: <what it waits for>`.
-
-A held rule is not under a [hold](#hold).
-
-See [Strata](strata.md#installing-and-the-order-it-does-not-depend-on).
 
 ### trouble
 
@@ -1037,7 +1053,7 @@ See [Control](control.md).
 ### hold
 
 A hold stops one run at its next boundary, until somebody resumes the run:
-`viff flow suspend -task <id>`. It does not last across a restart of viff.
+`viff flow suspend -task <id>`. It lasts across a restart of viff.
 
 Also written: pause.
 
@@ -1046,7 +1062,8 @@ See [Control](control.md#a-hold-on-a-run).
 ### suspension
 
 A suspension is a record that names a charter, a rule and a subject. It stops all the work
-about them: firings, tasks and questions. It lasts across restarts, until somebody lifts it.
+about them: firings, tasks and questions. It holds the rules that stand when it is placed. It
+lasts across restarts, until somebody lifts it.
 
 See [Control](control.md#a-suspension).
 
@@ -1173,6 +1190,8 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 
 + [firing](#firing)
 
++ [firing obligation](#firing-obligation)
+
 + [first sight](#first-sight)
 
 + [flow](#flow)
@@ -1191,11 +1210,11 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 
 + [group](#group)
 
-+ [held rule](#held-rule)
-
 + [hint](#hint)
 
 + [hold](#hold)
+
++ [hold (of a rule on a subject)](#hold-of-a-rule-on-a-subject)
 
 + [hook](#hook)
 
@@ -1294,6 +1313,8 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 + [root (of viff up)](#root-of-viff-up)
 
 + [rule](#rule)
+
++ [rule revision](#rule-revision)
 
 + [run](#run)
 
