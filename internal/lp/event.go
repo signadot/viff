@@ -21,5 +21,6 @@ type Written struct {
 	Place   int                      // where it stands among the events (Place)
 	Segs    []string                 // the address written at
 	Removed bool                     // it removed what stood there
+	When    [][]string               // the addresses the write was conditional on
 	Field   func(name string) string // a field of what was written; "" is the value itself
 }

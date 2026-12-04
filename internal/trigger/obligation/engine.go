@@ -1179,8 +1179,20 @@ func (e *Engine) taskActsFor(id string) (string, error) {
 // is the rule's commit, conditional on the record being this task's, `created`, and naming no
 // runner.
 func (e *Engine) Place(id string) (bool, error) {
-	v, ok, err := e.view(id)
 	k := firing.Key(id)
+	sp := firing.Place.Begin(k)
+	landed, err := e.place(id, k)
+	if err != nil || !landed {
+		sp.Cancel()
+		return landed, err
+	}
+	firing.Runner.Set(k, true)
+	sp.End()
+	return true, nil
+}
+
+func (e *Engine) place(id string, k firing.Key) (bool, error) {
+	v, ok, err := e.view(id)
 	if err != nil || !firing.Rec.Saw(k, ok) {
 		return false, err
 	}
@@ -1202,15 +1214,7 @@ func (e *Engine) Place(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	sp := firing.Place.Begin(k)
-	landed, err := mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
-	if err != nil || !landed {
-		sp.Cancel()
-		return landed, err
-	}
-	firing.Runner.Set(k, true)
-	sp.End()
-	return true, nil
+	return mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
 }
 
 // Ask asks for the i'th outside record to be taken in hand: the runner a task's record names to
