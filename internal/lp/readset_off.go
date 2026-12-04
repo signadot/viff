@@ -11,3 +11,4 @@ func Unconditioned() (map[string][]string, map[string]int)               { retur
 func Look()                                                              {}
 func StandsAt[S any, K, T comparable](f *Fact[S, K, T], segs []string)   {}
 func sawFact(name string)                                                {}
+func Judge(step string, key any)                                         {}

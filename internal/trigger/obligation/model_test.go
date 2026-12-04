@@ -94,7 +94,14 @@ func (r *run) take(step string, to firing.Firing) bool {
 		return did
 	}
 	on := func(f func(*Engine, string) (bool, error)) bool {
-		return has && engine(func(e *Engine) (bool, error) { return f(e, id) })
+		return has && engine(func(e *Engine) (bool, error) {
+			did, err := f(e, id)
+			if did && lp.On {
+				// A step not marked from Begin to End is said here: which step the call was.
+				lp.Judge(step, keyOf(rec))
+			}
+			return did, err
+		})
 	}
 	// The world ends what the record waits on: its i'th outside record.
 	ends := func(i int, ask string, status task.Status) bool {
