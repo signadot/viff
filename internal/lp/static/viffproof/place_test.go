@@ -1,13 +1,15 @@
-// reach's search is random, from math/rand's global source. The line below makes that source
-// start the same in every run of these tests, so a proof takes the same time and comes out the
-// same from run to run.
+// reach's search is random, from math/rand's global source. The lines below let that source be
+// seeded, and each proof seeds it before it starts (proved): so a proof takes the same time and
+// comes out the same from run to run, whichever proofs ran before it.
 //
 //go:debug randautoseed=0
+//go:debug randseednop=0
 
 // Package viffproof points the prover at viff's own marked code.
 package viffproof
 
 import (
+	"math/rand"
 	"os"
 	"strconv"
 	"strings"
@@ -31,10 +33,15 @@ func steps() string {
 	if s := os.Getenv("LP_STEPS"); s != "" {
 		return s
 	}
-	return "Place Create leave gate Start"
+	return "Place Create leave gate Start Write Derive"
 }
 
 func proved(t *testing.T, fn string) {
+	seed := int64(1)
+	if v := os.Getenv("LP_SEED"); v != "" {
+		seed, _ = strconv.ParseInt(v, 10, 64)
+	}
+	rand.Seed(seed) //nolint:staticcheck // the global source is the one reach draws on
 	began := time.Now()
 	prog, err := load.Load("../../../..", "proof", "./internal/trigger/design/kind/", "./internal/trigger/obligation/")
 	if err != nil {
@@ -63,7 +70,7 @@ func proved(t *testing.T, fn string) {
 	sys.Coarse = os.Getenv("LP_COARSE") != ""
 	sys.OneByOne = os.Getenv("LP_ONEBYONE") != ""
 	sys.Shallow = os.Getenv("LP_SHALLOW") != ""
-	sys.Marked = []string{"Rec", "At", "InHook", "Out", "RNew", "ROpen", "RHeld", "ROK", "RBad", "RCanc", "Matches", "Asks", "HasDenied", "Runner", "Holding", "Pending", "Acked", "Skipped", "DNow", "Spawns", "Canc", "Susp", "Cancelled", "Next", "HasCanc"}
+	sys.Marked = []string{"Rec", "At", "InHook", "Out", "RNew", "ROpen", "RHeld", "ROK", "RBad", "RCanc", "Matches", "Asks", "HasDenied", "Runner", "Holding", "Pending", "Acked", "Skipped", "DNow", "Spawns", "Bare", "Refused", "Canc", "Susp", "Cancelled", "Next", "HasCanc"}
 	if m := os.Getenv("LP_MARKED"); m != "" {
 		sys.Marked = strings.Fields(m)
 	}

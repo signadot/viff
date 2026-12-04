@@ -1108,12 +1108,23 @@ func (e *Engine) say(r Record, why string) {
 // stands.
 func (e *Engine) Write(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || !v.r.Pending || v.held() || v.stopped() {
+	if err != nil {
 		return false, err
 	}
+	if !v.stands(ok) || !v.pending() {
+		return false, nil
+	}
+	covered, cancelled, atCanc := v.isCovered(), v.isCancelled(), v.atCanc()
+	if (covered && !(cancelled && atCanc)) || (cancelled && !atCanc) {
+		return false, nil
+	}
 	r := v.r
-	if _, marked, err := e.marked(r); err != nil || marked {
+	_, marked, err := e.marked(r)
+	if err != nil {
 		return false, err
+	}
+	if kind.Acked.Saw(v.k, marked) {
+		return false, nil
 	}
 	// Whether the rule's last trouble about the subject stands, read before the writes are
 	// worked out: the write below takes it away, or is made on the condition that none stands.
@@ -1185,7 +1196,31 @@ func (e *Engine) Write(id string) (bool, error) {
 			}
 		}
 	}
-	committed, at, err := by.Write(w)
+	// A patch that could not be worked out is the model's Skip: the mark and the trouble, and
+	// no patch. Any other is its Write.
+	var committed bool
+	var at int64
+	if work.Trouble != "" {
+		sp := kind.Skip.Begin(v.k)
+		committed, at, err = by.Write(w)
+		// Whether the store takes the rule's writes is learned from the commit's own answer.
+		if !kind.Refused.Saw(v.k, errors.Is(err, entity.ErrForbidden)) && committed && err == nil {
+			kind.Acked.Set(v.k, true)
+			kind.Skipped.Set(v.k, true)
+			sp.End()
+		} else {
+			sp.Cancel()
+		}
+	} else {
+		sp := kind.Write.Begin(v.k)
+		committed, at, err = by.Write(w)
+		if !kind.Refused.Saw(v.k, errors.Is(err, entity.ErrForbidden)) && committed && err == nil {
+			kind.Acked.Set(v.k, true)
+			sp.End()
+		} else {
+			sp.Cancel()
+		}
+	}
 	if committed && err == nil {
 		e.wrote(r, at)
 		if work.Trouble != "" {
@@ -1247,32 +1282,53 @@ func (e *Engine) derivedKey(r Record) string { return r.ID() + "\x00" + string(r
 // the suspensions as read. They may be made again: each rewrites one address with one value.
 func (e *Engine) Derive(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || !v.r.Pending || v.held() || v.stopped() {
+	if err != nil {
 		return false, err
+	}
+	if !v.stands(ok) || !v.pending() {
+		return false, nil
+	}
+	covered, cancelled, atCanc := v.isCovered(), v.isCancelled(), v.atCanc()
+	if (covered && !(cancelled && atCanc)) || (cancelled && !atCanc) {
+		return false, nil
 	}
 	r := v.r
 	mark, marked, err := e.marked(r)
-	if err != nil || !marked || entity.Str(mark, "trouble") != "" {
+	if err != nil {
 		return false, err
+	}
+	if !kind.Acked.Saw(v.k, marked) || kind.Skipped.Saw(v.k, marked && entity.Str(mark, "trouble") != "") {
+		return false, nil
 	}
 	e.mu.Lock()
 	made := e.derived[e.derivedKey(r)]
 	e.mu.Unlock()
-	if made {
+	if kind.DNow.Saw(v.k, made) {
 		return false, nil
 	}
-	as := e.as(r.Rev)
 	ds := ir.Uncomment(entity.Get(mark, "derives"))
+	if kind.Bare.Saw(v.k, ds == nil || len(ds.Values) == 0) {
+		// Nothing to derive: nothing is done, and the walk goes on to the start in the same
+		// look. A step that did nothing is no step.
+		return false, nil
+	}
+	// The derives are several commits, and one step of the model's: made again from the
+	// first where they are cut short.
+	sp := kind.Derive.Begin(v.k)
+	as := e.as(r.Rev)
+	refused := ""
 	if ds != nil {
 		for _, d := range ds.Values {
 			at, err := entity.ParseAddr(entity.Str(d, "at"))
 			if err != nil {
+				sp.Cancel()
 				return false, err
 			}
 			// What a rule of the system's makes in a place of the system's is the system's,
 			// by a record of its own (entity.OwnedForSystem), said before the node is made
 			// so that it never stands without it.
 			if err := entity.OwnedForSystem(e.System, at, r.Rev.Principal()); err != nil {
+				sp.Cancel()
 				return false, err
 			}
 			// Merged at its address, as data: what else stands there stays, and an operator
@@ -1282,13 +1338,20 @@ func (e *Engine) Derive(id string) (bool, error) {
 				e.wrote(r, rev)
 			}
 			if errors.Is(err, entity.ErrForbidden) {
-				e.say(r, err.Error())
-				return false, nil
+				refused = err.Error()
+				break
 			}
 			if err != nil || !committed {
+				sp.Cancel()
 				return false, err
 			}
 		}
+	}
+	// Whether the store takes the rule's writes is learned from the commits' own answers.
+	if kind.Refused.Saw(v.k, refused != "") {
+		sp.Cancel()
+		e.say(r, refused)
+		return false, nil
 	}
 	e.mu.Lock()
 	if e.derived == nil {
@@ -1296,9 +1359,9 @@ func (e *Engine) Derive(id string) (bool, error) {
 	}
 	e.derived[e.derivedKey(r)] = true
 	e.mu.Unlock()
-	// Where the mark has nothing to derive, nothing was done, and the walk goes on to the start
-	// in the same look: a step that did nothing is no step.
-	return ds != nil && len(ds.Values) > 0, nil
+	kind.DNow.Set(v.k, true)
+	sp.End()
+	return true, nil
 }
 
 // Start is the system's commit once a position's patch is marked made and its derives are
@@ -1332,10 +1395,11 @@ func (e *Engine) Start(id string) (bool, error) {
 	}
 	// The writes are marked made: by the mark, or, where the patch removed the subject, by
 	// the subject's absence. Their derives are made: this engine made them, or there are none.
-	acked, trouble, derived := marked, false, true
+	acked, trouble, derived, bare := marked, false, false, true
 	if marked {
 		trouble = entity.Str(mark, "trouble") != ""
-		if !trouble && ir.Uncomment(entity.Get(mark, "derives")) != nil {
+		if ds := ir.Uncomment(entity.Get(mark, "derives")); !trouble && ds != nil && len(ds.Values) > 0 {
+			bare = false
 			e.mu.Lock()
 			derived = e.derived[e.derivedKey(r)]
 			e.mu.Unlock()
@@ -1358,7 +1422,7 @@ func (e *Engine) Start(id string) (bool, error) {
 	if !kind.Acked.Saw(v.k, acked) {
 		return false, nil
 	}
-	if !kind.DNow.Saw(v.k, derived) && !kind.Skipped.Saw(v.k, trouble) {
+	if !kind.Bare.Saw(v.k, bare) && !kind.DNow.Saw(v.k, derived) && !kind.Skipped.Saw(v.k, trouble) {
 		return false, nil
 	}
 	if atCanc {
