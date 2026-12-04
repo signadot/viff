@@ -916,7 +916,7 @@ func valueBits(v any, width int) []bool {
 	var n uint64
 	switch rv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n = uint64(rv.Int())
+		n = uint64(intOf(rv))
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		n = rv.Uint()
 	}

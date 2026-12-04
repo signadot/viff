@@ -9,6 +9,8 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/lp"
+	"go.viff.dev/viff/internal/trigger/design/firing"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -1178,8 +1180,14 @@ func (e *Engine) taskActsFor(id string) (string, error) {
 // runner.
 func (e *Engine) Place(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || v.r.At == Gate || len(v.out) == 0 || v.out[0].Out != Created || v.out[0].Runner || v.covered || v.cancelled {
+	k := firing.Key(id)
+	if err != nil || !firing.Rec.Saw(k, ok) {
 		return false, err
+	}
+	if lp.SawAs(firing.At, k, firing.AtGate, v.r.At == Gate) ||
+		!lp.SawAs(firing.Outside, k, firing.IsCreated, len(v.out) > 0 && v.out[0].Out == Created) ||
+		firing.Runner.Saw(k, v.out[0].Runner) || firing.Susp.Saw(k, v.covered) || firing.Cancelled.Saw(k, v.cancelled) {
+		return false, nil
 	}
 	addr, name, subject, refused, err := e.Tasks.Runner(v.r, v.r.Outside[0])
 	if err != nil {
@@ -1194,7 +1202,15 @@ func (e *Engine) Place(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
+	sp := firing.Place.Begin(k)
+	landed, err := mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
+	if err != nil || !landed {
+		sp.Cancel()
+		return landed, err
+	}
+	firing.Runner.Set(k, true)
+	sp.End()
+	return true, nil
 }
 
 // Ask asks for the i'th outside record to be taken in hand: the runner a task's record names to
