@@ -13,7 +13,7 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// The rows of TASK-RECORDS.md's tables that are about a launch: each test is one row, and its
+// The rows of the tables of the task record's design (docs/platform/engine.md, "The task record") that are about a launch: each test is one row, and its
 // answer is known beforehand. The rows about the record alone are the mirror's
 // (pkg/mirror/record_test.go).
 

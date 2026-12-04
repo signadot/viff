@@ -15,7 +15,7 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// THE CODE DOES WHAT THE MODEL DOES. The model of OBLIGATION-RECORD.md (design/firing) is
+// THE CODE DOES WHAT THE MODEL DOES. The model of docs/platform/engine.md (design/firing) is
 // searched whole, and its states are reached here against the real store: each step is taken
 // by the engine's own function for it where the step is the engine's, and brought about by the
 // test where it is the world's, and after each the store is read back and must say what the

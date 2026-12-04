@@ -11,7 +11,7 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// The tests of TASK-RECORDS.md's tables that are about the record alone: each is one row, and
+// The tests of the tables of the task record's design (docs/platform/engine.md, "The task record") that are about the record alone: each is one row, and
 // its answer is known beforehand. The rows about a launch are viffd's (launch_test.go).
 
 func statusOf(t *testing.T, store entity.Store, id string) string {

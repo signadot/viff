@@ -1,4 +1,4 @@
-// Package queue is the charter requests and the heads (RULE-REVISIONS.md): a request is
+// Package queue is the charter requests and the heads (docs/platform/engine.md): a request is
 // recorded before it is judged, one processor takes requests in the order they arrived, a rule
 // is installed as revisions that never change, and a charter's head names the revisions that
 // stand.

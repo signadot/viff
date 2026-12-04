@@ -94,6 +94,24 @@ suspension. Each is a mark the reconciler reads, written at once however long th
 fires. Firings taken before it carry on under their retired revisions until each is over. To
 stop the work as well, uninstall and cancel.
 
+### What the queue promises
+
+The tests in `internal/trigger/queue` name these by number.
+
+1. **In order, once each.** Requests are processed in revision order, and each is applied or
+   rejected exactly once.
+2. **Checked against what stands.** A request is checked against the heads exactly as the
+   requests before it left them, and applied to those same heads.
+3. **All or nothing.** A request changes every head it means to, or none.
+4. **Content never changes.** What `name@r` says is what request `r` carried.
+5. **Retired is for ever.** A rule revision that has left its head never returns.
+6. **Taken only while standing.** No firing is taken under a rule revision that was not
+   standing at the commit it matched, or that is cancelled.
+7. **A firing never sees its rule change.**
+8. **Cancelled is for ever, and implies retired**, from the commit that marks it.
+9. **Every request is answered.** For each revision, exactly one of "applied" or "rejected,
+   and why" can be read, for as long as history is kept.
+
 ## The firing obligation record
 
 **A firing obligation is one record, from the take to the end of its last hook.** It says
@@ -251,6 +269,23 @@ A step is **due** when nothing is pending and `outside` is empty or has ended.
 The reconciler runs when something it reads changes, once at start for every record, and on
 a slow timer. Run when nothing has changed, it does nothing and commits nothing.
 
+### What a crash is
+
+A crash changes no record. The next engine reconciles every record and carries on from its
+cursor. There is no opening sequence.
+
+| Crash falls | Found | Next |
+|---|---|---|
+| after a commit matched, before its take | the cursor behind that commit | the engine looks at the commit again and takes |
+| after the take | a record at the gate, due | its asks are named, or it moves |
+| after a move, before the write | `pending`, no mark | write: the patch is worked out now |
+| after the write | `pending`, marked | the derives again, then start. The patch is not made again |
+| after a start, before the task's record | `outside` owed, not standing | create |
+| after the create, before a runner is named | the task is `created` and names no runner | place |
+| after the place, before anything was asked | the task is `created` and names its runner | ask that runner |
+| task or ask in hand | `outside` not ended | the ask attaches; wait for the end |
+| ended, nobody noticed | `outside` ended | move |
+
 ### What it promises
 
 1. **No match is lost unseen, and none is taken twice.** The one exception is history
@@ -321,5 +356,5 @@ Beside the models:
 `VIFF_LONG_SCENARIOS=1` runs the long story of the repo-charters charter, twenty steps over
 a dozen candidates, which takes about nine minutes.
 
-The notes these designs were worked out in are beside the code, in `internal/trigger/*.md`.
-They record what was decided and when. This page is what was built.
+The notes these designs were worked out in, with what was decided and when, are in the
+repository's history, under `internal/trigger/`, up to the commit that removed them.

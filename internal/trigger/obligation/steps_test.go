@@ -107,7 +107,7 @@ func (r *run) removeSubject() {
 	r.w.must(err)
 }
 
-// EACH COMMIT IS CONDITIONAL ON WHAT ITS ROW SAYS (OBLIGATION-RECORD.md, section 7, "What each
+// EACH COMMIT IS CONDITIONAL ON WHAT ITS ROW SAYS (docs/platform/engine.md, "The reconciler", "What each
 // commit is conditional on"). For each condition: the world makes it alone fail between the
 // step's reads and its commit, and no commit lands; and with nothing in between, the same step
 // lands.
@@ -324,7 +324,7 @@ func (w *world) outcome(r *run) string {
 	return strings.Join(out, "\n")
 }
 
-// found names the row of section 8's table a starting engine finds a firing in.
+// found names the row of the crash table (docs/platform/engine.md, "What a crash is") a starting engine finds a firing in.
 func (w *world) found(r *run) string {
 	rec, ok := r.primary()
 	cursor, err := Cursor(w.system)
@@ -360,9 +360,9 @@ func (w *world) found(r *run) string {
 	return "outside ended"
 }
 
-// A CRASH CHANGES NO RECORD (section 8). The engine is stopped after each of its steps in
+// A CRASH CHANGES NO RECORD. The engine is stopped after each of its steps in
 // turn, and a new one started; it ends where an uninterrupted run ends, and every row of
-// section 8's table is among what the new engines found.
+// the crash table is among what the new engines found.
 func TestACrashAnywhereEndsWhereAnUninterruptedRunEnds(t *testing.T) {
 	// A moment is one round of the engine, of at most one step, or the world doing what is
 	// waited on once the engine has nothing to do. The crash falls before the moment named.

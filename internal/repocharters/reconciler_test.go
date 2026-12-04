@@ -257,7 +257,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// The whole story takes nine minutes where rules run as records, and is asked for by
 	// name. It is twenty steps over a dozen candidates, and at every commit that changes one
 	// candidate each rule about candidates is taken again for every candidate it selects
-	// (OBLIGATION-RECORD.md, "Matching is today's"): a firing that writes what already stands
+	// (docs/platform/engine.md, "The cursor and the take"): a firing that writes what already stands
 	// is still a record, a mark and a hold, about eight commits: 5,880 commits in the story's
 	// first 200 seconds. TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls and the
 	// two tests after this one run the same charter by default.

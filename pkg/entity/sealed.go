@@ -12,7 +12,7 @@ import (
 // acts as them (resolve).
 //
 // It is how a thing is written once for somebody and then stands as written. A charter request
-// is one (internal/trigger/RULE-REVISIONS.md): what it asks, and who asked, are fixed from its
+// is one (docs/platform/engine.md): what it asks, and who asked, are fixed from its
 // first commit, which is what makes a rule revision's content and owner immutable.
 //
 // THE SEAL COVERS WHAT WOULD CHANGE THE NODE BY ANY ROUTE: a write at it or beneath it, its

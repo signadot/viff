@@ -1260,7 +1260,7 @@ func (e *Engine) Orphan(id string) (bool, error) {
 	return landed, err
 }
 
-// Reconcile takes the next step for a record, in the order of OBLIGATION-RECORD.md section 7:
+// Reconcile takes the next step for a record, in the order of docs/platform/engine.md, "The reconciler":
 // what a cancelled revision asks first, then what a suspension asks, then the steps. It reports
 // which step it took, "" where the record waits. Run when nothing has changed, it does nothing.
 func (e *Engine) Reconcile(id string) (string, error) {
