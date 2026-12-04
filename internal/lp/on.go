@@ -98,6 +98,7 @@ func OnWrite(f func(w Written)) {
 
 // Wrote is called by the store for every write it has committed.
 func Wrote(w Written) {
+	wroteReads(w)
 	mu.Lock()
 	bs := binders
 	mu.Unlock()
