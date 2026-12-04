@@ -4,6 +4,7 @@ package viffproof
 import (
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,8 +14,21 @@ import (
 	"go.viff.dev/viff/internal/trigger/design/firing"
 )
 
-// The engine's Place, read from its source, is the model's Place.
-func TestPlaceIsTheModelsPlace(t *testing.T) {
+// Each step of the engine marked so far, read from its source, is that step of the model.
+func TestTheEnginesStepsAreTheModels(t *testing.T) {
+	for _, fn := range strings.Fields(steps()) {
+		t.Run(fn, func(t *testing.T) { proved(t, fn) })
+	}
+}
+
+func steps() string {
+	if s := os.Getenv("LP_STEPS"); s != "" {
+		return s
+	}
+	return "Place Create"
+}
+
+func proved(t *testing.T, fn string) {
 	began := time.Now()
 	prog, err := load.Load("../../../..", "proof", "./internal/trigger/design/firing/", "./internal/trigger/obligation/")
 	if err != nil {
@@ -38,8 +52,8 @@ func TestPlaceIsTheModelsPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("compiled at %s", time.Since(began).Round(time.Millisecond))
-	sys.From = []string{"Place"}
-	sys.Marked = []string{"Rec", "At", "Out", "Runner", "Susp", "Cancelled"}
+	sys.From = []string{fn}
+	sys.Marked = []string{"Rec", "At", "Out", "Out2", "Runner", "Susp", "Cancelled"}
 	fs, takings, err := sys.Code(voc)
 	if err != nil {
 		t.Fatal(err)

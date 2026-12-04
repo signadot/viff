@@ -330,6 +330,7 @@ func Init(system entity.Store) error {
 // view is a record with what a step decides on, all read now.
 type view struct {
 	r         Record
+	k         firing.Key // the firing, as the model names it
 	shape     *Shape
 	cancelled bool        // its revision is cancelled
 	sus       suspensions //
@@ -344,35 +345,99 @@ func (v *view) held() bool { return v.covered && !(v.cancelled && v.r.At.Cancell
 // stopped: its revision is cancelled, and it is not at an onCancelled.
 func (v *view) stopped() bool { return v.cancelled && !v.r.At.Cancelling() }
 
+// WHAT A STEP READS OF A RECORD, SAID AS THE MODEL'S FACTS. A step asks its view through
+// these, so each read is said once, here, and a step's guard says nothing of its own.
+
+func (v *view) stands(ok bool) bool { return firing.Rec.Saw(v.key(), ok) }
+func (v *view) isCancelled() bool   { return firing.Cancelled.Saw(v.k, v.cancelled) }
+func (v *view) isCovered() bool     { return firing.Susp.Saw(v.k, v.covered) }
+func (v *view) atGate() bool {
+	return lp.SawAs(firing.At, v.k, firing.AtGate, v.r.At == Gate)
+}
+func (v *view) created() bool {
+	return lp.SawAs(firing.Outside, v.k, firing.IsCreated, len(v.out) > 0 && v.out[0].Out == Created)
+}
+
+// toCreate: the record names an outside record, and that one's own record does not stand.
+func (v *view) toCreate() bool {
+	return lp.SawAs(firing.Outside, v.k, firing.IsToCreate, len(v.out) > 0 && v.out[0].Out == Owed)
+}
+
+// toCreate2 is toCreate of the gate's second ask.
+func (v *view) toCreate2(i int) bool {
+	return lp.SawAs(firing.Outside2, v.k, firing.IsToCreate, i < len(v.out) && v.out[i].Out == Owed)
+}
+func (v *view) runnerNamed() bool { return firing.Runner.Saw(v.k, v.out[0].Runner) }
+
+// key is the firing's key; the zero key where no record stands.
+func (v *view) key() firing.Key {
+	if v == nil {
+		return firing.Key{}
+	}
+	return v.k
+}
+
 func (e *Engine) view(id string) (*view, bool, error) {
+	lp.Look()
 	r, ok, err := Get(e.System, id)
-	if err != nil || !ok {
+	if err != nil {
 		return nil, false, err
 	}
-	v := &view{r: r}
+	var k firing.Key
+	if lp.On && ok {
+		k = keyOf(r)
+	}
+	if !ok {
+		return nil, false, nil
+	}
+	v := &view{r: r, k: k}
 	if v.shape, err = e.Rules.Shape(r.Rev); err != nil {
 		return nil, false, err
 	}
-	if v.cancelled, err = queue.Cancelled(e.System, r.Rev); err != nil {
+	cancelled, err := queue.Cancelled(e.System, r.Rev)
+	if err != nil {
 		return nil, false, err
 	}
+	v.cancelled = cancelled
 	if v.sus, err = readSuspensions(e.System); err != nil {
 		return nil, false, err
 	}
 	v.covered = v.sus.cover(r)
+	if v.out, err = e.outside(r); err != nil {
+		return nil, false, err
+	}
+	return v, true, nil
+}
+
+// outside reads the outside records a record names, in order.
+func (e *Engine) outside(r Record) ([]State, error) {
+	var outs []State
 	for _, out := range r.Outside {
 		var st State
+		var err error
 		if r.At == Gate {
 			st, err = e.Asks.State(out)
 		} else {
 			st, err = taskState(e.System, out)
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		v.out = append(v.out, st)
+		if lp.On {
+			// Where an outside record stands is said by the firing's record, not made from its key.
+			at := mirror.Ref(out).Segs()
+			if r.At == Gate {
+				at = st.AsRead.At.Ref.Segs()
+			}
+			if len(outs) == 0 {
+				lp.StandsAt(firing.Outside, at)
+			} else {
+				lp.StandsAt(firing.Outside2, at)
+			}
+		}
+		outs = append(outs, st)
 	}
-	return v, true, nil
+	return outs, nil
 }
 
 // taskState reads a task's record.
@@ -1132,9 +1197,42 @@ func (e *Engine) Start(id string) (bool, error) {
 // stand: a task `created` and naming no runner, or a gate's ask. It is the rule's commit.
 func (e *Engine) Create(id string, i int) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || i >= len(v.out) || v.out[i].Out != Owed || v.covered || v.cancelled {
+	if err != nil {
 		return false, err
 	}
+	if !v.stands(ok) || v.isCovered() || v.isCancelled() {
+		return false, nil
+	}
+	// The gate's second ask is a step of its own in the model.
+	if i > 0 {
+		if !v.toCreate2(i) {
+			return false, nil
+		}
+		sp := firing.Create2.Begin(v.k)
+		made, err := e.create(v, i)
+		if err != nil || !made {
+			sp.Cancel()
+			return made, err
+		}
+		firing.Outside2.Set(v.k, firing.Created)
+		sp.End()
+		return true, nil
+	}
+	if !v.toCreate() {
+		return false, nil
+	}
+	sp := firing.Create.Begin(v.k)
+	made, err := e.create(v, 0)
+	if err != nil || !made {
+		sp.Cancel()
+		return made, err
+	}
+	firing.Outside.Set(v.k, firing.Created)
+	sp.End()
+	return true, nil
+}
+
+func (e *Engine) create(v *view, i int) (bool, error) {
 	r := v.r
 	if r.At == Gate {
 		return e.Asks.Create(e.as(r.Rev), r, v.shape.Gates[i], r.Outside[i])
@@ -1179,33 +1277,11 @@ func (e *Engine) taskActsFor(id string) (string, error) {
 // is the rule's commit, conditional on the record being this task's, `created`, and naming no
 // runner.
 func (e *Engine) Place(id string) (bool, error) {
-	// The firing is named by what its record says, read here only to name it: what Place
-	// decides on it reads again, inside the taking.
-	var k firing.Key
-	if lp.On {
-		if r, ok, err := Get(e.System, id); err == nil && ok {
-			k = keyOf(r)
-		}
-	}
-	sp := firing.Place.Begin(k)
-	landed, err := e.place(id, k)
-	if err != nil || !landed {
-		sp.Cancel()
-		return landed, err
-	}
-	firing.Runner.Set(k, true)
-	sp.End()
-	return true, nil
-}
-
-func (e *Engine) place(id string, k firing.Key) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !firing.Rec.Saw(k, ok) {
+	if err != nil {
 		return false, err
 	}
-	if lp.SawAs(firing.At, k, firing.AtGate, v.r.At == Gate) ||
-		!lp.SawAs(firing.Outside, k, firing.IsCreated, len(v.out) > 0 && v.out[0].Out == Created) ||
-		firing.Runner.Saw(k, v.out[0].Runner) || firing.Susp.Saw(k, v.covered) || firing.Cancelled.Saw(k, v.cancelled) {
+	if !v.stands(ok) || v.atGate() || !v.created() || v.runnerNamed() || v.isCovered() || v.isCancelled() {
 		return false, nil
 	}
 	addr, name, subject, refused, err := e.Tasks.Runner(v.r, v.r.Outside[0])
@@ -1221,7 +1297,15 @@ func (e *Engine) place(id string, k firing.Key) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
+	sp := firing.Place.Begin(v.k)
+	landed, err := mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
+	if err != nil || !landed {
+		sp.Cancel()
+		return landed, err
+	}
+	firing.Runner.Set(v.k, true)
+	sp.End()
+	return true, nil
 }
 
 // Ask asks for the i'th outside record to be taken in hand: the runner a task's record names to
