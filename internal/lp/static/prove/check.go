@@ -47,6 +47,10 @@ type Moment[S comparable] struct {
 // Budget is how long the engine is given for one claim.
 var Budget = 30 * time.Second
 
+// TogetherBudget is how long the engine is given for everything asked of a
+// taking as one question, before each is asked alone.
+var TogetherBudget = 10 * time.Second
+
 // TraceBudget is how long the bounded checker has to find the way to what
 // IIC has said can be reached: no longer a question of whether, only of how.
 var TraceBudget = 5 * time.Minute
