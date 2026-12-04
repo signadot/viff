@@ -10,7 +10,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/internal/lp"
-	"go.viff.dev/viff/internal/trigger/design/firing"
+	"go.viff.dev/viff/internal/trigger/design/kind"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -330,7 +330,7 @@ func Init(system entity.Store) error {
 // view is a record with what a step decides on, all read now.
 type view struct {
 	r         Record
-	k         firing.Key // the firing, as the model names it
+	k         kind.Key // the firing, as the model names it
 	shape     *Shape
 	cancelled bool        // its revision is cancelled
 	sus       suspensions //
@@ -348,31 +348,48 @@ func (v *view) stopped() bool { return v.cancelled && !v.r.At.Cancelling() }
 // WHAT A STEP READS OF A RECORD, SAID AS THE MODEL'S FACTS. A step asks its view through
 // these, so each read is said once, here, and a step's guard says nothing of its own.
 
-func (v *view) stands(ok bool) bool { return firing.Rec.Saw(v.key(), ok) }
-func (v *view) isCancelled() bool   { return firing.Cancelled.Saw(v.k, v.cancelled) }
-func (v *view) isCovered() bool     { return firing.Susp.Saw(v.k, v.covered) }
+func (v *view) stands(ok bool) bool { return kind.Rec.Saw(v.key(), ok) }
+func (v *view) isCancelled() bool   { return kind.Cancelled.Saw(v.k, v.cancelled) }
+func (v *view) isCovered() bool     { return kind.Susp.Saw(v.k, v.covered) }
 func (v *view) atGate() bool {
-	return lp.SawAs(firing.At, v.k, firing.AtGate, v.r.At == Gate)
+	return lp.SawAs(kind.At, v.k, kind.AtGate, v.r.At == Gate)
 }
 func (v *view) created() bool {
-	return lp.SawAs(firing.Outside, v.k, firing.IsCreated, len(v.out) > 0 && v.out[0].Out == Created)
+	return lp.SawAs(kind.Outside, v.k, kind.IsCreated, len(v.out) > 0 && v.out[0].Out == Created)
+}
+
+func (v *view) pending() bool { return kind.Pending.Saw(v.k, v.r.Pending) }
+func (v *view) atCanc() bool  { return kind.Canc.Saw(v.k, v.r.At.Cancelling()) }
+
+// started: the record names an outside record. The rest are how that one ended.
+func (v *view) started() bool {
+	return !lp.SawAs(kind.Outside, v.k, kind.IsNone, len(v.out) == 0)
+}
+func (v *view) endedOK() bool {
+	return lp.SawAs(kind.Outside, v.k, kind.IsEndedOK, len(v.out) > 0 && v.out[0].Out == EndedDone)
+}
+func (v *view) endedBad() bool {
+	return lp.SawAs(kind.Outside, v.k, kind.IsEndedBad, len(v.out) > 0 && v.out[0].Out == EndedFailed)
+}
+func (v *view) endedCancelled() bool {
+	return lp.SawAs(kind.Outside, v.k, kind.IsEndedCancelled, len(v.out) > 0 && v.out[0].Out == EndedCancelled)
 }
 
 // toCreate: the record names an outside record, and that one's own record does not stand.
 func (v *view) toCreate() bool {
-	return lp.SawAs(firing.Outside, v.k, firing.IsToCreate, len(v.out) > 0 && v.out[0].Out == Owed)
+	return lp.SawAs(kind.Outside, v.k, kind.IsToCreate, len(v.out) > 0 && v.out[0].Out == Owed)
 }
 
 // toCreate2 is toCreate of the gate's second ask.
 func (v *view) toCreate2(i int) bool {
-	return lp.SawAs(firing.Outside2, v.k, firing.IsToCreate, i < len(v.out) && v.out[i].Out == Owed)
+	return lp.SawAs(kind.Outside2, v.k, kind.IsToCreate, i < len(v.out) && v.out[i].Out == Owed)
 }
-func (v *view) runnerNamed() bool { return firing.Runner.Saw(v.k, v.out[0].Runner) }
+func (v *view) runnerNamed() bool { return kind.Runner.Saw(v.k, v.out[0].Runner) }
 
 // key is the firing's key; the zero key where no record stands.
-func (v *view) key() firing.Key {
+func (v *view) key() kind.Key {
 	if v == nil {
-		return firing.Key{}
+		return kind.Key{}
 	}
 	return v.k
 }
@@ -383,7 +400,7 @@ func (e *Engine) view(id string) (*view, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	var k firing.Key
+	var k kind.Key
 	if lp.On && ok {
 		k = keyOf(r)
 	}
@@ -430,9 +447,9 @@ func (e *Engine) outside(r Record) ([]State, error) {
 				at = st.AsRead.At.Ref.Segs()
 			}
 			if len(outs) == 0 {
-				lp.StandsAt(firing.Outside, at)
+				lp.StandsAt(kind.Outside, at)
 			} else {
-				lp.StandsAt(firing.Outside2, at)
+				lp.StandsAt(kind.Outside2, at)
 			}
 		}
 		outs = append(outs, st)
@@ -740,6 +757,9 @@ func (e *Engine) Step(id string) (bool, error) {
 	if err != nil || !ok || v.r.Pending || v.covered || v.cancelled || v.r.At.Cancelling() {
 		return false, err
 	}
+	if v.r.At != Gate {
+		return e.leave(v)
+	}
 	r := v.r
 	t := v.asRecord()
 	var how Ended
@@ -846,6 +866,102 @@ func (e *Engine) Step(id string) (bool, error) {
 		e.mu.Unlock()
 	}
 	return did, err
+}
+
+// leave is Step for a record at an action: it has ended, or started nothing. What follows is
+// the rule's shape, read in one place.
+func (e *Engine) leave(v *view) (bool, error) {
+	if !v.stands(true) || v.atGate() || v.pending() || v.isCovered() || v.isCancelled() || v.atCanc() {
+		return false, nil
+	}
+	r := v.r
+	var how Ended
+	switch {
+	case !v.started(), v.endedOK():
+		how = Done
+	case v.endedBad():
+		how = Failed
+	case v.endedCancelled():
+		how = Cancelled
+	default:
+		return false, nil
+	}
+	next, more, err := v.shape.Next(r.At, how)
+	if err != nil {
+		return false, err
+	}
+	hook := false
+	if how == Cancelled {
+		more = kind.HasCanc.Saw(v.k, more)
+	} else {
+		nk := kind.Next.Saw(v.k, nextKind(next, more))
+		more, hook = nk != kind.NoNext, nk == kind.NextHook
+	}
+	t := v.asRecord()
+	if !more {
+		sp := kind.Step.Begin(v.k)
+		e.unmark(t, r)
+		if err := e.remove(t, r); err != nil {
+			sp.Cancel()
+			return false, err
+		}
+		did, err := e.commit(t)
+		if !did || err != nil {
+			sp.Cancel()
+			return false, err
+		}
+		kind.Rec.Set(v.k, false)
+		kind.At.Set(v.k, kind.Gate)
+		kind.InHook.Set(v.k, false)
+		kind.Outside.Set(v.k, kind.None)
+		kind.Runner.Set(v.k, false)
+		kind.Pending.Set(v.k, false)
+		kind.Canc.Set(v.k, false)
+		sp.End()
+		return true, nil
+	}
+	sp := kind.Step.Begin(v.k)
+	ended := ""
+	if len(r.Outside) > 0 {
+		ended = r.Outside[0]
+	}
+	if err := e.dropTaskHolds(t, r); err != nil {
+		sp.Cancel()
+		return false, err
+	}
+	if ended != "" && e.Chains != nil {
+		// A task of the firing's has ended: its chain goes no further (Chains).
+		e.mu.Lock()
+		e.pacingOf(r.ID()).timed = true
+		e.mu.Unlock()
+	}
+	t.move(r, next, ended, how, "")
+	did, err := e.commit(t)
+	if !did || err != nil {
+		sp.Cancel()
+		return false, err
+	}
+	if how == Cancelled {
+		kind.Canc.Set(v.k, true)
+	} else {
+		kind.InHook.Set(v.k, hook)
+	}
+	kind.Outside.Set(v.k, kind.None)
+	kind.Runner.Set(v.k, false)
+	kind.Pending.Set(v.k, true)
+	sp.End()
+	return true, nil
+}
+
+// nextKind is what the model knows of a next position.
+func nextKind(next Pos, more bool) kind.Nxt {
+	switch {
+	case !more:
+		return kind.NoNext
+	case next.Hook():
+		return kind.NextHook
+	}
+	return kind.NextElem
 }
 
 func (e *Engine) commit(t *tx) (bool, error) {
@@ -1208,26 +1324,26 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 		if !v.toCreate2(i) {
 			return false, nil
 		}
-		sp := firing.Create2.Begin(v.k)
+		sp := kind.Create2.Begin(v.k)
 		made, err := e.create(v, i)
 		if err != nil || !made {
 			sp.Cancel()
 			return made, err
 		}
-		firing.Outside2.Set(v.k, firing.Created)
+		kind.Outside2.Set(v.k, kind.Created)
 		sp.End()
 		return true, nil
 	}
 	if !v.toCreate() {
 		return false, nil
 	}
-	sp := firing.Create.Begin(v.k)
+	sp := kind.Create.Begin(v.k)
 	made, err := e.create(v, 0)
 	if err != nil || !made {
 		sp.Cancel()
 		return made, err
 	}
-	firing.Outside.Set(v.k, firing.Created)
+	kind.Outside.Set(v.k, kind.Created)
 	sp.End()
 	return true, nil
 }
@@ -1297,13 +1413,13 @@ func (e *Engine) Place(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	sp := firing.Place.Begin(v.k)
+	sp := kind.Place.Begin(v.k)
 	landed, err := mirror.Place(TaskAs(e.as, v.r.Rev, actsFor), v.r.Outside[0], v.out[0].run, addr, name, subject)
 	if err != nil || !landed {
 		sp.Cancel()
 		return landed, err
 	}
-	firing.Runner.Set(v.k, true)
+	kind.Runner.Set(v.k, true)
 	sp.End()
 	return true, nil
 }

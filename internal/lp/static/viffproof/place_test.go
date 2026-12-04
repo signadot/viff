@@ -11,7 +11,7 @@ import (
 	"go.viff.dev/viff/internal/lp/static/load"
 	"go.viff.dev/viff/internal/lp/static/prove"
 	"go.viff.dev/viff/internal/lp/static/vocab"
-	"go.viff.dev/viff/internal/trigger/design/firing"
+	"go.viff.dev/viff/internal/trigger/design/kind"
 )
 
 // Each step of the engine marked so far, read from its source, is that step of the model.
@@ -25,12 +25,12 @@ func steps() string {
 	if s := os.Getenv("LP_STEPS"); s != "" {
 		return s
 	}
-	return "Place Create"
+	return "Place Create leave"
 }
 
 func proved(t *testing.T, fn string) {
 	began := time.Now()
-	prog, err := load.Load("../../../..", "proof", "./internal/trigger/design/firing/", "./internal/trigger/obligation/")
+	prog, err := load.Load("../../../..", "proof", "./internal/trigger/design/kind/", "./internal/trigger/obligation/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,18 +47,22 @@ func proved(t *testing.T, fn string) {
 		prove.Width, _ = strconv.Atoi(w)
 	}
 	t.Logf("%d bits", prove.Width)
-	sys, err := prove.Compile(prog, firing.Model())
+	sys, err := prove.Compile(prog, kind.Model())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("compiled at %s", time.Since(began).Round(time.Millisecond))
 	sys.From = []string{fn}
-	sys.Marked = []string{"Rec", "At", "Out", "Out2", "Runner", "Susp", "Cancelled"}
+	sys.Marked = []string{"Rec", "At", "InHook", "Out", "Out2", "Runner", "Pending", "Canc", "Susp", "Cancelled", "Next", "HasCanc"}
 	fs, takings, err := sys.Code(voc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("%d takings read, %d findings, %d reads marked, at %s", takings, len(fs), sys.Reads, time.Since(began).Round(time.Millisecond))
+	// A source that does not build is read as no takings at all: that proves nothing.
+	if takings == 0 {
+		t.Errorf("no taking was read from %s: it does not build, or it marks no step", fn)
+	}
 	for _, u := range sys.Unread {
 		t.Logf("unread: %s", u)
 	}

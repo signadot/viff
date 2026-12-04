@@ -3,7 +3,7 @@ package obligation
 import (
 	"go.viff.dev/viff/internal/lp"
 	"go.viff.dev/viff/internal/trigger/charter"
-	"go.viff.dev/viff/internal/trigger/design/firing"
+	"go.viff.dev/viff/internal/trigger/design/kind"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -12,15 +12,15 @@ import (
 // the commit it matched at, and each fact the store keeps is at an address made from them.
 // This is the one place a fact and its address are tied.
 
-// keyOf is the key of a record's firing.
-func keyOf(r Record) firing.Key {
-	return firing.Key{At: r.Rev.At, Rule: r.Rev.Rule, N: r.Rev.N, Subject: r.Subject.String(), Matched: r.Matched}
+// keyOf is the key of a record's kind.
+func keyOf(r Record) kind.Key {
+	return kind.Key{At: r.Rev.At, Rule: r.Rev.Rule, N: r.Rev.N, Subject: r.Subject.String(), Matched: r.Matched}
 }
 
-func revOf(k firing.Key) queue.Rev { return queue.Rev{At: k.At, Rule: k.Rule, N: k.N} }
+func revOf(k kind.Key) queue.Rev { return queue.Rev{At: k.At, Rule: k.Rule, N: k.N} }
 
 // subjectOf is the key's subject; false where the key names none.
-func subjectOf(k firing.Key) (entity.Ref, bool) {
+func subjectOf(k kind.Key) (entity.Ref, bool) {
 	if k.Subject == "" {
 		return entity.Ref{}, false
 	}
@@ -29,30 +29,30 @@ func subjectOf(k firing.Key) (entity.Ref, bool) {
 }
 
 func init() {
-	lp.At(firing.Rec, func(k firing.Key) []string {
+	lp.At(kind.Rec, func(k kind.Key) []string {
 		subject, ok := subjectOf(k)
 		if !ok {
 			return nil
 		}
 		return firingRef(firingID(revOf(k), subject, k.Matched)).Segs()
 	})
-	lp.At(firing.Susp, func(firing.Key) []string {
+	lp.At(kind.Susp, func(kind.Key) []string {
 		return []string{entity.ViffRoot, charter.System, charter.SuspensionKind}
 	})
-	lp.At(firing.Cancelled, func(k firing.Key) []string {
+	lp.At(kind.Cancelled, func(k kind.Key) []string {
 		if k.Rule == "" {
 			return nil
 		}
 		return revMark(revOf(k)).Ref.Segs()
 	})
-	lp.At(firing.Holding, func(k firing.Key) []string {
+	lp.At(kind.Holding, func(k kind.Key) []string {
 		subject, ok := subjectOf(k)
 		if !ok {
 			return nil
 		}
 		return holdRef(revOf(k), subject).Segs()
 	})
-	lp.At(firing.Acked, func(k firing.Key) []string {
+	lp.At(kind.Acked, func(k kind.Key) []string {
 		subject, ok := subjectOf(k)
 		if !ok {
 			return nil

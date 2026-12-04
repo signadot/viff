@@ -401,3 +401,7 @@ func (s suspensions) cover(r Record) bool {
 	}
 	return false
 }
+
+// Payload is a record as it is written: for a test of what reads records, which writes them
+// as a model says they may stand.
+func Payload(r Record) entity.Payload { return r.payload() }
