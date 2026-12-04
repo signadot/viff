@@ -2074,6 +2074,13 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 	if unreadable(w, r, err) {
 		return
 	}
+	// SETTLED WITH NO DECISION: orphaned by its run's end, withdrawn by its task, or held by a
+	// suspension until it is asked again. Nothing waits on an answer to it, and none is taken —
+	// said as what it is, which is neither "no such question" nor somebody else's answer.
+	if found && entity.Str(q.Payload, "status") == mirror.QuestionOrphaned {
+		http.Error(w, settledWithoutAnswer(body.ID, q.Payload), http.StatusConflict)
+		return
+	}
 	if !found {
 		if !raised() {
 			http.Error(w, "no such question", http.StatusNotFound)
@@ -2243,6 +2250,24 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 		return
 	}
 	http.Error(w, "no such question", http.StatusNotFound)
+}
+
+// settledWithoutAnswerSays opens answerQuestion's refusal of an answer to a question that settled
+// with no decision, fixed so a client tells it apart from the others by it as well as by status:
+// "no such question" (404), "already answered by " (409), and this (409).
+const settledWithoutAnswerSays = "settled without an answer: "
+
+// settledWithoutAnswer is that refusal: the question's status, whether a suspension holds it, and
+// why it settled, where its record says.
+func settledWithoutAnswer(id string, q entity.Payload) string {
+	says := settledWithoutAnswerSays + "question " + id + " is " + entity.Str(q, "status")
+	if held, _ := entity.ToObj(q)[mirror.SuspendedField].(bool); held {
+		says += ", held by a suspension"
+	}
+	if why := entity.Str(q, "why"); why != "" {
+		says += ": " + why
+	}
+	return says
 }
 
 // settle delivers a resolution to whatever is waiting on a question and records it. It is the
