@@ -20,8 +20,34 @@ var (
 	tight   = map[string]int{}      // by step: how many takings were read
 )
 
+// addrs is, for each fact said to stand at an address (At), the address it
+// stands at for a key.
+var addrs []func(key any) (fact string, segs []string, ok bool)
+
+// At says where in the store a fact stands, for the thing a key names. It is
+// the one place the fact and its address are tied: a read, a write or a
+// condition at that address, or beneath it, is of the fact.
+func At[S any, K, T comparable](f *Fact[S, K, T], addr func(K) []string) {
+	mu.Lock()
+	defer mu.Unlock()
+	addrs = append(addrs, func(key any) (string, []string, bool) {
+		k, ok := key.(K)
+		if !ok {
+			return "", nil, false
+		}
+		segs := addr(k)
+		return f.Name(), segs, segs != nil
+	})
+}
+
+type stands struct {
+	fact string
+	segs []string
+}
+
 type taking struct {
 	step  string
+	facts []stands
 	reads [][]string
 	left  map[string]bool
 	wrote bool
@@ -37,11 +63,35 @@ func Read(segs []string) {
 	}
 }
 
-func beginReads(step string) {
+func beginReads(step string, key any) {
 	g := goid()
 	mu.Lock()
-	reading[g] = &taking{step: step, left: map[string]bool{}}
+	as := addrs
 	mu.Unlock()
+	t := &taking{step: step, left: map[string]bool{}}
+	for _, a := range as {
+		if fact, segs, ok := a(key); ok {
+			t.facts = append(t.facts, stands{fact, segs})
+		}
+	}
+	mu.Lock()
+	reading[g] = t
+	mu.Unlock()
+}
+
+// named is the fact a read is of: the one whose address it is at or beneath,
+// the deepest where several are. A read of no fact is named by its address.
+func (t *taking) named(read []string) string {
+	best, depth := "", -1
+	for _, f := range t.facts {
+		if len(f.segs) <= len(read) && len(f.segs) > depth && slices.Equal(f.segs, read[:len(f.segs)]) {
+			best, depth = f.fact, len(f.segs)
+		}
+	}
+	if depth < 0 {
+		return "no fact: " + strings.Join(read, ".")
+	}
+	return best
 }
 
 // wroteReads sets a commit's conditions beside what its taking read so far.
@@ -56,7 +106,7 @@ func wroteReads(w Written) {
 	t.wrote = true
 	for _, r := range t.reads {
 		if !covered(r, w) {
-			t.left[strings.Join(r, ".")] = true
+			t.left[t.named(r)] = true
 		}
 	}
 }

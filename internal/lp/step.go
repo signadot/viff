@@ -99,7 +99,7 @@ func (st StepOf[S, K]) Begin(key K) Span {
 	k := fmt.Sprint(key)
 	if On {
 		emitOf(st.markOf(), "begin", st.Name, k, nil)
-		beginReads(st.Name)
+		beginReads(st.Name, any(key))
 	}
 	return Span{st.Name, k, st.markOf()}
 }
