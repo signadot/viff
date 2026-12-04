@@ -3336,9 +3336,7 @@ func ActsAs(s Store, ref Ref) (string, error) {
 
 // OwnedByOther reports whether ref is somebody's other than whoever principal acts as, and
 // whose. The system is one owner whichever part is named. It is what a maker asks before making
-// something under an id that may already be somebody's: a task's id names the work, so a run
-// under an id that stands writes over what the last run left — which is right for the party
-// whose work it is, and for nobody else.
+// something under an id that may already be somebody's, so a refusal can say whose it is.
 //
 // Whose a node is, is its own record's say where it has one. Where it has none it is somebody's
 // only if it STANDS — it is then its nearest owner's, as what the system made is the system's

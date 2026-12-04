@@ -14,7 +14,8 @@ type Spawn struct {
 	// ID names the run. It is validated rather than taken as given: an id is the prefix of
 	// every gate question the run raises (`<id>~d1`), and answering one recovers the owner by
 	// cutting at the first `~` — so an id carrying one hands its questions to a task that
-	// is not it. It also lands in a URL path (`/tasks/{id}`).
+	// is not it. It also lands in a URL path (`/tasks/{id}`). And it names ONE run: a spawn under
+	// an id a task record stands at is refused (409), so a run's questions are its own.
 	//
 	// Prefer Name, which is a label the runtime derives a safe id FROM.
 	ID string `tony:"field=id,omitzero"` // empty → derived from Name, or a minted `run-…`

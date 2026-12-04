@@ -3073,13 +3073,25 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// NOT UNDER SOMEBODY ELSE'S ID: an id names one party's work, and a run under one that
-	// stands writes over the record the last run left.
+	// NOT UNDER SOMEBODY ELSE'S ID, said as whose it is.
 	if owner, other, err := entity.OwnedByOther(s.scopedStore(r), mirror.Ref(id), body.Principal); unreadable(w, r, err) {
 		return
 	} else if other {
 		http.Error(w, fmt.Sprintf("task id %q stands as %s's: an id names one party's work, so run "+
 			"this under another id (or a `name`, and the id is derived from it)", id, owner), http.StatusConflict)
+		return
+	}
+	// NOR UNDER ONE THAT STANDS, even one's own, live or ended: an id names ONE RUN, as a
+	// firing's and a name's do, so a question the run asks (`<id>~2`) is that run's and no
+	// other's. A second run under it would ask its questions at the first run's ids, rejoining
+	// their records and the answers on them (signadot/viff#22), and write its fields over the
+	// first run's record. A record that still says live is no proof its runner holds the run: a
+	// runner restarted, or a run whose end is not written yet, builds a new one under the id.
+	if _, stands, err := s.scopedStore(r).Get(mirror.Ref(id)); unreadable(w, r, err) {
+		return
+	} else if stands {
+		http.Error(w, fmt.Sprintf("task id %q stands: an id names one run, so run this under another "+
+			"id (or a `name`, and the id is derived from it)", id), http.StatusConflict)
 		return
 	}
 	// Honor --scope: mirror the task:instance into that scope's copy-on-write view, not
