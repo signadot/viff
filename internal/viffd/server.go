@@ -41,6 +41,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/suspend"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/answer"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -960,6 +961,11 @@ func (s *Server) handTasks(eng *trigger.Engine) {
 			continue
 		}
 		if r.chain == "" && eng != s.Eng || r.chain != "" && ids.OwnerOf(r.id) != eng.Owner() {
+			continue
+		}
+		if s.firings != nil && eng == s.Eng {
+			// Rules run as records: a firing's task is its firing's, and a task no rule
+			// started is read from its record (bare.go). No engine takes either.
 			continue
 		}
 		r.adopt(eng)
@@ -3497,7 +3503,7 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := s.engineOf(scope).CheckAutonomyAnswerers(spec.Autonomy); err != nil {
+	if err := vet.AutonomyAnswerers(s.storeForScope(scope), spec.Autonomy); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -3552,7 +3558,12 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		Prompt: spec.Prompt, Agent: recordAgent(spec.Agent), Script: spec.Script != "",
 		Subject: spec.Subject, Autonomy: spec.Autonomy, ActsFor: actsFor, Git: l.Repos(), Lease: spec.Lease,
 		Environment: &spec.Environment, VirtualKey: named,
-		HeldBy: func() []string { return eng.HeldBy(id) },
+		HeldBy: func() []string {
+			if s.firings != nil && scope == "" {
+				return s.bareTaskHeldBy(id)
+			}
+			return eng.HeldBy(id)
+		},
 		// No Occurrence: nothing caused this one, so there is no commit to name and the
 		// mirror stamps the revision its own first write landed at instead. Reading
 		// Store.Rev() here looked obvious and is a store ROUND TRIP — it opens a watch when
@@ -3567,7 +3578,13 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 	if flow == "" {
 		flow = id
 	}
-	eng.Adopt(flow, id, h)
+	if s.firings != nil && scope == "" {
+		// Rules run as records: no engine takes it. It is one of the tasks no rule started,
+		// read from its record (bare.go), and held now where something holds its subject's work.
+		s.startBare(id, h)
+	} else {
+		eng.Adopt(flow, id, h)
+	}
 	writeOut(w, r, http.StatusOK, api.Spawned{ID: id})
 }
 
@@ -4058,7 +4075,7 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request, op string) 
 			}
 		}
 		scope, _ := s.hostedScope(id)
-		if err := s.engineOf(scope).CheckAutonomyAnswerers(body.Autonomy); err != nil {
+		if err := vet.AutonomyAnswerers(s.storeForScope(scope), body.Autonomy); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

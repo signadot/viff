@@ -67,6 +67,17 @@ func (s *Server) firingFlows(sel suspend.Suspension, task string) ([]api.FlowRow
 	return rows, nil
 }
 
+// recordFlows is the tasks in hand where rules run as records, as rows of the flow listing: the
+// firings' and those no rule started, the one named or those the selection names.
+func (s *Server) recordFlows(sel suspend.Suspension, task string) ([]api.FlowRow, error) {
+	rows, err := s.firingFlows(sel, task)
+	if err != nil {
+		return nil, err
+	}
+	bare, err := s.bareFlows(sel, task)
+	return append(rows, bare...), err
+}
+
 // firingHolds is what a suspension holds among the firings: the tasks of those it covers, the
 // firings it covers at their gates, whose asks it withdrew, and those it covers that have yet
 // to start their work. covers says whether a rule some holder's hold is on still stands.
@@ -89,8 +100,8 @@ func (s *Server) firingHolds(sus suspend.Suspension) (tasks, questions, launches
 
 // heldAmongFirings is what the suspensions hold among the firings, each firing counted once
 // however many of them cover it: its tasks, or at its gate its withdrawn asks as one question,
-// or the start it has yet to make; and the subject of each firing whose tasks are held, which
-// two firings may share.
+// or the start it has yet to make; and the tasks no rule started that they hold. With them,
+// the subject of each firing or task whose tasks are held, which two may share.
 func (s *Server) heldAmongFirings(by []suspend.Suspension) (tasks, questions, launches int, subjects []string, err error) {
 	recs, err := obligation.Records(s.firings.system)
 	if err != nil {
@@ -108,6 +119,21 @@ func (s *Server) heldAmongFirings(by []suspend.Suspension) (tasks, questions, la
 			subjects = append(subjects, r.Subject.String())
 		default:
 			launches++
+		}
+	}
+	// And the tasks no rule started that they hold.
+	bare, err := s.bareTasks()
+	if err != nil {
+		return 0, 0, 0, nil, err
+	}
+	for _, t := range bare {
+		held, err := s.bareHeldBy(by, t)
+		if err != nil {
+			return 0, 0, 0, nil, err
+		}
+		if slices.ContainsFunc(held, func(who string) bool { return who != flow.HeldByOperator }) {
+			tasks++
+			subjects = append(subjects, t.subject)
 		}
 	}
 	return tasks, questions, launches, subjects, nil

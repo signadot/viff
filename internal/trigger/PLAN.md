@@ -445,10 +445,26 @@ that exists today on the other, so each can be tested beside the old engine befo
    | N7 | `POST /flow/say` by charter or subject | built: the reads, below |
    | N2 | `GET /flow/tree` | built: the tree, below |
    | N8 | per-rule advice in the install's answer | built: below |
-   | N12 | the autonomy answerers check | built: asked of `vet` directly |
-   | N9 | tasks no rule started | open: decided |
+   | N12 | the autonomy answerers check | built: asked of `vet` directly, at all three places |
+   | N9 | tasks no rule started | built |
    | N11 | re-check on a runner's registration | dropped for now |
    | N13 | old rule records | nothing to build |
+
+   **N9, tasks no rule started: built 2026-12-04** (`viffd/bare.go`). A task run by hand
+   and the task an ask's `then` starts are handed to no engine on a records server. What
+   the server says of them is read from their records each time, so there is no table to
+   rebuild at a start: such a task is one whose record is live and names no chain. It is
+   listed among the flows (by id, by subject, among everything, by no charter), counted in
+   the status, drawn in the flow tree, and reached by words said to a selection. An
+   operator's hold on one is the mark a firing's task is held by. A suspension holds one as
+   today: one of every rule of every charter, about the task's subject, held by somebody who
+   holds control at that subject now (anybody where the store attributes nothing); it is held
+   on its runner when the suspension is placed or the task is started, and goes on at the
+   lift. The reconciler knows nothing of them. Tested: `viffd/bare_test.go` (by hand, whose
+   suspension holds, after a restart, an ask's `then`); 43 breakages, each noticed
+   (`s5-bare-mutations*.log`), after two pieces of code no test could tell from their absence
+   were removed (the system named apart from holding control; a suspension of everything
+   said to cover apart from some rule standing, which one always does).
 
    Also: `trigger.ErrNoOffer` is `vet.ErrNoOffer`, and the server now names it so.
    `trigger.Check` is called only by the old engine's charter check, which a records server

@@ -97,7 +97,7 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if s.firings != nil && scope == "" {
-			more, err := s.firingFlows(suspend.Suspension{}, sel.Task)
+			more, err := s.recordFlows(suspend.Suspension{}, sel.Task)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return
@@ -118,7 +118,7 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.firings != nil && scope == "" {
-		more, err := s.firingFlows(narrow, "")
+		more, err := s.recordFlows(narrow, "")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
@@ -169,8 +169,8 @@ func (s *Server) flowCount(scope string) api.FlowCount {
 		}
 	}
 	if s.firings != nil && scope == "" {
-		// The tasks the firings have in hand.
-		rows, _ := s.firingFlows(everything, "")
+		// The tasks the firings have in hand, and those no rule started.
+		rows, _ := s.recordFlows(everything, "")
 		for _, row := range rows {
 			out.Tasks++
 			subjects[row.Subject] = true
@@ -228,10 +228,8 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 			codec.HTTPError(w, r, http.StatusServiceUnavailable, err.Error())
 			return
 		}
-		named := false
-		for _, eng := range s.flowEngines("") {
-			named = named || eng.Names(sus)
-		}
+		// One of every rule of every charter names the work no rule started too, now or later.
+		named := sus.EveryCharter() && sus.Rule == suspend.Every
 		if len(rules) == 0 && !named {
 			http.Error(w, fmt.Sprintf("%s names no rule that stands and that %s may suspend: a suspension holds the "+
 				"rules standing when it is placed, and not one installed later. Nothing was suspended", sus.ID(), by),
@@ -243,6 +241,13 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		suspensionError(w, r, err)
 		return
+	}
+	if s.firings != nil && scope == "" {
+		// The tasks no rule started that it covers are held on their runners now.
+		if err := s.settleBareTasks(); err != nil {
+			codec.HTTPError(w, r, http.StatusServiceUnavailable, "the suspension is placed, and the tasks no rule started that it covers could not be held: "+err.Error())
+			return
+		}
 	}
 	writeOut(w, r, http.StatusOK, s.suspensionRow(held))
 }
@@ -286,6 +291,13 @@ func (s *Server) flowResume(w http.ResponseWriter, r *http.Request) {
 		suspensionError(w, r, err)
 		return
 	}
+	if s.firings != nil && scope == "" {
+		// The tasks no rule started that nothing holds any longer go on.
+		if err := s.settleBareTasks(); err != nil {
+			codec.HTTPError(w, r, http.StatusServiceUnavailable, "the suspension is lifted, and the tasks no rule started that it held could not be asked to go on: "+err.Error())
+			return
+		}
+	}
 	out := s.suspensionRow(rest)
 	// SUSPENSIONS ONLY ADD UP: lifting a pair a wider suspension also covers leaves the pair held,
 	// and the answer says by what rather than letting the reader believe it runs.
@@ -327,6 +339,9 @@ func (s *Server) holdTask(w http.ResponseWriter, r *http.Request, id string, hol
 	}
 	if s.firings != nil && holder == "" {
 		if row, mine, ok := s.holdFiringTask(w, r, id, hold); mine {
+			return row, ok
+		}
+		if row, mine, ok := s.holdBareTask(w, r, id, hold); mine {
 			return row, ok
 		}
 	}
@@ -449,8 +464,9 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.firings != nil && scope == "" {
-		// The tasks the firings the selection covers have in hand, each reached on its runner.
-		rows, err := s.firingFlows(sel, "")
+		// The tasks the firings the selection covers have in hand and those no rule started
+		// that it names, each reached on its runner.
+		rows, err := s.recordFlows(sel, "")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return

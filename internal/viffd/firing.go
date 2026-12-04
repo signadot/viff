@@ -34,6 +34,7 @@ type firings struct {
 	queue  *queue.Queue
 	engine *obligation.Engine
 	rules  *bind.Rules
+	tasks  *firingTasks // the runners, asked by a task's id
 	chains *bind.Chains // the cycle throttle, in memory
 	checks bind.Checks  // the queue's check of a request
 
@@ -106,8 +107,8 @@ func (s *Server) newFirings() *firings {
 	asks := &firingAsks{s: s, store: system, rules: rs}
 	rs.Denied, rs.Passed = asks.Denied, asks.Passed
 	f := &firings{system: system, rules: rs}
-	f.engine = &obligation.Engine{System: system, Rules: rs, Asks: asks,
-		Tasks: &firingTasks{s: s, store: system, rules: rs, cancelWithin: cancelWithin}}
+	f.tasks = &firingTasks{s: s, store: system, rules: rs, cancelWithin: cancelWithin}
+	f.engine = &obligation.Engine{System: system, Rules: rs, Asks: asks, Tasks: f.tasks}
 	f.chains = bind.NewChains(rs, s.tripPaceNow)
 	f.engine.Chains = f.chains
 	f.engine.Troubled = f.troubled
