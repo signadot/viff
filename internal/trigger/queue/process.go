@@ -56,6 +56,18 @@ type Beside struct {
 	// Landed is called once the commit has landed, by the processor that made it. It is for
 	// what is kept in memory only: a crash before it loses nothing a start does not rebuild.
 	Landed func()
+	// Pruned is what Write removes because a pruning request leaves it out, by the address it
+	// stood at, each named with its kind ("schedule often"). It is said in the request's
+	// answer beside what the queue itself pruned.
+	Pruned map[string][]string
+}
+
+// Pruned is what a pruning request took out at one address: what it Removed from a charter the
+// request still gives, or the whole charter, Uninstalled.
+type Pruned struct {
+	At          string
+	Removed     []string // each with its kind: "rule extra", "level spare"
+	Uninstalled bool
 }
 
 // Pace is what the engine says of itself, as of the end of its last round.
@@ -173,6 +185,18 @@ type commit struct {
 	marks  []Rev
 	when   []entity.Require
 	beside *Beside // what else an applied request writes, or nil
+	// pruned is what a pruning request takes out, by address: written in the answer.
+	pruned map[string]*Pruned
+}
+
+func (c *commit) prunes(at string) *Pruned {
+	if c.pruned == nil {
+		c.pruned = map[string]*Pruned{}
+	}
+	if c.pruned[at] == nil {
+		c.pruned[at] = &Pruned{At: at}
+	}
+	return c.pruned[at]
 }
 
 // merge puts src's tree into dst's: an object into the object that stands at its name, and
@@ -331,6 +355,7 @@ func (q *Queue) decideInto(n int64, by string, req Request, check func(Checking)
 				}
 				if req.Prune {
 					rules[name] = entity.Removed()
+					c.prunes(at).Removed = append(c.prunes(at).Removed, "rule "+name)
 				} else {
 					next.Rules[name] = r
 				}
@@ -341,6 +366,7 @@ func (q *Queue) decideInto(n int64, by string, req Request, check func(Checking)
 				}
 				if req.Prune {
 					levels[name] = entity.Removed()
+					c.prunes(at).Removed = append(c.prunes(at).Removed, "level "+name)
 				} else {
 					next.Levels[name] = l
 				}
@@ -364,6 +390,9 @@ func (q *Queue) decideInto(n int64, by string, req Request, check func(Checking)
 							c.marks = append(c.marks, rev)
 						}
 					}
+				}
+				if len(h.Rules) > 0 || len(h.Levels) > 0 || h.Declare != nil {
+					c.prunes(at).Uninstalled = true
 				}
 				c.heads[at], after[at] = emptied(h, n), Head{Revision: n, LastError: h.LastError, LastErrorRevision: h.LastErrorRevision}
 			}
@@ -432,6 +461,11 @@ func (q *Queue) decideInto(n int64, by string, req Request, check func(Checking)
 		}
 		c.beside = &b
 		c.when = append(c.when, b.When...)
+		for at, names := range b.Pruned {
+			if pr := c.prunes(at); !pr.Uninstalled {
+				pr.Removed = append(pr.Removed, names...)
+			}
+		}
 	}
 	c.answer = Answer{Outcome: Applied}
 	return c, nil
@@ -462,6 +496,23 @@ func emptied(h Head, n int64) entity.Obj {
 // declaration: it says why on the charter at the request's address.
 func (c *commit) write(n, done int64) entity.Write {
 	answer := entity.Obj{"outcome": string(c.answer.Outcome)}
+	if c.answer.Outcome == Applied && len(c.pruned) > 0 {
+		pruned := entity.Obj{}
+		for at, pr := range c.pruned {
+			one, removed := entity.Obj{}, entity.Obj{}
+			for _, name := range pr.Removed {
+				removed[name] = true
+			}
+			if len(removed) > 0 {
+				one["removed"] = removed
+			}
+			if pr.Uninstalled {
+				one["uninstalled"] = true
+			}
+			pruned[key(at)] = one
+		}
+		answer["pruned"] = pruned
+	}
 	hs, marks := entity.Obj{}, entity.Obj{}
 	if c.answer.Outcome == Rejected {
 		answer["why"] = c.answer.Why

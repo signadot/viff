@@ -72,6 +72,81 @@ action:
 	}
 }
 
+// A NODE THAT STANDS WITHOUT THE PATH THE CONDITION READS is the same: nobody is named at that
+// commit, the rule is told, and the commit is no error. Read as an error it was asked about
+// again for ever, and no commit after it was looked at.
+func TestAConditionReadingAPathItsNodeDoesNotHoldNamesNobody(t *testing.T) {
+	w := newCharterWorld(t)
+	told := 0
+	r := &Rules{System: w.system, Unread: func(_ queue.Rev, _ int64, err error) {
+		if !errors.Is(err, refs.ErrAbsent) {
+			t.Errorf("told of %v, want an absent place", err)
+		}
+		told++
+	}}
+	w.write(ana, "demo.head", "{branch: main}") // it stands, and says no sha
+	w.apply(map[string]string{"same": `condition:
+  subject:
+    path: "demo.pr.*"
+    value: {sha: !get-path {at: "demo.head", path: sha}}
+action:
+  patch: {seen: true}
+`})
+	rev := queue.Rev{At: "demo", Rule: "same", N: 1}
+	pr := entity.RefAt("demo", "pr", "1")
+	c1 := w.write(ana, "demo.pr.1", "{sha: abc}")
+	if got, err := r.Matched(rev, c1); err != nil || len(got) != 0 {
+		t.Fatalf("with demo.head saying no sha: %q, %v; want nobody and no error", names(got), err)
+	}
+	if told != 1 {
+		t.Errorf("told %d times, want once", told)
+	}
+	if ok, err := r.Matches(rev, pr); err != nil || ok {
+		t.Errorf("the subject matches %v (%v), want no match and no error", ok, err)
+	}
+	c2 := w.write(ana, "demo.head", "{branch: main, sha: abc}")
+	if got, err := r.Matched(rev, c2); err != nil || names(got) != "demo.pr.1" {
+		t.Fatalf("once demo.head says the sha: %q, %v; want demo.pr.1", names(got), err)
+	}
+}
+
+// A COMMIT THAT WROTE ONLY BOOKKEEPING WAKES NO RULE, answered from the commit itself: a
+// firing's mark, any rule's, and the rule's own trouble. A change beside the bookkeeping in the
+// same commit wakes it, and so does another rule's trouble, which is a change like any other.
+func TestACommitOfBookkeepingAloneNamesNobody(t *testing.T) {
+	w := newCharterWorld(t)
+	r := &Rules{System: w.system}
+	w.apply(map[string]string{"watch": `condition:
+  subject:
+    path: "demo.pr.*"
+    value: {stage: new}
+action:
+  patch: {seen: true}
+`})
+	rev := queue.Rev{At: "demo", Rule: "watch", N: 1}
+	c := w.write(ana, "demo.pr.1", "{stage: new}")
+	if got, err := r.Matched(rev, c); err != nil || names(got) != "demo.pr.1" {
+		t.Fatalf("the subject written: %q, %v; want demo.pr.1", names(got), err)
+	}
+	for _, s := range []struct {
+		what, merged, want string
+	}{
+		{"another rule's mark", `{"@sys": {charter: {"demo.other": {made: {"1.5": {".": {}}}}}}}`, ""},
+		{"a mark and a field beside it", `{"@sys": {charter: {"demo.other": {made: {"1.6": {".": {}}}}}}, n: 2}`, "demo.pr.1"},
+		{"a mark and the other rule's trouble", `{"@sys": {charter: {"demo.other": {made: {"1.7": {".": {}}}, trouble: {why: broke}}}}}`, "demo.pr.1"},
+		{"the rule's own trouble", `{"@sys": {charter: {"demo.watch": {trouble: {why: broke}}}}}`, ""},
+		{"a mark removed", `{"@sys": {charter: {"demo.other": {made: {"1.5": !delete null}}}}}`, ""},
+	} {
+		_, c, err := w.system.Write(entity.Write{At: entity.RefAt("demo", "pr", "1").At(), Value: node(t, s.merged)})
+		if err != nil {
+			t.Fatalf("%s: %v", s.what, err)
+		}
+		if got, err := r.Matched(rev, c); err != nil || names(got) != s.want {
+			t.Errorf("%s: names %q, %v; want %q", s.what, names(got), err, s.want)
+		}
+	}
+}
+
 // unanswering is a store whose reads of a past state do not happen.
 type unanswering struct{ entity.Store }
 

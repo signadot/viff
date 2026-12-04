@@ -134,6 +134,8 @@ cannot change what the derive writes. The argument is in
 
 **Viff refuses `subject.commit` in a derive.** Its value depends on when the firing happened,
 not on the subject, so a read from above does change it.
+It refuses `subject.task`, the id of the task the firing starts, for the same reason: the id
+includes the firing.
 
 A derive that writes something new on every firing wakes the level above, and that wakes the
 rule again. That is a cycle across levels, the one thing the ordering is there to prevent. For

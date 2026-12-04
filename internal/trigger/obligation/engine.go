@@ -475,11 +475,15 @@ func (e *Engine) Take(commit int64) (took bool, err error) {
 	}
 	t := &tx{}
 	t.require(entity.Require{At: cursorRef.At(), Pattern: entity.Obj{"at": cursor}.Payload()})
+	// Cancelled since: nothing is taken under it, and a mark is for good. Read once for all
+	// that stood, not once for each: a read for each rule at each commit was most of what
+	// looking at a commit cost.
+	gone, err := queue.AllCancelled(e.System)
+	if err != nil {
+		return false, err
+	}
 	for _, rev := range stood {
-		// Cancelled since: nothing is taken under it, and a mark is for good.
-		if gone, err := queue.Cancelled(e.System, rev); err != nil {
-			return false, err
-		} else if gone {
+		if gone[rev] {
 			continue
 		}
 		subjects, err := e.Rules.Matched(rev, commit)
@@ -756,6 +760,13 @@ func (e *Engine) Write(id string) (bool, error) {
 	if _, marked, err := e.marked(r); err != nil || marked {
 		return false, err
 	}
+	// Whether the rule's last trouble about the subject stands, read before the writes are
+	// worked out: the write below takes it away, or is made on the condition that none stands.
+	troubleAt := r.Subject.At("@sys", "charter", ruleToken(r.Rev), "trouble")
+	_, stands, err := e.System.ReadAt(troubleAt.Segs())
+	if err != nil {
+		return false, err
+	}
 	work, err := e.Rules.Work(r)
 	if err != nil {
 		return false, err
@@ -783,12 +794,22 @@ func (e *Engine) Write(id string) (bool, error) {
 		w.Value = withFields(work.Patch, holder.(entity.Obj).Payload())
 		// The trouble is also said where it outlasts the firing: the rule's last trouble about
 		// the subject, until a write of the rule's about it is made.
-		var last any = entity.Removed()
-		if work.Trouble != "" {
-			last = entity.Obj{"at": posKey(r.At), "why": work.Trouble, "firing": r.ID()}
-		}
-		w.Value = withFields(w.Value, entity.Obj{"@sys": entity.Obj{"charter": entity.Obj{ruleToken(r.Rev): entity.Obj{"trouble": last}}}}.Payload())
+		//
+		// A write that is made takes the rule's last trouble away where one stands, and says
+		// nothing of trouble where none does: on the condition that none does, so that one
+		// placed since is not left standing. Taken away whether it stood or not, every mark
+		// was a write under the rule's `trouble` too, which is a change to every other rule
+		// that reads the subject, and each read the store twice to learn that nothing changed.
 		w.When = append(when, entity.Require{At: r.markAt(), Absent: true})
+		switch {
+		case work.Trouble != "":
+			last := entity.Obj{"at": posKey(r.At), "why": work.Trouble, "firing": r.ID()}
+			w.Value = withFields(w.Value, entity.Obj{"@sys": entity.Obj{"charter": entity.Obj{ruleToken(r.Rev): entity.Obj{"trouble": last}}}}.Payload())
+		case stands:
+			w.Value = withFields(w.Value, entity.Obj{"@sys": entity.Obj{"charter": entity.Obj{ruleToken(r.Rev): entity.Obj{"trouble": entity.Removed()}}}}.Payload())
+		default:
+			w.When = append(w.When, entity.Require{At: troubleAt, Absent: true})
+		}
 	}
 	w.When = append(w.When, work.When...)
 	// A patch is the rule's write, made as the rule. Where the position patches nothing, what

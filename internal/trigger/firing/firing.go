@@ -102,6 +102,9 @@ type Occasion struct {
 	// change costs a read at a revision.
 	Commit entity.Commit
 	Parent int64
+	// Task is the id of the task the firing starts at the position being worked out, which
+	// `subject.task` reads; "" where nothing is started there.
+	Task string
 	// snap is the firing's snapshot of the viff instance at that commit, taken at most once and shared
 	// by everything in the action that needs one. A pointer, because an occasion is copied
 	// down the action tree and the whole point is that the copies agree.

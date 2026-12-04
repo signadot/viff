@@ -72,7 +72,8 @@ the repository. Each design has a model, in `internal/trigger/design/firing` and
 `internal/trigger/design/revisions`, written with `internal/lp` and searched whole. A test in
 each package, `TestTheCodeDoesWhatTheModelDoes`, walks the real code against the real store
 along the model's runs. By default it walks a sample; `VIFF_MODEL_EVERY_RUN=1` walks every
-run.
+run. The long story of the repo-charters charter, twenty steps over a dozen candidates, takes
+nine minutes and runs with `VIFF_LONG_SCENARIOS=1`.
 
 **`task`** is the task runtime. A `Task` runs a *driver*: the viff agent's loop, a script, or
 one you write. A `Supervisor` governs it: a step outside the task's `Environment` is refused,

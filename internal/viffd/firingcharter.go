@@ -341,7 +341,16 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 	for i, g := range groups {
 		groups[i].said = advised(g, queued[g.at].rules)
 	}
-	writeOut(w, r, http.StatusCreated, api.Installed{Installed: installedReport(groups)})
+	out := api.Installed{Installed: installedReport(groups)}
+	// What the request pruned, as its answer says: written in the commit that applied it.
+	pruned, err := queue.PrunedBy(s.firings.system, n)
+	if err != nil {
+		slog.Warn("a charter was installed, and what its prune took out could not be read", "err", err)
+	}
+	for _, pr := range pruned {
+		out.Pruned = append(out.Pruned, api.Pruned{At: pr.At, Removed: pr.Removed, Uninstalled: pr.Uninstalled})
+	}
+	writeOut(w, r, http.StatusCreated, out)
 }
 
 // advised is what the rules a request installed at one address say that their author may not

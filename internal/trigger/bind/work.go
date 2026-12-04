@@ -164,6 +164,9 @@ func (r *Rules) reading(rec obligation.Record) (rd reading, trouble string, err 
 	if rec.At.Hook() {
 		rd.oc.Commit.Rev = r.head()
 	}
+	if act.Spawn != nil {
+		rd.oc.Task = rec.TaskID() // what `subject.task` reads in the patch beside the spawn
+	}
 	// The reads a store may fail to answer are made here, so that what fails later is the
 	// rule's own: a reference that names nothing, a patch that does not land.
 	if _, err := rd.oc.Snapshot(rd.store); errors.Is(err, entity.ErrReplayTooOld) {

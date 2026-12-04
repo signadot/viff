@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/signadot/tony-format/go-tony/ir/kpath"
 	"go.viff.dev/viff/internal/trigger/bind"
 	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/internal/trigger/obligation"
@@ -185,6 +186,13 @@ func (f *firings) halt() {
 	}
 }
 
+// RunFirings runs the queue of charter requests and the reconciler under ctx, as Start does
+// among its phases: for a server that is handed requests and never started, which a test's
+// often is. An install waits for the queue, and nothing answers it where no loop runs.
+func (s *Server) RunFirings(ctx context.Context) error {
+	return s.firings.start(ctx, time.Second)
+}
+
 // start makes the places stand and runs the loop under ctx, in place of a loop started before:
 // that one is stopped and waited for first, so one queue and one reconciler run at a time.
 func (f *firings) start(ctx context.Context, idle time.Duration) error {
@@ -219,17 +227,56 @@ const loopPause = 20 * time.Millisecond
 func (f *firings) run(ctx context.Context, idle time.Duration) {
 	queueDone := make(chan struct{})
 	defer func() { <-queueDone }()
+	// The queue is asked for its next step when the store has moved, since a request is a
+	// commit (poked, below); every pause while a request waits for the engine, which no commit
+	// says is over, or the store did not answer; and a few times a second otherwise, for a
+	// commit made while a long round kept the loop from noticing. Asked every pause whatever
+	// had happened, it made a quarter of all this process's reads of the store, to find
+	// nothing.
+	poked := make(chan struct{}, 1)
 	go func() {
 		defer close(queueDone)
-		if err := f.queue.Run(ctx, 20*time.Millisecond); err != nil && ctx.Err() == nil {
-			fmt.Fprintf(os.Stderr, "viff: the queue of charter requests stopped: %v\n", err)
+		for ctx.Err() == nil {
+			_, did, waiting, err := f.queue.Step()
+			if did && err == nil {
+				continue // and the next request at once
+			}
+			wait, quiet := loopPause, waiting == "" && err == nil
+			if quiet {
+				wait = 250 * time.Millisecond
+			}
+			select {
+			case <-ctx.Done():
+			case <-poked:
+			case <-time.After(wait):
+			}
 		}
 	}()
 	head := func() int64 { return f.system.(interface{ Rev() int64 }).Rev() }
+	// The loop keeps a watch standing on the store for as long as it runs. Rev with no watch
+	// standing opens one on the root and reads the whole state each time it is asked, and the
+	// loop, the rules and the reconciler ask it at every commit they look at: on a store of a
+	// few thousand commits that was thirty milliseconds an asking, and most of what a round
+	// took. With the watch standing Rev is a field read, and a commit wakes the loop without
+	// waiting out the pause.
+	woke := make(<-chan entity.Commit)
+	if o, ok := f.system.(interface {
+		Observe(at ...*kpath.KPath) (<-chan entity.Commit, func())
+	}); ok {
+		ch, stop := o.Observe()
+		defer stop()
+		woke = ch
+	}
 	seen, last := int64(-1), time.Time{}
 	for ctx.Err() == nil {
 		due, waits := f.engine.Due() // a firing the cycle throttle held may go
 		if now := head(); now != seen || time.Since(last) >= idle || (waits && !time.Now().Before(due)) {
+			if now != seen {
+				select {
+				case poked <- struct{}{}:
+				default:
+				}
+			}
 			seen, last = now, time.Now()
 			did, err := f.engine.Once(0)
 			if err != nil {
@@ -241,6 +288,14 @@ func (f *firings) run(ctx context.Context, idle time.Duration) {
 		}
 		select {
 		case <-ctx.Done():
+		case <-woke:
+			for more := true; more; { // every commit that has arrived is one look
+				select {
+				case _, more = <-woke:
+				default:
+					more = false
+				}
+			}
 		case <-time.After(loopPause):
 		}
 	}
