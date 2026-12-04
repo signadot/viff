@@ -71,6 +71,7 @@ type Firing struct {
 	Next    Nxt  // the shape: what follows where it is
 	HasCanc bool // the shape: where it is has an onCancelled
 	Spawns  bool // the shape: where it is starts a task
+	Bare    bool // the shape: where it is derives nothing
 	Out     Out
 	// The gate's other asks, however many: whether some one of them is in each state. The
 	// model follows one ask of the gate, any one, as Out; of the others it keeps this much
@@ -180,6 +181,7 @@ var (
 	Next      = lp.OutsideFact(Firings, func(s *Firing) *Nxt { return &s.Next })
 	HasCanc   = lp.OutsideFact(Firings, func(s *Firing) *bool { return &s.HasCanc })
 	Spawns    = lp.OutsideFact(Firings, func(s *Firing) *bool { return &s.Spawns })
+	Bare      = lp.OutsideFact(Firings, func(s *Firing) *bool { return &s.Bare })
 	Turned    = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Turned })
 	Stale     = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Stale })
 	Late      = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Late })
@@ -235,6 +237,7 @@ var (
 	RestCancelLast = lp.Assumed(Firings, (*Firing).RestCancelLast)
 	ShapeCanc      = lp.Assumed(Firings, (*Firing).ShapeCanc)
 	ShapeSpawns    = lp.Assumed(Firings, (*Firing).ShapeSpawns)
+	ShapeBare      = lp.Assumed(Firings, (*Firing).ShapeBare)
 )
 
 func bump(n *uint8) {
@@ -332,7 +335,7 @@ func (s *Firing) stopped() bool { return s.Cancelled && !s.Canc }
 // shapeless: what was supposed of the rule's shape where the record was says
 // nothing of where it is now.
 func (s *Firing) shapeless() {
-	s.Asks, s.HasDenied, s.Next, s.HasCanc, s.Spawns = NoAsk, false, NoNext, false, false
+	s.Asks, s.HasDenied, s.Next, s.HasCanc, s.Spawns, s.Bare = NoAsk, false, NoNext, false, false, false
 }
 
 // move puts the record at an action: a position of its own, with nothing yet
@@ -432,6 +435,16 @@ func (s *Firing) ShapeSpawns() bool {
 	return true
 }
 
+// ShapeBare: whether the position derives anything is the rule's, and is settled before its
+// writes are made.
+func (s *Firing) ShapeBare() bool {
+	if !s.Rec || s.At != Action || !s.Pending || s.Acked {
+		return false
+	}
+	s.Bare = !s.Bare
+	return true
+}
+
 func (s *Firing) ShapeCanc() bool {
 	if !s.Rec || s.At != Action || s.Canc {
 		return false
@@ -528,7 +541,7 @@ func (s *Firing) Write() bool {
 // subject does not have. The rule writes the mark and the trouble, and no
 // patch. One commit, as the rule, on the same conditions as Write.
 func (s *Firing) Skip() bool {
-	if !s.Rec || !s.Pending || s.Acked || s.Refused || s.held() || s.stopped() || s.At != Action || s.Canc {
+	if !s.Rec || !s.Pending || s.Acked || s.Refused || s.held() || s.stopped() || s.At != Action {
 		return false
 	}
 	bump(&s.K)
@@ -539,7 +552,7 @@ func (s *Firing) Skip() bool {
 // Derive: the rule makes the derives the mark carries. They may be made
 // again: an engine that has just started cannot tell that they were.
 func (s *Firing) Derive() bool {
-	if !s.Rec || !s.Pending || !s.Acked || s.Skipped || s.DNow || s.Refused || s.held() {
+	if !s.Rec || !s.Pending || !s.Acked || s.Skipped || s.Bare || s.DNow || s.Refused || s.held() {
 		return false
 	}
 	if s.stopped() && !wrongs().CancelReadNotRequired {
@@ -551,7 +564,7 @@ func (s *Firing) Derive() bool {
 }
 
 func (s *Firing) startable() bool {
-	return s.Rec && s.Pending && s.Acked && (s.DNow || s.Skipped || wrongs().StartWithoutDerives) && !s.held() && !s.stopped()
+	return s.Rec && s.Pending && s.Acked && (s.DNow || s.Skipped || s.Bare || wrongs().StartWithoutDerives) && !s.held() && !s.stopped()
 }
 
 // Start: the patch is marked made and the derives are made. One system
@@ -563,7 +576,7 @@ func (s *Firing) Start() bool {
 	if !s.startable() {
 		return false
 	}
-	s.NoDer = s.NoDer || (!s.Der && !s.Skipped)
+	s.NoDer = s.NoDer || (!s.Der && !s.Skipped && !s.Bare)
 	s.Pending, s.Acked, s.Skipped, s.DNow, s.Der = false, false, false, false, false
 	if s.Canc {
 		s.remove()
@@ -827,12 +840,12 @@ func Model() lp.Model[Firing] {
 		Name: "a firing obligation, as one record",
 		Init: Firing{Up: true},
 		Facts: []lp.AnyFact[Firing]{Up, Behind, Matches, Rec, At, Outside, RNew, ROpen, RHeld, ROK, RBad, RCanc, Asks, HasDenied, Ungated, Runner, Holding, Pending, Acked,
-			Skipped, DNow, Canc, HoldOther, Owed, Susp, Cancelled, Refused, InHook, Next, HasCanc, Spawns, W, S, K, S0, Asked, Through,
+			Skipped, DNow, Canc, HoldOther, Owed, Susp, Cancelled, Refused, InHook, Next, HasCanc, Spawns, Bare, W, S, K, S0, Asked, Through,
 			Der, NoDer, Unallowed, Dangling, TwoRuns, Turned, Stale, Late},
 		Steps: lp.Steps(Take, TakeOwed, Step, Write, Skip, Derive, Start, StartRefused, Create, CreateRest, CreateRestLast,
 			Place, Ask, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, FinishCancel),
 		Assumes: lp.Steps(Match, Unmatch, EndsOK, EndsBad, EndsCancel, RestOK, RestOKLast, RestBad, RestBadLast, RestCancel,
-			RestCancelLast, OtherGivesUp, Suspend, Lift, Cancel, Refuse, Allow, Unack, ShapeNext, ShapeCanc, ShapeSpawns,
+			RestCancelLast, OtherGivesUp, Suspend, Lift, Cancel, Refuse, Allow, Unack, ShapeNext, ShapeCanc, ShapeSpawns, ShapeBare,
 			ShapeAsks, ShapeDenied),
 		Always: []lp.Statement[Firing]{
 			{Name: "one holder", Holds: func(s Firing) bool { return !(s.Holding && s.HoldOther) }},
