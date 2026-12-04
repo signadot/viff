@@ -197,13 +197,23 @@ func (f *Fact[S, K, T]) TODO(key K, reason string) {
 //
 // Read as source, the result is the fact's value at that moment, whatever
 // the expression handed in; run, it is that expression's value.
-func (f *Fact[S, K, T]) Saw(key K, v T) T { return v }
+func (f *Fact[S, K, T]) Saw(key K, v T) T {
+	if On {
+		sawFact(f.name)
+	}
+	return v
+}
 
 // SawToo is Saw, of a fact seen together with the one read just before it:
 // two things one delivery carried, such as the status of a record and the
 // run it is of, read off one event. Read as source, both are the facts'
 // values at that read's moment, and nothing happens between them.
-func (f *Fact[S, K, T]) SawToo(key K, v T) T { return v }
+func (f *Fact[S, K, T]) SawToo(key K, v T) T {
+	if On {
+		sawFact(f.name)
+	}
+	return v
+}
 
 func (f *Fact[S, K, T]) Set(key K, v T) {
 	if On {
@@ -271,5 +281,8 @@ func (p *Process) Within(q *Process) bool { return p.within(q) }
 // Read as source, the result is view applied to the fact at that moment,
 // whatever expression is handed in as got; run, it is got.
 func SawAs[S any, K comparable, T, U comparable](f *Fact[S, K, T], key K, view func(T) U, got U) U {
+	if On {
+		sawFact(f.name)
+	}
 	return got
 }

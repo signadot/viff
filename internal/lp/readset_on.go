@@ -15,9 +15,13 @@ import (
 // on. Such a read may have changed by the time of the commit.
 
 var (
-	reading = map[int64]*taking{}   // by goroutine: the taking it is in
-	loose   = map[string][]string{} // by step: the reads its commits were not conditional on
-	tight   = map[string]int{}      // by step: how many takings were read
+	looking = map[int64][][]string{} // by goroutine: what it has read since it began to look
+	said    = map[int64][]stands{}
+	sawn    = map[int64]map[string]bool{} // by goroutine: the facts its code said it read, since it began to look
+	unread  = map[string][]string{}       // by step: the facts it said it read, with no read of the store where they stand
+	reading = map[int64]*taking{}         // by goroutine: the taking it is in
+	loose   = map[string][]string{}       // by step: the reads its commits were not conditional on
+	tight   = map[string]int{}            // by step: how many takings were read
 )
 
 // addrs is, for each fact said to stand at an address (At), the address it
@@ -46,11 +50,12 @@ type stands struct {
 }
 
 type taking struct {
-	step  string
-	facts []stands
-	reads [][]string
-	left  map[string]bool
-	wrote bool
+	step   string
+	facts  []stands
+	reads  [][]string
+	left   map[string]bool
+	wrote  bool
+	writes []Written
 }
 
 // Read is called by the store for every read it serves: the address read.
@@ -60,15 +65,68 @@ func Read(segs []string) {
 	defer mu.Unlock()
 	if t := reading[g]; t != nil {
 		t.reads = append(t.reads, slices.Clone(segs))
+	} else if seen, ok := looking[g]; ok {
+		looking[g] = append(seen, slices.Clone(segs))
 	}
+}
+
+// Look says the code starts to look at what it will decide on: the reads this
+// goroutine makes from here are those its next taking is judged by. Without
+// it, a taking is judged by the reads made since its Begin.
+// sawFact notes that the code said it read a fact (Saw, SawAs).
+func sawFact(name string) {
+	g := goid()
+	mu.Lock()
+	if sawn[g] == nil {
+		sawn[g] = map[string]bool{}
+	}
+	sawn[g][name] = true
+	mu.Unlock()
+}
+
+// Unread is, by step, the facts its code said it read (Saw) in takings where
+// the store served no read at the place the fact stands. A fact with no
+// place said (At, StandsAt) is not listed: nothing can be asked of it.
+func Unread() map[string][]string {
+	mu.Lock()
+	defer mu.Unlock()
+	out := map[string][]string{}
+	for s, fs := range unread {
+		out[s] = slices.Clone(fs)
+		sort.Strings(out[s])
+	}
+	return out
+}
+
+func Look() {
+	g := goid()
+	mu.Lock()
+	delete(said, g)
+	delete(sawn, g)
+	looking[g] = [][]string{}
+	mu.Unlock()
+}
+
+// StandsAt says where a fact stands for now, where that is not made from the
+// key alone: the record of a task a firing names, whose id the firing's own
+// record carries. It holds for the taking this goroutine is looking for.
+func StandsAt[S any, K, T comparable](f *Fact[S, K, T], segs []string) {
+	g := goid()
+	mu.Lock()
+	said[g] = append(said[g], stands{f.Name(), slices.Clone(segs)})
+	mu.Unlock()
 }
 
 func beginReads(step string, key any) {
 	g := goid()
 	mu.Lock()
 	as := addrs
+	seen := looking[g]
+	extra := said[g]
+	delete(looking, g)
+	delete(said, g)
 	mu.Unlock()
-	t := &taking{step: step, left: map[string]bool{}}
+	t := &taking{step: step, left: map[string]bool{}, reads: seen, facts: extra}
 	for _, a := range as {
 		if fact, segs, ok := a(key); ok {
 			t.facts = append(t.facts, stands{fact, segs})
@@ -104,11 +162,7 @@ func wroteReads(w Written) {
 		return
 	}
 	t.wrote = true
-	for _, r := range t.reads {
-		if !covered(r, w) {
-			t.left[t.named(r)] = true
-		}
-	}
+	t.writes = append(t.writes, w)
 }
 
 // covered: the read is of the place written, or of a place a condition is
@@ -128,10 +182,36 @@ func endReads(taken bool) {
 	defer mu.Unlock()
 	t := reading[g]
 	delete(reading, g)
+	decided := sawn[g]
+	delete(sawn, g)
 	if t == nil || !taken || !t.wrote {
 		return
 	}
 	tight[t.step]++
+	// A read is held where some commit of the taking was conditional on it. It matters where
+	// the code decided on it: where it said it read the fact, or where the read is of no fact.
+	was := map[string]bool{}
+	for _, r := range t.reads {
+		name := t.named(r)
+		was[name] = true
+		held := false
+		for _, w := range t.writes {
+			held = held || covered(r, w)
+		}
+		if !held && (decided[name] || strings.HasPrefix(name, "no fact: ")) {
+			t.left[name] = true
+		}
+	}
+	// A fact the code said it read, that stands somewhere, and no read was served there.
+	for name := range decided {
+		placed := false
+		for _, f := range t.facts {
+			placed = placed || f.fact == name
+		}
+		if placed && !was[name] && !slices.Contains(unread[t.step], name) {
+			unread[t.step] = append(unread[t.step], name)
+		}
+	}
 	for r := range t.left {
 		if !slices.Contains(loose[t.step], r) {
 			loose[t.step] = append(loose[t.step], r)

@@ -15,6 +15,11 @@ import (
 func TestWhatAStepReadsItsCommitIsConditionalOn(t *testing.T) {
 	TestTheCodeDoesWhatTheModelDoes(t)
 	loose, n := lp.Unconditioned()
+	for s, fs := range lp.Unread() {
+		for _, f := range fs {
+			t.Logf("FINDING: %s says it read %s, and the store served no read where it stands", s, f)
+		}
+	}
 	var steps []string
 	for s := range n {
 		steps = append(steps, s)
