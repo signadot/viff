@@ -598,8 +598,10 @@ may answer at once:
 |---|---|
 | two answers at once | exactly one applies. Viff records the other under `stale` and tells its sender (`409`, naming who won). |
 | an answer to an id that nobody asked | `404` |
+| an answer to a question that settled with no answer: its run ended, its task withdrew it, or a suspension holds it | `409`, opening `settled without an answer:`, with its status and why. Nothing is recorded. |
 
-A `404` usually means a typo. A `409` means somebody else answered first.
+A `404` usually means a typo. A `409` means somebody else answered first, or that nothing waits
+on an answer any more.
 
 At a restart, a question that a task raised survives exactly as its task does. A question that a
 firing raised is settled `orphaned`, because what waited on its answer was inside the viff instance
