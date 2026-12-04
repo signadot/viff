@@ -563,35 +563,132 @@ that exists today on the other, so each can be tested beside the old engine befo
    are tests of the old engine's insides and go with it; those that say what a charter does
    are kept and listed where they change.
 
-   **Not done, and not to be done until the decisions above are made.** The old engine still
-   runs in every server, and with `WithReconciler` it still holds the base charter and the
-   system charters. Removing it now would remove, with nothing in their place: scopes (refused now, by decision), an
-   operator's hold on one task, troubles in the listing, and the flow tree. So the option stays off by default, and no test of the old engine was
-   removed or changed.
+   **Done** (commit `a70ba73c` and those after the docs). The package `internal/trigger`
+   (the engine that held rules in memory), `hook`, `parking`, `design/measure` and the tests
+   of its insides are gone: 38,000 lines out, 1,500 in. Every server runs the queue and the
+   reconciler; `WithReconciler` is no option any more. `go build ./...` and `go vet ./...`
+   are clean, and 46 functions the old engine alone called were removed from `action`,
+   `apply`, `asking`, `causal`, `charter`, `edge`, `firing`, `flow`, `ids`, `match`,
+   `suspend` and `pkg/entity`.
 
-   Done towards it, changing nothing in what either engine does:
+   What the removal showed the new engine did not do yet, each fixed with a test that
+   notices its breakage:
 
-   a. **The checks an install makes of a rule are a package of their own**,
-      `internal/trigger/vet`: `vet.Charter{Store, Confine, Reads, Strata, Offer}.Rule`, the
-      level discipline, the confinement, the reads, the answerers, a level joining an
-      ordering (`Joins`), and the charter check with no engine (`Held`). They were methods
-      of the old engine that read five of its fields; the code was moved by a script, not
-      retyped, and the old engine asks them through wrappers (`internal/trigger/vetting.go`).
-      The queue's check (`bind.Checks.Vet`, filled in `viffd/firing.go`) and its test no
-      longer go through the old engine's package. The old engine's suite, `bind`'s and
-      viffd's pass. The moved checks and the wrappers were broken eighteen ways
-      (`s5-6a-mutations.log`): fifteen noticed by the old engine's suite and `bind`'s, two
-      more only by viffd's (nothing reserved; any read declared), one only by a test added
-      to `vet` (the check's levels as a set), which is itself broken nine ways, each noticed.
-      **One is noticed by nothing, and was not before the move either**: where the check of
-      a gate's answerers cannot read the store, `vet.Charter.Rule` means to hold the rule for
-      a read, but the check under it (`asking.CheckAnswerers`) drops the read's error and
-      says "nothing stands at" the place, so the rule is refused and the branch that holds
-      is never taken. Left as it was.
+   - A condition that reads a place where nothing stands was retried for ever, and held
+     every commit after it. It selects nobody at that commit and is counted as unread
+     (`refs.ErrAbsent`, `bind.Rules.Unread`, `unread` in the status).
+   - A derive replaced what stood at its address; it is merged there, and operators in
+     what it writes are data. A subject a derive or a patch creates is owned for the system
+     on the rule's behalf before the write.
+   - A firing that only derives or spawns marks the subject as the system, so the rule's
+     owner needs only read on the subject.
+   - A rule's task acts for whoever the rule says (`obligation.TaskAs`).
+   - A gate's ask stands `under` the rule's revision, so whoever installed the rule may
+     answer; an ask dated from its subject follows the date while it stands.
+   - A gate credential's `sub` is the rule's name, stable across revisions.
+   - A replacement above what a reader sees is looked into for what the reader sees
+     (`entity` `touches`).
+   - A charter that only declares schedules is listed.
+   - `subject.task`: the id of the task a firing starts, read in the patch beside the
+     spawn. A task's id includes its firing, so no charter can spell it, and the
+     repo-charters charter spelt its question's id from the old engine's task ids. Its
+     propose rule now writes the question's id onto the candidate (`question`), a rule
+     `verdict-asked` says it in the verdict, and the pull request and the issue read it
+     there; the git io's sweep reads a key up to the `@<firing>`. A derive may not read
+     `subject.task`, as it may not read `subject.commit`.
 
-   What viffd still takes from the old engine's package, to be replaced before it can go:
-   67 of its methods, called from the server; 26 of viffd's test files drive it; and
-   `CheckAutonomyAnswerers`, which is now `vet.AutonomyAnswerers` behind a wrapper.
+   - A condition reading a path its node does not hold (the node stands, the field does
+     not) was an error retried for ever, as the place with nothing standing had been. It is
+     `refs.ErrAbsent` too. This, and not the store, was what hung
+     `TestTheCheckFindsNoChangeAfterARestart` when the loop was made cheaper.
+   - The install's answer says what a prune took out again (`api.Installed.Pruned`): the
+     queue writes it in the request's answer, in the commit that applies it
+     (`queue.PrunedBy`), and the schedules removed beside it are said with it.
+   - A server that is handed requests and never started runs the queue and the reconciler
+     (`Server.RunFirings`, called by `viffdtest`): an install waits for the queue. Without
+     it `cmd/viff` and `internal/iotests/io` each hung for their ten minutes, and the hang
+     hid six tests of `cmd/viff` that failed.
+
+   What made it faster, each with a test that notices its breakage:
+
+   - The loop keeps a watch standing (`Observe`), so `LogdStore.Rev` is a field read where
+     it opened a watch on the root and read the state (30ms an asking on a store of a few
+     thousand commits); a commit wakes the loop, and the loop pokes the queue, which had
+     made a quarter of the process's reads to find nothing.
+   - `LogdStore.Since` reads the document at each commit only where patterns are given
+     (87ms a call otherwise).
+   - A commit that wrote only bookkeeping (a firing's marks, the rule's own trouble) names
+     nobody, answered from the commit with no read (`entity.Commit.Without`,
+     `edge.wroteOnlyBookkeeping`).
+   - A firing's write takes the rule's trouble away only where one stands, and is otherwise
+     on the condition that none does. It used to write the removal every time, which woke
+     every other rule reading the subject.
+   - `Take` reads the cancel marks once a round (`queue.AllCancelled`), and a read at a
+     commit already made is kept (`LogdStore` `pastReads`; `ForgetPastReads` after a
+     compaction).
+
+   What is different from the old engine, and stays so:
+
+   - No charter runs in a scope; charter and flow routes with a scope are refused.
+   - A rule naming a stratum that is not installed is refused by the check (`vet`); there
+     is no held rule, and no `--wait` on an install (removed from the CLI and the verbs).
+   - No check of a cycle between packages' `reads` at install; rules that keep firing each
+     other are held by the cycle throttle.
+   - A suspension holds the rules standing when it is placed: suspending a rule that is not
+     installed is refused.
+   - A pruning install that is refused changes nothing. The old one had uninstalled the
+     packages the directory left out by then, and said so.
+   - A level that stands is changed by whoever owns the charter's address. For a charter
+     with no address that is the root's owner: whoever installed a level there cannot
+     re-apply the file with the level changed, as they could.
+   - A question asked again (a refused install found to install) is a new question with a
+     new id, since a task's id includes its firing.
+
+   The tests. Those of the old engine's insides went with it (102 files in
+   `internal/trigger`, and about 100 tests in `internal/viffd` that drove the old engine's
+   restore, re-arming, held rules, scope charters, package records and uninstall
+   internals); `git show --stat a70ba73c` names them. Those that say what a charter does
+   were kept and adapted. The server suite now runs its tests beside each other: each has
+   a store and a server of its own (`inParallel` in `serverWith`), and three that measure a
+   pace or change something shared say `serial`. Measured on this machine (8 cores):
+
+   | suite | before | after |
+   |---|---|---|
+   | every package, `go test ./...` | not measured whole | 3m19s on the clock; 52 packages, 2,430 tests, all pass |
+   | `internal/viffd` | 343s (542 tests, one at a time) | 165s (537 tests) |
+   | `internal/trigger` (old engine) | 74s | gone |
+   | `internal/trigger/queue` | 110s sampled; 335s walked whole | 92s |
+   | `internal/trigger/obligation` | 131s sampled; about 900s walked whole | 135s |
+   | `internal/repocharters` | 91s | 57s, with its long story left out; 529s with it |
+
+   **The server suite is not at the 30s asked for**, and **the repo-charters story is
+   slower than it was**: `TestTheRepoChartersReconcilerInstallsWhatIsApproved` took under
+   90s on the old engine and takes 509s on this one, so it runs only with
+   `VIFF_LONG_SCENARIOS=1`. Its cost is in the design as built ("Matching is today's" in
+   OBLIGATION-RECORD.md): at every commit that changes one candidate, each rule about
+   candidates is taken again for every candidate it selects, and a firing that writes what
+   already stands is still a record, a mark and a hold, about eight commits. The story
+   made 5,880 commits in its first 200 seconds. Naming only the subjects a commit changed
+   is the change that would bring it back, and it is a change of the design.
+
+   Statement coverage, each package by its own tests: `bind` 72.3% to 73.6%, `viffd` 86.9%
+   to 87.1%, `pkg/entity` 77.6% to 78.3%, `obligation` 86.2% to 85.8%, `queue` 89.4% to
+   89.2%, `repocharters` 88.9% to 88.6% (its long story left out), `charter` 93.2% to none
+   (its tests were of the old engine's package records, and it has none of its own now). The
+   old engine's own 84.6% went with it.
+
+   Tests that depended on the machine's pace, found by running the server suite three times
+   over under coverage, and made to wait for what they are about: the claim test (wrote its
+   claim while the question's posting was still going), the two-rules settle test (allowed
+   two seconds for the last firing), and the deadline helpers (a fifty-millisecond deadline
+   passed between two looks; three seconds for a release). One is not explained:
+   `TestWhatARecordsServerSaysOfItsCharters` counted four firings where it says three, once
+   in about 1,500 test runs under that load and not again in 100 more of its own. Its
+   failure now prints the marks on its two subjects, which say which rule fired.
+
+   The models. `TestTheCodeDoesWhatTheModelDoes` in `obligation` and in `queue` walks the
+   code along the model's runs: by default a sample (one run in forty; every state once),
+   and every run with `VIFF_MODEL_EVERY_RUN=1` (fifteen minutes and five).
 
 ## Stage 6. The docs
 
