@@ -897,7 +897,15 @@ func (sys *System[S]) against(r *region, st *stepC) []Finding[S] {
 		together = true
 		each()
 		together = false
-		if v := sys.reach("", all); v.Known && v.Holds {
+		// The one question is a short cut, so it gets less time than a question that must
+		// be answered: where it is not answered in that, each is asked alone.
+		full := Budget
+		if TogetherBudget < Budget {
+			Budget = TogetherBudget
+		}
+		v := sys.reach("", all)
+		Budget = full
+		if v.Known && v.Holds {
 			return nil
 		}
 	}

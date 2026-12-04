@@ -1,3 +1,9 @@
+// reach's search is random, from math/rand's global source. The line below makes that source
+// start the same in every run of these tests, so a proof takes the same time and comes out the
+// same from run to run.
+//
+//go:debug randautoseed=0
+
 // Package viffproof points the prover at viff's own marked code.
 package viffproof
 
@@ -53,6 +59,7 @@ func proved(t *testing.T, fn string) {
 	}
 	t.Logf("compiled at %s", time.Since(began).Round(time.Millisecond))
 	sys.From = []string{fn}
+	prove.Budget = 60 * time.Second // for a question that must be answered
 	sys.Coarse = os.Getenv("LP_COARSE") != ""
 	sys.OneByOne = os.Getenv("LP_ONEBYONE") != ""
 	sys.Shallow = os.Getenv("LP_SHALLOW") != ""
