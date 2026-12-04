@@ -35,7 +35,7 @@ func askingOn(t *testing.T, srv *Server) (*Server, *httptest.Server) {
 // waitField waits for a record to carry a field.
 func waitField(t *testing.T, srv *Server, ref entity.Ref, field string) string {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(ref); ok {
 			if v := strAt(e.Payload, field); v != "" {
@@ -53,7 +53,7 @@ func waitField(t *testing.T, srv *Server, ref entity.Ref, field string) string {
 // posed waits for an ask to be pending on the docket: the ask is the question.
 func posed(t *testing.T, srv *Server, ref entity.Ref) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(ref); ok && entity.Str(e.Payload, "status") == mirror.QuestionPending {
 			return
@@ -70,7 +70,7 @@ func posed(t *testing.T, srv *Server, ref entity.Ref) {
 func thenTaskOf(t *testing.T, srv *Server, ref entity.Ref) entity.Entity {
 	t.Helper()
 	id := waitField(t, srv, ref, "ran.task")
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(mirror.Ref(id)); ok {
 			return e
@@ -102,7 +102,7 @@ func TestAnAskIsAnsweredAndItsThenRunsForTheAsker(t *testing.T) {
 	}
 	task := thenTaskOf(t, srv, land)
 	// The owner record follows the write it records, so it is waited for, not read at once.
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(10 * time.Millisecond) {
 		o, _ := entity.OwnerOf(srv.Store, task.Ref)
 		if o == victor {
 			break
@@ -223,7 +223,7 @@ func TestAnAskOutlivesARestart(t *testing.T) {
 	second.Start(t.Context())
 	ts2 := httptest.NewServer(second.Handler())
 	defer ts2.Close()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		resp := answerAs(t, oscar, ts2.URL, id)
 		if resp.StatusCode == http.StatusNoContent {

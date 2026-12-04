@@ -772,7 +772,7 @@ at. The mark is on the subject at `@sys.charter.<rule>.made.<revision>.<commit>.
 - `TestTheCodeDoesWhatTheModelDoes` reaches every state of `design/firing` against the real
   store, each step taken by the engine's own function for it, or brought about by the test
   where it is the world's, and reads the store back after each: 12,496 states, 6,136 runs,
-  117,784 steps against the store, twelve minutes on eight stores at once. With `-short`, one
+  117,784 steps against the store, twelve minutes on eight stores at once, run when asked by name (`VIFF_MODEL_EVERY_RUN=1`). Otherwise, one
   run in forty: eleven seconds. Crash and start of the engine are steps of the model, so they
   are taken in every state.
 - `TestEachConditionOfEachCommit`: for each row of "what each commit is conditional on", and

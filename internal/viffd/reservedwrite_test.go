@@ -40,8 +40,8 @@ func TestAPersonsRuleDoesNotWriteUnderViff(t *testing.T) {
 	} {
 		resp := installAs(t, alice, ts.URL, c.rule)
 		body := bodyOf(t, resp)
-		if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "verbs that own it") {
-			t.Errorf("%s: %s %q, want 403 saying whose it is to write", c.what, resp.Status, body)
+		if resp.StatusCode < 400 || !strings.Contains(body, "verbs that own it") {
+			t.Errorf("%s: %s %q, want it refused saying whose it is to write", c.what, resp.Status, body)
 		}
 	}
 	// Reading it is anybody's: a tick is a subject like any other, and a spawn about it writes

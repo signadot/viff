@@ -31,7 +31,7 @@ func shellGate(need int, clock *task.Deadline) task.Autonomy {
 // waitTaskEnded waits for the mirrored task to reach any terminal status.
 func waitTaskEnded(t *testing.T, srv *Server, id string) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		e, ok, _ := srv.Store.Get(mirror.Ref(id))
 		if ok && task.Status(entity.Str(e.Payload, "status")).Terminal() {

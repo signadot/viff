@@ -77,7 +77,7 @@ func TestControlOnPerSpawnRunner(t *testing.T) {
 	}
 
 	// And it took: the runner holding it reports a terminal status.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		if st := statusOn(t, face.Bare, id); task.Status(st).Terminal() {
 			return

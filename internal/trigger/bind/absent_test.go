@@ -1,0 +1,97 @@
+package bind
+
+import (
+	"errors"
+	"testing"
+
+	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/refs"
+	"go.viff.dev/viff/pkg/entity"
+)
+
+// A RULE WHOSE CONDITION READS A PLACE WHERE NOTHING STANDS NAMES NOBODY, at each commit where
+// that is so, and is told once for each; the commit is not an error, which would be asked about
+// again for ever and hold every commit after it. Once the place stands, the rule names its
+// subject; and a subject it named no longer matches when the place has gone again.
+func TestAConditionReadingAnAbsentPlaceNamesNobody(t *testing.T) {
+	w := newCharterWorld(t)
+	type told struct {
+		rev    queue.Rev
+		commit int64
+	}
+	var unread []told
+	r := &Rules{System: w.system, Unread: func(rev queue.Rev, commit int64, err error) {
+		if !errors.Is(err, refs.ErrAbsent) {
+			t.Errorf("told of %v, want an absent place", err)
+		}
+		unread = append(unread, told{rev, commit})
+	}}
+	_, stood := w.apply(map[string]string{"same": `condition:
+  subject:
+    path: "demo.pr.*"
+    value: {sha: !get-path {at: "demo.head", path: sha}}
+action:
+  patch: {seen: true}
+`})
+	rev := queue.Rev{At: "demo", Rule: "same", N: 1}
+	pr := entity.RefAt("demo", "pr", "1")
+
+	// Standing, with a subject written and nothing at demo.head.
+	if got, err := r.Matched(rev, stood); err != nil || len(got) != 0 {
+		t.Fatalf("at the commit that made it stand: %q, %v; want nobody and no error", names(got), err)
+	}
+	c1 := w.write(ana, "demo.pr.1", "{sha: abc}")
+	if got, err := r.Matched(rev, c1); err != nil || len(got) != 0 {
+		t.Fatalf("with nothing at demo.head: %q, %v; want nobody and no error", names(got), err)
+	}
+	if want := []told{{rev, stood}, {rev, c1}}; len(unread) != 2 || unread[0] != want[0] || unread[1] != want[1] {
+		t.Fatalf("told of %v, want %v", unread, want)
+	}
+	if ok, err := r.Matches(rev, pr); err != nil || ok {
+		t.Errorf("the subject matches %v (%v) with nothing at demo.head, want no match and no error", ok, err)
+	}
+
+	// The place stands, saying the same: the rule names the subject, and nothing more is told.
+	c2 := w.write(ana, "demo.head", "{sha: abc}")
+	if got, err := r.Matched(rev, c2); err != nil || names(got) != "demo.pr.1" {
+		t.Fatalf("with demo.head standing: %q, %v; want demo.pr.1", names(got), err)
+	}
+	if ok, err := r.Matches(rev, pr); err != nil || !ok {
+		t.Errorf("the subject matches %v (%v) with demo.head standing, want a match", ok, err)
+	}
+	if len(unread) != 2 {
+		t.Errorf("told %d times, want the two commits where nothing stood", len(unread))
+	}
+
+	// Gone again: no match, and no error.
+	if _, _, err := entity.As(w.system, ana).Write(entity.Write{At: entity.RefAt("demo", "head").At()}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.Matches(rev, pr); err != nil || ok {
+		t.Errorf("the subject matches %v (%v) once demo.head has gone, want no match and no error", ok, err)
+	}
+}
+
+// unanswering is a store whose reads of a past state do not happen.
+type unanswering struct{ entity.Store }
+
+func (unanswering) AsOf(int64, ...[]string) (entity.Snapshot, error) {
+	return nil, errors.New("the store did not answer")
+}
+
+// A store that does not answer is not an absent place: the commit is an error, to be asked
+// about again, and nobody is told the rule's condition read nothing.
+func TestAStoreThatDoesNotAnswerIsNotAnAbsentPlace(t *testing.T) {
+	w := newCharterWorld(t)
+	told := 0
+	r := &Rules{System: w.system, Unread: func(queue.Rev, int64, error) { told++ },
+		As: func(principal string) entity.Store { return unanswering{entity.As(w.system, principal)} }}
+	_, stood := w.apply(map[string]string{"same": `condition:
+  subject: {path: "demo.pr.*", value: {sha: abc}}
+action:
+  patch: {seen: true}
+`})
+	if got, err := r.Matched(queue.Rev{At: "demo", Rule: "same", N: 1}, stood); err == nil || told != 0 {
+		t.Errorf("with a store that does not answer: %q, err %v, told %d times; want an error and nobody told", names(got), err, told)
+	}
+}

@@ -49,7 +49,7 @@ func TestAnInterruptedHostedTaskWithdrawsItsQuestionAtOnce(t *testing.T) {
 	// the drop can say what actually happened to it. A record reading "the task that raised it
 	// ended without it being answered" is the sweep having tidied up afterwards, which is what
 	// was happening before — true, late, and not news anybody can act on.
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		q := entity.ToObj(mustGet(t, srv.Store, mirror.QuestionRef(qid)))
 		if q["status"] == mirror.QuestionOrphaned {

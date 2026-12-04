@@ -40,7 +40,7 @@ import (
 // through again or removed). Nothing is changed, and nothing of the scope's is read.
 func (s *Server) scopeRefused(w http.ResponseWriter, r *http.Request) bool {
 	scope := r.URL.Query().Get("scope")
-	if s.firings == nil || scope == "" {
+	if scope == "" {
 		return false
 	}
 	http.Error(w, fmt.Sprintf("scope %s: a scope has no charter on a server that runs rules as records; nothing was changed", scope),
@@ -460,7 +460,8 @@ func (s *Server) uninstallQueued(w http.ResponseWriter, r *http.Request, at stri
 }
 
 // chartersStanding is the addresses of the charters that stand where rules run as records:
-// the heads with a rule, a level or a declaration, in order.
+// the heads with a rule, a level or a declaration, and the addresses a schedule is declared at,
+// which a charter of schedules alone leaves nothing else at; in order.
 func (s *Server) chartersStanding() ([]string, error) {
 	heads, err := queue.Heads(s.firings.system)
 	if err != nil {
@@ -470,6 +471,15 @@ func (s *Server) chartersStanding() ([]string, error) {
 	for at, h := range heads {
 		if headStands(h) {
 			out = append(out, at)
+		}
+	}
+	rows, err := s.scheduleRows(s.Store, func(api.ScheduleRow) bool { return true })
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if !slices.Contains(out, row.At) {
+			out = append(out, row.At)
 		}
 	}
 	sort.Strings(out)
@@ -496,9 +506,6 @@ type queuedCharter struct {
 // queuedCharters is the charters that stand where rules run as records, by address; nothing
 // on a server that does not.
 func (s *Server) queuedCharters() (map[string]queuedCharter, error) {
-	if s.firings == nil {
-		return nil, nil
-	}
 	heads, err := queue.Heads(s.firings.system)
 	if err != nil {
 		return nil, err

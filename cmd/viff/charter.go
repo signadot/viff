@@ -81,11 +81,6 @@ type charterFlags struct {
 	// directory holds. It is `-R` of what the directory leaves out, then `-a -d`
 	// (internal/viffd/charterprune.go).
 	Prune bool `cli:"name=prune desc='with --add --dir, remove what the directory leaves out at and under the path'"`
-	// Wait holds an install's answer until its rules are armed, or that long: an install answers
-	// once the charters are accepted, and a rule's watch opens at the store's pace. Without it
-	// the answer says which rules are still arming; with it, one still arming when the time is
-	// up is answered with exit status 3 (internal/viffd/charter.go, api.InstalledPackage).
-	Wait string `cli:"name=wait desc='with --add, hold the answer until the rules are armed, or this long (as 30s); exit 3 if one is still arming'"`
 	// Check asks whether the charters of -d or -f would install at the path as `-a -d --prune`
 	// installs them, and what would change, installing nothing (internal/viffd/chartercheck.go). -f is a
 	// directory holding that one file, the prune included. A refusal is its answer, as an
@@ -394,22 +389,13 @@ func charterAdd(cc *cli.Context, at, file string) error {
 // names the command in a failure to send (`charter -a -d`); a refusal is `charter -a`'s whatever
 // the command, as it has always read.
 func installReply(cc *cli.Context, sending string, q url.Values, defs []*ir.Node) error {
-	if trig.Wait != "" {
-		q.Set("wait", trig.Wait) // read by the server, the one reader of it (internal/viffd/charter.go)
-	}
 	c := apiClient()
 	resp, err := c.PostNodes("/charter", q, defs)
 	if err != nil {
 		return fmt.Errorf("%s: %w", sending, err)
 	}
-	arming, err := installAnswer(cc.Out, resp, c.Scope, asSteps)
-	if err != nil {
+	if _, err := installAnswer(cc.Out, resp, c.Scope, asSteps); err != nil {
 		return fmt.Errorf("charter -a: %w", err)
-	}
-	// Waited for, and still arming when the time was up: said above, and said again as the
-	// exit status, so a script can tell "not yet" from "refused" (1) without reading the lines.
-	if arming && trig.Wait != "" {
-		return cli.ExitCodeErr(3)
 	}
 	return nil
 }

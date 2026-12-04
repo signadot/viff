@@ -1,6 +1,7 @@
 package bind
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"go.viff.dev/viff/internal/trigger/edge"
 	"go.viff.dev/viff/internal/trigger/obligation"
 	"go.viff.dev/viff/internal/trigger/queue"
+	"go.viff.dev/viff/internal/trigger/refs"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -32,6 +34,9 @@ type Rules struct {
 	// Passed is the gates a firing passed, which its rule's own spawn carries, from the asks'
 	// records. nil carries none.
 	Passed func(r obligation.Record) ([]launch.Passed, error)
+	// Unread is told a commit at which a revision's condition could not be evaluated because
+	// it reads a place where nothing stands: the rule names nobody there. nil tells nobody.
+	Unread func(rev queue.Rev, commit int64, err error)
 
 	mu       sync.Mutex
 	triggers map[queue.Rev]rules.Trigger
@@ -173,7 +178,18 @@ func (r *Rules) Matched(rev queue.Rev, commit int64) ([]entity.Ref, error) {
 		}
 		c = seen
 	}
-	return l.At(c, whole)
+	subjects, err := l.At(c, whole)
+	if errors.Is(err, refs.ErrAbsent) {
+		// Its condition reads a place where nothing stands at the commit. That is the state
+		// at the commit, and it will read the same however often it is asked: the rule names
+		// nobody there, and it is told (Unread). A store that did not answer is an error, and
+		// the commit is asked about again.
+		if r.Unread != nil {
+			r.Unread(rev, commit, err)
+		}
+		return nil, nil
+	}
+	return subjects, err
 }
 
 // Standing is every subject the revision's condition names as things stand: what Matched
@@ -195,5 +211,9 @@ func (r *Rules) Matches(rev queue.Rev, subject entity.Ref) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return l.Selects(r.head(), subject)
+	ok, err := l.Selects(r.head(), subject)
+	if errors.Is(err, refs.ErrAbsent) {
+		return false, nil // what its condition reads no longer stands: it does not match
+	}
+	return ok, err
 }

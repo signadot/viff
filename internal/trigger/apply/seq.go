@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"hash/fnv"
 
-	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/internal/trigger/action"
 	"go.viff.dev/viff/internal/trigger/firing"
 	"go.viff.dev/viff/internal/trigger/ids"
@@ -79,14 +78,6 @@ func occurrenceOf(oc firing.Occasion) int64 {
 		return mirror.OccurrenceOf(oc.Event.To)
 	}
 	return oc.Commit.Rev
-}
-
-func StepIn(facts entity.Payload) (int, bool) {
-	n := ir.Uncomment(entity.Get(facts, SeqStep))
-	if n == nil || n.Type != ir.NumberType || n.Int64 == nil {
-		return 0, false
-	}
-	return int(*n.Int64), true
 }
 
 // collectShapes walks an action tree, recording a hash at every chain that carries a sequence.

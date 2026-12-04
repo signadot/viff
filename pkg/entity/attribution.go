@@ -3316,47 +3316,6 @@ type RecordSnapshot struct {
 	payload Payload // nil where no record stood
 }
 
-// SnapshotRecord reads ref's own perms record, as the system.
-func SnapshotRecord(s Store, ref Ref) (RecordSnapshot, error) {
-	a, ok := s.(*attributed)
-	if !ok {
-		return RecordSnapshot{ref: ref}, nil
-	}
-	e, ok, err := a.Store.Get(PermsRef(ref))
-	if err != nil {
-		return RecordSnapshot{}, fmt.Errorf("reading the record of %s: %w", ref, err)
-	}
-	snap := RecordSnapshot{ref: ref}
-	if ok {
-		snap.payload = clone(e.Payload)
-	}
-	return snap, nil
-}
-
-// RestoreRecord puts a node's perms record back as the snapshot has it — the record that stood,
-// or none. It is the other half of putting a node back: content restored under somebody else's
-// record is that party's node with the old content in it.
-func RestoreRecord(s Store, snap RecordSnapshot) error {
-	a, ok := s.(*attributed)
-	if !ok {
-		return nil
-	}
-	rec := PermsRef(snap.ref)
-	defer a.invalidate(snap.ref.String())
-	// ONE WRITE, whichever it is. A record taken away and then written passes through having
-	// none — and a place with no record acts as nobody, in this process and, as the mirror's
-	// watch replays the two writes, a moment later again. A raw value replaces what stands
-	// whole, the grants list included, which a plain write would merge by position.
-	w := Write{At: rec.At(), Principal: SystemPerms}
-	if snap.payload != nil {
-		w.Value = Raw(AsData(snap.payload))
-	}
-	if _, _, err := a.Store.Write(w); err != nil {
-		return fmt.Errorf("restoring the record of %s: %w", snap.ref, err)
-	}
-	return nil
-}
-
 // ActsAs is who the place at ref acts as when it fires, reflects, answers or ticks — the owner
 // on its OWN record (resolve) — and "" where it has none, which is nobody: such a place holds
 // nothing anywhere. It is what a verb that makes an acting place asks once it has made it,
@@ -3466,35 +3425,6 @@ func (a *attributed) ownerOf(ref Ref) (string, error) {
 		return "", err
 	}
 	return a.ownerAbove(ref)
-}
-
-// ClaimForSystem is Claim for a node the SYSTEM makes under a name it decides — a rule of the
-// base charter — where a record already standing is not left as it is. Claim leaves one,
-// whoever's, because a place is taken by whoever may and never from its owner; but these names
-// are the system's to decide, the seed holds `owner` beneath them out to everyone, and a record
-// somebody put there first would make what the system installed theirs: written by the system,
-// firing as them, and suspendable by nobody. Theirs is removed and the system's written, which
-// is ownership changing the one way it does — delete and create — and displaced says whose went.
-func ClaimForSystem(s Store, ref Ref, system string) (displaced string, err error) {
-	a, ok := s.(*attributed)
-	if !ok {
-		return "", nil
-	}
-	if !IsSystem(system) {
-		return "", fmt.Errorf("claiming %s for the system: %q is not the system", ref, system)
-	}
-	rec, err := a.recordAt(ref.String(), true)
-	if err != nil {
-		return "", fmt.Errorf("claiming %s: %w", ref, err)
-	}
-	if rec != nil && !IsSystem(rec.owner) {
-		displaced = rec.owner
-		if _, _, err := a.Store.Write(Write{At: PermsRef(ref).At(), Principal: SystemPerms}); err != nil {
-			return "", fmt.Errorf("claiming %s: removing %s's record: %w", ref, displaced, err)
-		}
-		a.invalidate(ref.String())
-	}
-	return displaced, Claim(s, ref, system)
 }
 
 // Reestablish is Establish for a node that is made again under the address it had: the record is

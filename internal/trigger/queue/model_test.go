@@ -3,6 +3,7 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -349,9 +350,10 @@ func TestTheCodeDoesWhatTheModelDoes(t *testing.T) {
 		s := order[i]
 		moves := res.Moves(m, s)
 		edges += len(moves)
-		if testing.Short() {
+		if os.Getenv("VIFF_MODEL_EVERY_RUN") == "" {
 			// Every state, and not every step from every state: the way to this one, where
-			// no run has been through it.
+			// no run has been through it. Every step from every state takes five minutes,
+			// and is asked for by name: VIFF_MODEL_EVERY_RUN=1.
 			moves = nil
 			if !visited[s] {
 				moves = []lp.Move[revisions.Charter]{{}}

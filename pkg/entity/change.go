@@ -142,6 +142,36 @@ func mergeInto(delta *ir.Node) (*ir.Node, deltaKind) {
 	return d, merged
 }
 
+// seenBeneath reports whether the reader may see any place an object of a delta holds, at any
+// depth: asked only where they may not see the place itself.
+func (c Commit) seenBeneath(segs []string, obj *ir.Node) bool {
+	if c.hidden == nil || obj == nil {
+		return false
+	}
+	for i, f := range obj.Fields {
+		at := append(append(make([]string, 0, len(segs)+1), segs...), fieldName(f))
+		if !c.hidden(RefAt(at...)) {
+			return true
+		}
+		if c.seenBeneath(at, replacedWith(obj.Values[i])) {
+			return true
+		}
+	}
+	return false
+}
+
+// replacedWith is the object a replacement puts in place, nil where it puts anything else.
+func replacedWith(delta *ir.Node) *ir.Node {
+	d := ir.Uncomment(delta)
+	if v, ok := commentOperand(d); ok {
+		d = ir.Uncomment(v)
+	}
+	if d == nil || d.Type != ir.ObjectType {
+		return nil
+	}
+	return d
+}
+
 func fieldNames(n *ir.Node) []string {
 	n = ir.Uncomment(n)
 	if n == nil || n.Type != ir.ObjectType {
@@ -212,12 +242,22 @@ func (c Commit) touches(kp *kpath.KPath, segs []string, delta *ir.Node) bool {
 	case untouched:
 		return false
 	case replacement:
-		return visible() // it took what stood here, and everything beneath it with it
+		if visible() {
+			return true // it took what stood here, and everything beneath it with it
+		}
+		// The reader may not see this place whole, and may still see some of what the
+		// replacement put beneath it: the first record made under a place they hold only
+		// parts of. Where it put an object, that is looked into as a merge is.
+		if merge = replacedWith(delta); merge == nil {
+			return false
+		}
 	case statement:
 		return kp == nil && visible() // its comments, and nothing beneath
 	}
 	if kp == nil {
-		return visible()
+		// The pattern ends here, and reaches everything beneath: touched where the reader
+		// sees this place, or any place the delta holds under it.
+		return visible() || c.seenBeneath(segs, merge)
 	}
 	if kp.Descend {
 		if kp.Next == nil {

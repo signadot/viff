@@ -135,6 +135,12 @@ func (fa *firingAsks) post(r obligation.Record, gate, id string) (q task.GateQue
 	if !mirror.PostQuestion(docket, task.Pending{Question: q, Tool: "viff:trigger:" + r.Rev.Rule}, "") {
 		return q, fmt.Errorf("ask %s could not be posed: who may answer it was not written", id)
 	}
+	// The ask is also under the rule's revision, which stands in the request that carried it
+	// and is whoever asked for that's: who installed the rule co-owns what it asks, and may
+	// answer it unnamed.
+	if err := entity.SetUnder(fa.store, ref, r.Rev.Ref()); err != nil {
+		return q, err
+	}
 	return q, fa.own(r, id)
 }
 

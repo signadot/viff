@@ -61,8 +61,8 @@ func TestTheCharterCheckSaysWhatAnInstallWouldDo(t *testing.T) {
 		strings.Join(got.Packages[0].Added, ",") != "rules.lift,strata.high,strata.low" {
 		t.Fatalf("a tree that would install: %+v", got)
 	}
-	if _, ok := srv.standingPackage(mustAt(t, "repos.r.hello")); ok {
-		t.Fatal("the check installed the package, or made an engine for it")
+	if charterStands(t, srv, "repos.r.hello") {
+		t.Fatal("the check installed the package")
 	}
 
 	installCharter(t, ts, "", checkedPackage)
@@ -192,8 +192,8 @@ func TestTheCharterCheckSaysWhatTheQueueWouldDo(t *testing.T) {
 	if now := rev(); now != head {
 		t.Fatalf("the check made %d commits", now-head)
 	}
-	if _, ok := srv.standingPackage(mustAt(t, "repos.r.hello")); ok {
-		t.Fatal("the check made an engine for the package")
+	if charterStands(t, srv, "repos.r.hello") {
+		t.Fatal("the check installed the package")
 	}
 
 	if code, body := install(t, ts, "", checkedPackage); code != http.StatusCreated {
@@ -304,8 +304,5 @@ func TestTheCharterCheckSaysWhatTheQueueWouldDo(t *testing.T) {
 	if now := rev(); now != head+3 {
 		// The refused install's: its request's seal, its request, and its answer.
 		t.Errorf("the checks and one refused install made %d commits, want the install's 3", now-head)
-	}
-	if _, ok := srv.standingPackage(mustAt(t, "repos.r.hello")); ok {
-		t.Error("a check made an engine for the package")
 	}
 }

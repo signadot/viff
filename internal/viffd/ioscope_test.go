@@ -176,7 +176,7 @@ func TestAScopedReflectionHidesAnInheritedEntity(t *testing.T) {
 
 	// In the scope, the branch is gone: this checkout does not have it, and that is what the
 	// scope's triggers should see.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if _, ok, _ := scoped.Get(ghost); !ok {
 			break

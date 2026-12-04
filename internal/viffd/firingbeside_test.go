@@ -306,11 +306,6 @@ func TestTheBaseCharterIsInstalledThroughTheQueueAtStart(t *testing.T) {
 	if _, owner, ok, err := queue.Content(system, rev); err != nil || !ok || !entity.IsSystem(owner) {
 		t.Errorf("the clock's revision: owner %q ok=%v err=%v, want the system's", owner, ok, err)
 	}
-	for _, old := range srv.Eng.Triggers() {
-		if old.Name == "clock" || old.Name == "calendar" {
-			t.Errorf("the old engine has the base charter's rule %q", old.Name)
-		}
-	}
 	for _, name := range []string{"minutely", "hourly", "daily", "weekly"} {
 		ref := schedule.Ref(schedule.RecordID("", name))
 		if _, ok, err := system.Get(ref); err != nil || !ok {

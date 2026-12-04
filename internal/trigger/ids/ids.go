@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
-	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -67,36 +66,6 @@ func SeqChain(carrier string, i int) string {
 	return fmt.Sprintf("%s.%s[%d]", carrier, SeqField, i)
 }
 
-// seqIndexOf reads a chain that addresses a sequence ELEMENT, returning the carrier's chain
-// and the index. ok is false for any other chain — a hook, a root, or a chain whose last
-// segments are not `seq[n]`.
-func SeqIndexOf(chain string) (carrier string, idx int, ok bool) {
-	kp, err := kpath.Parse(chain)
-	if err != nil {
-		return "", 0, false
-	}
-	last := kp.LastSegment()
-	if last == nil || last.Index == nil {
-		return "", 0, false
-	}
-	parent := kp.Parent()
-	if parent == nil {
-		return "", 0, false
-	}
-	// The segment BEFORE the index must be the seq field: `review.seq[2]`, never a bare
-	// `review[2]`, which the grammar has no way to produce but a hand-built chain could.
-	pl := parent.LastSegment()
-	if pl == nil || pl.Field == nil || *pl.Field != SeqField {
-		return "", 0, false
-	}
-	// The carrier is the action HOLDING the seq — everything above the `seq` field itself.
-	gp := parent.Parent()
-	if gp == nil {
-		return "", 0, false
-	}
-	return gp.String(), *last.Index, true
-}
-
 // chainUnder reports whether target lies at or below prefix, comparing SEGMENTS rather than
 // characters — so `review.seq` does not match a trigger named `review.sequel` (which cannot
 // exist today, since a trigger name may not contain a dot, but the check should not depend on
@@ -118,15 +87,6 @@ func chainUnder(prefix, target string) bool {
 func OwnerOf(id string) string {
 	head, _, _ := strings.Cut(id, ChainSep)
 	return head[:strings.LastIndex(head, AtSep)+1]
-}
-
-// OwnerAt is the Owner of the engine of the charter package at an address in baseline.
-func OwnerAt(at match.Subtree) string {
-	var path []string
-	if at.Confined() {
-		path = at.Path()
-	}
-	return Owner("", path)
 }
 
 // ownerOf is the prefix naming the engine an id is minted in: the scope's token and ScopeSep,

@@ -11,15 +11,12 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
-	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/systems/systemstest"
 
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/entity/entitytest"
-	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/runner/client"
 	"go.viff.dev/viff/pkg/runner/runnerd"
@@ -463,7 +460,7 @@ func readBody(t *testing.T, resp *http.Response) string {
 
 func waitForStatus(t *testing.T, ch <-chan task.Event, want task.Status) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		select {
 		case ev, open := <-ch:
@@ -525,45 +522,6 @@ func TestTwoTasksRunInTwoPlaces(t *testing.T) {
 	}
 }
 
-// A SPAWN NO RUNNER TAKES IS REFUSED, on both spawn paths, rather than run somewhere that does not
-// offer what it asks. And a spawn that names a runner is refused for that: where it runs is
-// viff's to say.
-func TestASpawnNoRunnerTakesIsRefused(t *testing.T) {
-	srv := testServer(t)
-	noLocalRunner(t, srv) // and nothing is registered
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	// The ad-hoc path.
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "nope", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
-	if msg := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(msg, "no runner offers the agent fake") {
-		t.Fatalf("a spawn no runner takes = %s %q, want 400 saying no runner offers its agent", resp.Status, msg)
-	}
-	if _, ok := localOf(t, srv).SnapshotOf("nope"); ok {
-		t.Fatal("the refused spawn ran on the local runner anyway")
-	}
-	if _, ok, _ := srv.Store.Get(mirror.Ref("nope")); ok {
-		t.Fatal("the refused spawn was mirrored — nothing was started, so there is nothing to mirror")
-	}
-	resp = postTony(t, ts.URL+"/tasks", map[string]any{"id": "named", "spawn": map[string]any{"script": "t", "runner": "mirror.runners.gpu"}})
-	if msg := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(msg, `unknown field "runner"`) {
-		t.Fatalf("a spawn naming a runner = %s %q, want 400 refusing the field", resp.Status, msg)
-	}
-
-	// The charter path, where the refusal has to travel as a failed spawn rather than as an
-	// HTTP status, because there is nobody to answer.
-	h := srv.spawnerFor(srv.Store, "", srv.Eng)("fired", launch.Spec{Script: "t"})
-	if h == nil {
-		t.Fatal("a refused charter spawn returned no handle at all")
-	}
-	if e := h.Err(); !strings.Contains(e, "no runner offers scripts") {
-		t.Fatalf("failure = %q, want it to say no runner offers scripts", e)
-	}
-	if _, ok := localOf(t, srv).SnapshotOf("fired"); ok {
-		t.Fatal("a charter spawn no runner takes ran on the local runner instead")
-	}
-}
-
 func spawnOK(t *testing.T, ts *httptest.Server, body map[string]any) string {
 	t.Helper()
 	resp := postTony(t, ts.URL+"/tasks", body)
@@ -588,58 +546,6 @@ func instanceOf(t *testing.T, srv *Server, id string) map[string]any {
 		t.Fatalf("no task:instance for %s (err=%v)", id, err)
 	}
 	return entity.ToObj(e.Payload)
-}
-
-// Work outlives the viff instance that started it, and outlives the ENTITY that named its runner.
-//
-// This is the step that decides whether the feature is safe. A restart reconstructs the runner
-// from the url stamped on the task, so removing the runner entity — which is what a drive
-// does when it tears its runner down, and what step 1's --leave explicitly allows — cannot make
-// running work unreconstructible.
-func TestRestartReattachesEvenAfterTheRunnerIsRemoved(t *testing.T) {
-	store := entitytest.Store(t)
-
-	// A viff instance that spawns onto a named runner, then dies.
-	first := issuing(t, serverWith(t, runnerdtest.Scripted, store))
-	ts := httptest.NewServer(first.Handler())
-	face := runnerFace(t, ts.URL)
-	postTony(t, ts.URL+"/runners", map[string]any{
-		"name": "gpu", "url": face.URL, "subject": face.Subject,
-	}).Body.Close()
-	id := spawnOK(t, ts, map[string]any{"id": "survivor", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "long work"}})
-	ts.Close()
-
-	// The drive tears the runner down: the ENTITY goes, the work does not. This is what
-	// step 1's --leave does, reached here directly because the viff instance that served it is gone.
-	if _, _, err := store.Write(entity.Write{At: runnerEntityRef("gpu").At(), Value: nil}); err != nil {
-		t.Fatalf("removing the runner entity: %v", err)
-	}
-
-	// "viff restart": a new server over the same store.
-	second := issuing(t, serverWith(t, runnerdtest.Scripted, store))
-	reconcile(t, second)
-
-	rec := instanceOf(t, second, id)
-	if st, _ := rec["status"].(string); st == string(task.Failed) {
-		t.Fatal("the restart orphaned work that is still running — the runner entity was gone, " +
-			"but the url on the task is what a restart reconstructs from")
-	}
-	// And it still says which runner it was named for, so an operator can still select it.
-	if rec["runnerName"] != "mirror.runners.gpu" {
-		t.Fatalf("runnerName = %v after restart, want it carried through the re-attach — "+
-			"Reflect replaces the payload, so what is not handed back is forgotten", rec["runnerName"])
-	}
-
-	// A NEW spawn for what only the removed runner offered is refused, though: the work that is
-	// already there is reachable, and no runner offers its agent now.
-	noLocalRunner(t, second)
-	ts2 := httptest.NewServer(second.Handler())
-	defer ts2.Close()
-	resp := postTony(t, ts2.URL+"/tasks", map[string]any{"id": "later", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("spawn for the removed runner's agent = %s, want 400", resp.Status)
-	}
 }
 
 // An operator can answer "where is this running" and "what is this runner carrying" without

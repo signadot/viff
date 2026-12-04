@@ -88,7 +88,7 @@ func TestEveryDeployedCharterInstalls(t *testing.T) {
 	srv.SystemCharter = systemCharter
 	srv.Start(t.Context())
 	for _, rule := range []string{"gate-ask", "gate-ask-person"} {
-		if got := srv.Eng.OwnerOf(rule); got != entity.SystemCharter {
+		if got, _ := ruleStands(t, srv, "", rule); got != entity.SystemCharter {
 			t.Fatalf("%s is %q's, want the system's: installed as anybody else it does not see a person's ask", rule, got)
 		}
 	}

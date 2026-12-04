@@ -65,6 +65,7 @@ func TestHealthzReadsNothing(t *testing.T) {
 	// AFTER it: 200, and still not a single store read, which is the whole point of the
 	// endpoint — its latency is this process's, never the store's.
 	srv.Start(t.Context())
+	srv.firings.halt() // the queue and the reconciler read the store as they go, and this counts reads
 	// The delta around the CALL, not the total: the restore above reads plenty, and what is
 	// being pinned is that this handler adds none of its own.
 	before := cs.reads.Load()

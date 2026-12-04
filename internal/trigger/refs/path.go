@@ -68,6 +68,7 @@ package refs
 // In a plain patch there is no such concern and none is imposed.
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -540,6 +541,10 @@ func (p Read) Answer(snap entity.Snapshot) (entity.Payload, error) {
 	return p.list(snap)
 }
 
+// ErrAbsent is a read of one node where nothing stands. It is an answer about the state read,
+// the same at every reading of that state, and not a store that did not answer.
+var ErrAbsent = errors.New("nothing stands there")
+
 // get answers the one-node form.
 func (p Read) Get(snap entity.Snapshot) (entity.Payload, error) {
 	ref := p.ref()
@@ -552,7 +557,7 @@ func (p Read) Get(snap entity.Snapshot) (entity.Payload, error) {
 		// entity and there is none, and writing null instead would launder "nothing is there"
 		// into "something is there, and it is nothing" — a difference the store records and a
 		// match can ask about.
-		return nil, fmt.Errorf("!%s %s: nothing stands there", p.Kind, ref)
+		return nil, fmt.Errorf("!%s %s: %w", p.Kind, ref, ErrAbsent)
 	}
 	payload := payloadOrNull(ent.Payload)
 	if p.Path == "" {

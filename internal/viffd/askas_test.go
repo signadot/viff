@@ -18,7 +18,7 @@ import (
 // taskFor waits for the task a rule spawned about subject and answers its record.
 func taskFor(t *testing.T, srv *Server, rule, subject string) entity.Entity {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		for _, ent := range entity.Below(srv.Store, mirror.IsTaskish, 2, entity.ViffRoot, mirror.System) {
 			if !ent.Ref.Under(entity.ViffRoot, mirror.System, mirror.InstanceKind) {
@@ -192,7 +192,7 @@ func TestARuleActsAsTheSubjectOnlyInItsInstallersPlace(t *testing.T) {
 // taskQuestion waits for the question the task at ref raises, and answers its id.
 func taskQuestion(t *testing.T, srv *Server, ref entity.Ref) string {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		for _, ent := range entity.Below(srv.Store, mirror.IsQuestion, 1, entity.ViffRoot, mirror.AskSystem) {
 			if id := mirror.TaskFrom(ent.Payload); id != "" && mirror.Ref(id) == ref {
@@ -253,7 +253,7 @@ func TestATaskActingForTheAskerAsksThem(t *testing.T) {
 // taskStatus waits for the task at ref to leave `running`, and answers where it ended.
 func taskStatus(t *testing.T, srv *Server, ref entity.Ref) string {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(ref); ok {
 			if st := entity.Str(e.Payload, "status"); st != "" && st != "running" {

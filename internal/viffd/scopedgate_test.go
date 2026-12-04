@@ -8,10 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
-
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
 )
 
@@ -52,7 +49,7 @@ func TestAScopedTasksGateStaysInItsScope(t *testing.T) {
 	// The scope's own view: its task's question is here.
 	scoped := srv.Store.Scope(scope)
 	var ids []string
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for len(ids) == 0 {
 		select {
 		case <-deadline:
@@ -110,51 +107,6 @@ func firingQuestions(store entity.Store, origin string) []string {
 		}
 	}
 	return out
-}
-
-// The same property, one plane over: a scoped RULE's gate belongs to the scope too.
-//
-// The task seam above was fixed by carrying the scope on the launch. This one was left as it
-// was, on a rationale that reads true and is not — "the registry's own posts are baseline's:
-// this seam has no task and therefore no scope to be in". A firing's gate is posed BEFORE any
-// task exists, which is why there is no task; the trigger that posed it is nonetheless running
-// in a scope. So one registry, shared by baseline and every scoped engine, published every
-// dev's rule gates to baseline: `viff gate` in baseline listed a question about
-// `demo.ask2.1`, and `viff data demo ask2 1` there answered nothing stands there.
-func TestAScopedRulesGateStaysInItsScope(t *testing.T) {
-	srv := serverWith(t, runnerdtest.Scripted, entitytest.Store(t))
-	srv.Start(t.Context())
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	const scope = "dev-b"
-	addScopedRule(t, ts, scope, `{
-		name: scoped-ask,
-		condition: {subject: {path: "demo.ask.*", value: {stage: open}}},
-		gates: [{name: approval, mode: ask}],
-		action: {patch: {stage: reviewing}},
-		onDenied: {patch: {stage: rejected}},
-	}`)
-
-	scoped := srv.Store.Scope(scope)
-	entitytest.Set(t, scoped, entity.RefAt("demo", "ask", "1"), entity.Obj{"stage": "open"}.Payload())
-
-	var ids []string
-	deadline := time.After(3 * time.Second)
-	for len(ids) == 0 {
-		select {
-		case <-deadline:
-			t.Fatal("the scope never saw its own rule's question")
-		case <-time.After(5 * time.Millisecond):
-		}
-		ids = firingQuestions(scoped, "scoped-ask")
-	}
-
-	// And baseline does not: the subject it names does not exist there, so the question is
-	// one its reader cannot answer for a reason they cannot see.
-	if got := firingQuestions(srv.Store, "scoped-ask"); len(got) != 0 {
-		t.Fatalf("a scoped rule's question reached baseline's docket: %v", got)
-	}
 }
 
 // A SCOPE'S TASK IS READ IN THE SCOPE: its snapshot and its stream are found where its record is,

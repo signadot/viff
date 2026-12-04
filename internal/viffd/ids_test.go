@@ -7,17 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
 
-// A rule is (scope, charter address, name), and every engine shares one registry: baseline's
-// `review`, a package's `review` and a scope's `review` about one subject ask three questions,
-// not one question three waiters have joined. Withdrawing one of them from its scope has to take
-// that one off the docket and leave the others standing, which a shared id cannot do.
-func TestSameNamedRulesInThreeEnginesAskThreeQuestions(t *testing.T) {
+// A rule is (charter address, name): the root's `review` and a package's `review` about one
+// subject ask two questions, not one question two waiters have joined.
+func TestSameNamedRulesInTwoChartersAskTwoQuestions(t *testing.T) {
 	srv := serverWith(t, runnerdtest.Scripted, entitytest.Store(t))
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
@@ -33,7 +32,6 @@ func TestSameNamedRulesInThreeEnginesAskThreeQuestions(t *testing.T) {
 		action: {patch: {stage: reviewing}},
 	}`
 	addRule(t, ts, rule)
-	addScopedRule(t, ts, "me", rule)
 	if code, msg := declareReads(t, ts.URL, "notes", "demo"); code != 201 {
 		t.Fatalf("declaring reads = %d: %s", code, msg)
 	}
@@ -51,29 +49,23 @@ func TestSameNamedRulesInThreeEnginesAskThreeQuestions(t *testing.T) {
 	}
 
 	var ids []string
-	deadline := time.After(3 * time.Second)
-	for len(ids) < 3 {
+	deadline := time.After(waitLong)
+	for len(ids) < 2 {
 		ids = ids[:0]
-		for _, p := range srv.Reg.Pending() {
-			if p.Question.Origin == "review" && p.Question.Subject == subject.String() {
-				ids = append(ids, p.Question.ID)
+		ents, _ := entity.BelowErr(entity.As(srv.Store, entity.SystemDefault), nil, 1, entity.ViffRoot, mirror.AskSystem)
+		for _, e := range ents {
+			if entity.Str(entity.Get(e.Payload, mirror.FromField), "rule") == "review" && entity.Str(e.Payload, "subject") == subject.String() {
+				ids = append(ids, entity.Str(entity.Get(e.Payload, mirror.FromField), "at")+" "+e.Ref.Name())
 			}
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("questions about %s from the three reviews = %v, want three", subject, ids)
+			t.Fatalf("questions about %s from the two reviews = %v, want two", subject, ids)
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
 	sort.Strings(ids)
-	want := []string{
-		"me::mirror.trigger.review.ok~",
-		"mirror.trigger.review.ok~",
-		"notes:mirror.trigger.review.ok~",
-	}
-	for i, id := range ids {
-		if !strings.HasPrefix(id, want[i]) {
-			t.Fatalf("question ids = %v; want them to lead %v", ids, want)
-		}
+	if len(ids) != 2 || !strings.HasPrefix(ids[0], " ") || !strings.HasPrefix(ids[1], "notes ") {
+		t.Fatalf("questions = %v; want one from the root's review and one from the package's", ids)
 	}
 }

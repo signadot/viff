@@ -1,7 +1,6 @@
 package viffd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,13 +12,9 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
-	"go.viff.dev/viff/internal/trigger/apply"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
-	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/send"
-	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -76,26 +71,25 @@ func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
 	for _, row := range rows {
 		schedules[row.At] = append(schedules[row.At], row)
 	}
-	var seen []string
 	addrs := []string{""}
 	// Where rules run as records, the charters that stand are the queue's heads, and the
-	// listing is read from them and from nothing else: the root and each head that stands. A
-	// schedule is declared by a charter's request, so its address has a head.
+	// listing is read from them: the root and each head that stands, and each address a
+	// schedule is declared at, which a charter of schedules alone leaves nothing else at.
 	queued, err := s.queuedCharters()
 	if err != nil {
 		return nil, err
 	}
-	if s.firings == nil {
-		seen = s.packagesSeen()
-		addrs = append(addrs, seen...)
-	} else {
-		for _, addr := range sortedKeys(queued) {
-			if !slices.Contains(addrs, addr) {
-				addrs = append(addrs, addr)
-			}
+	for _, addr := range sortedKeys(queued) {
+		if !slices.Contains(addrs, addr) {
+			addrs = append(addrs, addr)
 		}
-		sort.Strings(addrs)
 	}
+	for addr := range schedules {
+		if !slices.Contains(addrs, addr) {
+			addrs = append(addrs, addr)
+		}
+	}
+	sort.Strings(addrs)
 	for _, addr := range addrs {
 		rest, under := belowAddr(addr, segs)
 		if !under {
@@ -109,76 +103,14 @@ func (s *Server) charterTree(at string, depth int) (*ir.Node, error) {
 		for _, seg := range rest {
 			node = node.child(seg)
 		}
-		if s.firings != nil {
-			if err := queued[addr].fill(node, addr, s.susp, schedules[addr], s.firings.troublesOf); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if addr == "" || slices.Contains(seen, addr) {
-			if err := s.fillCharter(node, addr, schedules[addr]); err != nil {
-				return nil, err
-			}
+		if err := queued[addr].fill(node, addr, s.susp, schedules[addr], s.firings.troublesOf); err != nil {
+			return nil, err
 		}
 	}
 	if !found {
 		return nil, nil
 	}
 	return root.node(), nil
-}
-
-// fillCharter reads one charter — its confinement, what it declares it reads, its rules and its levels —
-// off the engine running it, with the schedules declared at its address.
-func (s *Server) fillCharter(node *charterNode, at string, rows []api.ScheduleRow) error {
-	// BASELINE IS s.Eng, not a package engine at the empty address: packageEngine would create
-	// a second, empty engine keyed on no address and answer from it — a charter that installs
-	// fine and lists as nothing, which is exactly what this is here to prevent.
-	eng := s.Eng
-	if at != "" {
-		var err error
-		if eng, err = s.packageEngine(at); err != nil {
-			return err
-		}
-	}
-	var err error
-	node.here = true
-	node.writes = "anywhere"
-	if at != "" {
-		node.writes = at + ".*"
-		node.reads = match.StampReads(eng.Reads())
-		// The declaration once, for what it sends and when it goes.
-		if decl, had, err := s.packageDecl(at); err == nil && had {
-			if sends := send.Of(decl); len(sends) > 0 {
-				node.sends = relativeSends(sends, at)
-			}
-			node.ttl, node.expires = entity.Str(decl, charterTTLField), entity.Str(decl, charterExpiresField)
-		}
-	}
-	// THE RULES THAT STAND, the pending ones among them: a pending rule is written down and
-	// occupies its name, so a listing without it shows a charter its author did not install,
-	// and the rule they are looking for is the one that is missing. Each is marked with what it
-	// waits for.
-	listed := append(eng.Triggers(), eng.Held()...)
-	node.triggers, err = codec.ToNode(listed)
-	if err != nil {
-		return fmt.Errorf("charter at %q: %w", at, err)
-	}
-	markTaskRules(listed, node.triggers)
-	markSuspendedRules(eng, node.triggers)
-	markHeldRules(eng.Pendings(), node.triggers)
-	if err := markTroubledRules(eng, node.triggers); err != nil {
-		return fmt.Errorf("charter at %q: %w", at, err)
-	}
-	if node.strata, err = codec.ToNode(eng.Strata()); err != nil {
-		return err
-	}
-	// The schedules are the daemon's records rather than the engine's, declared at this address.
-	if len(rows) > 0 {
-		if node.schedules, err = codec.ToNode(rows); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // belowAddr reports whether a charter's address is at or under the address asked for, and what
@@ -326,30 +258,6 @@ func (s *Server) getCharter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A SCOPE IS A CHARTER TOO, and it is not in the tree: a scope's rules are its own
-	// copy of the viff instance rather than a place in this one. Asked for by name, answered whole.
-	if scope := r.URL.Query().Get("scope"); scope != "" {
-		eng := s.engFor(scope)
-		if eng == nil {
-			writeOut(w, r, http.StatusOK, map[string]any{})
-			return
-		}
-		node := &charterNode{here: true, writes: "the " + scope + " scope"}
-		var err error
-		// Armed and pending alike, each pending one marked with what it waits for, as the tree's
-		// packages list theirs.
-		if node.triggers, err = codec.ToNode(append(eng.Triggers(), eng.Held()...)); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		markHeldRules(eng.Pendings(), node.triggers)
-		if node.strata, err = codec.ToNode(eng.Strata()); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		writeNode(w, r, node.node())
-		return
-	}
 	// `?path=` is the address AND the reach into the node at it, split here (charterpath.go).
 	// An explicit `?at=` keeps its meaning and settles the split, which is what a package whose
 	// address ends in a document key needs.
@@ -415,45 +323,21 @@ func (s *Server) getCharterItem(w http.ResponseWriter, r *http.Request) {
 	if s.scopeRefused(w, r) {
 		return
 	}
-	if s.firings != nil {
-		// Rules run as records: the rule as its author wrote it, or the level, read from the
-		// head of the charter at the address.
-		queued, err := s.queuedCharters()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	// Rules run as records: the rule as its author wrote it, or the level, read from the
+	// head of the charter at the address.
+	queued, err := s.queuedCharters()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	q, name := queued[r.URL.Query().Get("at")], r.PathValue("name")
+	for _, t := range q.rules {
+		if t.Name == name {
+			writeOut(w, r, http.StatusOK, t)
 			return
 		}
-		q, name := queued[r.URL.Query().Get("at")], r.PathValue("name")
-		for _, t := range q.rules {
-			if t.Name == name {
-				writeOut(w, r, http.StatusOK, t)
-				return
-			}
-		}
-		for _, st := range q.levels {
-			if st.Name == name {
-				writeOut(w, r, http.StatusOK, st)
-				return
-			}
-		}
-		http.NotFound(w, r)
-		return
 	}
-	eng, err := s.engForRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if eng == nil {
-		http.NotFound(w, r)
-		return
-	}
-	name := r.PathValue("name")
-	if t, ok := eng.Trigger(name); ok {
-		writeOut(w, r, http.StatusOK, t)
-		return
-	}
-	for _, st := range eng.Strata() {
+	for _, st := range q.levels {
 		if st.Name == name {
 			writeOut(w, r, http.StatusOK, st)
 			return
@@ -472,87 +356,21 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if s.firings != nil {
-		// Rules run as records: a rule or a level is removed by a request on the queue. A name
-		// that is neither may be a schedule's, which is removed as it is today.
-		if s.removeQueued(w, r, r.URL.Query().Get("at"), "", r.PathValue("name")) {
-			return
-		}
-		removed, err := s.removeScheduleNamed(s.scopedStore(r), r.URL.Query().Get("at"), r.PathValue("name"))
-		switch {
-		case errors.Is(err, entity.ErrForbidden):
-			http.Error(w, err.Error(), http.StatusForbidden)
-		case err != nil:
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		case removed:
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			http.NotFound(w, r)
-		}
+	// Rules run as records: a rule or a level is removed by a request on the queue. A name
+	// that is neither may be a schedule's, which is removed as it is today.
+	if s.removeQueued(w, r, r.URL.Query().Get("at"), "", r.PathValue("name")) {
 		return
 	}
-	eng, err := s.engForRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	name := r.PathValue("name")
-	if eng == nil {
-		// A scope nobody has opened holds nothing — and the name may still be baseline's.
-		s.charterNotHere(w, r, name, func() { http.NotFound(w, r) })
-		return
-	}
-	// AS WHOEVER ASKED. The engine removes through its own store, which is the system's, so it is
-	// told who is asking and refuses for them (trigger.Engine.MayRemoveTrigger): a removal
-	// nobody checked is the system deleting somebody's rule, its owner record with it, and
-	// leaving the name free for the stranger who asked.
-	if err := s.lockedAt(r.URL.Query().Get("scope"), r.URL.Query().Get("at")); err != nil {
-		charterError(w, err.Error(), http.StatusTooManyRequests)
-		return
-	}
-	if eng.Closing() {
-		charterError(w, apply.ErrClosing.Error(), http.StatusTooManyRequests)
-		return
-	}
-	who := entity.PrincipalOf(s.scopedStore(r))
-	if removed, err := eng.RemoveTriggerAs(r.Context(), who, name); refused(w, err) {
-		return
-	} else if removed {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	} else if err != nil {
-		charterRefused(w, err) // the engine closed meanwhile, or the delete did not land
-		return
-	}
-	// A schedule is the daemon's record rather than the engine's, and is removed by the
-	// declared name in the charter the path names.
-	if r.URL.Query().Get("scope") == "" {
-		removed, err := s.removeScheduleNamed(s.scopedStore(r), r.URL.Query().Get("at"), name)
-		if errors.Is(err, entity.ErrForbidden) {
-			http.Error(w, err.Error(), http.StatusForbidden)
-			return
-		}
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-			return
-		}
-		if removed {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-	}
-	switch err := eng.RemoveStratumAs(r.Context(), who, name); {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
+	removed, err := s.removeScheduleNamed(s.scopedStore(r), r.URL.Query().Get("at"), r.PathValue("name"))
+	switch {
 	case errors.Is(err, entity.ErrForbidden):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, trigger.ErrNoStratum):
-		// Not in this scope's charter. A scope owns what it creates (owns.go): an inherited
-		// rule is baseline's to remove, and is said to be, rather than "not found" over a rule
-		// the same scope lists through the overlay.
-		s.charterNotHere(w, r, name, func() { http.NotFound(w, r) })
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	case removed:
+		w.WriteHeader(http.StatusNoContent)
 	default:
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.NotFound(w, r)
 	}
 }
 
@@ -594,282 +412,12 @@ func (s *Server) addCharter(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	if s.firings != nil {
-		s.addCharterQueued(w, r, docs, hold)
-		return
-	}
-	q := r.URL.Query()
-	// `wait=<duration>` holds the answer until the request's rules are armed, or that long,
-	// at most maxInstallWait: an install answers once accepted, and arming is the store's pace
-	// (api.InstalledPackage). This is the one reader of the duration; the command and the
-	// tools send it as written, so a bad one has one answer.
-	var wait time.Duration
-	if v := q.Get("wait"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d < 0 || d > maxInstallWait {
-			http.Error(w, fmt.Sprintf("wait=%q: a duration, as 30s, up to %s", v, maxInstallWait), http.StatusBadRequest)
-			return
-		}
-		wait = d
-	}
-	store, scope, at, prune := s.scopedStore(r), q.Get("scope"), q.Get("at"), q.Get("prune")
-	// A PRUNE UNINSTALLS FIRST (charterprune.go): the packages the request leaves out are locked
-	// under the charter lock and gone, their tasks ended off it, before anything is installed.
-	var gone []string
-	if prune != "" {
-		var code int
-		if gone, code, err = s.pruneLeftOut(store, scope, at, prune, docs); err != nil {
-			charterError(w, err.Error(), code)
-			return
-		}
-		if own := hold.ownPackageAmong(gone); own != "" {
-			http.Error(w, fmt.Sprintf("prune %s: the directory leaves out %s, whose task is asking: uninstalling it "+
-				"cancels the task before the install it is making. Nothing was changed", prune, own), http.StatusBadRequest)
-			return
-		}
-	}
-	if len(gone) > 0 {
-		// EVERY ONE IS LOCKED BEFORE THE CHARTER LOCK COMES OFF, and they are uninstalled
-		// together. One locked only as its turn came would stand open while those before it
-		// ended their tasks, and an install there would be taken and then uninstalled unasked.
-		us, errs := make([]*uninstalling, len(gone)), make([]error, len(gone))
-		for i, t := range gone {
-			us[i], errs[i] = s.beginUninstall(store, t)
-		}
-		release()
-		failed := false
-		for i, u := range us {
-			if u != nil {
-				errs[i] = u.wait(r.Context(), gone[i])
-			}
-			failed = failed || errs[i] != nil
-		}
-		if failed {
-			charterError(w, pruneStopped(prune, gone, errs), http.StatusServiceUnavailable)
-			return
-		}
-		again, err := s.lockCharter(r.Context())
-		if err != nil {
-			charterError(w, pruneUninstalled(err, gone).Error(), http.StatusServiceUnavailable)
-			return
-		}
-		release = again
-	}
-	in, code, err := s.installCharterPruning(r.Context(), store, scope, at, prune, docs, hold, gone)
-	if err != nil {
-		if len(gone) > 0 {
-			err = pruneUninstalled(err, gone)
-		}
-		charterError(w, err.Error(), code)
-		return
-	}
-	release()
-	released = true
-	groups := in.settle(r.Context(), wait)
-	out := api.Installed{Installed: installedReport(groups), Pruned: in.pruned}
-	writeOut(w, r, http.StatusCreated, out)
-}
-
-// installCharterPruning applies a whole request: every charter in it, or none of them.
-//
-// ONE charterTx SPANS THE REQUEST, whether it carries one charter or a directory's worth, so the
-// promise an install prints — that nothing was installed when anything was refused — is true of
-// what was sent, not of each charter in it.
-//
-// REQUEST ORDER, for installing as well as for reporting. A rule's reads are checked against its
-// own package's declaration, and a declared read of an address no package is installed at adds
-// no edge, so a package that reads another installs whichever comes first.
-//
-// WITHIN a package the order is the SERVER's, whatever order the file wrote them in: the
-// declaration first, because a rule is checked against what its package declares it reads as it
-// installs; then the levels, because a rule naming a stratum that is not installed yet is HELD
-// rather than refused, and a file whose author wrote both should not leave half its rules
-// dormant because of how it was laid out; then the rules.
-//
-// With a PRUNE ROOT it is also a removal: see charterprune.go. With a HOLD it is a task's,
-// and every rule's spawns are held within the task (chartertask.go).
-//
-// WHAT IT ANSWERS IS SETTLED AFTERWARDS (installed.settle), off the charter lock: a wait for
-// the rules to arm, if asked for, and then what the install has to say of each rule, which is
-// how things stand when the request ends.
-//
-// gone is the packages a prune uninstalled ahead of this, for what it answers.
-func (s *Server) installCharterPruning(ctx context.Context, store entity.Store, scope, at, prune string, docs []*ir.Node, hold *taskCharter, gone []string) (*charterInstall, int, error) {
-	groups, err := charterFilesPruning(docs, at, prune)
-	if err != nil {
-		return nil, http.StatusBadRequest, err
-	}
-	// AN INSTALL NAMES ITS INSTALLER. The engine persists a rule through its own store, which
-	// is the system's, and an empty name there means the engine's: a charter installed by
-	// nobody would be installed by the system, and fire as it. The door refuses the request
-	// (Server.principals); this refuses the call, whoever comes to make it — before a prune
-	// asks what nobody may remove, which an empty name would pass.
-	if entity.PrincipalOf(store) == "" {
-		return nil, http.StatusBadRequest, errors.New("a charter names who installs it: its rules act as their installer")
-	}
-	if prune != "" {
-		// What the request leaves out went ahead of it (pruneLeftOut). A package standing there
-		// now was installed since, and is not this request's to take down unasked.
-		left, code, err := s.pruneTargets(store, scope, prune, groups)
-		if err != nil {
-			return nil, code, err
-		}
-		if len(left) > 0 {
-			return nil, http.StatusTooManyRequests, fmt.Errorf("prune %s: a charter is installed at %s, "+
-				"which the request leaves out; ask again, to take it down too", prune, strings.Join(left, ", "))
-		}
-	}
-	tx := &charterTx{s: s, ctx: ctx, store: store, scope: scope, hold: hold, dropped: map[string][]string{}}
-	if code, err := tx.install(groups); err != nil {
-		return nil, code, err
-	}
-	if prune != "" {
-		if code, err := tx.pruneKept(groups); err != nil {
-			code, err := tx.refuse(code, err)
-			return nil, code, err
-		}
-	}
-	// A package an uninstall locked while this installed at it is not installed at: asked as
-	// each package's install begins, and here once every one is in.
-	for _, g := range groups {
-		if err := s.lockedAt(scope, g.at); err != nil {
-			code, err := tx.refuse(http.StatusTooManyRequests, err)
-			return nil, code, err
-		}
-	}
-	takePackageAddresses(store, entity.PrincipalOf(store), groups)
-	return &charterInstall{tx: tx, groups: groups, pruned: tx.prunedReport(gone)}, http.StatusCreated, nil
-}
-
-// charterInstall is a request's worth of charters, in: what to answer for it is settled after.
-type charterInstall struct {
-	tx     *charterTx
-	groups []charterGroup
-	pruned []api.Pruned
-}
-
-// settle answers the groups with what the install has to say of each rule, after waiting that
-// long, at most, for the rules it placed to arm (waitArmed).
-func (in *charterInstall) settle(ctx context.Context, wait time.Duration) []charterGroup {
-	in.tx.waitArmed(ctx, wait)
-	for i := range in.groups {
-		in.groups[i].said = in.tx.notes(in.groups[i].at)
-	}
-	return in.groups
-}
-
-// installCharterAs is the install with the request already read off: the store the installer
-// acts through, the scope and the address the file is being applied at. The system's own
-// charter comes through here from a file rather than a request (installSystemCharter).
-func (s *Server) installCharterAs(store entity.Store, scope, at string, docs []*ir.Node) ([]charterGroup, int, error) {
-	in, code, err := s.installCharterPruning(s.ctxOrBackground(), store, scope, at, "", docs, nil, nil)
-	if err != nil {
-		return nil, code, err
-	}
-	return in.settle(s.ctx, 0), code, nil
+	s.addCharterQueued(w, r, docs, hold)
 }
 
 // maxInstallWait is the longest an install's answer is held for its rules to arm: a caller
 // gone meanwhile ends the wait through its request's context, and this bounds one that stays.
 const maxInstallWait = time.Hour
-
-// waitArmed holds until every rule this request placed has its watches open (Engine.Ready),
-// or until wait has passed, or ctx — the request's — ends. Nothing is waited for with no wait.
-// A rule held for a stratum or a runner does not arm by waiting, so it is not waited on: the
-// answer says what it waits for. The channel is fetched by name once every install has
-// returned, so a rule replaced by this very install is waited on as the rule it is now.
-func (tx *charterTx) waitArmed(ctx context.Context, wait time.Duration) {
-	if wait <= 0 || len(tx.placed) == 0 {
-		return
-	}
-	deadline := time.NewTimer(wait)
-	defer deadline.Stop()
-	for _, p := range tx.placed {
-		ready := p.eng.Ready(p.rule.Name)
-		if ready == nil {
-			continue
-		}
-		select {
-		case <-ready:
-		case <-deadline.C:
-			return
-		case <-ctx.Done():
-			return
-		}
-	}
-}
-
-// install applies every group, or refuses and puts back what it had applied.
-func (tx *charterTx) install(groups []charterGroup) (int, error) {
-	s, store, scope := tx.s, tx.store, tx.scope
-	installer := entity.PrincipalOf(store)
-	for i := range groups {
-		g := &groups[i]
-		// THE ADDRESS IS THE INSTALLER'S TO TAKE, asked before anything is installed at it: a
-		// package writes beneath its address, and what it writes is owned through the address
-		// (takePackageAddresses), so installing at a place somebody else owns is refused here
-		// with the check's own words rather than at the first firing that writes there.
-		if code, err := checkPackageAddress(store, installer, g.at); err != nil {
-			return tx.refuse(code, err)
-		}
-		// FRESH BEFORE THE ENGINE, because asking for one creates it: an install that is wholly
-		// refused must leave the address as it found it, and a package engine standing where
-		// nothing is installed is a charter that lists as nothing and runs as nothing.
-		if err := s.lockedAt(scope, g.at); err != nil {
-			return tx.refuse(http.StatusTooManyRequests, err)
-		}
-		// AND ONLY FROM A LISTING THAT WAS READ: a package taken for fresh is stopped with a
-		// refusal, its tasks cancelled with no hook, so one missed by a read that did not happen
-		// would lose its work to a refusal of something else.
-		if g.at != "" {
-			seen, err := s.packagesSeenErr()
-			if err != nil {
-				return tx.refuse(http.StatusServiceUnavailable, err)
-			}
-			if !slices.Contains(seen, g.at) {
-				tx.fresh = append(tx.fresh, g.at)
-			}
-		}
-		eng, err := s.charterEngineFor(scope, g.at)
-		if errors.Is(err, errStopping) {
-			return tx.refuse(http.StatusTooManyRequests, err)
-		}
-		if err != nil {
-			return tx.refuse(http.StatusBadRequest, err)
-		}
-		tx.at, tx.eng = g.at, eng
-		for _, def := range g.reads {
-			if code, err := tx.imports(def); err != nil {
-				return tx.refuse(code, err)
-			}
-		}
-		// The ttl with the declaration it is part of, which only a fielded charter writes.
-		if len(g.reads) > 0 {
-			if code, err := tx.expiry(g); err != nil {
-				return tx.refuse(code, err)
-			}
-		}
-		for _, def := range g.strata {
-			if code, err := tx.stratum(def); err != nil {
-				return tx.refuse(code, err)
-			}
-		}
-		// The schedules after the levels and before the rules: a rule reads a schedule's
-		// ticks, and a tick that lands before its reader is armed is one the reader's own
-		// replay picks up, so the order is a courtesy rather than a need.
-		for _, def := range g.schedules {
-			if code, err := tx.schedule(def); err != nil {
-				return tx.refuse(code, err)
-			}
-		}
-		for _, def := range g.rules {
-			if code, err := tx.rule(def); err != nil {
-				return tx.refuse(code, err)
-			}
-		}
-	}
-	return http.StatusCreated, nil
-}
 
 // checkPackageAddress refuses an install at an address the installer does not hold `owner` at.
 // Baseline's charter has no address.
@@ -1190,66 +738,6 @@ func kindNoun(kind string) string {
 	return "rules"
 }
 
-// charterEngineAt is the engine a group installs into: a scope's when one is asked for, else
-// the package's at this address, else baseline's.
-func (s *Server) charterEngineAt(r *http.Request, at string) (*trigger.Engine, error) {
-	return s.charterEngineFor(r.URL.Query().Get("scope"), at)
-}
-
-// charterEngineFor is charterEngineAt with the request read off: a scope's engine, baseline's,
-// or a package's.
-func (s *Server) charterEngineFor(scope, at string) (*trigger.Engine, error) {
-	if scope != "" {
-		if s.ctx == nil {
-			return nil, errors.New("engine not started")
-		}
-		return s.scopeEngine(scope), nil
-	}
-	if at == "" {
-		return s.Eng, nil
-	}
-	if s.ctx == nil {
-		return nil, errors.New("engine not started")
-	}
-	return s.packageEngine(at)
-}
-
-// charterTx is one request's worth of installs and how to put back what each replaced. It is not
-// a transaction over the store — the writes have committed — but an UNDO of them in reverse, which
-// is as much as an engine holding live watches can offer and is what "the file is either the
-// charter or it is not" needs.
-type charterTx struct {
-	s *Server
-	// ctx bounds each wait on the engine to hold what the request wrote (trigger.Engine.InstallTriggerAs).
-	ctx   context.Context
-	store entity.Store
-	scope string
-	at    string
-	eng   *trigger.Engine
-	// hold is the task installing, where a runner carries the request for one: what each
-	// rule's spawns are held within (chartertask.go). nil for a person's or the system's.
-	hold *taskCharter
-	// fresh is every address this REQUEST brought into being. A refusal drops each one's
-	// engine: an engine left running at an address with nothing installed observes on behalf
-	// of no charter, and a later install there would find it rather than make one.
-	fresh []string
-	undo  []func() error
-	// placed is every rule this request installed, in the order it did, with the engine that
-	// holds it: what each has to say is asked once the whole file is in (notes).
-	placed []placedRule
-	// kept is what each package's file holds, and dropped what a prune took out of the
-	// packages the request keeps (charterprune.go).
-	kept    map[string]map[string]bool
-	dropped map[string][]string
-}
-
-// placedRule is a rule a request installed, the package it went to, and the engine there.
-type placedRule struct {
-	at   string
-	eng  *trigger.Engine
-	rule rules.Trigger
-}
-
 // ruleNotes is what one rule's install has to say: what the rule waits for, where it is held
 // or still arming, and what it says that its author may not have meant.
 type ruleNotes struct {
@@ -1257,219 +745,6 @@ type ruleNotes struct {
 	Waits  string
 	Arming bool
 	Advice []string
-}
-
-// notes is what the installs at one package have to say, in the order the file held them.
-//
-// ASKED ONCE THE WHOLE FILE IS IN, not as each rule lands: a rule is held until its stratum
-// arrives, and a file may carry the stratum after the rule. What the author is told is how
-// things stand when the request ends.
-func (tx *charterTx) notes(at string) []ruleNotes {
-	var out []ruleNotes
-	for _, p := range tx.placed {
-		if p.at != at {
-			continue
-		}
-		if n := p.eng.NotesOn(p.rule); n.Waits != "" || len(n.Advice) > 0 {
-			out = append(out, ruleNotes{rule: p.rule.Name, Waits: n.Waits, Arming: n.Arming, Advice: n.Advice})
-		}
-	}
-	return out
-}
-
-func (tx *charterTx) push(f func() error) { tx.undo = append(tx.undo, f) }
-
-// undoCtx bounds an undo's wait on the engine: the request's lifetime is not it, since what is
-// put back is put back whether or not the requester is still there to hear it.
-func (tx *charterTx) undoCtx() context.Context { return context.WithoutCancel(tx.ctx) }
-
-// as is who this install is by: the request's principal, which the rule and level records are
-// written as, so that the charter acts as its installer from then on.
-func (tx *charterTx) as() string { return entity.PrincipalOf(tx.store) }
-
-// imports installs a package's declaration of what it reads, remembering the one it replaced.
-func (tx *charterTx) imports(def *ir.Node) (int, error) {
-	subs, err := match.ReadsFromNode(def)
-	if err != nil {
-		return http.StatusBadRequest, err
-	}
-	// CAPTURED, not read at undo time: one transaction now spans several packages, so `tx.at`
-	// and `tx.eng` have moved on by the time an unwind runs. An undo that read them would put
-	// a later package's declaration back over an earlier package's.
-	at, eng := tx.at, tx.eng
-	before := eng.Reads()
-	prev, had, err := tx.s.packageDecl(at)
-	if err != nil {
-		return http.StatusServiceUnavailable, err
-	}
-	sends, err := send.FromNode(def, at)
-	if err != nil {
-		return http.StatusBadRequest, err
-	}
-	was := send.Of(prev)
-	if err := tx.s.setPackageImports(tx.store, at, subs); err != nil {
-		if entity.IsUnread(err) {
-			return http.StatusServiceUnavailable, err
-		}
-		return http.StatusBadRequest, err
-	}
-	tx.push(func() error {
-		eng.SetReads(before)
-		return tx.s.putPackageDecl(tx.store, at, prev, had)
-	})
-	// The OUTBOXES with it, from the same document: what the package reads and where it asks iods
-	// for things are both its declaration (outbox.go). Undone before the record is put back, so
-	// the io is held out exactly the outboxes the restored record names.
-	installer := tx.as()
-	if err := tx.s.setPackageSends(tx.store, installer, at, sends, was); err != nil {
-		return http.StatusBadRequest, err
-	}
-	tx.push(func() error {
-		return tx.s.setPackageSends(tx.store, installer, at, was, sends)
-	})
-	return http.StatusCreated, nil
-}
-
-// stratum installs one level, remembering the one it replaced.
-func (tx *charterTx) stratum(def *ir.Node) (int, error) {
-	var st strata.Stratum
-	if err := codec.FromNode(def, &st); err != nil {
-		return http.StatusBadRequest, err
-	}
-	eng := tx.eng // captured: the transaction spans packages (see imports)
-	tx.keep("strata", st.Name)
-	old, had := eng.Stratum(st.Name)
-	// WHOSE it stood as, kept beside what stood: see rule.
-	whose, err := entity.SnapshotRecord(tx.store, eng.StratumRef(st.Name))
-	if err != nil {
-		return http.StatusServiceUnavailable, err
-	}
-	err = eng.InstallStratumAs(tx.ctx, tx.as(), st)
-	if err == nil || errors.Is(err, trigger.ErrNotReflected) { // written either way: see rule
-		tx.push(func() error {
-			if had {
-				if err := eng.RestoreStratum(tx.undoCtx(), old); err != nil {
-					return err
-				}
-				return entity.RestoreRecord(tx.store, whose)
-			}
-			return eng.RemoveStratum(st.Name)
-		})
-	}
-	if err != nil {
-		return charterCode(err), err
-	}
-	return http.StatusCreated, nil
-}
-
-// rule installs one rule, remembering the one it replaced — held or installed, since either
-// occupies the name.
-func (tx *charterTx) rule(def *ir.Node) (int, error) {
-	if err := rules.CheckFields(def); err != nil {
-		return http.StatusBadRequest, err
-	}
-	var t rules.Trigger
-	if err := codec.FromNode(def, &t); err != nil {
-		return http.StatusBadRequest, err
-	}
-	if t.Name == "" {
-		return http.StatusBadRequest, errors.New("a rule needs a name")
-	}
-	if err := tx.hold.holds(t); err != nil {
-		return http.StatusForbidden, err
-	}
-	if tx.hold != nil {
-		env := tx.hold.environment
-		t.Task, t.TaskEnvironment = tx.hold.task, &env
-	}
-	// A TASK ACTING AS WHOEVER WROTE A RECORD selects only in its installer's place. It runs on
-	// the record owner's authority (entity.Pair), which is safe where writing the record is
-	// writing into the charter's own place — an ask under mirror.ask, the system's — and is
-	// harvesting anywhere else: a rule over Victor's space would run its author's task as Victor.
-	if place, ok := t.ActsAsSubjectOver(); ok {
-		if code, err := checkPlace(tx.store, tx.as(), place,
-			fmt.Sprintf("rule %q acting as the owner of what it selects under it", t.Name)); err != nil {
-			return code, err
-		}
-	}
-	eng := tx.eng // captured: the transaction spans packages (see imports)
-	tx.keep("rules", t.Name)
-	old, had := eng.Rule(t.Name)
-	before, err := entity.ActsAs(tx.store, eng.RuleRef(t.Name))
-	if err != nil {
-		return http.StatusServiceUnavailable, err
-	}
-	// THE SYSTEM REAPPLYING A RULE THAT STANDS AS IT IS leaves it standing, with nothing
-	// written. A system charter is applied over what stood at every start, after the restore
-	// has brought the same rules back: the same text standing as the system is what the
-	// install would leave, so there is nothing to apply. A rule whose words moved while its
-	// meaning stayed — the comments its author writes above it are part of its record, and
-	// not of what it does — is written, and the engine's copy follows the record with nothing
-	// placed again (trigger.Engine.InstallTriggerAs).
-	//
-	// Decided before anything is read from the store: whose a rule stands as is the perms
-	// mirror's (ActsAs), and the record snapshot below is only for undoing an install.
-	if had && tx.as() == entity.SystemCharter && before == tx.as() && match.SameText(old, t.Detached()) {
-		return http.StatusCreated, nil
-	}
-	// AND WHOSE IT STOOD AS, which is its perms record and not anything in the rule. An install
-	// may move that — the system takes a name it installs at — so an undo that puts back content
-	// alone leaves a person's rule standing under the system's record, firing as the system.
-	// The record is kept beside the content and both go back.
-	whose, err := entity.SnapshotRecord(tx.store, eng.RuleRef(t.Name))
-	if err != nil {
-		return http.StatusServiceUnavailable, err
-	}
-	// THE UNDO IS PUSHED FOR WHAT WAS WRITTEN, not for what was answered: an install whose record
-	// landed and whose wait for the engine to show it did not (trigger.ErrNotReflected) is a
-	// failure the transaction unwinds, and the record it wrote is part of what it unwinds.
-	err = eng.InstallTriggerAs(tx.ctx, tx.as(), t)
-	if err == nil || errors.Is(err, trigger.ErrNotReflected) {
-		tx.push(func() error {
-			if had {
-				if err := eng.RestoreTrigger(tx.undoCtx(), old); err != nil {
-					return err
-				}
-				return entity.RestoreRecord(tx.store, whose)
-			}
-			eng.RemoveTrigger(t.Name)
-			return nil
-		})
-	}
-	if err != nil {
-		return charterCode(err), err
-	}
-	// A rule fires as whoever its record says, so one that stands without its installer's is
-	// refused here, with the undo above already in place to take it back out.
-	if err := actsAsInstaller(tx.store, eng.RuleRef(t.Name), tx.as(), before); err != nil {
-		return charterCode(err), err
-	}
-	tx.placed = append(tx.placed, placedRule{at: tx.at, eng: eng, rule: t})
-	return http.StatusCreated, nil
-}
-
-// refuse unwinds what this request installed and dresses the refusal that caused it.
-//
-// The unwind's own failures are REPORTED alongside it rather than swallowed. The operator asked
-// for a file to be applied and is being told it was not; the only thing worse than a half-applied
-// charter is a half-applied charter nobody mentioned, which is the state this whole path exists to
-// retire.
-func (tx *charterTx) refuse(code int, err error) (int, error) {
-	err = fmt.Errorf("%w\nnothing was installed: a charter file is applied as one step, so a "+
-		"refusal anywhere puts back what stood before it", err)
-	for i := len(tx.undo) - 1; i >= 0; i-- {
-		if back := tx.undo[i](); back != nil {
-			err = fmt.Errorf("%w\n— except this, which could not be put back: %v", err, back)
-		}
-	}
-	// The ENGINE last, and only when this request is what brought the address into being: an
-	// engine left running at an address with nothing installed observes on behalf of no charter,
-	// and a later install at the same address would find it rather than make one. What the
-	// refused rules started meanwhile is stopped with it (stopPackage).
-	for _, at := range tx.fresh {
-		tx.s.stopPackage(at)
-	}
-	return code, err
 }
 
 // deleteCharter uninstalls the charter package at an address — see Server.removePackage.
@@ -1514,29 +789,7 @@ func (s *Server) deleteCharter(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "engine not started", http.StatusServiceUnavailable)
 		return
 	}
-	if s.firings != nil {
-		s.uninstallQueued(w, r, at, r.URL.Query().Get("recurse") == "true")
-		return
-	}
-	if !s.packagesSeenAt(at) && len(s.packagesUnder(at)) == 0 {
-		http.NotFound(w, r)
-		return
-	}
-	// The lock is let go here: an uninstall waits on its package's tasks, and takes the lock
-	// itself for the removal (uninstall.go).
-	release()
-	if err := s.removePackage(r.Context(), s.scopedStore(r), at, r.URL.Query().Get("recurse") == "true"); err != nil {
-		if refused(w, err) {
-			return
-		}
-		if r.Context().Err() != nil || entity.IsUnread(err) || errors.Is(err, errCharterBusy) {
-			charterError(w, err.Error(), http.StatusServiceUnavailable)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	s.uninstallQueued(w, r, at, r.URL.Query().Get("recurse") == "true")
 }
 
 // deleteCharterAt takes one rule or one level out of the charter at an address.
@@ -1560,10 +813,6 @@ func (s *Server) deleteCharterAt(w http.ResponseWriter, r *http.Request, at stri
 		return
 	}
 	kind, name := rest[0], rest[1]
-	if err := s.lockedAt(r.URL.Query().Get("scope"), at); err != nil {
-		charterError(w, err.Error(), http.StatusTooManyRequests)
-		return
-	}
 	if kind == "schedules" {
 		// The daemon's record rather than the engine's, and not a scope's.
 		if r.URL.Query().Get("scope") != "" {
@@ -1583,94 +832,9 @@ func (s *Server) deleteCharterAt(w http.ResponseWriter, r *http.Request, at stri
 		}
 		return
 	}
-	if s.firings != nil {
-		if !s.removeQueued(w, r, at, kind, name) {
-			http.Error(w, s.charterPathNotFound(at, rest), http.StatusNotFound)
-		}
-		return
+	if !s.removeQueued(w, r, at, kind, name) {
+		http.Error(w, s.charterPathNotFound(at, rest), http.StatusNotFound)
 	}
-	eng, err := s.engineAt(r, at)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	// Not in this charter: at an address, that is the package's not-found; at the viff instance itself,
-	// it may be another scope's to remove (owns.go), and is said to be.
-	notHere := func() {
-		notFound := func() { http.Error(w, s.charterPathNotFound(at, rest), http.StatusNotFound) }
-		if at != "" {
-			notFound()
-			return
-		}
-		s.charterNotHere(w, r, name, notFound)
-	}
-	if eng == nil {
-		notHere() // a scope nobody has opened holds nothing — and the name may be baseline's
-		return
-	}
-	if eng.Closing() {
-		charterError(w, at+": "+apply.ErrClosing.Error(), http.StatusTooManyRequests)
-		return
-	}
-	who := entity.PrincipalOf(s.scopedStore(r)) // see deleteCharterItem: the engine refuses for them
-	if kind == "rules" {
-		if removed, err := eng.RemoveTriggerAs(r.Context(), who, name); refused(w, err) {
-			return
-		} else if removed {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		} else if err != nil {
-			charterRefused(w, err) // see deleteCharterItem
-			return
-		}
-		notHere()
-		return
-	}
-	switch err := eng.RemoveStratumAs(r.Context(), who, name); {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, entity.ErrForbidden):
-		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, trigger.ErrNoStratum):
-		notHere()
-	default:
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	}
-}
-
-// engineAt is the engine holding the charter at an address — a scope's when one is asked for,
-// since a scope's charter is its own copy of the viff instance rather than a place in this one.
-func (s *Server) engineAt(r *http.Request, at string) (*trigger.Engine, error) {
-	if at == "" {
-		return s.engFor(r.URL.Query().Get("scope")), nil
-	}
-	confine, err := match.ParseAt(at)
-	if err != nil {
-		return nil, err
-	}
-	s.scopeMu.Lock()
-	defer s.scopeMu.Unlock()
-	if pe, ok := s.scopeEngs["at:"+confine.Stamp()]; ok {
-		return pe.eng, nil
-	}
-	return nil, nil
-}
-
-// charterEngine is the engine an install writes into: a scope's, a package's, or baseline's.
-func (s *Server) charterEngine(r *http.Request) (*trigger.Engine, error) {
-	if scope := r.URL.Query().Get("scope"); scope != "" {
-		if s.ctx == nil {
-			return nil, fmt.Errorf("engine not started")
-		}
-		return s.scopeEngine(scope), nil
-	}
-	if at := r.URL.Query().Get("at"); at != "" {
-		if s.ctx == nil {
-			return nil, fmt.Errorf("engine not started")
-		}
-		return s.packageEngine(at)
-	}
-	return s.Eng, nil
 }
 
 // charterKind tells the three definitions a charter file holds apart, by the fields they carry:
@@ -1702,30 +866,6 @@ func charterKind(node *ir.Node) string {
 		}
 	}
 	return "trigger"
-}
-
-// charterCode tells a rule viff would not RECORD from one it would not accept: the first is
-// the store being unwell (503) and the second is the charter being wrong (400), and reporting
-// either as the other sends somebody to debug the wrong thing.
-func charterCode(err error) int {
-	// A refusal is a refusal, whichever layer made it: the engine refusing a replacement, or the
-	// store refusing the write that records it (which arrives wrapped as ErrCharter).
-	if errors.Is(err, entity.ErrForbidden) {
-		return http.StatusForbidden
-	}
-	if errors.Is(err, errActsAsNobody) {
-		return http.StatusConflict
-	}
-	// The package is being uninstalled, or the one that was here is still being stopped, and
-	// the same request is taken once it is: the refusals here that asking again mends, and the
-	// status an iod asks again on.
-	if errors.Is(err, apply.ErrClosing) || errors.Is(err, errStopping) {
-		return http.StatusTooManyRequests
-	}
-	if errors.Is(err, trigger.ErrCharter) || errors.Is(err, errCharterBusy) {
-		return http.StatusServiceUnavailable
-	}
-	return http.StatusBadRequest
 }
 
 // writeNode answers a document this server BUILT, in the format the request asked for.

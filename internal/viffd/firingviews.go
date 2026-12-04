@@ -90,6 +90,8 @@ func (s *Server) firingHolds(sus suspend.Suspension) (tasks, questions, launches
 	if err != nil {
 		return 0, 0, 0, false, err
 	}
+	// One of every rule of every charter names the work no rule started too, now or later.
+	covers = sus.EveryCharter() && sus.Rule == suspend.Every
 	for at, h := range heads {
 		for rule := range h.Rules {
 			covers = covers || sus.Lists(at, rule)

@@ -101,13 +101,3 @@ func (c charterUnread) ListAtErr(at []string, depth int, pred func(entity.Ref) b
 	return entity.ListAtErr(c.Store, at, depth, pred)
 }
 func (charterUnread) ReadError() error { return nil }
-
-// WHICH PACKAGES EXIST IS TWO READS, and each answers for itself: one check of the store's flag
-// after both let the schedules' listing clear the charter's failure, and a restore found no
-// packages to bring back.
-func TestPackagesSeenAnswersForEachRead(t *testing.T) {
-	srv := serverWith(t, runnerdtest.Scripted, charterUnread{entitytest.Store(t)})
-	if names, err := srv.packagesSeenErr(); !entity.IsUnread(err) {
-		t.Fatalf("packages read as %v with %v while the charter could not be read, want a read that did not happen", names, err)
-	}
-}

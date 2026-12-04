@@ -3,12 +3,10 @@ package viffd
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/codec"
@@ -45,12 +43,8 @@ import (
 func (s *Server) splitCharterPath(segs []string) (at string, rest []string) {
 	// SEGMENT BY SEGMENT: an installed address is a kinded path, so `viff-dev.drift` typed as
 	// ONE step is a place whose name holds a dot and reaches no two-segment package.
-	addrs := s.packagesSeen()
-	if s.firings != nil {
-		// Rules run as records: the charters that stand are the queue's heads.
-		standing, _ := s.chartersStanding()
-		addrs = append(addrs, standing...)
-	}
+	// The charters that stand are the queue's heads.
+	addrs, _ := s.chartersStanding()
 	var places [][]string
 	for _, addr := range addrs {
 		if p, err := entity.PathSegs(addr); err == nil {
@@ -196,42 +190,19 @@ type held struct {
 // no read.
 func (s *Server) charterHolding(name string) []held {
 	var out []held
-	if s.firings != nil {
-		// Rules run as records: asked of the charters' heads.
-		queued, err := s.queuedCharters()
-		if err != nil {
-			return nil
-		}
-		for _, at := range sortedKeys(queued) {
-			q := queued[at]
-			if slices.ContainsFunc(q.rules, func(t rules.Trigger) bool { return t.Name == name }) {
-				out = append(out, held{at: at, kind: "rules"})
-			}
-			if slices.ContainsFunc(q.levels, func(st strata.Stratum) bool { return st.Name == name }) {
-				out = append(out, held{at: at, kind: "strata"})
-			}
-		}
-		return out
+	// Rules run as records: asked of the charters' heads.
+	queued, err := s.queuedCharters()
+	if err != nil {
+		return nil
 	}
-	look := func(at string, eng *trigger.Engine) {
-		if eng == nil {
-			return
-		}
-		if eng.Knows(name) {
+	for _, at := range sortedKeys(queued) {
+		q := queued[at]
+		if slices.ContainsFunc(q.rules, func(t rules.Trigger) bool { return t.Name == name }) {
 			out = append(out, held{at: at, kind: "rules"})
 		}
-		if _, ok := eng.Stratum(name); ok {
+		if slices.ContainsFunc(q.levels, func(st strata.Stratum) bool { return st.Name == name }) {
 			out = append(out, held{at: at, kind: "strata"})
 		}
 	}
-	look("", s.Eng)
-	for _, at := range s.packagesSeen() {
-		eng, err := s.packageEngine(at)
-		if err != nil {
-			continue
-		}
-		look(at, eng)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].at < out[j].at })
 	return out
 }

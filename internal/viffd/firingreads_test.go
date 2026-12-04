@@ -27,7 +27,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // trouble and the address's schedules, one rule or one level by name, where a name that is
 // not at an address is, and the status's census, count of firings and count of failures.
 func TestWhatARecordsServerSaysOfItsCharters(t *testing.T) {
-	srv, ts, system := recordsServer(t)
+	_, ts, system := recordsServer(t)
 	// good fires about demo.pr.1, which the server's start wrote, and goes right. bad fires
 	// about demo.odd.2 and cannot work its patch out: it would land on a list. Neither reads
 	// what the other writes, so each fires once (a rule is asked again about every subject
@@ -177,13 +177,6 @@ rules:
 		entity.Get(entity.Get(entity.Get(demo, "children"), "sub"), "suspended") != nil || entity.Get(top, "suspended") != nil {
 		b, _ := codec.NodeBytes(top, codec.Tony)
 		t.Errorf("the census under a suspension of demo:good: %s; want good suspended at demo and nothing elsewhere", oneLine(string(b)))
-	}
-
-	// None of it made an engine for a charter's address, a schedule's included.
-	for _, at := range []string{"demo", "demo.sub", "demo.only"} {
-		if _, ok := srv.standingPackage(mustAt(t, at)); ok {
-			t.Errorf("an engine was made for %s", at)
-		}
 	}
 }
 

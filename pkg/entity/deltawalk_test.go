@@ -148,3 +148,42 @@ func TestAWriteOfTheSameValueIsNoChange(t *testing.T) {
 		t.Fatalf("reported %v, want nothing — the node holds what it held", changes)
 	}
 }
+
+// A REPLACEMENT ABOVE WHAT A READER MAY SEE still touches what it put beneath that they may: the
+// first record under a place a reader holds only parts of is written as the whole place. A
+// reader who may see nothing it put there is not touched, and neither is one for whom the
+// replacement put a scalar.
+func TestAReplacementAboveIsTouchedWhereTheReaderSeesBeneathIt(t *testing.T) {
+	kp, err := kpath.Parse(`asks.*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	place, err := kpath.Parse(`asks`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := func(ref Ref) bool { return ref == RefAt("asks", "mine") }
+	nothing := func(Ref) bool { return false }
+	for _, c := range []struct {
+		what, delta string
+		keep        func(Ref) bool
+		want        bool
+	}{
+		{"the place replaced, holding one the reader sees", `asks: !replace {mine: {q: 1}, theirs: {q: 2}}`, mine, true},
+		{"the place replaced, holding none the reader sees", `asks: !replace {theirs: {q: 2}}`, mine, false},
+		{"the place replaced, and the reader sees nothing", `asks: !replace {mine: {q: 1}}`, nothing, false},
+		{"the place replaced by a scalar", `asks: 3`, mine, false},
+		{"the place removed", `asks: !delete null`, mine, false},
+		{"a merge, holding one the reader sees", `asks: {mine: {q: 1}}`, mine, true},
+		{"a merge, holding none the reader sees", `asks: {theirs: {q: 1}}`, mine, false},
+	} {
+		commit := Commit{Rev: 7, delta: doc(t, c.delta)}.Only(c.keep)
+		if got := commit.Touches(kp); got != c.want {
+			t.Errorf("%s: touches = %v, want %v", c.what, got, c.want)
+		}
+		// And for a pattern that ends at the place, reaching everything beneath it.
+		if got := commit.Touches(place); got != c.want {
+			t.Errorf("%s, asked of the place: touches = %v, want %v", c.what, got, c.want)
+		}
+	}
+}

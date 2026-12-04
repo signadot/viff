@@ -59,7 +59,7 @@ func servedPending(t *testing.T) (*Server, string, string) {
 // waitStamped waits for a question's clock to be stamped, which follows its posing.
 func waitStamped(t *testing.T, srv *Server, id string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok {
 			if _, _, at := mirror.DeadlineOf(e.Payload); at != "" {
