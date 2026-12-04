@@ -25,7 +25,7 @@ func steps() string {
 	if s := os.Getenv("LP_STEPS"); s != "" {
 		return s
 	}
-	return "Place Create leave"
+	return "Place Create leave gate"
 }
 
 func proved(t *testing.T, fn string) {
@@ -53,7 +53,7 @@ func proved(t *testing.T, fn string) {
 	}
 	t.Logf("compiled at %s", time.Since(began).Round(time.Millisecond))
 	sys.From = []string{fn}
-	sys.Marked = []string{"Rec", "At", "InHook", "Out", "Out2", "Runner", "Pending", "Canc", "Susp", "Cancelled", "Next", "HasCanc"}
+	sys.Marked = []string{"Rec", "At", "InHook", "Out", "RNew", "ROpen", "RHeld", "ROK", "RBad", "RCanc", "Matches", "Asks", "HasDenied", "Runner", "Pending", "Canc", "Susp", "Cancelled", "Next", "HasCanc"}
 	fs, takings, err := sys.Code(voc)
 	if err != nil {
 		t.Fatal(err)
