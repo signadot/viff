@@ -20,16 +20,35 @@ import (
 
 func raiseWithDeadline(t *testing.T, srv *Server, id, within, dflt string) chan task.Resolution {
 	t.Helper()
-	answered := make(chan task.Resolution, 1)
+	answered, over := make(chan task.Resolution, 1), make(chan struct{})
 	go func() {
 		res, _ := srv.Reg.Resolve(context.Background(),
 			task.GateQuestion{ID: id, Origin: "review", Gate: "review",
 				Deadline: &task.Deadline{Within: within, Default: dflt}},
 			task.ToolUse{Name: "mirror.trigger.review"})
 		answered <- res
+		close(over)
 	}()
-	waitPending(t, srv, id)
-	return answered
+	// Posed is pending with its record standing, or over already: a deadline of fifty
+	// milliseconds can pass between two looks on a busy machine, and a question that was never
+	// seen pending was reported as one that never was.
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(5 * time.Millisecond) {
+		for _, p := range srv.Reg.Pending() {
+			if p.Question.ID == id {
+				if _, ok, _ := srv.Store.Get(mirror.QuestionRef(id)); ok {
+					return answered
+				}
+			}
+		}
+		select {
+		case <-over:
+			return answered
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("gate %s never became pending", id)
+		}
+	}
 }
 
 // armedQuestion waits for the question's deadline to be stamped, and answers the record. The
@@ -58,7 +77,7 @@ func byDeadline(t *testing.T, answered chan task.Resolution, want string) task.R
 			t.Fatalf("the waiter got %+v, want %s by the deadline", res, want)
 		}
 		return res
-	case <-time.After(3 * time.Second):
+	case <-time.After(waitLong):
 		t.Fatal("the deadline never released the waiter")
 	}
 	return task.Resolution{}

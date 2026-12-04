@@ -99,8 +99,7 @@ func TestAStrangersRemovalLeavesAScheduleTicking(t *testing.T) {
 		}
 	}
 	resp := deleteAs(t, "alice@example.com", ts.URL+"/charter/hourly-mine")
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent || armed("hourly-mine") {
-		t.Errorf("alice removing her own schedule: %s, still armed %v", resp.Status, armed("hourly-mine"))
+	if body := bodyOf(t, resp); resp.StatusCode != http.StatusNoContent || armed("hourly-mine") {
+		t.Errorf("alice removing her own schedule: %s, still armed %v: %s", resp.Status, armed("hourly-mine"), body)
 	}
 }

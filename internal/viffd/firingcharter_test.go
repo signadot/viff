@@ -418,11 +418,21 @@ func TestTwoRulesThatKeepMatchingOneSubjectSettle(t *testing.T) {
 		e, ok, err := system.Get(entity.RefAt("demo", "pr", "1"))
 		return err == nil && ok && entity.Get(e.Payload, "one") != nil && entity.Get(e.Payload, "two") != nil
 	})
-	time.Sleep(2 * time.Second)
+	// Settled is three seconds with no commit and nobody writing. How long the last firing
+	// takes to come is the machine's: two seconds were allowed for it, and on a busy one it
+	// came after them, one run in six. Rules that wake each other for ever are never still,
+	// and the wait ends.
 	at := rev()
-	time.Sleep(3 * time.Second)
-	if now := rev(); now != at {
-		t.Errorf("the store went from commit %d to %d in three seconds with nobody writing: the rules have not settled", at, now)
+	for deadline := time.Now().Add(waitLong); ; {
+		time.Sleep(3 * time.Second)
+		now := rev()
+		if now == at {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the store went from commit %d to %d in three seconds with nobody writing, %s on: the rules have not settled", at, now, waitLong)
+		}
+		at = now
 	}
 	if p := srv.firings.engine.Pace(); p.Steppable != 0 || p.Looked != at {
 		t.Errorf("the reconciler's pace is %+v, want nothing to step and looked up to %d", p, at)
