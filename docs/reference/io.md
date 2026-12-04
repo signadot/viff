@@ -276,8 +276,8 @@ Each reflector runs three kinds of pass:
 - a targeted pass for each hint.
 
 Viff does **not** restore scoped registrations on restart. `entity.Store` has no way to list
-scopes, and a scoped store reads baseline layered underneath, so nothing can find them. Scoped
-charters have the same gap. Whatever owns a scope creates it on demand, so the thing that made
+scopes, and a scoped store reads baseline layered underneath, so nothing can find them.
+Whatever owns a scope creates it on demand, so the thing that made
 the scope can install into it again.
 
 

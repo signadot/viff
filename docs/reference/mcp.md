@@ -70,7 +70,7 @@ claude mcp add viff-read -- viff mcp -read-only
 | `viff_flow_show` | `viff flow show` | draws a subject's work as a tree, and what suspends it |
 | `viff_charter` | `viff charter` | reads the charter at a path: the file, a rule or level of it, or its `paths` |
 | `viff_charter_check` | `viff charter --check` | says whether charters would install at an address, and what would change |
-| `viff_charter_install` | `viff charter -a` | installs a charter, a rule or a list of them at an address, or several charters each at its own `at:`; with `prune`, what they leave out at and under the address goes; with `wait`, the answer is held that long for the rules to arm |
+| `viff_charter_install` | `viff charter -a` | installs a charter, a rule or a list of them at an address, or several charters each at its own `at:`; with `prune`, what they leave out at and under the address goes. The answer comes when the request is applied or rejected |
 | `viff_charter_remove` | `viff charter -r` | removes a package, or one rule, level or schedule of one |
 | `viff_status` | `viff status` | says what the viff instance is running, and what went wrong at its firings |
 | `viff_schema` | `viff schema` | prints the schema, or one definition of it |

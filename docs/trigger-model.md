@@ -241,17 +241,22 @@ subject. There are two kinds.
 | `kind` | What happened | What the entry says |
 |---|---|---|
 | `failed` | An action did not do what the rule says: a reference did not resolve, a patch or a derive failed, no agent was eligible for a spawn, a gate's `pose` did not expand. | `chain`, the place in the rule (`copies`, `copies.onDone`, `copies.approval.onDenied`), and `subject` |
-| `unread` | The rule could not read the store at a commit. It did not evaluate that commit, and it does not go back to it. | `rev`, the commit |
+| `unread` | The rule's condition read a place where nothing stands, with `!get-path`, at a commit. The rule selected nothing at that commit. | `rev`, the commit |
 
 Each entry is the latest of its kind. `count` is how many times it happened since the rule was
-installed or viff started. `at` is the last time. Installing the rule again clears the entry.
+installed or viff started. `at` is the last time. The entries are kept in memory, for each
+revision of a rule. So installing the rule with its mistake corrected clears them: the changed
+rule is a new revision.
+
+A store that does not answer is not `unread`. The engine asks about that commit again.
 
 `viff status` counts both kinds over every charter, as `firings: {failed, unread}`. The line
 is absent when nothing went wrong.
 
-A completion hook that fails is written on the record of its task, under `hook`, and on its
-subject, under `@sys.charter.<rule>.hook`, until a hook of the same rule about that subject
-runs cleanly ([Progress facts](reference/action.md#progress-facts)).
+A patch that cannot be worked out is also written on its subject, under
+`@sys.charter.<rule>.trouble`, until the rule next writes about that subject
+([what a firing writes on its subject](reference/action.md#what-a-firing-writes-on-its-subject)).
+That record is in the store, so it outlasts a restart.
 
 A spawn that starts and then fails is not the rule's trouble. It is a task that failed, such
 as a spawn whose agent no runner offers any more, since the runner that did was removed after

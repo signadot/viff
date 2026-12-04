@@ -357,44 +357,30 @@ rule with no level. A rule must declare a stratum to derive.
 
 ## Installing, and the order it does not depend on
 
-A stratum is one entity, `mirror.trigger.strata.<name>`, as a rule is one entity,
-`mirror.trigger.rule.<name>`. For a charter installed at an address, the names have the package as
-a prefix. An install writes one entity and a removal deletes one, so two installs at once cannot
-lose each other's writes.
+An install is one request ([the charter reference](reference/charter.md#an-install-is-a-request)).
+Viff checks the whole request against the charter as it stands, and then applies all of it in
+one commit or none of it. The levels of a charter stand on the charter's head record,
+`mirror.trigger.head.<address>`, beside the names of its rules.
 
 The **name addresses** a stratum, and the level orders it. A rule says `stratum: sdlc`, which
 says what it means; `10` does not. Two strata may not share a level, and viff refuses that at
 install: the number is the whole ordering, and two equal numbers do not say which comes first.
 
-A stratum and a rule are separate entities, so either can arrive first. **A rule that names a
-stratum that is not installed is held, not refused.** A [held rule](glossary.md#held-rule) is
-stored and does not fire. Viff arms it when its stratum arrives. The rule has passed every
-other check, so only the ordering waits. A rule restored with a spawn no runner offers yet is
-held the same way, for the runner, since a restart reads the charter before the runners answer.
-An install refuses such a spawn.
+A request is checked whole, so the order inside it does not matter. A file may write its rules
+before its strata. A directory may hold the strata in one file and the rules in another.
 
-**A file holds rules when it names a stratum it does not define.** A charter written to sit
-beside another charter does this. `viff c -a` sends a file's strata first, so a self-contained
-charter never holds a rule.
-
-The install says which rules it held, and what each waits for. A misspelled stratum name is
-held the same way, so read this line:
+**A rule that names a stratum that is not installed is refused.** The stratum must stand
+already, or arrive in the same request. A misspelled stratum name is refused the same way, and
+the refusal names the rule and the stratum:
 
 ```
 $ viff charter -a -f review.tony
-baseline: installed 0 trigger(s)
-  held: rule review is waiting for stratum sdcl. It fires on nothing until then.
+rule review cannot stand: sdcl
+nothing was installed: a charter request is applied as one step
 ```
 
-The count is the number of rules accepted to fire. A rule whose watch is still opening counts,
-and the install says `arming:` for it; a held rule does not. `viff charter` lists a held rule
-with `held: <what it waits for>`.
-
-`viff c <address> rules <name>` shows a held rule too, with the same `held` line.
-`viff status` counts the rules as the install does, so a charter of four rules with two held
-reports two, and names the two under `pending` with what each waits for. A rule that passed at
-install and fails now, because the runner that offered its spawn is gone, say, is held the same
-way: it stands, `pending` says `refused: …` for it, and it arms when the world lets it.
+The same holds for a spawn that no runner offers: the install refuses it. No rule is installed
+and left waiting.
 
 **To edit a level, apply the file again.** A stratum installed exactly as declared is left alone.
 A stratum that differs is replaced, as a rule of the same name is.
@@ -404,12 +390,12 @@ old level. A rule that no longer fits refuses the *change*, and names itself. No
 level viff did not check it against.
 
 **A file is applied as one step.** `viff c -a` sends a file, or a directory of them, in one
-request. A refusal anywhere restores what stood before. The declaration, the levels and the rules
+request. A refused request changes nothing. The declaration, the levels and the rules
 all become the charter, or none of them do.
 
-**Viff refuses to remove a stratum while rules still name it.** Those rules were checked against
-a pattern that would no longer exist, and they would go on firing with no level. Remove or move
-the rules first.
+**Viff refuses to remove a stratum while rules still name it.** The removal is a request too,
+and it is checked like an install: a rule that would be left naming no stratum cannot stand.
+Remove or move the rules first.
 
 ```
 $ viff charter             # the ordering, by level

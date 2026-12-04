@@ -267,7 +267,10 @@ observes.
 
 The charter's author carries the cost of the replay, and it is the same cost that re-entry already
 has. What fires is "matches now". Take a non-idempotent action behind a state that a subject can
-enter again. It fires again when the engine restarts over a store that is still in that state.
+enter again. It fires again when the rule is installed again as a new revision over a store
+that is still in that state. It also fires again when viff comes back after being down for
+longer than the store keeps history: each rule then looks once at what stands. An ordinary
+restart does not do this, because the engine goes on from the cursor it keeps in the store.
 
 The [latch](glossary.md#latch) answers this: match a field that the action advances. A re-write to
 the same value stays inert (see the edge on a real change, above).

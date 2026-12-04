@@ -646,21 +646,24 @@ closing the place closes what is already in it.
 ## Suspending
 
 `viff flow suspend -charter … -subject …` is a control write ([control](../control.md)). Viff
-checks who may make one twice.
+checks who may make one when it is placed.
 
-**When it is written**, the writer must hold `control` over the charter it names, or at the
-subject it names. Either one is enough. The charter is a package's address, or a rule's own
-record. For a selector with `*` in it, viff checks the part before the first `*`. Viff refuses
-a suspension that names neither.
+**The writer** must hold `control` over the charter it names, or at the subject it names.
+Either one is enough. The charter is a package's address, or a rule's own record. For a
+selector with `*` in it, viff checks the part before the first `*`. Viff refuses a suspension
+that names neither.
 
-**When it applies**: every time work would go on, viff checks the scope's records at that
-moment. A suspension covers the work while its holder holds `control` over the work's charter or
-at its subject. So a wildcard does not reach further as new owners appear beneath it. A check
-that cannot be answered covers the work.
+**The rules it holds** are worked out then, once: the rules that stand, that the suspension
+names, and that the holder may suspend. The holder may suspend a rule with `control` at the
+rule's charter's address, or at the place the suspension's subjects stand under. The list is
+written on the hold. A rule installed later is not on it, so a wildcard does not reach further
+as new rules appear. A suspension that names no rule its holder may suspend is refused.
 
-A rule the system installed is covered only by a system holder. When a holder loses that
-authority, the suspension stops covering new work at once. What it already held stays held until
-somebody resumes it.
+A rule the system installed is held only by a system holder.
+
+A task that no rule started is covered by a suspension about its subject while the holder
+holds `control` at the subject. Viff checks that each time. A check that cannot be answered
+covers the task.
 
 <a id="scopes"></a>
 ## Scopes
