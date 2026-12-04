@@ -375,15 +375,40 @@ func (v *view) endedCancelled() bool {
 	return lp.SawAs(kind.Outside, v.k, kind.IsEndedCancelled, len(v.out) > 0 && v.out[0].Out == EndedCancelled)
 }
 
-// toCreate: the record names an outside record, and that one's own record does not stand.
-func (v *view) toCreate() bool {
-	return lp.SawAs(kind.Outside, v.k, kind.IsToCreate, len(v.out) > 0 && v.out[0].Out == Owed)
+// toCreate: the record names its i'th outside record, and that one's own record does not stand.
+func (v *view) toCreate(i int) bool {
+	return lp.SawAs(kind.Outside, v.k, kind.IsToCreate, i < len(v.out) && v.out[i].Out == Owed)
 }
 
-// toCreate2 is toCreate of the gate's second ask.
-func (v *view) toCreate2(i int) bool {
-	return lp.SawAs(kind.Outside2, v.k, kind.IsToCreate, i < len(v.out) && v.out[i].Out == Owed)
+// ended: what the record waits on first has ended.
+func (v *view) ended() bool {
+	return lp.SawAs(kind.Outside, v.k, kind.HasEnded, len(v.out) > 0 && v.out[0].Out.ended())
 }
+
+// The gate's other asks, as the model keeps them: whether some one of them is in each state.
+// restEnded: every one has ended. restOK: every one was allowed. restBad: one was refused.
+func (v *view) restEnded() bool {
+	return !kind.RNew.Saw(v.k, v.rest(func(o Out) bool { return o == Owed })) &&
+		!kind.ROpen.Saw(v.k, v.rest(Out.open)) &&
+		!kind.RHeld.Saw(v.k, v.rest(func(o Out) bool { return o == Held }))
+}
+func (v *view) restBad() bool {
+	return kind.RBad.Saw(v.k, v.rest(func(o Out) bool { return o == EndedFailed }))
+}
+func (v *view) restOK() bool {
+	return !v.restBad() && !kind.RCanc.Saw(v.k, v.rest(func(o Out) bool { return o == EndedCancelled }))
+}
+
+// rest: some outside record after the first is so.
+func (v *view) rest(is func(Out) bool) bool {
+	for i := 1; i < len(v.out); i++ {
+		if is(v.out[i].Out) {
+			return true
+		}
+	}
+	return false
+}
+
 func (v *view) runnerNamed() bool { return kind.Runner.Saw(v.k, v.out[0].Runner) }
 
 // key is the firing's key; the zero key where no record stands.
@@ -446,11 +471,7 @@ func (e *Engine) outside(r Record) ([]State, error) {
 			if r.At == Gate {
 				at = st.AsRead.At.Ref.Segs()
 			}
-			if len(outs) == 0 {
-				lp.StandsAt(kind.Outside, at)
-			} else {
-				lp.StandsAt(kind.Outside2, at)
-			}
+			lp.StandsAt(kind.Outside, at)
 		}
 		outs = append(outs, st)
 	}
@@ -760,112 +781,178 @@ func (e *Engine) Step(id string) (bool, error) {
 	if v.r.At != Gate {
 		return e.leave(v)
 	}
+	return e.gate(v)
+}
+
+// gate is Step for a record at its gate. Just taken, it names the asks the rule's gate poses,
+// or goes on where the gate poses none. With its asks decided it goes on to the action, to the
+// rule's onDenied, or is removed; and a record whose subject no longer matches is removed
+// whatever was answered, the same commit withdrawing the asks still open.
+func (e *Engine) gate(v *view) (bool, error) {
+	if !v.stands(true) || !v.atGate() || v.pending() || v.isCovered() || v.isCancelled() || v.atCanc() {
+		return false, nil
+	}
 	r := v.r
+	matches, err := e.Rules.Matches(r.Rev, r.Subject)
+	if err != nil {
+		return false, err
+	}
+	matches = kind.Matches.Saw(v.k, matches)
+	asked := v.started()
 	t := v.asRecord()
-	var how Ended
-	switch {
-	case r.At == Gate:
-		matches, err := e.Rules.Matches(r.Rev, r.Subject)
-		if err != nil {
+	if !matches {
+		sp := kind.Step.Begin(v.k)
+		for i, st := range v.out {
+			t.require(st.AsRead)
+			if st.Out.live() {
+				t.put(e.Asks.Withdraw(r.Outside[i], false))
+			}
+		}
+		if err := e.remove(t, r); err != nil {
+			sp.Cancel()
 			return false, err
 		}
-		yes, denied, decided := v.verdict()
-		switch {
-		case !matches:
-			for i, st := range v.out {
-				t.require(st.AsRead)
-				if st.Out.live() {
-					t.put(e.Asks.Withdraw(r.Outside[i], false))
-				}
-			}
+		did, err := e.commit(t)
+		if !did || err != nil {
+			sp.Cancel()
+			return false, err
+		}
+		kind.Rec.Set(v.k, false)
+		kind.Outside.Set(v.k, kind.None)
+		kind.RNew.Set(v.k, false)
+		kind.ROpen.Set(v.k, false)
+		kind.RHeld.Set(v.k, false)
+		kind.ROK.Set(v.k, false)
+		kind.RBad.Set(v.k, false)
+		kind.RCanc.Set(v.k, false)
+		sp.End()
+		return true, nil
+	}
+	how := Done
+	if !asked {
+		// Just taken. Where its chain has run past the bound it waits here, or is removed
+		// as one whose subject no longer matches is (Chains). The model does not have the
+		// bound, and that removal is not said to it.
+		if wait, refuse := e.throttled(r); wait {
+			return false, nil
+		} else if refuse {
 			if err := e.remove(t, r); err != nil {
 				return false, err
 			}
 			return e.commit(t)
 		}
-		if len(r.Outside) == 0 {
-			// Just taken. Where its chain has run past the bound it waits here, or is removed
-			// as one whose subject no longer matches is (Chains).
-			if wait, refuse := e.throttled(r); wait {
-				return false, nil
-			} else if refuse {
-				if err := e.remove(t, r); err != nil {
-					return false, err
-				}
-				return e.commit(t)
-			}
-		}
-		switch {
-		case len(r.Outside) == 0 && len(v.shape.Gates) > 0:
-			// Just taken: the asks it poses, by their full ids.
+		if asks := kind.Asks.Saw(v.k, gatesOf(len(v.shape.Gates))); asks != kind.NoAsk {
+			// The asks it poses, by their full ids.
+			sp := kind.Step.Begin(v.k)
 			for _, gate := range v.shape.Gates {
 				name, err := e.Asks.Name(r, gate)
 				if err != nil {
+					sp.Cancel()
 					return false, err
 				}
 				r.Outside = append(r.Outside, name)
 			}
 			t.put(r.Ref().At(), entity.Raw(r.payload()))
-			return e.commit(t)
-		case !decided:
+			did, err := e.commit(t)
+			if !did || err != nil {
+				sp.Cancel()
+				return false, err
+			}
+			kind.Outside.Set(v.k, kind.ToCreate)
+			if asks == kind.ManyAsks {
+				kind.RNew.Set(v.k, true)
+			}
+			sp.End()
+			return true, nil
+		}
+	} else {
+		if !v.ended() || !v.restEnded() {
 			return false, nil
 		}
 		for _, st := range v.out {
 			t.require(st.AsRead)
 		}
 		switch {
-		case yes:
+		case v.endedOK() && v.restOK():
 			how = Done
-		case denied:
+		case v.endedBad() || v.restBad():
 			how = Failed
 		default:
 			how = Cancelled // withdrawn for good: not a yes, and not a refusal either
 		}
-	case len(r.Outside) == 0:
-		how = Done // the position started nothing
-	case !v.out[0].Out.ended():
-		return false, nil
-	case v.out[0].Out == EndedDone:
-		how = Done
-	case v.out[0].Out == EndedFailed:
-		how = Failed
-	default:
-		how = Cancelled
 	}
 	next, more, err := v.shape.Next(r.At, how)
 	if err != nil {
 		return false, err
 	}
+	switch {
+	case how == Failed:
+		more = kind.HasDenied.Saw(v.k, more) // a refusal runs the rule's onDenied, where it has one
+	case how == Cancelled:
+		more = false // nothing follows a gate whose asks were withdrawn
+	case !more:
+		return false, fmt.Errorf("the rule %s has no action to go on to", r.Rev.Rule)
+	}
+	sp := kind.Step.Begin(v.k)
 	if !more {
 		if err := e.unmark(t, r); err != nil {
+			sp.Cancel()
 			return false, err
 		}
 		if err := e.remove(t, r); err != nil {
+			sp.Cancel()
 			return false, err
 		}
-		return e.commit(t)
+		did, err := e.commit(t)
+		if !did || err != nil {
+			sp.Cancel()
+			return false, err
+		}
+		kind.Rec.Set(v.k, false)
+		kind.Outside.Set(v.k, kind.None)
+		kind.RNew.Set(v.k, false)
+		kind.ROpen.Set(v.k, false)
+		kind.RHeld.Set(v.k, false)
+		kind.ROK.Set(v.k, false)
+		kind.RBad.Set(v.k, false)
+		kind.RCanc.Set(v.k, false)
+		sp.End()
+		return true, nil
 	}
-	ended := ""
-	if r.At != Gate && len(r.Outside) > 0 {
-		ended = r.Outside[0]
-	}
-	if err := e.dropTaskHolds(t, r); err != nil {
+	t.move(r, next, "", how, "")
+	did, err := e.commit(t)
+	if !did || err != nil {
+		sp.Cancel()
 		return false, err
 	}
-	if ended != "" && e.Chains != nil {
-		// A task of the firing's has ended: its chain goes no further (Chains).
-		e.mu.Lock()
-		e.pacingOf(r.ID()).timed = true
-		e.mu.Unlock()
-	}
-	t.move(r, next, ended, how, "")
-	did, err := e.commit(t)
-	if did && err == nil && r.At == Gate && how == Done {
+	kind.At.Set(v.k, kind.Action)
+	kind.InHook.Set(v.k, how == Failed)
+	kind.Outside.Set(v.k, kind.None)
+	kind.RNew.Set(v.k, false)
+	kind.ROpen.Set(v.k, false)
+	kind.RHeld.Set(v.k, false)
+	kind.ROK.Set(v.k, false)
+	kind.RBad.Set(v.k, false)
+	kind.RCanc.Set(v.k, false)
+	kind.Pending.Set(v.k, true)
+	sp.End()
+	if how == Done {
 		e.mu.Lock()
 		e.fired++
 		e.mu.Unlock()
 	}
-	return did, err
+	return true, nil
+}
+
+// gatesOf is what the model knows of how many asks a gate poses.
+func gatesOf(n int) kind.Gates {
+	switch n {
+	case 0:
+		return kind.NoAsk
+	case 1:
+		return kind.OneAsk
+	}
+	return kind.ManyAsks
 }
 
 // leave is Step for a record at an action: it has ended, or started nothing. What follows is
@@ -900,7 +987,10 @@ func (e *Engine) leave(v *view) (bool, error) {
 	t := v.asRecord()
 	if !more {
 		sp := kind.Step.Begin(v.k)
-		e.unmark(t, r)
+		if err := e.unmark(t, r); err != nil {
+			sp.Cancel()
+			return false, err
+		}
 		if err := e.remove(t, r); err != nil {
 			sp.Cancel()
 			return false, err
@@ -1319,26 +1409,12 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 	if !v.stands(ok) || v.isCovered() || v.isCancelled() {
 		return false, nil
 	}
-	// The gate's second ask is a step of its own in the model.
-	if i > 0 {
-		if !v.toCreate2(i) {
-			return false, nil
-		}
-		sp := kind.Create2.Begin(v.k)
-		made, err := e.create(v, i)
-		if err != nil || !made {
-			sp.Cancel()
-			return made, err
-		}
-		kind.Outside2.Set(v.k, kind.Created)
-		sp.End()
-		return true, nil
-	}
-	if !v.toCreate() {
+	// Any ask of a gate is the ask the model follows.
+	if !v.toCreate(i) {
 		return false, nil
 	}
 	sp := kind.Create.Begin(v.k)
-	made, err := e.create(v, 0)
+	made, err := e.create(v, i)
 	if err != nil || !made {
 		sp.Cancel()
 		return made, err

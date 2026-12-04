@@ -16,6 +16,9 @@ func TestTheDesign(t *testing.T) {
 // Each way the design was once written wrong breaks what it should, and
 // nothing else: so the search looks where it is meant to.
 func TestTheSearchLooks(t *testing.T) {
+	if lp.On {
+		t.Skip("built for a proof, the design has nothing wrong to set")
+	}
 	for _, c := range []struct {
 		name string
 		w    Wrong
@@ -57,7 +60,7 @@ func search(t *testing.T) (broken []string) {
 		}
 	}
 	dead := slices.DeleteFunc(r.Dead, func(n string) bool {
-		return (n == "Unack" && !wrong.AckCanBeRemoved) || (n == "AskAgain" && !wrong.NoRunnerOnRecord)
+		return (n == "Unack" && !wrongs().AckCanBeRemoved) || (n == "AskAgain" && !wrongs().NoRunnerOnRecord)
 	})
 	if len(dead) > 0 {
 		broken = append(broken, "steps never possible")
@@ -84,7 +87,7 @@ func search(t *testing.T) (broken []string) {
 		if !s.Quiet() {
 			// a lift, the store taking the rule's writes, a task's or an
 			// ask's end, or another firing giving up the hold
-			named := s.held() || s.Refused || s.Out == InHand || s.Out2 == InHand || (s.Owed && s.HoldOther)
+			named := s.held() || s.Refused || s.Out == InHand || s.ROpen || (s.Owed && s.HoldOther)
 			if _, ok := can(s, EngineSteps); !ok && !named {
 				if stuck == 0 {
 					broken = append(broken, "stuck")

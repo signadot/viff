@@ -22,6 +22,15 @@ const (
 	Action
 )
 
+// Gates is how many asks the rule's gate poses.
+type Gates uint8
+
+const (
+	NoAsk Gates = iota
+	OneAsk
+	ManyAsks
+)
+
 // Nxt is what the rule's shape says follows the action the record is at, when
 // that ends done.
 type Nxt uint8
@@ -63,14 +72,24 @@ type Firing struct {
 	HasCanc bool // the shape: where it is has an onCancelled
 	Spawns  bool // the shape: where it is starts a task
 	Out     Out
-	Out2    Out  // the gate's second ask; none anywhere else
-	Runner  bool // the task's record names the runner it was given to
-	Holding bool // the record has the hold
-	Pending bool // the record carries writes for where it is
-	Acked   bool // the subject carries the mark that those writes were made
-	Skipped bool // the mark says the patch could not be worked out: trouble, and nothing to derive
-	DNow    bool // engine memory: it has made this position's derives since it started
-	Canc    bool // where it is, is that position's onCancelled
+	// The gate's other asks, however many: whether some one of them is in each state. The
+	// model follows one ask of the gate, any one, as Out; of the others it keeps this much
+	// and no count. None anywhere but at the gate.
+	RNew      bool // to create
+	ROpen     bool // created, put or not
+	RHeld     bool
+	ROK       bool
+	RBad      bool
+	RCanc     bool
+	Asks      Gates // the shape: how many asks its gate poses
+	HasDenied bool  // the shape: the rule has an onDenied
+	Runner    bool  // the task's record names the runner it was given to
+	Holding   bool  // the record has the hold
+	Pending   bool  // the record carries writes for where it is
+	Acked     bool  // the subject carries the mark that those writes were made
+	Skipped   bool  // the mark says the patch could not be worked out: trouble, and nothing to derive
+	DNow      bool  // engine memory: it has made this position's derives since it started
+	Canc      bool  // where it is, is that position's onCancelled
 
 	HoldOther bool // another firing of this rule about this subject has it
 	Owed      bool // a match was turned away by a hold
@@ -86,7 +105,7 @@ type Firing struct {
 	S0        uint8 // the gate's first ask created
 	Asked     bool  // the gate's first ask was created
 	Through   bool  // a hook's writes were made and its task created
-	S0b       uint8 // the gate's second ask created
+	Ungated   bool  // it left a gate that asks nothing
 	Der       bool  // this position's derives have been made
 	NoDer     bool  // a position was started with its derives never made
 	Unallowed bool  // the action was begun with an ask not allowed
@@ -125,11 +144,18 @@ var (
 	Rec       = lp.Store(Firings, func(s *Firing) *bool { return &s.Rec })
 	At        = lp.Store(Firings, func(s *Firing) *Pos { return &s.At })
 	Outside   = lp.Store(Firings, func(s *Firing) *Out { return &s.Out })
-	Outside2  = lp.Store(Firings, func(s *Firing) *Out { return &s.Out2 })
+	RNew      = lp.Store(Firings, func(s *Firing) *bool { return &s.RNew })
+	ROpen     = lp.Store(Firings, func(s *Firing) *bool { return &s.ROpen })
+	RHeld     = lp.Store(Firings, func(s *Firing) *bool { return &s.RHeld })
+	ROK       = lp.Store(Firings, func(s *Firing) *bool { return &s.ROK })
+	RBad      = lp.Store(Firings, func(s *Firing) *bool { return &s.RBad })
+	RCanc     = lp.Store(Firings, func(s *Firing) *bool { return &s.RCanc })
+	Asks      = lp.OutsideFact(Firings, func(s *Firing) *Gates { return &s.Asks })
+	HasDenied = lp.OutsideFact(Firings, func(s *Firing) *bool { return &s.HasDenied })
+	Ungated   = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Ungated })
 	Runner    = lp.Store(Firings, func(s *Firing) *bool { return &s.Runner })
 	Skipped   = lp.Store(Firings, func(s *Firing) *bool { return &s.Skipped })
 	DNow      = lp.Disposable(Firings, Engine, func(s *Firing) *bool { return &s.DNow })
-	S0b       = lp.GhostFact(Firings, func(s *Firing) *uint8 { return &s.S0b })
 	Der       = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Der })
 	NoDer     = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.NoDer })
 	Unallowed = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Unallowed })
@@ -159,47 +185,56 @@ var (
 	Late      = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Late })
 
 	// The engine's.
-	Take         = lp.NewStep(Firings, Engine, (*Firing).Take)
-	TakeOwed     = lp.NewStep(Firings, Engine, (*Firing).TakeOwed)
-	Step         = lp.NewStep(Firings, Engine, (*Firing).Step)
-	Write        = lp.NewStep(Firings, Engine, (*Firing).Write)
-	Skip         = lp.NewStep(Firings, Engine, (*Firing).Skip)
-	Derive       = lp.NewStep(Firings, Engine, (*Firing).Derive)
-	Create2      = lp.NewStep(Firings, Engine, (*Firing).Create2)
-	Place        = lp.NewStep(Firings, Engine, (*Firing).Place)
-	Ask2         = lp.NewStep(Firings, Engine, (*Firing).Ask2)
-	AskAgain     = lp.NewStep(Firings, Engine, (*Firing).AskAgain)
-	Repose       = lp.NewStep(Firings, Engine, (*Firing).Repose)
-	Hold         = lp.NewStep(Firings, Engine, (*Firing).Hold)
-	Start        = lp.NewStep(Firings, Engine, (*Firing).Start)
-	StartRefused = lp.NewStep(Firings, Engine, (*Firing).StartRefused)
-	Create       = lp.NewStep(Firings, Engine, (*Firing).Create)
-	Ask          = lp.NewStep(Firings, Engine, (*Firing).Ask)
-	EndCancelled = lp.NewStep(Firings, Engine, (*Firing).EndCancelled)
-	FinishCancel = lp.NewStep(Firings, Engine, (*Firing).FinishCancel)
-	EngineSteps  = []string{"Take", "TakeOwed", "Step", "Write", "Skip", "Derive", "Start", "StartRefused",
-		"Create", "Create2", "Place", "Ask", "Ask2", "Hold", "Repose", "EndCancelled", "FinishCancel"}
+	Take           = lp.NewStep(Firings, Engine, (*Firing).Take)
+	TakeOwed       = lp.NewStep(Firings, Engine, (*Firing).TakeOwed)
+	Step           = lp.NewStep(Firings, Engine, (*Firing).Step)
+	Write          = lp.NewStep(Firings, Engine, (*Firing).Write)
+	Skip           = lp.NewStep(Firings, Engine, (*Firing).Skip)
+	Derive         = lp.NewStep(Firings, Engine, (*Firing).Derive)
+	Place          = lp.NewStep(Firings, Engine, (*Firing).Place)
+	AskAgain       = lp.NewStep(Firings, Engine, (*Firing).AskAgain)
+	Repose         = lp.NewStep(Firings, Engine, (*Firing).Repose)
+	CreateRest     = lp.NewStep(Firings, Engine, (*Firing).CreateRest)
+	CreateRestLast = lp.NewStep(Firings, Engine, (*Firing).CreateRestLast)
+	HoldRest       = lp.NewStep(Firings, Engine, (*Firing).HoldRest)
+	HoldRestLast   = lp.NewStep(Firings, Engine, (*Firing).HoldRestLast)
+	ReposeRest     = lp.NewStep(Firings, Engine, (*Firing).ReposeRest)
+	ReposeRestLast = lp.NewStep(Firings, Engine, (*Firing).ReposeRestLast)
+	Hold           = lp.NewStep(Firings, Engine, (*Firing).Hold)
+	Start          = lp.NewStep(Firings, Engine, (*Firing).Start)
+	StartRefused   = lp.NewStep(Firings, Engine, (*Firing).StartRefused)
+	Create         = lp.NewStep(Firings, Engine, (*Firing).Create)
+	Ask            = lp.NewStep(Firings, Engine, (*Firing).Ask)
+	EndCancelled   = lp.NewStep(Firings, Engine, (*Firing).EndCancelled)
+	FinishCancel   = lp.NewStep(Firings, Engine, (*Firing).FinishCancel)
+	EngineSteps    = []string{"Take", "TakeOwed", "Step", "Write", "Skip", "Derive", "Start", "StartRefused",
+		"Create", "CreateRest", "CreateRestLast", "Place", "Ask", "Hold", "HoldRest", "HoldRestLast", "Repose", "ReposeRest", "ReposeRestLast", "EndCancelled", "FinishCancel"}
 	CancelledSteps = []string{"EndCancelled", "FinishCancel", "Write", "Derive", "Start"}
 
 	// Everybody else's.
-	Match        = lp.Assumed(Firings, (*Firing).Match)
-	Unmatch      = lp.Assumed(Firings, (*Firing).Unmatch)
-	EndsOK       = lp.Assumed(Firings, (*Firing).EndsOK)
-	EndsBad      = lp.Assumed(Firings, (*Firing).EndsBad)
-	EndsCancel   = lp.Assumed(Firings, (*Firing).EndsCancel)
-	EndsOK2      = lp.Assumed(Firings, (*Firing).EndsOK2)
-	EndsBad2     = lp.Assumed(Firings, (*Firing).EndsBad2)
-	EndsCancel2  = lp.Assumed(Firings, (*Firing).EndsCancel2)
-	OtherGivesUp = lp.Assumed(Firings, (*Firing).OtherGivesUp)
-	Suspend      = lp.Assumed(Firings, (*Firing).Suspend)
-	Lift         = lp.Assumed(Firings, (*Firing).Lift)
-	Cancel       = lp.Assumed(Firings, (*Firing).Cancel)
-	Refuse       = lp.Assumed(Firings, (*Firing).Refuse)
-	Allow        = lp.Assumed(Firings, (*Firing).Allow)
-	Unack        = lp.Assumed(Firings, (*Firing).Unack)
-	ShapeNext    = lp.Assumed(Firings, (*Firing).ShapeNext)
-	ShapeCanc    = lp.Assumed(Firings, (*Firing).ShapeCanc)
-	ShapeSpawns  = lp.Assumed(Firings, (*Firing).ShapeSpawns)
+	Match          = lp.Assumed(Firings, (*Firing).Match)
+	Unmatch        = lp.Assumed(Firings, (*Firing).Unmatch)
+	EndsOK         = lp.Assumed(Firings, (*Firing).EndsOK)
+	EndsBad        = lp.Assumed(Firings, (*Firing).EndsBad)
+	EndsCancel     = lp.Assumed(Firings, (*Firing).EndsCancel)
+	OtherGivesUp   = lp.Assumed(Firings, (*Firing).OtherGivesUp)
+	Suspend        = lp.Assumed(Firings, (*Firing).Suspend)
+	Lift           = lp.Assumed(Firings, (*Firing).Lift)
+	Cancel         = lp.Assumed(Firings, (*Firing).Cancel)
+	Refuse         = lp.Assumed(Firings, (*Firing).Refuse)
+	Allow          = lp.Assumed(Firings, (*Firing).Allow)
+	Unack          = lp.Assumed(Firings, (*Firing).Unack)
+	ShapeNext      = lp.Assumed(Firings, (*Firing).ShapeNext)
+	ShapeAsks      = lp.Assumed(Firings, (*Firing).ShapeAsks)
+	ShapeDenied    = lp.Assumed(Firings, (*Firing).ShapeDenied)
+	RestOK         = lp.Assumed(Firings, (*Firing).RestOK)
+	RestOKLast     = lp.Assumed(Firings, (*Firing).RestOKLast)
+	RestBad        = lp.Assumed(Firings, (*Firing).RestBad)
+	RestBadLast    = lp.Assumed(Firings, (*Firing).RestBadLast)
+	RestCancel     = lp.Assumed(Firings, (*Firing).RestCancel)
+	RestCancelLast = lp.Assumed(Firings, (*Firing).RestCancelLast)
+	ShapeCanc      = lp.Assumed(Firings, (*Firing).ShapeCanc)
+	ShapeSpawns    = lp.Assumed(Firings, (*Firing).ShapeSpawns)
 )
 
 func bump(n *uint8) {
@@ -209,22 +244,25 @@ func bump(n *uint8) {
 }
 
 func (s *Firing) create() {
-	s.Rec, s.At, s.Out, s.Out2, s.Holding = true, Gate, None, None, true
-	s.InHook, s.W, s.S, s.K, s.S0, s.S0b, s.Asked, s.Through = false, 0, 0, 0, 0, 0, false, false
+	s.noRest()
+	s.Rec, s.At, s.Out, s.Holding = true, Gate, None, true
+	s.InHook, s.W, s.S, s.K, s.S0, s.Asked, s.Through, s.Ungated = false, 0, 0, 0, 0, false, false, false
 }
 
 func (s *Firing) remove() {
 	if s.Holding {
 		s.giveUp()
 	}
-	s.Rec, s.At, s.InHook, s.Out, s.Out2, s.Runner = false, Gate, false, None, None, false
+	s.noRest()
+	s.Rec, s.At, s.InHook, s.Out, s.Runner = false, Gate, false, None, false
+	s.shapeless()
 	s.Pending, s.Acked, s.Canc = false, false, false
 	s.Skipped, s.DNow, s.Der = false, false, false
 }
 
 func (s *Firing) giveUp() {
 	s.Holding = false
-	if wrong.OwedDiesWithHold {
+	if wrongs().OwedDiesWithHold {
 		s.Owed = false
 	}
 }
@@ -238,13 +276,38 @@ func open(o Out) bool { return o == Created || o == InHand }
 // withdrew decides nothing.
 func (s *Firing) verdict() (yes, decided bool) {
 	switch {
-	case !s.Matches && !wrong.NoRecheckAtGate:
+	case !s.Matches && !wrongs().NoRecheckAtGate:
 		return false, true
-	case wrong.GateLeavesOnFirst && (s.Out == EndedOK || s.Out2 == EndedOK):
+	case wrongs().GateLeavesOnFirst && (s.Out == EndedOK || s.ROK):
 		return true, true
 	}
-	return s.Out == EndedOK && s.Out2 == EndedOK, s.Out >= EndedOK && s.Out2 >= EndedOK
+	return s.Out == EndedOK && s.restOK(), s.Out >= EndedOK && s.restEnded()
 }
+
+// denied: some ask of the gate was refused.
+func (s *Firing) denied() bool { return s.Out == EndedBad || s.RBad }
+
+// rest: one of the other asks goes from one state to another; last says it
+// was the only one in the state it leaves.
+func (s *Firing) rest(from, to *bool, last bool) bool {
+	if !s.Rec || !*from {
+		return false
+	}
+	if last {
+		*from = false
+	}
+	*to = true
+	return true
+}
+
+func (s *Firing) noRest() {
+	s.RNew, s.ROpen, s.RHeld, s.ROK, s.RBad, s.RCanc = false, false, false, false, false, false
+}
+
+// others: the gate has other asks. restEnded: every one has ended. restOK: every one was allowed.
+func (s *Firing) others() bool    { return s.RNew || s.ROpen || s.RHeld || s.ROK || s.RBad || s.RCanc }
+func (s *Firing) restEnded() bool { return !s.RNew && !s.ROpen && !s.RHeld }
+func (s *Firing) restOK() bool    { return s.restEnded() && !s.RBad && !s.RCanc }
 
 // ended: what the record waits on where it is has ended. At the gate that is
 // the verdict being decided.
@@ -256,7 +319,7 @@ func (s *Firing) ended() bool {
 	return s.Out >= EndedOK
 }
 func (s *Firing) due() bool {
-	return s.Rec && !s.Pending && ((s.Out == None && s.Out2 == None) || s.ended())
+	return s.Rec && !s.Pending && ((s.Out == None && !s.others()) || s.ended())
 }
 
 // held: a suspension holds it. A record at an onCancelled, under a cancelled
@@ -266,11 +329,19 @@ func (s *Firing) held() bool { return s.Susp && !(s.Cancelled && s.Canc) }
 // stopped: its revision is cancelled, and it is not at an onCancelled.
 func (s *Firing) stopped() bool { return s.Cancelled && !s.Canc }
 
+// shapeless: what was supposed of the rule's shape where the record was says
+// nothing of where it is now.
+func (s *Firing) shapeless() {
+	s.Asks, s.HasDenied, s.Next, s.HasCanc, s.Spawns = NoAsk, false, NoNext, false, false
+}
+
 // move puts the record at an action: a position of its own, with nothing yet
 // written or started there.
 func (s *Firing) move(p Pos, canc bool) {
 	s.W, s.S, s.K = 0, 0, 0
-	s.At, s.Canc, s.Out, s.Out2, s.Runner, s.Pending, s.Acked = p, canc, None, None, false, true, false
+	s.shapeless()
+	s.noRest()
+	s.At, s.Canc, s.Out, s.Runner, s.Pending, s.Acked = p, canc, None, false, true, false
 	s.Skipped, s.DNow, s.Der = false, false, false
 }
 
@@ -317,7 +388,39 @@ func (s *Firing) ShapeNext() bool {
 	if !s.Rec || s.At != Action || s.Canc {
 		return false
 	}
-	s.Next = (s.Next + 1) % 3
+	switch s.Next {
+	case NoNext:
+		s.Next = NextElem
+	case NextElem:
+		s.Next = NextHook
+	default:
+		s.Next = NoNext
+	}
+	return true
+}
+
+// ShapeAsks, ShapeDenied: how many asks the gate poses, and whether a refusal
+// runs anything.
+func (s *Firing) ShapeAsks() bool {
+	if !s.Rec || s.At != Gate || s.Out != None {
+		return false
+	}
+	switch s.Asks {
+	case NoAsk:
+		s.Asks = OneAsk
+	case OneAsk:
+		s.Asks = ManyAsks
+	default:
+		s.Asks = NoAsk
+	}
+	return true
+}
+
+func (s *Firing) ShapeDenied() bool {
+	if !s.Rec || s.At != Gate {
+		return false
+	}
+	s.HasDenied = !s.HasDenied
 	return true
 }
 
@@ -343,18 +446,24 @@ func (s *Firing) ShapeCanc() bool {
 // was allowed and the subject still matches; the same commit withdraws the
 // asks still open.
 func (s *Firing) Step() bool {
-	if !s.due() || s.Susp || s.Canc || (s.Cancelled && !wrong.CancelReadNotRequired) {
+	if !s.due() || s.Susp || s.Canc || (s.Cancelled && !wrongs().CancelReadNotRequired) {
 		return false
 	}
-	if s.At == Gate && (s.Out != None || s.Out2 != None) {
+	if s.At == Gate && s.Out != None {
 		yes, _ := s.verdict()
 		if !yes {
+			// A refusal runs the rule's onDenied, where it has one and the subject still matches.
+			if s.Matches && s.denied() && s.HasDenied {
+				s.InHook = true
+				s.move(Action, false)
+				return true
+			}
 			s.remove()
 			return true
 		}
 		s.Stale = s.Stale || !s.Matches
-		s.Unallowed = s.Out != EndedOK || s.Out2 != EndedOK
-		s.Dangling = s.Dangling || open(s.Out) || open(s.Out2)
+		s.Unallowed = s.Out != EndedOK || !s.restOK()
+		s.Dangling = s.Dangling || open(s.Out) || s.ROpen
 		s.move(Action, false)
 		return true
 	}
@@ -375,7 +484,7 @@ func (s *Firing) Step() bool {
 	}
 	// At the gate, just taken.
 	if !s.Matches {
-		if wrong.NoRecheckAtGate {
+		if wrongs().NoRecheckAtGate {
 			s.Stale = true
 			s.move(Action, false)
 			return true
@@ -383,7 +492,15 @@ func (s *Firing) Step() bool {
 		s.remove()
 		return true
 	}
-	s.Out, s.Out2 = ToCreate, ToCreate
+	switch s.Asks {
+	case NoAsk:
+		s.Ungated = true
+		s.move(Action, false)
+	case OneAsk:
+		s.Out = ToCreate
+	default:
+		s.Out, s.RNew = ToCreate, true
+	}
 	return true
 }
 
@@ -395,10 +512,10 @@ func (s *Firing) Write() bool {
 	if !s.Rec || !s.Pending || s.Refused || s.held() {
 		return false
 	}
-	if s.Acked && !wrong.NoAcknowledgement {
+	if s.Acked && !wrongs().NoAcknowledgement {
 		return false
 	}
-	if s.stopped() && !wrong.CancelReadNotRequired {
+	if s.stopped() && !wrongs().CancelReadNotRequired {
 		return false
 	}
 	s.Late = s.Late || s.stopped()
@@ -425,7 +542,7 @@ func (s *Firing) Derive() bool {
 	if !s.Rec || !s.Pending || !s.Acked || s.Skipped || s.DNow || s.Refused || s.held() {
 		return false
 	}
-	if s.stopped() && !wrong.CancelReadNotRequired {
+	if s.stopped() && !wrongs().CancelReadNotRequired {
 		return false
 	}
 	s.Late = s.Late || s.stopped()
@@ -434,7 +551,7 @@ func (s *Firing) Derive() bool {
 }
 
 func (s *Firing) startable() bool {
-	return s.Rec && s.Pending && s.Acked && (s.DNow || s.Skipped || wrong.StartWithoutDerives) && !s.held() && !s.stopped()
+	return s.Rec && s.Pending && s.Acked && (s.DNow || s.Skipped || wrongs().StartWithoutDerives) && !s.held() && !s.stopped()
 }
 
 // Start: the patch is marked made and the derives are made. One system
@@ -494,15 +611,33 @@ func (s *Firing) Create() bool {
 	return true
 }
 
-// Create2: the gate's second ask is made.
-func (s *Firing) Create2() bool {
-	if !s.Rec || s.Out2 != ToCreate || s.Susp || s.Cancelled {
-		return false
-	}
-	bump(&s.S0b)
-	s.Out2 = Created
-	return true
+// CreateRest: another of the gate's asks is made.
+func (s *Firing) CreateRest() bool {
+	return !s.Susp && !s.Cancelled && s.rest(&s.RNew, &s.ROpen, false)
 }
+func (s *Firing) CreateRestLast() bool {
+	return !s.Susp && !s.Cancelled && s.rest(&s.RNew, &s.ROpen, true)
+}
+
+// HoldRest, ReposeRest: Hold and Repose, of another of the gate's asks.
+func (s *Firing) HoldRest() bool { return s.Susp && !s.Cancelled && s.rest(&s.ROpen, &s.RHeld, false) }
+func (s *Firing) HoldRestLast() bool {
+	return s.Susp && !s.Cancelled && s.rest(&s.ROpen, &s.RHeld, true)
+}
+func (s *Firing) ReposeRest() bool {
+	return !s.Susp && !s.Cancelled && s.Matches && s.rest(&s.RHeld, &s.ROpen, false)
+}
+func (s *Firing) ReposeRestLast() bool {
+	return !s.Susp && !s.Cancelled && s.Matches && s.rest(&s.RHeld, &s.ROpen, true)
+}
+
+// The others' ends, as the world makes them.
+func (s *Firing) RestOK() bool         { return !s.Susp && s.rest(&s.ROpen, &s.ROK, false) }
+func (s *Firing) RestOKLast() bool     { return !s.Susp && s.rest(&s.ROpen, &s.ROK, true) }
+func (s *Firing) RestBad() bool        { return s.rest(&s.ROpen, &s.RBad, false) }
+func (s *Firing) RestBadLast() bool    { return s.rest(&s.ROpen, &s.RBad, true) }
+func (s *Firing) RestCancel() bool     { return s.rest(&s.ROpen, &s.RCanc, false) }
+func (s *Firing) RestCancelLast() bool { return s.rest(&s.ROpen, &s.RCanc, true) }
 
 // Place: the runner the task is given to is written on the task's record,
 // before it is asked. A record that says running and names no runner is a
@@ -521,18 +656,10 @@ func (s *Firing) Ask() bool {
 	if !s.Rec || s.Out != Created || s.Susp || s.Cancelled {
 		return false
 	}
-	if s.At != Gate && !s.Runner && !wrong.NoRunnerOnRecord {
+	if s.At != Gate && !s.Runner && !wrongs().NoRunnerOnRecord {
 		return false
 	}
 	s.Out = InHand
-	return true
-}
-
-func (s *Firing) Ask2() bool {
-	if !s.Rec || s.Out2 != Created || s.Susp || s.Cancelled {
-		return false
-	}
-	s.Out2 = InHand
 	return true
 }
 
@@ -553,14 +680,10 @@ func (s *Firing) Hold() bool {
 	if !s.Rec || s.At != Gate || !s.Susp || s.Cancelled {
 		return false
 	}
-	switch {
-	case open(s.Out):
-		s.Out = Held
-	case open(s.Out2):
-		s.Out2 = Held
-	default:
+	if !open(s.Out) {
 		return false
 	}
+	s.Out = Held
 	return true
 }
 
@@ -570,14 +693,10 @@ func (s *Firing) Repose() bool {
 	if !s.Rec || s.At != Gate || s.Susp || s.Cancelled || !s.Matches {
 		return false
 	}
-	switch {
-	case s.Out == Held:
-		s.Out = Created
-	case s.Out2 == Held:
-		s.Out2 = Created
-	default:
+	if s.Out != Held {
 		return false
 	}
+	s.Out = Created
 	return true
 }
 
@@ -585,17 +704,17 @@ func (s *Firing) Repose() bool {
 // ended cancelled: it obeyed the ask to cancel, or the time limit passed and
 // the system wrote the end.
 func (s *Firing) EndCancelled() bool {
-	if !s.Rec || !s.Cancelled || (!open(s.Out) && !open(s.Out2)) {
+	if !s.Rec || !s.Cancelled || (!open(s.Out) && !s.ROpen) {
 		return false
 	}
-	if wrong.SuspensionBeforeCancel && s.Susp {
+	if wrongs().SuspensionBeforeCancel && s.Susp {
 		return false
 	}
 	if open(s.Out) {
 		s.Out = EndedCancelled
 	}
-	if open(s.Out2) {
-		s.Out2 = EndedCancelled
+	if s.ROpen {
+		s.ROpen, s.RCanc = false, true
 	}
 	return true
 }
@@ -605,10 +724,10 @@ func (s *Firing) EndCancelled() bool {
 // position's onCancelled, where it has one and nothing ended some other way;
 // else removes it.
 func (s *Firing) FinishCancel() bool {
-	if !s.Rec || !s.stopped() || open(s.Out) || open(s.Out2) {
+	if !s.Rec || !s.stopped() || open(s.Out) || s.ROpen {
 		return false
 	}
-	if wrong.SuspensionBeforeCancel && s.Susp {
+	if wrongs().SuspensionBeforeCancel && s.Susp {
 		return false
 	}
 	if (s.Out == None || s.Out == ToCreate || s.Out == EndedCancelled) && s.At == Action && s.HasCanc {
@@ -665,30 +784,6 @@ func (s *Firing) EndsCancel() bool {
 	return true
 }
 
-func (s *Firing) EndsOK2() bool {
-	if s.Out2 != InHand || s.Susp {
-		return false
-	}
-	s.Out2 = EndedOK
-	return true
-}
-
-func (s *Firing) EndsBad2() bool {
-	if s.Out2 != InHand {
-		return false
-	}
-	s.Out2 = EndedBad
-	return true
-}
-
-func (s *Firing) EndsCancel2() bool {
-	if !open(s.Out2) {
-		return false
-	}
-	s.Out2 = EndedCancelled
-	return true
-}
-
 func (s *Firing) OtherGivesUp() bool {
 	if !s.HoldOther {
 		return false
@@ -705,7 +800,7 @@ func (s *Firing) Allow() bool   { was := s.Refused; s.Refused = false; return wa
 
 // Unack: somebody who may write the subject removes the mark.
 func (s *Firing) Unack() bool {
-	if !wrong.AckCanBeRemoved || !s.Acked {
+	if !wrongs().AckCanBeRemoved || !s.Acked {
 		return false
 	}
 	s.Acked = false
@@ -720,13 +815,14 @@ func Model() lp.Model[Firing] {
 	return lp.Model[Firing]{
 		Name: "a firing obligation, as one record",
 		Init: Firing{Up: true},
-		Facts: []lp.AnyFact[Firing]{Up, Behind, Matches, Rec, At, Outside, Outside2, Runner, Holding, Pending, Acked,
-			Skipped, DNow, Canc, HoldOther, Owed, Susp, Cancelled, Refused, InHook, Next, HasCanc, Spawns, W, S, K, S0, S0b, Asked, Through,
+		Facts: []lp.AnyFact[Firing]{Up, Behind, Matches, Rec, At, Outside, RNew, ROpen, RHeld, ROK, RBad, RCanc, Asks, HasDenied, Ungated, Runner, Holding, Pending, Acked,
+			Skipped, DNow, Canc, HoldOther, Owed, Susp, Cancelled, Refused, InHook, Next, HasCanc, Spawns, W, S, K, S0, Asked, Through,
 			Der, NoDer, Unallowed, Dangling, TwoRuns, Turned, Stale, Late},
-		Steps: lp.Steps(Take, TakeOwed, Step, Write, Skip, Derive, Start, StartRefused, Create, Create2, Place, Ask, Ask2,
-			AskAgain, Hold, Repose, EndCancelled, FinishCancel),
-		Assumes: lp.Steps(Match, Unmatch, EndsOK, EndsBad, EndsCancel, EndsOK2, EndsBad2, EndsCancel2, OtherGivesUp,
-			Suspend, Lift, Cancel, Refuse, Allow, Unack, ShapeNext, ShapeCanc, ShapeSpawns),
+		Steps: lp.Steps(Take, TakeOwed, Step, Write, Skip, Derive, Start, StartRefused, Create, CreateRest, CreateRestLast,
+			Place, Ask, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, FinishCancel),
+		Assumes: lp.Steps(Match, Unmatch, EndsOK, EndsBad, EndsCancel, RestOK, RestOKLast, RestBad, RestBadLast, RestCancel,
+			RestCancelLast, OtherGivesUp, Suspend, Lift, Cancel, Refuse, Allow, Unack, ShapeNext, ShapeCanc, ShapeSpawns,
+			ShapeAsks, ShapeDenied),
 		Always: []lp.Statement[Firing]{
 			{Name: "one holder", Holds: func(s Firing) bool { return !(s.Holding && s.HoldOther) }},
 			{Name: "a hold is a standing record's, until its hook has written", Holds: func(s Firing) bool {
@@ -736,10 +832,10 @@ func Model() lp.Model[Firing] {
 				return s.W <= 1
 			}},
 			{Name: "one task or ask per position", Holds: func(s Firing) bool {
-				return s.S0 <= 1 && s.S0b <= 1 && s.S <= 1
+				return s.S0 <= 1 && s.S <= 1
 			}},
 			{Name: "a task or ask belongs to a record", Holds: func(s Firing) bool {
-				return lp.Implies(s.Out != None || s.Out2 != None, s.Rec) && lp.Implies(s.Out2 != None, s.At == Gate) &&
+				return lp.Implies(s.Out != None, s.Rec) && lp.Implies(s.others(), s.At == Gate && s.Out != None) &&
 					lp.Implies(s.Runner, s.Out >= Created && s.At != Gate)
 			}},
 			{Name: "the action begins only if every ask was allowed, and none is left open", Holds: func(s Firing) bool {
@@ -751,10 +847,10 @@ func Model() lp.Model[Firing] {
 				return lp.Implies(s.Pending, s.Rec) && lp.Implies(s.Acked, s.Pending) && lp.Implies(s.Canc, s.Rec)
 			}},
 			{Name: "nothing is started while writes are pending", Holds: func(s Firing) bool {
-				return lp.Implies(s.Pending, s.Out == None && s.Out2 == None)
+				return lp.Implies(s.Pending, s.Out == None && !s.others())
 			}},
 			{Name: "an action is come to through the gate", Holds: func(s Firing) bool {
-				return lp.Implies(s.Rec && s.At == Action && !s.Canc, s.Asked)
+				return lp.Implies(s.Rec && s.At == Action && !s.Canc, s.Asked || s.Ungated)
 			}},
 			{Name: "a task is created after its position's writes", Holds: func(s Firing) bool {
 				return s.S <= s.W+s.K && s.W+s.K <= 1
@@ -769,7 +865,7 @@ func Model() lp.Model[Firing] {
 				return !s.Late
 			}},
 			{Name: "onCancelled writes at most where the walk had got", Holds: func(s Firing) bool {
-				return lp.Implies(s.Rec && s.Canc, s.Asked)
+				return lp.Implies(s.Rec && s.Canc, s.Asked || s.Ungated)
 			}},
 		},
 	}
@@ -777,7 +873,9 @@ func Model() lp.Model[Firing] {
 
 // AtGate and IsCreated are what the code reads of a position and of an
 // outside record where it reads less than the whole value.
-func AtGate(p Pos) bool           { return p == Gate }
+func AtGate(p Pos) bool   { return p == Gate }
+func HasEnded(o Out) bool { return o >= EndedOK }
+
 func IsNone(o Out) bool           { return o == None }
 func IsEndedOK(o Out) bool        { return o == EndedOK }
 func IsEndedBad(o Out) bool       { return o == EndedBad }
