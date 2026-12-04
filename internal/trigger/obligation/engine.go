@@ -818,6 +818,7 @@ func (e *Engine) gate(v *view) (bool, error) {
 			return false, err
 		}
 		kind.Rec.Set(v.k, false)
+		kind.Holding.Set(v.k, false)
 		kind.Outside.Set(v.k, kind.None)
 		kind.RNew.Set(v.k, false)
 		kind.ROpen.Set(v.k, false)
@@ -909,6 +910,7 @@ func (e *Engine) gate(v *view) (bool, error) {
 			return false, err
 		}
 		kind.Rec.Set(v.k, false)
+		kind.Holding.Set(v.k, false)
 		kind.Outside.Set(v.k, kind.None)
 		kind.RNew.Set(v.k, false)
 		kind.ROpen.Set(v.k, false)
@@ -1001,6 +1003,7 @@ func (e *Engine) leave(v *view) (bool, error) {
 			return false, err
 		}
 		kind.Rec.Set(v.k, false)
+		kind.Holding.Set(v.k, false)
 		kind.At.Set(v.k, kind.Gate)
 		kind.InHook.Set(v.k, false)
 		kind.Outside.Set(v.k, kind.None)
@@ -1309,8 +1312,17 @@ func (e *Engine) Derive(id string) (bool, error) {
 // hold is given up; after an onCancelled's the record is removed.
 func (e *Engine) Start(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || !v.r.Pending || v.held() || v.stopped() {
+	if err != nil {
 		return false, err
+	}
+	if !v.stands(ok) || !v.pending() {
+		return false, nil
+	}
+	// Held by a suspension, unless it is an onCancelled's under a cancelled revision; stopped
+	// by a cancelled revision, unless it is at an onCancelled.
+	covered, cancelled, atCanc := v.isCovered(), v.isCancelled(), v.atCanc()
+	if (covered && !(cancelled && atCanc)) || (cancelled && !atCanc) {
+		return false, nil
 	}
 	r := v.r
 	t := v.asRecord()
@@ -1318,57 +1330,92 @@ func (e *Engine) Start(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	switch {
-	case marked:
-		if entity.Str(mark, "trouble") == "" && ir.Uncomment(entity.Get(mark, "derives")) != nil {
+	// The writes are marked made: by the mark, or, where the patch removed the subject, by
+	// the subject's absence. Their derives are made: this engine made them, or there are none.
+	acked, trouble, derived := marked, false, true
+	if marked {
+		trouble = entity.Str(mark, "trouble") != ""
+		if !trouble && ir.Uncomment(entity.Get(mark, "derives")) != nil {
 			e.mu.Lock()
-			made := e.derived[e.derivedKey(r)]
+			derived = e.derived[e.derivedKey(r)]
 			e.mu.Unlock()
-			if !made {
-				return false, nil
-			}
 		}
 		t.require(entity.Require{At: r.markAt(), Pattern: entity.Present()})
-	default:
-		// No mark: the start is owed only where the patch removed the subject.
-		if _, stands, err := e.System.Get(r.Subject); err != nil || stands {
+	} else {
+		_, stands, err := e.System.Get(r.Subject)
+		if err != nil {
 			return false, err
 		}
-		if work, err := e.Rules.Work(r); err != nil || !work.Removes {
-			return false, err
+		if !stands {
+			work, err := e.Rules.Work(r)
+			if err != nil {
+				return false, err
+			}
+			acked = work.Removes
 		}
 		t.require(entity.Require{At: r.Subject.At(), Absent: true})
 	}
-	if r.At.Cancelling() {
+	if !kind.Acked.Saw(v.k, acked) {
+		return false, nil
+	}
+	if !kind.DNow.Saw(v.k, derived) && !kind.Skipped.Saw(v.k, trouble) {
+		return false, nil
+	}
+	if atCanc {
+		// After an onCancelled's writes the record is removed.
+		sp := kind.Start.Begin(v.k)
 		if err := e.unmark(t, r); err != nil {
+			sp.Cancel()
 			return false, err
 		}
 		if err := e.remove(t, r); err != nil {
+			sp.Cancel()
 			return false, err
 		}
-		return e.commit(t)
+		did, err := e.commit(t)
+		if !did || err != nil {
+			sp.Cancel()
+			return false, err
+		}
+		v.started0()
+		v.removed()
+		sp.End()
+		return true, nil
 	}
 	act, err := v.shape.At(r.At)
 	if err != nil {
 		return false, err
 	}
 	// The hold is given up by the commit that finds the first hook's patch marked made.
-	if r.Holding && r.At.Hook() {
+	hook := kind.InHook.Saw(v.k, r.At.Hook())
+	if r.Holding && hook {
 		if err := e.giveUp(t, r); err != nil {
 			return false, err
 		}
 		r.Holding = false
 	}
 	how, why, ended := Done, "", "" // ended: the refused task's record, which a hook reads as it reads any task that ended
-	if act.Spawns {
+	if kind.Spawns.Saw(v.k, act.Spawns) {
 		_, refused, err := e.Tasks.Spec(r)
 		if err != nil {
 			return false, err
 		}
 		if refused == "" {
+			sp := kind.Start.Begin(v.k)
 			r.Pending, r.Outside, r.Why = false, []string{r.TaskID()}, ""
 			t.put(r.Ref().At(), entity.Raw(r.payload()))
-			return e.commit(t)
+			did, err := e.commit(t)
+			if !did || err != nil {
+				sp.Cancel()
+				return false, err
+			}
+			v.started0()
+			if hook {
+				kind.Holding.Set(v.k, false)
+			}
+			kind.Outside.Set(v.k, kind.ToCreate)
+			sp.End()
+			return true, nil
 		}
 		// Refused: the task's record is left first, ended failed with the reason, so that
 		// the refusal is on record whether or not the rule has an onFailed to read it; then
@@ -1378,11 +1425,42 @@ func (e *Engine) Start(id string) (bool, error) {
 		}
 		how, why, ended = Failed, refused, r.TaskID()
 	}
+	// Nothing is started here: the same commit is the move to what follows, or the removal.
 	next, more, err := v.shape.Next(r.At, how)
 	if err != nil {
 		return false, err
 	}
-	if !more {
+	nk := kind.Next.Saw(v.k, nextKind(next, more))
+	// A refused start and a start of nothing are each a step of the model's.
+	if how == Failed {
+		sp := kind.StartRefused.Begin(v.k)
+		did, err := e.follow(t, r, next, nk, ended, how, why)
+		if !did || err != nil {
+			sp.Cancel()
+			return false, err
+		}
+		v.followed(nk, hook)
+		sp.End()
+	} else {
+		sp := kind.Start.Begin(v.k)
+		did, err := e.follow(t, r, next, nk, ended, how, why)
+		if !did || err != nil {
+			sp.Cancel()
+			return false, err
+		}
+		v.followed(nk, hook)
+		sp.End()
+	}
+	if why != "" {
+		e.troubled(r, why)
+	}
+	return true, nil
+}
+
+// follow commits the move to what follows the record's position, or its removal where
+// nothing does.
+func (e *Engine) follow(t *tx, r Record, next Pos, nk kind.Nxt, ended string, how Ended, why string) (bool, error) {
+	if nk == kind.NoNext {
 		if err := e.unmark(t, r); err != nil {
 			return false, err
 		}
@@ -1392,11 +1470,41 @@ func (e *Engine) Start(id string) (bool, error) {
 	} else {
 		t.move(r, next, ended, how, why)
 	}
-	did, err := e.commit(t)
-	if did && err == nil && why != "" {
-		e.troubled(r, why)
+	return e.commit(t)
+}
+
+// followed says what a start that is also the move leaves.
+func (v *view) followed(nk kind.Nxt, hook bool) {
+	v.started0()
+	if hook {
+		kind.Holding.Set(v.k, false)
 	}
-	return did, err
+	if nk == kind.NoNext {
+		v.removed()
+		return
+	}
+	kind.InHook.Set(v.k, nk == kind.NextHook)
+	kind.Pending.Set(v.k, true)
+}
+
+// started0 says what every start leaves: the record owes the position's writes no longer.
+func (v *view) started0() {
+	kind.Pending.Set(v.k, false)
+	kind.Acked.Set(v.k, false)
+	kind.Skipped.Set(v.k, false)
+	kind.DNow.Set(v.k, false)
+}
+
+// removed says what the removal of the record leaves.
+func (v *view) removed() {
+	kind.Rec.Set(v.k, false)
+	kind.At.Set(v.k, kind.Gate)
+	kind.InHook.Set(v.k, false)
+	kind.Canc.Set(v.k, false)
+	kind.Holding.Set(v.k, false)
+	kind.Outside.Set(v.k, kind.None)
+	kind.Runner.Set(v.k, false)
+	kind.Pending.Set(v.k, false)
 }
 
 // Create makes the i'th outside record the firing's record names, by its id, where it does not
