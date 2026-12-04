@@ -41,6 +41,8 @@ These pages say why a part is shaped the way it is.
 
 - [Architecture](platform/architecture.md): the parts of viff, the task seam, the data and
   failure model, the extension points and the deployment.
+- [How rules run](platform/engine.md): the queue and rule revisions, the firing obligation
+  record and the reconciler, a task's record, and how each is known to be right.
 - [Change events](change-events.md): why `Op` is `set`/`delete`, and what the entity grain
   costs.
 - [The store](reference/store.md): what the store guarantees.

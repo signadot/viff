@@ -61,7 +61,7 @@ func selectionQuery(r *http.Request) api.FlowSelect {
 
 // readSelection reads an act's body, refusing a task named beside anything else; false means
 // refused, having written the response.
-func readSelection(w http.ResponseWriter, r *http.Request) (api.FlowSelect, bool) {
+func (s *Server) readSelection(w http.ResponseWriter, r *http.Request) (api.FlowSelect, bool) {
 	var b api.FlowSelect
 	if err := codec.Read(r, &b); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -70,6 +70,13 @@ func readSelection(w http.ResponseWriter, r *http.Request) (api.FlowSelect, bool
 	if b.Task != "" && (b.Charter != "" || b.Subject != "" || b.Recursive) {
 		http.Error(w, usageTask, http.StatusBadRequest)
 		return b, false
+	}
+	if b.Task != "" {
+		id, ok := s.taskOfRequest(w, r, b.Task)
+		if !ok {
+			return b, false
+		}
+		b.Task = id
 	}
 	return b, true
 }
@@ -90,7 +97,11 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, usageTask, http.StatusBadRequest)
 			return
 		}
-		more, err := s.recordFlows(suspend.Suspension{}, sel.Task)
+		id, ok := s.taskOfRequest(w, r, sel.Task)
+		if !ok {
+			return
+		}
+		more, err := s.recordFlows(suspend.Suspension{}, id)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
@@ -153,7 +164,7 @@ var everything, _ = suspend.New(suspend.Every, suspend.Every, suspend.Every, fal
 // flowSuspend is `POST /flow/suspend`: a run held at its next boundary until `flow resume
 // --task`, or the durable suspension a charter and a subject name.
 func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}
@@ -219,7 +230,7 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 // flowResume is `POST /flow/resume`: the operator's hold on a run lifted, or the suspension a
 // charter and a subject name lifted, whoever holds it.
 func (s *Server) flowResume(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}
@@ -341,7 +352,7 @@ func (s *Server) controlledTask(w http.ResponseWriter, r *http.Request, id strin
 // CONTROL IS HELD over every task it reaches, asked of each before any is said to: one refused
 // refuses the whole of it, naming that task.
 func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}
@@ -413,7 +424,7 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 // flowCancel is `POST /flow/cancel`: one run cancelled. Cancelling everything a charter or a
 // subject selects has no spelling; a suspension, then a cancel per run, is that.
 func (s *Server) flowCancel(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}

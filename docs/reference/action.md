@@ -969,6 +969,9 @@ matched at commit 4480:
 | the third sequence step | `review.seq[2]` | `review.seq.2@demo.pr.1@12.4480` |
 | that step's failure branch | `review.seq[2].onFailed` | `review.seq.2.onFailed@demo.pr.1@12.4480` |
 
+A command takes a task by its id without the firing, `review.onDone@demo.pr.1`: that names
+the live task, or the task of the latest firing where none is live.
+
 The chain addresses the action, and does not name it privately. So the chain is deterministic.
 
 | Use | What the deterministic chain gives |
