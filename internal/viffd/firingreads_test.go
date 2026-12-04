@@ -1,6 +1,7 @@
 package viffd
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -145,7 +146,12 @@ rules:
 		t.Errorf("the listing after the correction still says trouble: %s", oneLine(listing))
 	}
 	if st := statusOf(t, ts); st.Firings != nil || st.Fired != 3 {
-		t.Errorf("status after the correction: fired %d, firings %+v; want 3 fired and none failed", st.Fired, st.Firings)
+		// The marks say which rule fired about which subject, and at which commit it matched.
+		marks := func(at ...string) string {
+			return oneLine(fmt.Sprint(entity.ToObj(entity.Get(entity.Get(mustGet(t, system, entity.RefAt(at...)), "@sys"), "charter"))))
+		}
+		t.Errorf("status after the correction: fired %d, firings %+v; want 3 fired and none failed\nthe marks on demo.odd.2: %s\nthe marks on demo.pr.1: %s",
+			st.Fired, st.Firings, marks("demo", "odd", "2"), marks("demo", "pr", "1"))
 	}
 
 	// An address with schedules and no rule has its node in the tree; and a rule that a

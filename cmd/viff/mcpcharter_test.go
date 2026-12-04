@@ -181,6 +181,7 @@ func TestTheSchemaToolPrintsWhatTheCLIPrints(t *testing.T) {
 // THE FLOW READS ANSWER WHAT `viff flow` AND `viff flow show` PRINT.
 func TestTheFlowReadsPrintWhatTheCLIPrints(t *testing.T) {
 	serveAsking(t)
+	installSync(t) // a suspension holds the rules standing when it is placed: the rule stands first
 	if _, err := runCLI(t, "data", "demo", "pr", "1", "--put", "{stage: open}"); err != nil {
 		t.Fatal(err)
 	}

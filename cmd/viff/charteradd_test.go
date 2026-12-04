@@ -126,21 +126,25 @@ rules:
 // A RE-APPLIED FILE IS THE ORDINARY WAY TO CHANGE A CHARTER, both halves of it: a rule is
 // replaced, and so is a level — without uninstalling the package, which would take the rules
 // beside it down too.
+// The file is a package, which is its installer's from the install on: a level that stands is
+// changed by whoever owns the charter's address, and the charter with no address is at the
+// root, which is the admin's.
 func TestCharterAddReAppliesAnEditedFile(t *testing.T) {
 	serve(t)
 	f := filepath.Join(t.TempDir(), "charter.tony")
 	write := func(level, saw string) {
 		t.Helper()
 		if err := os.WriteFile(f, []byte(`
+at: probe
 strata:
 - name: lvl
   level: `+level+`
-  match: {path: "demo"}
+  match: {path: "probe.pr"}
 rules:
 - name: note
   stratum: lvl
   condition:
-    subject: {path: "demo.pr.*"}
+    subject: {path: "probe.pr.*"}
   action:
     patch: {saw: "`+saw+`"}
 `), 0o600); err != nil {
@@ -155,7 +159,7 @@ rules:
 	if out, err := runCLI(t, "charter", "-a", "-f", f); err != nil {
 		t.Fatalf("re-applying an edited file: %v (%s)", err, out)
 	}
-	out, err := runCLI(t, "charter")
+	out, err := runCLI(t, "charter", "probe")
 	if err != nil {
 		t.Fatalf("charter: %v", err)
 	}
