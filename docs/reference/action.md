@@ -459,6 +459,7 @@ firing, as any absent path does.
 | `subject.name` | its last segment: the key that the subject stands at |
 | `subject.value` | the payload of the subject **at the commit that caused the firing**, and not at the moment the action runs. The two differ by however long a gate took to be answered. In a completion hook, the subject **as it is when the task ends**. |
 | `subject.commit` | the revision of that commit, and in a hook the revision the hook reads at. A patch has it where it names `subject.commit` itself; a derive refuses it ([strata](../strata.md)), and a spawn has no counterpart, because a spawn is not where provenance belongs. |
+| `subject.task` | the id of the task this firing starts, in the patch beside a `spawn`. The id of a task includes its firing, so a charter cannot spell it; a rule that needs it later, or needs the id of a question the task asks (the task's id, `~`, and the number of the call), writes it onto the subject here. A patch has it where it names `subject.task` itself. A hook's patch, and a patch with no spawn beside it, start nothing: reading it there is the firing's `trouble`. A derive refuses it, as it refuses `subject.commit`. |
 
 `.[subject]` whole is the record, an object. The address alone is `.[subject.ref]`.
 

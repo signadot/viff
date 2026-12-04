@@ -35,9 +35,10 @@
 # THE ASK is a task's: the propose rule spawns a script whose one call is `question-ask`, so the question
 # is on the docket as any ask is, answerable from the CLI, Slack, or the pull request below, and
 # its answer is the task's result, written onto the candidate. Its id is the task's with the
-# number of the call that asks, its second action after the script itself:
-# `repo-charters.viff:propose@repo-charters.viff.candidate.<tree>~2`, which is how the pull
-# request names it.
+# number of the call that asks, its second action after the script itself. A task's id includes
+# its firing, so no rule can spell it: the propose rule reads it as it fires (`subject.task`) and
+# writes the question's id onto the candidate as `question`, and the pull request and the issue
+# name the question from there.
 #
 # THE ANSWER is read as text, `<principal> chose <option>` with `: <words>` after it: the option is
 # the word after the principal, so the words never read as a choice (internal/repocharters,
@@ -351,7 +352,8 @@ rules:
 # A candidate nobody has answered is asked about: a task whose one call is the ask, so the
 # question is the task's and its answer is the task's result, written onto the candidate. The
 # answer stands for the TREE, whichever commit carries it from then on. The question's id is the
-# task's with its first call's number, which is how the pull requests below name it.
+# task's with its call's number, written onto the candidate as `question` beside the spawn, which
+# is where the pull requests and the issue below read it.
 #
 # OBSOLETE IS THE THIRD ANSWER: the minute's sweep has the git io settle a question whose tree
 # nothing proposes any more (`obsolete-sweep`), so no question stands for nothing. Such a tree is
@@ -378,7 +380,7 @@ rules:
           - {answer: !regexp "^\\S+ chose obsolete(: |\\z)", tree: .[mainTree]}
           - {answer: !regexp "^\\S+ chose obsolete(: |\\z)", seen: !gt.get-path(root) askedAt}
   action:
-    patch: {askedAt: .[seen]}
+    patch: {askedAt: .[seen], question: "$[subject.task]~2"}
     spawn:
       autonomy:
       - match: {system: question}
@@ -421,6 +423,20 @@ rules:
           description: "not answered yet; merging does not wait for it"
         check: {state: pending, description: "checking against what runs"}
         text: "This pull request changes the charters viff runs for this repository. A yes to the question below installs them once this merges; merging does not wait for it, and unanswered, the question is asked again on an issue after the merge."
+# The question about a tree, once it is asked, is said in its verdict, where the rule drawing a
+# pull request reads it.
+- name: verdict-asked
+  stratum: candidates
+  condition:
+    subject:
+      path: "repo-charters.viff.candidate.*"
+      value: {question: !glob "*"}
+  action:
+    derive:
+    - path: "repo-charters.viff.verdict"
+      id: .[subject.value.tree]
+      value:
+        asks: .[subject.value.question]
 - name: verdict-yes
   stratum: candidates
   condition:
@@ -496,7 +512,7 @@ rules:
         to: "pr.$[subject.value.pr]"
         tree: .[subject.value.tree]
         text: !get-path {at: [repo-charters, viff, verdict, .[subject.value.tree]], path: text}
-        asks: "repo-charters.viff:propose@repo-charters.viff.candidate.$[subject.value.tree]~2"
+        asks: !get-path {at: [repo-charters, viff, verdict, .[subject.value.tree]], path: asks}
         commitStatus:
           viff:
             state: !get-path {at: [repo-charters, viff, verdict, .[subject.value.tree]], path: decision.state}
@@ -547,7 +563,7 @@ rules:
         in: !and
         - !not.has-path answer
         # The commit is read so that main moving to a new commit of this tree redraws the commit status.
-        - {tree: .[mainTree], sha: .[mainSha], title: !glob "*"}
+        - {tree: .[mainTree], sha: .[mainSha], title: !glob "*", question: !glob "*"}
         - {tree: !not .[liveTree]}
   action:
     derive:
@@ -559,7 +575,7 @@ rules:
           title: "charters: $[subject.value.title]"
           body: "main at $[subject.value.sha] carries the charters tree $[subject.value.tree], which is not what runs at repos.viff, and nobody has answered for it yet. An answer here installs it.\n\nWhat it changes, against what runs:\n\n    git fetch origin refs/viff/live\n    git diff FETCH_HEAD $[subject.value.tree]\n\nThis issue closes once the tree is installed, or once main carries another."
         text: "What is on main against what runs. An answer here installs it."
-        asks: "repo-charters.viff:propose@repo-charters.viff.candidate.$[subject.value.tree]~2"
+        asks: .[subject.value.question]
         commitStatus: {viff: {state: pending, description: "waiting for an answer to the question on the candidate's issue", sha: .[subject.value.sha]}}
         closed: false
 # The check's verdict on main's commit of a tree main carries, while it is asked about on the
@@ -903,7 +919,7 @@ rules:
       id: obsolete
       value:
         to: obsolete
-        prefix: "repo-charters.viff:propose@repo-charters.viff.candidate."
+        prefix: "repo-charters.viff.propose@repo-charters.viff.candidate."
         before: .[subject.value.due]
         keep:
           state: !list-paths {at: "repo-charters.viff.state.*", path: tree}

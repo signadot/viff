@@ -187,3 +187,41 @@ func TestAReplacementAboveIsTouchedWhereTheReaderSeesBeneathIt(t *testing.T) {
 		}
 	}
 }
+
+// A commit with part of what it wrote left out touches what the rest touches: a mark placed
+// beside other writes is told from those writes, and a place written whole is not divided.
+func TestACommitWithoutSomeOfWhatItWroteTouchesTheRest(t *testing.T) {
+	marks := func(segs []string) bool { return len(segs) > 1 && segs[len(segs)-1] == "made" }
+	pr, err := kpath.Parse(`demo.pr.*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, delta string
+		want        bool // whether the rest touches demo.pr.*
+	}{
+		{"a mark alone", `demo: {pr: {"1": {made: {a: {}}}}}`, false},
+		{"a mark removed", `demo: {pr: {"1": {made: !delete null}}}`, false},
+		{"a mark beside a record elsewhere", `{demo: {pr: {"1": {made: {a: {}}}}}, firing: {x: {at: 3}}}`, false},
+		{"a mark beside a field of the same subject", `demo: {pr: {"1": {made: {a: {}}, stage: seen}}}`, true},
+		{"a mark on one subject and a field on another", `demo: {pr: {"1": {made: {a: {}}}, "2": {stage: seen}}}`, true},
+		{"the subject written whole, marks and all", `demo: {pr: {"1": !replace {made: {a: {}}, stage: new}}}`, true},
+		{"the place above removed", `demo: !delete null`, true},
+		{"no mark at all", `demo: {pr: {"1": {stage: seen}}}`, true},
+	} {
+		commit := Commit{Rev: 7, delta: doc(t, c.delta)}
+		rest, ok := commit.Without(marks)
+		if !ok {
+			t.Fatalf("%s: a commit with a delta was not divided", c.what)
+		}
+		if got := rest.Touches(pr); got != c.want {
+			t.Errorf("%s: the rest touches demo.pr.* = %v, want %v", c.what, got, c.want)
+		}
+		if !commit.Touches(pr) && c.want {
+			t.Errorf("%s: the commit whole does not touch demo.pr.*", c.what)
+		}
+	}
+	if _, ok := (Commit{Rev: 7}).Without(marks); ok {
+		t.Error("a commit with no delta was divided")
+	}
+}

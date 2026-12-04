@@ -22,12 +22,13 @@ import (
 // nothing proposes any more is not left pending on the docket).
 //
 //	to:     obsolete
-//	prefix: "repo-charters.viff:propose@repo-charters.viff.candidate."   # the questions it may settle
+//	prefix: "repo-charters.viff.propose@repo-charters.viff.candidate."   # the questions it may settle
 //	keep:   {state: [<tree>, …], pulls: [<tree>, …]}                 # what is proposed now, at any depth
 //	before: 2026-10-04T21:00:00Z                                     # only questions posed by then
 //
 // Every pending question that waits on this io, whose id begins with `prefix`, whose key (the id
-// after the prefix, up to its `~<call>`) is none of the strings under `keep`, and that was posed at
+// after the prefix, up to the `@<firing>` of a rule's task or its `~<call>`) is none of the strings
+// under `keep`, and that was posed at
 // or before `before`, is answered `obsolete` as this io. `before` is the instant `keep` was read
 // at: a question posed after it may be about something `keep` does not know of yet, and is left
 // for the next sweep. A question that offers no `obsolete` is left alone. The status answers
@@ -78,6 +79,8 @@ func (k *GitSink) obsolete(ctx context.Context, in Input) (entity.Obj, error) {
 			continue
 		}
 		key, _, _ := strings.Cut(strings.TrimPrefix(id, prefix), "~")
+		key, _, _ = strings.Cut(key, "@") // a rule's task says its firing after its subject
+
 		if keep[key] || !offers(q, obsoleteTarget) {
 			continue
 		}

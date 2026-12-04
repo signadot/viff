@@ -55,6 +55,11 @@ import (
 // Server is the monolith's in-process assembly: one store, one engine, one gate
 // registry, and the task runtime, behind one HTTP surface.
 type Server struct {
+	// afterPost is called when a question's posting is over: its record written and an answer
+	// decided before it delivered. Nil outside a test, which has no other way to know that the
+	// posting is not still about to read the record the test writes next.
+	afterPost atomic.Pointer[func(id string)]
+
 	// seedErr is what the permission seed refused with: a server holding one has no policy and
 	// must not serve (SeedError).
 	seedErr error
@@ -340,6 +345,9 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 			// A question posed again under a claim is one whose answer is decided and not
 			// yet heard: now something waits on it, it is delivered (finishSettle).
 			_ = s.finishSettle(store, p.Question.ID, "")
+		}
+		if f := s.afterPost.Load(); f != nil {
+			(*f)(p.Question.ID)
 		}
 	})
 	// And the counterpart. A question whose last waiter stopped waiting leaves the registry

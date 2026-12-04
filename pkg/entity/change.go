@@ -220,6 +220,45 @@ func (c Commit) Touches(pattern *kpath.KPath) bool {
 	return c.touches(pattern, nil, c.delta)
 }
 
+// Without is the commit with what it wrote within `within` left out, for asking Touches of
+// the rest: whether it changed anything besides. within is asked of each place the delta merges
+// through, by its path from the root, and a place it admits is dropped with everything beneath
+// it. It is answered from the delta; ok is false for a commit that carries none (a subtree
+// watch's opening picture or resync), whose Changes say what it changed and are not divided.
+func (c Commit) Without(within func(segs []string) bool) (rest Commit, ok bool) {
+	if c.delta == nil {
+		return c, false
+	}
+	rest = c
+	if rest.delta = without(nil, c.delta, within); rest.delta == nil {
+		rest.delta = &ir.Node{Type: ir.ObjectType} // a merge of nothing: it touches no pattern
+	}
+	return rest, true
+}
+
+// without is delta less what it holds within, nil where nothing is left.
+func without(segs []string, delta *ir.Node, within func([]string) bool) *ir.Node {
+	if within(segs) {
+		return nil
+	}
+	merge, how := mergeInto(delta)
+	if how != merged || len(merge.Fields) == 0 {
+		return delta // written here whole, or nothing beneath to divide
+	}
+	out := &ir.Node{Type: ir.ObjectType}
+	for i, f := range merge.Fields {
+		at := append(append(make([]string, 0, len(segs)+1), segs...), fieldName(f))
+		if v := without(at, merge.Values[i], within); v != nil {
+			out.Fields = append(out.Fields, f)
+			out.Values = append(out.Values, v)
+		}
+	}
+	if len(out.Fields) == 0 {
+		return nil
+	}
+	return out
+}
+
 // Changed reports whether this commit touched the node at ref: Touches, asked of one path.
 func (c Commit) Changed(ref Ref) bool {
 	segs := ref.Segs()

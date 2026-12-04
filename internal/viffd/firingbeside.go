@@ -27,6 +27,7 @@ type besides struct {
 	write  entity.Obj
 	when   []entity.Require
 	landed []func()
+	pruned map[string][]string // what a pruning request removes here, by address
 }
 
 // under reports whether address a is b or beneath it; the root's address is "".
@@ -68,7 +69,7 @@ func (s *Server) beside(c queue.Checking) (queue.Beside, error) {
 	if err := s.besideExpiries(b, c); err != nil {
 		return queue.Beside{}, err
 	}
-	return queue.Beside{Write: b.write, When: b.when, Landed: func() {
+	return queue.Beside{Write: b.write, When: b.when, Pruned: b.pruned, Landed: func() {
 		for _, f := range b.landed {
 			f()
 		}
@@ -159,6 +160,10 @@ func (s *Server) besideSchedules(b *besides, c queue.Checking) error {
 			if err := remove(ent); err != nil {
 				return err
 			}
+			if b.pruned == nil {
+				b.pruned = map[string][]string{}
+			}
+			b.pruned[at] = append(b.pruned[at], "schedule "+schedule.NameOf(id))
 		}
 	case queue.Uninstall:
 		for _, ent := range standing {

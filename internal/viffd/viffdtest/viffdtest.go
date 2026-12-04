@@ -26,6 +26,12 @@ func Offering(t testing.TB, build runnerd.Builder, desc runner.Description, stor
 	t.Helper()
 	s := viffd.NewWithStore(store, opts...)
 	Runner(t, s, build, desc)
+	// A test that never starts its server still installs charters and has their rules fire:
+	// the queue and the reconciler run from here, and Start takes the loop over where a test
+	// does start it.
+	if err := s.RunFirings(t.Context()); err != nil {
+		t.Fatalf("starting the queue and the reconciler: %v", err)
+	}
 	return s
 }
 

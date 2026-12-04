@@ -541,7 +541,8 @@ func (p Read) Answer(snap entity.Snapshot) (entity.Payload, error) {
 	return p.list(snap)
 }
 
-// ErrAbsent is a read of one node where nothing stands. It is an answer about the state read,
+// ErrAbsent is a read of one node where nothing stands, or of a path the node standing there
+// does not hold. It is an answer about the state read,
 // the same at every reading of that state, and not a store that did not answer.
 var ErrAbsent = errors.New("nothing stands there")
 
@@ -568,7 +569,9 @@ func (p Read) Get(snap entity.Snapshot) (entity.Payload, error) {
 		return nil, fmt.Errorf("!%s %s: %s %q: %w", p.Kind, ref, match.PathKey, p.Path, err)
 	}
 	if v == nil {
-		return nil, fmt.Errorf("!%s %s: %s %q is not there", p.Kind, ref, match.PathKey, p.Path)
+		// The node stands and does not hold the path: absence too, and the same at every
+		// reading of that state.
+		return nil, fmt.Errorf("!%s %s: %s %q is not there: %w", p.Kind, ref, match.PathKey, p.Path, ErrAbsent)
 	}
 	return v, nil
 }

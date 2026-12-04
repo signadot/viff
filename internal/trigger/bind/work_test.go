@@ -423,3 +423,102 @@ action:
 		t.Error("a position the rule does not have starts something")
 	}
 }
+
+// `subject.task` in the patch beside a spawn is the id of the task the firing starts there: the
+// one thing about a firing's task a charter cannot spell, since the id includes the firing. A
+// position that starts nothing has no such id, and reading it there is the position's trouble.
+func TestThePatchBesideASpawnReadsTheIDOfItsTask(t *testing.T) {
+	w, _, r := newEngineWorld(t)
+	matched := w.write(ana, "demo.pr.1", "{stage: new}")
+	n := w.applyAs(ana, "demo", map[string]string{
+		"review": `condition:
+  subject: {path: "demo.pr.*", value: {stage: new}}
+action:
+  spawn:
+    script: "true"
+  patch: {stage: reviewing, asks: "$[subject.task]~2"}
+  onDone:
+    patch: {stage: reviewed, by: .[subject.task]}
+`,
+	})
+	rev := queue.Rev{At: "demo", Rule: "review", N: n}
+	subj := entity.RefAt("demo", "pr", "1")
+	entitytest.Set(t, w.system, mirror.Ref("t1"), node(t, "{status: done, result: fine}"))
+
+	own := obligation.Record{Rev: rev, Subject: subj, Matched: matched, Pending: true}
+	work, err := r.Work(own)
+	if err != nil || work.Trouble != "" {
+		t.Fatalf("the rule's own action: %v, trouble %q", err, work.Trouble)
+	}
+	want := fmt.Sprintf("demo.review@demo.pr.1@%d.%d", n, matched)
+	if own.TaskID() != want {
+		t.Fatalf("the firing's task is %q, want %q", own.TaskID(), want)
+	}
+	if got := entity.Str(work.Patch, "asks"); got != want+"~2" {
+		t.Errorf("the patch writes asks %q, want %q", got, want+"~2")
+	}
+
+	hook := own
+	hook.At, hook.Ended = ".onDone", "t1"
+	work, err = r.Work(hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(work.Trouble, "subject.task") || work.Patch != nil {
+		t.Errorf("a hook that starts nothing: trouble %q, patch %v; want trouble naming subject.task and no patch", work.Trouble, work.Patch != nil)
+	}
+}
+
+// A RULE'S LAST TROUBLE ABOUT A SUBJECT IS TAKEN AWAY BY ITS NEXT WRITE THAT IS MADE, and a write
+// says nothing of trouble where none stands: so a firing's mark is a write at the mark alone,
+// which no other rule reading the subject has to read the store about.
+func TestTheNextWriteThatIsMadeTakesTheTroubleAway(t *testing.T) {
+	w, e, _ := newEngineWorld(t)
+	w.applyAs(ana, "demo", map[string]string{
+		"stage": "condition:\n  subject: {path: \"demo.pr.*\", value: {stage: new}}\naction:\n  patch: {stage: seen, n: .[subject.value.n]}\n",
+	})
+	rev := queue.Rev{At: "demo", Rule: "stage", N: 1}
+	w.write(ana, "demo.pr.1", "{stage: new}")
+	w.settle(e)
+	if got := w.trouble("demo.pr.1", rev); !strings.Contains(got, "n") {
+		t.Fatalf("with no n to read, the rule's trouble is %q", got)
+	}
+	w.merge(ana, "demo.pr.1", "{n: 3}")
+	w.settle(e)
+	if got := w.text("demo.pr.1"); !strings.Contains(got, "stage: seen") {
+		t.Fatalf("with n to read the write is not made: %s", got)
+	}
+	if got := w.trouble("demo.pr.1", rev); got != "" {
+		t.Errorf("the write was made and the trouble still stands: %q", got)
+	}
+}
+
+// A trouble placed between the reading of whether one stands and the write is not left
+// standing by a write that said nothing of it: the write is on the condition that none stands,
+// is not made, and is made again taking the trouble away.
+func TestATroublePlacedMeanwhileIsNotLeftStanding(t *testing.T) {
+	w, e, r := newEngineWorld(t)
+	w.applyAs(ana, "demo", map[string]string{
+		"note": "condition:\n  subject: {path: \"demo.pr.*\", value: {stage: new}}\naction:\n  derive:\n  - path: demo.note\n    id: .[subject.name]\n    value: {about: .[subject.ref]}\n",
+	})
+	rev := queue.Rev{At: "demo", Rule: "note", N: 1}
+	w.write(ana, "demo.pr.1", "{stage: new}")
+	placed := false
+	e.Rules = &meddling{Rules: r, once: func() {
+		at := entity.RefAt("demo", "pr", "1")
+		if _, _, err := w.system.Write(entity.Write{At: at.At(), Value: node(t, `{"@sys": {charter: {"demo.note": {trouble: {at: ".", why: earlier, firing: f}}}}}`)}); err != nil {
+			t.Fatal(err)
+		}
+		placed = true
+	}}
+	w.settle(e)
+	if !placed {
+		t.Fatal("no trouble was placed in between")
+	}
+	if got := w.text("demo.note.1"); !strings.Contains(got, "about:") {
+		t.Fatalf("the derive was not made: %s", got)
+	}
+	if got := w.trouble("demo.pr.1", rev); got != "" {
+		t.Errorf("the rule's write was made and a trouble placed before it still stands: %q", got)
+	}
+}

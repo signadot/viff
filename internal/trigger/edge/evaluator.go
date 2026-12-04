@@ -148,6 +148,9 @@ func (l Look) At(c entity.Commit, whole bool) ([]entity.Ref, error) {
 	// condition over what they may not read does not hold, and a subject they may not read is
 	// not selected.
 	store := l.Store
+	if !whole && wroteOnlyBookkeeping(t, l.Book, c) {
+		return nil, nil // it wrote only bookkeeping, said by the commit itself: not a cause
+	}
 	now, err := store.AsOf(c.Rev, match.Paths(reads)...)
 	if err != nil {
 		return nil, err

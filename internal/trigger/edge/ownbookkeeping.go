@@ -69,6 +69,37 @@ func onlyOwnBookkeeping(t rules.Trigger, book string, c entity.Commit, store ent
 	return true
 }
 
+// wroteOnlyBookkeeping is onlyOwnBookkeeping answered from the commit alone, where it can be:
+// with what the commit wrote under @sys.charter.<book> and under firings' marks left out, it
+// touches nothing the rule reads, so the rule's reads before and after are the same besides
+// those. It is what a firing's mark is, placed or removed: a write at the mark, beside the
+// engine's own records, which every rule reading the subject would otherwise read the store
+// twice to learn. false is not an answer of "something else changed": a subject written whole
+// names every field it had, and is asked about by its reads.
+func wroteOnlyBookkeeping(t rules.Trigger, book string, c entity.Commit) bool {
+	if c.Net() {
+		return false
+	}
+	kp := bookkeepingPattern(t, book)
+	if kp == nil || !(c.Touches(kp) || c.Touches(marksPattern(t))) {
+		return false
+	}
+	rest, ok := c.Without(func(path []string) bool { return bookkeepingAt(path, book) })
+	return ok && !t.Touches(rest)
+}
+
+// bookkeepingAt is whether path is where a rule's bookkeeping stands on an entity, the rule
+// named book's, or where a firing's marks do, any rule's.
+func bookkeepingAt(path []string, book string) bool {
+	if n := len(path); n > 3 && path[n-3] == apply.ViffRoot && path[n-2] == apply.CharterKey && path[n-1] == book {
+		return true
+	}
+	if n := len(path); n > 4 && path[n-4] == apply.ViffRoot && path[n-3] == apply.CharterKey && path[n-1] == charter.MadeKey {
+		return true // a firing's marks, any rule's
+	}
+	return false
+}
+
 // ownBookkeepingPattern is where the rule's bookkeeping stands on its subjects:
 // <subject path>.@sys.charter.<rule>. nil where the rule has no subject path to put it under.
 //
@@ -128,11 +159,8 @@ func under(t rules.Trigger, rest ...*kpath.KPath) *kpath.KPath {
 // @sys.charter.<rule> beneath an entity, and every rule's marks, @sys.charter.<any>.made. An object holding nothing but what is left out is the
 // same as no object: removing a rule's record can leave its empty parents behind, or not.
 func sameBesides(a, b *ir.Node, path []string, rule string) bool {
-	if n := len(path); n > 3 && path[n-3] == apply.ViffRoot && path[n-2] == apply.CharterKey && path[n-1] == rule {
+	if bookkeepingAt(path, rule) {
 		return true
-	}
-	if n := len(path); n > 4 && path[n-4] == apply.ViffRoot && path[n-3] == apply.CharterKey && path[n-1] == charter.MadeKey {
-		return true // a firing's marks, any rule's
 	}
 	objectOrNone := func(n *ir.Node) bool { return n == nil || (n.Type == ir.ObjectType && n.Tag == "") }
 	if (a != nil || b != nil) && objectOrNone(a) && objectOrNone(b) {

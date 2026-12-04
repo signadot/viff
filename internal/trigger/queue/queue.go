@@ -343,6 +343,33 @@ func request(r entity.Reader, n int64) (req Request, answer *Answer, ok bool, er
 
 // Answered is request n's answer, and false while it has none: it is not processed yet, or
 // there is no such request.
+// PrunedBy is what request n took out because it pruned, as its answer says: the charters it
+// still gives first, by address, each with what went out of it by name, and then the charters
+// it left out, uninstalled. Nothing where the request is not answered, was rejected, or pruned
+// nothing.
+func PrunedBy(r entity.Reader, n int64) ([]Pruned, error) {
+	e, ok, err := r.Get(requestRef(n))
+	if err != nil || !ok {
+		return nil, err
+	}
+	var kept, gone []Pruned
+	for k, one := range entity.Fields(entity.Get(entity.Get(e.Payload, "answer"), "pruned")) {
+		pr := Pruned{At: unkey(k), Uninstalled: truth(entity.Get(one, "uninstalled"))}
+		for name := range entity.Fields(entity.Get(one, "removed")) {
+			pr.Removed = append(pr.Removed, name)
+		}
+		sort.Strings(pr.Removed)
+		if pr.Uninstalled {
+			gone = append(gone, pr)
+		} else {
+			kept = append(kept, pr)
+		}
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].At < kept[j].At })
+	sort.Slice(gone, func(i, j int) bool { return gone[i].At < gone[j].At })
+	return append(kept, gone...), nil
+}
+
 func Answered(r entity.Reader, n int64) (Answer, bool, error) {
 	_, a, ok, err := request(r, n)
 	if err != nil || !ok || a == nil {
@@ -449,6 +476,10 @@ func Standing(r entity.Reader) ([]Rev, error) {
 
 // Slices is the places a snapshot must hold for Standing to be read from it.
 func Slices() [][]string { return [][]string{slices.Clone(heads), slices.Clone(cancels)} }
+
+// AllCancelled is every rule revision marked cancelled, in one read: for whoever asks about
+// many revisions at once, where Cancelled is a read for each.
+func AllCancelled(r entity.Reader) (map[Rev]bool, error) { return cancelled(r) }
 
 // Cancelled reports whether a rule revision is marked cancelled.
 func Cancelled(r entity.Reader, rev Rev) (bool, error) {

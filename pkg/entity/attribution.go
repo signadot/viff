@@ -3760,6 +3760,13 @@ func (a *attributed) Close() error {
 	return nil
 }
 
+// ForgetPastReads is the store's beneath, where it keeps the answers of reads at past commits.
+func (a *attributed) ForgetPastReads() {
+	if h, ok := a.Store.(interface{ ForgetPastReads() }); ok {
+		h.ForgetPastReads()
+	}
+}
+
 // takenTrie is where somebody's places stand, by path: what the fence asks about. Only records
 // naming a NON-SYSTEM owner are in it, since the system owns the root and co-owns everything
 // beneath it — a system-owned place is not somebody else's, and `viff` itself is one.

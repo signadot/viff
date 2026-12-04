@@ -36,7 +36,15 @@ func SubjectFor(base entity.Store, oc Occasion, subj entity.Ref, w refs.SubjectW
 		}
 		commit = oc.Commit.Rev
 	}
-	return refs.SubjectRecord(subj, value, commit), nil
+	rec := refs.SubjectRecord(subj, value, commit)
+	if w.Task {
+		if oc.Task == "" {
+			return nil, fmt.Errorf("%s.%s: nothing here starts a task, so there is no id to name. It is "+
+				"read in the patch beside a spawn", refs.RefSubject, refs.SubjPartTask)
+		}
+		rec[refs.SubjPartTask] = oc.Task
+	}
+	return rec, nil
 }
 
 // subjectValueAt reads the subject's payload at the occasion's commit: the one that caused the
