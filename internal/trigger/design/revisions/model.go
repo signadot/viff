@@ -1,6 +1,7 @@
 // Package revisions is the model of docs/platform/engine.md: a queue of charter
-// requests, one head, two revisions of one rule, and the engine's cursor,
-// which may be behind a commit at which the rule matched. Nothing here is built;
+// requests, one head, two revisions of one rule about one subject, what is
+// taken for that rule and subject, and the engine's cursor, which may be
+// behind a commit at which the rule matched. Nothing here is built;
 // the model is what the design says, small enough to search whole
 // (model_test.go).
 //
@@ -48,12 +49,20 @@ type Charter struct {
 	// Matched is the revision that stood at a commit the engine's cursor is
 	// still behind, at which the rule matched: 0 is none.
 	Matched uint8
+	// Taken says that commit is taken for the rule and subject: a firing was
+	// taken at it, and no other can be. It is kept with the firing's record,
+	// not with the cursor.
+	Taken bool
+	// Late is the revision of a take that was under way when the cursor passed
+	// its commit: 0 is none. It is only possible written wrong.
+	Late uint8
 
 	// Ghosts.
 	Ret1, Ret2   bool  // it has been seen retired
 	Done1, Done2 bool  // it has been seen done
 	N1, N2       uint8 // how often the request was answered
 	Under        bool  // a record was taken under a revision that did not stand at the commit matched, or was cancelled
+	Twice        bool  // a firing was taken at a commit already taken
 }
 
 // Wrong is a way the design could be written wrong; see firing.Wrong.
@@ -62,6 +71,8 @@ type Wrong struct {
 	TakeIgnoresCancel bool // a take is not conditional on its revision not being cancelled
 	DoneIgnoresCursor bool // a revision is called done while the cursor is behind a commit it matched at
 	AnswerNotGuarded  bool // the processor's commit is not conditional on how far it had got
+	TakeNotGuarded    bool // a take is not conditional on the commit not being taken already
+	PassIgnoresTaken  bool // the cursor passes a commit that is not taken
 }
 
 var wrong Wrong
@@ -82,6 +93,8 @@ var (
 	R1        = lp.Store(Charters, func(s *Charter) *bool { return &s.R1 })
 	R2        = lp.Store(Charters, func(s *Charter) *bool { return &s.R2 })
 	Matched   = lp.Store(Charters, func(s *Charter) *uint8 { return &s.Matched })
+	Taken     = lp.Store(Charters, func(s *Charter) *bool { return &s.Taken })
+	Late      = lp.Store(Charters, func(s *Charter) *uint8 { return &s.Late })
 	Ret1      = lp.GhostFact(Charters, func(s *Charter) *bool { return &s.Ret1 })
 	Ret2      = lp.GhostFact(Charters, func(s *Charter) *bool { return &s.Ret2 })
 	Done1     = lp.GhostFact(Charters, func(s *Charter) *bool { return &s.Done1 })
@@ -89,12 +102,15 @@ var (
 	N1        = lp.GhostFact(Charters, func(s *Charter) *uint8 { return &s.N1 })
 	N2        = lp.GhostFact(Charters, func(s *Charter) *uint8 { return &s.N2 })
 	Under     = lp.GhostFact(Charters, func(s *Charter) *bool { return &s.Under })
+	Twice     = lp.GhostFact(Charters, func(s *Charter) *bool { return &s.Twice })
 
 	// The engine's.
 	ApplyNext  = lp.NewStep(Charters, Engine, (*Charter).ApplyNext)
 	RejectNext = lp.NewStep(Charters, Engine, (*Charter).RejectNext)
 	Reanswer   = lp.NewStep(Charters, Engine, (*Charter).Reanswer)
 	Take       = lp.NewStep(Charters, Engine, (*Charter).Take)
+	Pass       = lp.NewStep(Charters, Engine, (*Charter).Pass)
+	TakeLate   = lp.NewStep(Charters, Engine, (*Charter).TakeLate)
 	TakeAny1   = lp.NewStep(Charters, Engine, (*Charter).TakeAny1)
 	TakeAny2   = lp.NewStep(Charters, Engine, (*Charter).TakeAny2)
 	Processor  = []string{"ApplyNext", "RejectNext"}
@@ -228,19 +244,53 @@ func (s *Charter) Match() bool {
 	return true
 }
 
-// Take: the cursor passes the commit. A firing is taken under the revision
-// that stood there, unless it has been cancelled since.
+// Take: a firing is taken at the commit matched, under the revision that
+// stood there. One commit, conditional on the commit not being taken already
+// for this rule and subject, and on the revision not being cancelled. The
+// cursor does not move, and is no condition of it.
 func (s *Charter) Take() bool {
+	n := s.Matched
+	if n == 0 || (s.Taken && !wrong.TakeNotGuarded) {
+		return false
+	}
+	if *s.cancelled(n) && !wrong.TakeIgnoresCancel {
+		return false
+	}
+	s.Twice = s.Twice || s.Taken
+	s.Under = s.Under || *s.cancelled(n)
+	*s.rec(n) = true
+	s.Taken = true
+	return true
+}
+
+// Pass: the cursor passes the commit. Only once the commit is taken, or its
+// revision is cancelled, and a take under a cancelled revision does not land.
+func (s *Charter) Pass() bool {
 	n := s.Matched
 	if n == 0 {
 		return false
 	}
-	s.Matched = 0
-	if *s.cancelled(n) && !wrong.TakeIgnoresCancel {
-		return true
+	if !s.Taken && !*s.cancelled(n) {
+		if !wrong.PassIgnoresTaken {
+			return false
+		}
+		s.Late = n
 	}
-	s.Under = s.Under || *s.cancelled(n)
-	*s.rec(n) = true
+	s.Matched, s.Taken = 0, false
+	return true
+}
+
+// TakeLate is only possible written wrong: the take of a commit the cursor
+// passed before it was taken.
+func (s *Charter) TakeLate() bool {
+	n := s.Late
+	if n == 0 {
+		return false
+	}
+	s.Late = 0
+	if !*s.cancelled(n) {
+		*s.rec(n) = true
+	}
 	return true
 }
 
@@ -306,9 +356,9 @@ func Model() lp.Model[Charter] {
 	return lp.Model[Charter]{
 		Name: "a charter's requests and one rule's revisions",
 		Init: Charter{Up: true},
-		Facts: []lp.AnyFact[Charter]{Up, Added, Processed, Kind2, Out1, Out2, Head, C1, C2, R1, R2, Matched,
-			Ret1, Ret2, Done1, Done2, N1, N2, Under},
-		Steps: lp.Steps(ApplyNext, RejectNext, Reanswer, Take, TakeAny1, TakeAny2),
+		Facts: []lp.AnyFact[Charter]{Up, Added, Processed, Kind2, Out1, Out2, Head, C1, C2, R1, R2, Matched, Taken, Late,
+			Ret1, Ret2, Done1, Done2, N1, N2, Under, Twice},
+		Steps: lp.Steps(ApplyNext, RejectNext, Reanswer, Take, Pass, TakeLate, TakeAny1, TakeAny2),
 		Assumes: lp.Steps(Add, Match, AddUninstall, AddUninstallCancel, Cancel1, Cancel2,
 			Ends1, Ends2, See),
 		Always: []lp.Statement[Charter]{
@@ -330,6 +380,8 @@ func Model() lp.Model[Charter] {
 				return lp.Implies(s.Done1, !s.R1) && lp.Implies(s.Done2, !s.R2)
 			}},
 			{Name: "taken only under what stood at the commit matched, and not cancelled", Holds: func(s Charter) bool { return !s.Under }},
+			{Name: "a commit is taken once", Holds: func(s Charter) bool { return !s.Twice }},
+			{Name: "taken says of a commit matched", Holds: func(s Charter) bool { return lp.Implies(s.Taken, s.Matched != 0) }},
 			{Name: "a commit matched under an applied rule", Holds: func(s Charter) bool {
 				return s.Matched == 0 || s.Ruled(s.Matched)
 			}},
