@@ -547,23 +547,23 @@ See [Resolvers](attached-resolvers.md#onward-asks).
 ### task
 
 A task is a unit of work that viff governs and that you can steer. An agent, a shell command,
-a worker or a person does the work. The id of a task names the work, and not one run.
+a worker or a person does the work. The id of a task names one run.
 
 See [Tasks](reference/tasks.md).
 
 ### run
 
-A run is one execution of a task. A rule that fires again about the same subject starts a new
-run under the same task id.
+A run is one execution of a task, and a task id names one run. A rule that fires again about
+the same subject starts another task, under another id.
 
-See [Tasks](reference/tasks.md#one-id-many-runs).
+See [Tasks](reference/tasks.md#one-id-one-run).
 
 ### occurrence
 
 The occurrence of a run is the revision that the run is about. For a run that a rule started,
 it is the commit that caused the firing.
 
-See [Tasks](reference/tasks.md#one-id-many-runs).
+See [Tasks](reference/tasks.md#one-id-one-run).
 
 ### status (of a task)
 
@@ -580,7 +580,7 @@ See [architecture.md](platform/architecture.md#data-and-failure-model), in the r
 ### instance record
 
 The instance record of a task is the data at `mirror.task.instance.<id>`. It holds the state of
-the latest run: the status, the last output, the result, the runner.
+its run: the status, the last output, the result, the runner.
 
 See [Tasks](reference/tasks.md#the-mirror).
 
@@ -589,7 +589,7 @@ See [Tasks](reference/tasks.md#the-mirror).
 The run record of a run is the data at `mirror.task.run.<id>@<occurrence>`. Viff writes it
 when the run starts and when the run ends.
 
-See [Tasks](reference/tasks.md#one-id-many-runs).
+See [Tasks](reference/tasks.md#one-id-one-run).
 
 ### mirror (of tasks)
 
