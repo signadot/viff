@@ -47,22 +47,6 @@ of any branch; a charter that ships writes its git push shapes instead.
 The table below is generated from the system documents in `pkg/systems` — the same ones viff
 serves at `mirror.systems.<name>` — so the verbs are always what the code honours, not a second
 copy that can fall behind it. Each system's page says which iod backs it, or why it has none.
-=======
-| System | Verbs | Its iod |
-|---|---|---|
-| [`git`](git.md) | `push`, `fetch` | [iod git](../reference/iod.md#git) |
-| [`git-issue`](git-issue.md) | `create`, `comment`, `close`, `pull`, `push` | [iod git-issue](../reference/iod.md#git-issue) |
-| [`github`](github.md) | `create-pr`, `update-pr`, `list-prs`, `read-pr`, `comment-pr`, `reply-comment`, `close-pr` | [iod github](../reference/iod.md#github) |
-| [`github-issue`](github-issue.md) | `create`, `update`, `list`, `read`, `comment`, `close` | [iod github](../reference/iod.md#github) |
-| [`linear-issue`](linear-issue.md) | `create`, `update`, `list`, `read`, `comment`, `close` | [iod linear](../reference/iod.md#linear) |
-| [`slack`](slack.md) | `post`, `reply`, `read`, `react` | [iod slack](../reference/iod.md#slack) |
-| [`secret`](secret.md) | `exec` | none: one command the runner runs with a secret of its store, which the task never holds |
-| [`mcp`](mcp.md) | `call` | none: the tools of a remote MCP server the operator names, called by the runner with the server's credential |
-| [`pkg`](pkg.md) | `install` | none: a package the runner installs into the task's read-only prefix, from the signed repositories the operator trusts |
-| [`viff`](viff.md) | `ask-create`, `ask-get`, `ask-list`, `data-get`, `data-put`, `data-rm`, `charter-get`, `charter-check`, `charter-install`, `charter-remove` | none: viff itself, reached through the runner's own token |
-| [`question`](question.md) | `ask` | none: a question goes to the docket ([asking](../asking.md)) |
-| [`files`, `commands`, `agent`](inside.md) | `write`; `run`; `call-sub-agent` | none: these are what an agent does inside its run |
-| [`network`](inside.md#the-network) | `tcp-client` | none: the connections a run opens through its runner's proxy |
 
 <!-- gen:systems-table -->
 
