@@ -2,6 +2,8 @@
 package viffproof
 
 import (
+	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -23,6 +25,14 @@ func TestPlaceIsTheModelsPlace(t *testing.T) {
 	for _, b := range breaches {
 		t.Errorf("breach: %s", b)
 	}
+	// Four bits say every value the firing model has: a position is at most 3, an
+	// outside record's state at most 7, and no counter passes 3.
+	defer func(w int) { prove.Width = w }(prove.Width)
+	prove.Width = 4
+	if w := os.Getenv("LP_WIDTH"); w != "" {
+		prove.Width, _ = strconv.Atoi(w)
+	}
+	t.Logf("%d bits", prove.Width)
 	sys, err := prove.Compile(prog, firing.Model())
 	if err != nil {
 		t.Fatal(err)
