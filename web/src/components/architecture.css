@@ -9,6 +9,8 @@
   box-shadow: var(--shadow);
 }
 .arch-flow .react-flow { background: transparent; }
+/* a presentation figure, not a canvas you drag — no grab cursor */
+.arch-flow .react-flow__pane { cursor: default; }
 
 /* this is a display graph, not an editor — hide the connection handles */
 .arch-flow .react-flow__handle {
@@ -50,6 +52,3 @@
 }
 .arch-flow .vn-core-word { font-size: 26px; font-weight: 700; color: #6fb8e0; letter-spacing: 0.01em; }
 .arch-flow .vn-core-sub { font-size: 10px; letter-spacing: 0.16em; color: #9dabba; margin-top: 2px; }
-
-.arch-flow .react-flow__controls button { background: #111a24; border-bottom: 1px solid #253341; color: #eaf0f6; fill: #eaf0f6; }
-.arch-flow .react-flow__controls button:hover { background: #18242f; }

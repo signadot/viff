@@ -2,8 +2,6 @@ import {
   ReactFlow,
   Background,
   BackgroundVariant,
-  Controls,
-  MiniMap,
   Handle,
   Position,
   MarkerType,
@@ -131,6 +129,25 @@ const forward = (id: string, source: string, target: string): Edge => ({
   markerEnd: { type: MarkerType.ArrowClosed, color: COLOR.brand, width: 16, height: 16 },
 });
 
+// The two return paths. They route out through the open bands above and below
+// the row (offset), well clear of the cards, so the label reads on its own.
+// smoothstep's `pathOptions` isn't on the generic Edge type, only its subtype.
+type SmoothEdge = Edge & { pathOptions?: { offset?: number; borderRadius?: number } };
+const feedback = (
+  id: string, source: string, target: string,
+  sourceHandle: string, targetHandle: string,
+  color: string, label: string,
+): SmoothEdge => ({
+  id, type: 'smoothstep', source, target, sourceHandle, targetHandle,
+  animated: true, label,
+  pathOptions: { offset: 54, borderRadius: 18 },
+  labelStyle: { fill: color, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11, letterSpacing: '0.02em' },
+  labelBgStyle: { fill: '#0b131b', stroke: COLOR.line, strokeWidth: 1 },
+  labelBgPadding: [10, 6], labelBgBorderRadius: 8,
+  style: { stroke: color, strokeWidth: 1.6, strokeDasharray: '5 4' },
+  markerEnd: { type: MarkerType.ArrowClosed, color, width: 15, height: 15 },
+});
+
 const edges: Edge[] = [
   ...systems.map<Edge>(([title]) => ({
     id: `e-${title}`,
@@ -146,22 +163,8 @@ const edges: Edge[] = [
   forward('e-sc', 'store', 'charter'),
   forward('e-cg', 'charter', 'gate'),
   forward('e-ga', 'gate', 'action'),
-  {
-    id: 'r-writes', source: 'action', target: 'store', sourceHandle: 'sb', targetHandle: 'tb',
-    animated: true, label: 'writes data → the loop closes through the store',
-    labelStyle: { fill: COLOR.brand, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11 },
-    labelBgStyle: { fill: '#0b131b' }, labelBgPadding: [6, 3], labelBgBorderRadius: 4,
-    style: { stroke: COLOR.brand, strokeWidth: 1.6, strokeDasharray: '5 4' },
-    markerEnd: { type: MarkerType.ArrowClosed, color: COLOR.brand, width: 15, height: 15 },
-  },
-  {
-    id: 'r-out', source: 'action', target: 'github', sourceHandle: 'st', targetHandle: 'tt',
-    animated: true, label: '…and back out — a comment, a tag, a PR',
-    labelStyle: { fill: COLOR.auto, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11 },
-    labelBgStyle: { fill: '#0b131b' }, labelBgPadding: [6, 3], labelBgBorderRadius: 4,
-    style: { stroke: COLOR.auto, strokeWidth: 1.6, strokeDasharray: '5 4' },
-    markerEnd: { type: MarkerType.ArrowClosed, color: COLOR.auto, width: 15, height: 15 },
-  },
+  feedback('r-writes', 'action', 'store', 'sb', 'tb', COLOR.brand, 'writes data'),
+  feedback('r-out', 'action', 'github', 'st', 'tt', COLOR.auto, 'acts back out — a comment, a tag, a PR'),
 ];
 
 export default function ArchitectureFlow() {
@@ -172,14 +175,22 @@ export default function ArchitectureFlow() {
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.18 }}
-        minZoom={0.3}
-        maxZoom={1.8}
+        fitViewOptions={{ padding: 0.2 }}
+        minZoom={0.4}
+        maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
+        /* a presentation figure, not an editor: no chrome, and the page
+           keeps scrolling past it instead of the wheel zooming the canvas */
+        nodesDraggable={false}
+        nodesConnectable={false}
+        elementsSelectable={false}
+        zoomOnScroll={false}
+        zoomOnDoubleClick={false}
+        panOnScroll={false}
+        panOnDrag={false}
+        preventScrolling={false}
       >
         <Background variant={BackgroundVariant.Dots} gap={26} size={1} color="#223040" />
-        <MiniMap pannable zoomable maskColor="rgba(7,11,16,.7)" style={{ background: '#0b131b', border: `1px solid ${COLOR.line}` }} />
-        <Controls showInteractive={false} />
       </ReactFlow>
     </div>
   );

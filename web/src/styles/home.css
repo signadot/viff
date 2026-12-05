@@ -287,3 +287,38 @@
   .viff-home .gate .signal b { animation: none; }
   .viff-home .loop-pulse { animation: none; opacity: 0; }
 }
+
+/* ---------- architecture diagram: loader (shown until the React island hydrates) ----------
+ * The island's own styles load with it, so this placeholder is styled here (home.css,
+ * already on the page) and matches the diagram card's box so there is no layout shift. */
+.arch-fallback {
+  height: 460px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #0b131b;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.arch-fallback-dots { display: flex; gap: 11px; }
+.arch-fallback-dots i {
+  width: 11px; height: 11px; border-radius: 50%; display: block;
+  animation: arch-fallback-pulse 1.3s ease-in-out infinite;
+}
+.arch-fallback-dots i:nth-child(1) { background: var(--auto); }
+.arch-fallback-dots i:nth-child(2) { background: var(--ask);  animation-delay: 0.16s; }
+.arch-fallback-dots i:nth-child(3) { background: var(--park); animation-delay: 0.32s; }
+.arch-fallback-txt {
+  margin: 0; font-family: var(--font-mono); font-size: 12px;
+  letter-spacing: 0.05em; color: var(--ink-faint);
+}
+@keyframes arch-fallback-pulse {
+  0%, 100% { opacity: 0.28; transform: translateY(0); }
+  50%      { opacity: 1;    transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arch-fallback-dots i { animation: none; opacity: 0.7; }
+}
