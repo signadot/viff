@@ -678,3 +678,66 @@ func TestDerivesRememberedAreDroppedWithTheirFiring(t *testing.T) {
 		t.Errorf("with no firing standing the engine remembers %d derives, want none", n)
 	}
 }
+
+// askStatus is where the fake's ask stands.
+func (w *world) askStatus(id string) string {
+	return entity.Str(w.subjectPayload(askRef(id)), "status")
+}
+
+// An ask a suspension withdrew, to be put again, is withdrawn for good by whatever removes its
+// record: a cancel, or the subject no longer matching. Left to be put again it has nobody to
+// put it, and the next firing of the rule about the subject would join it, ballots and all.
+func TestAnAskASuspensionWithdrewDoesNotOutliveItsRecord(t *testing.T) {
+	for _, k := range []struct {
+		what string
+		then []string
+	}{
+		{"its revision is cancelled", []string{"Cancel", "EndCancelled", "FinishCancel"}},
+		{"the suspension lifts and the subject no longer matches", []string{"Lift", "Unmatch", "Step"}},
+	} {
+		w := newWorld(t)
+		r := w.run(modelShape()).along(toGate...).along("Suspend", "Hold")
+		asks := r.rec().Outside
+		held := 0
+		for _, id := range asks {
+			if w.askStatus(id) == "held" {
+				held++
+			}
+		}
+		if held != 1 {
+			t.Fatalf("%s: %d asks held after the hold, want one", k.what, held)
+		}
+		r.along(k.then...)
+		if !r.gone() {
+			t.Fatalf("%s: the record stands: %+v", k.what, r.rec())
+		}
+		for _, id := range asks {
+			if got := w.askStatus(id); got != "withdrawn" {
+				t.Errorf("%s: the ask %s is %q with its record gone, want withdrawn", k.what, id, got)
+			}
+		}
+	}
+}
+
+// A runner that cannot be told to cancel does not keep a cancelled revision's task for good:
+// past the time limit the system writes the end, heard or not.
+func TestACancelTheRunnerDoesNotHearStillEnds(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(modelShape()).along(toInHand...).along("Cancel")
+	id := r.rec().Outside[0]
+	w.mu.Lock()
+	w.deaf, w.overdue = errors.New("the runner does not answer"), false
+	w.mu.Unlock()
+	if did, err := r.e.EndCancelled(r.rec().ID()); did || err == nil {
+		t.Fatalf("before the time limit: did=%v err=%v, want nothing done and the runner's error", did, err)
+	}
+	w.mu.Lock()
+	w.overdue = true
+	w.mu.Unlock()
+	if did, err := r.e.EndCancelled(r.rec().ID()); !did || err != nil {
+		t.Fatalf("past the time limit: did=%v err=%v, want the end written", did, err)
+	}
+	if got := entity.Str(w.subjectPayload(mirror.Ref(id)), "status"); got != string(task.Cancelled) {
+		t.Errorf("the task's record says %q, want cancelled", got)
+	}
+}

@@ -286,6 +286,10 @@ A step is **due** when nothing is pending and `outside` is empty or has ended.
   suspension loses nothing.
 - **A suspension withdraws the gate's asks, and the lift puts them again** under the same
   id, with their ballots and what is left of their clock.
+- **An ask a suspension withdrew does not outlive its record.** A cancel, or the remove of a
+  record whose subject no longer matches, withdraws it for good with the asks still open.
+  Left to be put again, the next firing of the rule about the subject would join it, ballots
+  and all.
 - **An outside record's end is final**, so a step that read it did not read it stale.
 
 The reconciler runs when something it reads changes, once at start for every record, and on

@@ -101,6 +101,7 @@ type Wrong struct {
 	GateLeavesOnFirst      bool // a record leaves its gate when one ask has ended, not all
 	StartWithoutDerives    bool // a position is started on its mark alone
 	NoRunnerOnRecord       bool // a runner is asked before the task's record names it
+	HeldAskOutlivesRecord  bool // an ask a suspension withdrew is left to be put again when its record goes
 }
 
 var wrong Wrong
@@ -200,6 +201,12 @@ func (s *Firing) create() {
 }
 
 func (s *Firing) remove() {
+	// The commit that removes a record at its gate withdraws its asks for good, those a
+	// suspension withdrew among them: one left to be put again has nobody to put it, and the
+	// next firing of the rule about the subject would join it, ballots and all.
+	if wrong.HeldAskOutlivesRecord && (s.Out == Held || s.Out2 == Held) {
+		s.Dangling = true
+	}
 	if s.Holding {
 		s.giveUp()
 	}
@@ -560,16 +567,18 @@ func (s *Firing) Repose() bool {
 // ended cancelled: it obeyed the ask to cancel, or the time limit passed and
 // the system wrote the end.
 func (s *Firing) EndCancelled() bool {
-	if !s.Rec || !s.Cancelled || (!open(s.Out) && !open(s.Out2)) {
+	// An ask a suspension withdrew is ended with the rest: a cancel is not held by one.
+	live := func(o Out) bool { return open(o) || (o == Held && !wrong.HeldAskOutlivesRecord) }
+	if !s.Rec || !s.Cancelled || (!live(s.Out) && !live(s.Out2)) {
 		return false
 	}
 	if wrong.SuspensionBeforeCancel && s.Susp {
 		return false
 	}
-	if open(s.Out) {
+	if live(s.Out) {
 		s.Out = EndedCancelled
 	}
-	if open(s.Out2) {
+	if live(s.Out2) {
 		s.Out2 = EndedCancelled
 	}
 	return true
@@ -582,6 +591,9 @@ func (s *Firing) EndCancelled() bool {
 func (s *Firing) FinishCancel() bool {
 	if !s.Rec || !s.stopped() || open(s.Out) || open(s.Out2) {
 		return false
+	}
+	if (s.Out == Held || s.Out2 == Held) && !wrong.HeldAskOutlivesRecord {
+		return false // EndCancelled ends it first
 	}
 	if wrong.SuspensionBeforeCancel && s.Susp {
 		return false

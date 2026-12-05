@@ -142,6 +142,10 @@ func (e *Engine) head() int64 { return e.System.(interface{ Rev() int64 }).Rev()
 // passEvery is how far the commits looked at may run ahead of the cursor before it is moved.
 const passEvery = 64
 
+// saidOfARound is how many firings that went wrong a round's error says one by one. With the
+// store down every firing does, and the round's error is not to be one line for each.
+const saidOfARound = 3
+
 // Once is one round of the engine: it looks at the commits after its cursor, takes what holds
 // given up owe, lets one rule look at the state standing where a gap's record asks it and
 // nothing else was to do, and takes the next step of each record, at most limit steps in all
@@ -154,13 +158,21 @@ func (e *Engine) Once(limit int) (did int, err error) {
 	of := map[int64]int{} // by the number of the firing's revision
 	var left []Record     // the firings the round did not reach
 	var failed error      // what went wrong with single firings, each of which the round went on past
+	wrong := 0            // how many did; the first few are said, and the rest counted
+	// A firing that could not be stepped is the round's error, and is no reason to say nothing
+	// of the round: the pace is said first (the defer below runs before this one).
 	defer func() {
 		if err != nil {
 			return
 		}
-		// A firing that could not be stepped is the round's error, and is no reason to say
-		// nothing of the round: the pace is said first.
-		defer func() { err = failed }()
+		if err = failed; wrong > saidOfARound {
+			err = fmt.Errorf("%w\nand %d more firings went wrong", failed, wrong-saidOfARound)
+		}
+	}()
+	defer func() {
+		if err != nil {
+			return
+		}
 		pace := queue.Pace{Steppable: stepped}
 		if unreached < 0 {
 			recs, rerr := Records(e.System)
@@ -276,7 +288,9 @@ func (e *Engine) Once(limit int) (did int, err error) {
 			// stands. The others are stepped all the same, and it is asked again next round.
 			// Stopping here left every firing listed after it unstepped for as long as it
 			// went wrong, and the pace unsaid, which the queue of charter requests waits on.
-			failed = errors.Join(failed, fmt.Errorf("the firing %s: %w", r.ID(), err))
+			if wrong++; wrong <= saidOfARound {
+				failed = errors.Join(failed, fmt.Errorf("the firing %s: %w", r.ID(), err))
+			}
 			continue
 		}
 		if step != "" {

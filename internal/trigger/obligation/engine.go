@@ -66,7 +66,11 @@ const (
 	EndedCancelled            // a task cancelled; an ask withdrawn for good
 )
 
-func (o Out) open() bool  { return o == Created || o == InHand }
+func (o Out) open() bool { return o == Created || o == InHand }
+
+// live is open, or an ask a suspension withdrew to be put again: what the commit that removes
+// its record, or a cancel, withdraws for good.
+func (o Out) live() bool  { return o.open() || o == Held }
 func (o Out) ended() bool { return o >= EndedDone }
 
 // State is an outside record as it was read.
@@ -682,7 +686,7 @@ func (e *Engine) Step(id string) (bool, error) {
 		case !matches:
 			for i, st := range v.out {
 				t.require(st.AsRead)
-				if st.Out.open() {
+				if st.Out.live() {
 					t.put(e.Asks.Withdraw(r.Outside[i], false))
 				}
 			}
@@ -745,7 +749,9 @@ func (e *Engine) Step(id string) (bool, error) {
 		return false, err
 	}
 	if !more {
-		e.unmark(t, r)
+		if err := e.unmark(t, r); err != nil {
+			return false, err
+		}
 		if err := e.remove(t, r); err != nil {
 			return false, err
 		}
@@ -781,12 +787,17 @@ func (e *Engine) commit(t *tx) (bool, error) {
 
 // unmark adds to a commit that removes a record the removal of the marks its firing made on
 // the subject, where the subject stands; the commit is then conditional on that.
-func (e *Engine) unmark(t *tx, r Record) {
-	if node, ok, err := e.System.ReadAt(append(r.Subject.Segs(), r.marks()...)); err == nil && ok && node != nil {
-		at := r.Subject.At(r.marks()...)
-		t.require(entity.Require{At: at, Pattern: entity.Present()})
-		t.put(at, entity.Removed())
+func (e *Engine) unmark(t *tx, r Record) error {
+	// A store that does not answer is not marks that are absent: read as that, the record
+	// went and its marks stayed on the subject for good.
+	node, ok, err := e.System.ReadAt(append(r.Subject.Segs(), r.marks()...))
+	if err != nil || !ok || node == nil {
+		return err
 	}
+	at := r.Subject.At(r.marks()...)
+	t.require(entity.Require{At: at, Pattern: entity.Present()})
+	t.put(at, entity.Removed())
+	return nil
 }
 
 // marked reads the mark of the record's position: whether it stands, and what it carries.
@@ -1055,7 +1066,9 @@ func (e *Engine) Start(id string) (bool, error) {
 		t.require(entity.Require{At: r.Subject.At(), Absent: true})
 	}
 	if r.At.Cancelling() {
-		e.unmark(t, r)
+		if err := e.unmark(t, r); err != nil {
+			return false, err
+		}
 		if err := e.remove(t, r); err != nil {
 			return false, err
 		}
@@ -1096,7 +1109,9 @@ func (e *Engine) Start(id string) (bool, error) {
 		return false, err
 	}
 	if !more {
-		e.unmark(t, r)
+		if err := e.unmark(t, r); err != nil {
+			return false, err
+		}
 		if err := e.remove(t, r); err != nil {
 			return false, err
 		}
@@ -1238,7 +1253,7 @@ func (e *Engine) EndCancelled(id string) (bool, error) {
 	}
 	did := false
 	for i, st := range v.out {
-		if !st.Out.open() {
+		if !st.Out.live() {
 			continue
 		}
 		out := v.r.Outside[i]
@@ -1254,12 +1269,12 @@ func (e *Engine) EndCancelled(id string) (bool, error) {
 			continue
 		}
 		if st.Out == InHand {
-			if err := e.Tasks.Cancel(out); err != nil {
-				return did, err
-			}
+			// A runner that cannot be told to cancel is no reason to wait on it for good:
+			// the time limit runs from the first asking, heard or not.
+			asked := e.Tasks.Cancel(out)
 			overdue, err := e.Tasks.Overdue(out)
 			if err != nil || !overdue {
-				return did, err
+				return did, errors.Join(asked, err)
 			}
 		}
 		// Created and never taken, or overdue: the end is the system's to write.
@@ -1284,7 +1299,7 @@ func (e *Engine) FinishCancel(id string) (bool, error) {
 	r := v.r
 	other := false // something ended some other way than cancelled
 	for _, st := range v.out {
-		if st.Out.open() {
+		if st.Out.live() {
 			return false, nil
 		}
 		other = other || st.Out == EndedDone || st.Out == EndedFailed
@@ -1308,7 +1323,9 @@ func (e *Engine) FinishCancel(id string) (bool, error) {
 			return e.commit(t)
 		}
 	}
-	e.unmark(t, r)
+	if err := e.unmark(t, r); err != nil {
+		return false, err
+	}
 	if err := e.remove(t, r); err != nil {
 		return false, err
 	}
