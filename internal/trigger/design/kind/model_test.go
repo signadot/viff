@@ -59,8 +59,16 @@ func search(t *testing.T) (broken []string) {
 			}
 		}
 	}
+	// Asking changes nothing, so the search does not count it as a step taken:
+	// whether it can be is asked of the step itself.
+	asks := func(s Firing) bool { return s.Ask() || s.AskRest() }
+	canAsk, canAskRest := false, false
+	for _, s := range r.Reached() {
+		canAsk, canAskRest = canAsk || s.Ask(), canAskRest || s.AskRest()
+	}
 	dead := slices.DeleteFunc(r.Dead, func(n string) bool {
-		return (n == "Unack" && !wrongs().AckCanBeRemoved) || (n == "AskAgain" && !wrongs().NoRunnerOnRecord)
+		return (n == "Unack" && !wrongs().AckCanBeRemoved) || (n == "AskAgain" && !wrongs().NoRunnerOnRecord) ||
+			(n == "Ask" && canAsk) || (n == "AskRest" && canAskRest)
 	})
 	if len(dead) > 0 {
 		broken = append(broken, "steps never possible")
@@ -87,7 +95,7 @@ func search(t *testing.T) (broken []string) {
 			// a lift, the store taking the rule's writes, a task's or an
 			// ask's end, or another firing giving up the hold
 			named := s.held() || s.Refused || s.Out == InHand || s.ROpen || (s.Owed && s.HoldOther)
-			if _, ok := can(s, EngineSteps); !ok && !named {
+			if _, ok := can(s, EngineSteps); !ok && !named && !asks(s) {
 				if stuck == 0 {
 					broken = append(broken, "stuck")
 					t.Logf("stuck: %+v", s)

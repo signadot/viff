@@ -207,17 +207,19 @@ var (
 	StartRefused         = lp.NewStep(Firings, Engine, (*Firing).StartRefused)
 	Create               = lp.NewStep(Firings, Engine, (*Firing).Create)
 	Ask                  = lp.NewStep(Firings, Engine, (*Firing).Ask)
+	AskRest              = lp.NewStep(Firings, Engine, (*Firing).AskRest)
 	EndCancelled         = lp.NewStep(Firings, Engine, (*Firing).EndCancelled)
 	EndCancelledRest     = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRest)
 	EndCancelledRestLast = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRestLast)
 	FinishCancel         = lp.NewStep(Firings, Engine, (*Firing).FinishCancel)
 	EngineSteps          = []string{"Take", "TakeOwed", "Step", "Write", "Skip", "Derive", "Start", "StartRefused",
-		"Create", "CreateRest", "CreateRestLast", "Place", "Ask", "Hold", "HoldRest", "HoldRestLast", "Repose", "ReposeRest", "ReposeRestLast", "EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "FinishCancel"}
+		"Create", "CreateRest", "CreateRestLast", "Place", "Ask", "AskRest", "Hold", "HoldRest", "HoldRestLast", "Repose", "ReposeRest", "ReposeRestLast", "EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "FinishCancel"}
 	CancelledSteps = []string{"EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "FinishCancel", "Write", "Derive", "Start"}
 
 	// Everybody else's.
 	Match          = lp.Assumed(Firings, (*Firing).Match)
 	Unmatch        = lp.Assumed(Firings, (*Firing).Unmatch)
+	Taken          = lp.Assumed(Firings, (*Firing).Taken)
 	EndsOK         = lp.Assumed(Firings, (*Firing).EndsOK)
 	EndsBad        = lp.Assumed(Firings, (*Firing).EndsBad)
 	EndsCancel     = lp.Assumed(Firings, (*Firing).EndsCancel)
@@ -677,9 +679,29 @@ func (s *Firing) Place() bool {
 }
 
 // Ask: the runner the record names is asked to work the task, or the ask is
-// put.
+// asked to be put. It changes no record and is repeatable: a runner that has
+// the task is attached to. That the task or ask is in hand is written by the
+// runner or the ask system (Taken), not by the engine.
 func (s *Firing) Ask() bool {
-	if !s.Rec || s.Out != Created || s.Susp || s.Cancelled {
+	if !s.Rec || !open(s.Out) || s.Susp || s.Cancelled {
+		return false
+	}
+	if s.At != Gate && !s.Runner && !wrongs().NoRunnerOnRecord {
+		return false
+	}
+	return true
+}
+
+// AskRest: Ask, of another of the gate's asks.
+func (s *Firing) AskRest() bool {
+	return s.Rec && s.At == Gate && s.ROpen && !s.Susp && !s.Cancelled
+}
+
+// Taken: the task's record says a runner has it, or the ask's that it is put.
+// A runner takes a task it was asked to work, and is asked only once the
+// record names it.
+func (s *Firing) Taken() bool {
+	if !s.Rec || s.Out != Created {
 		return false
 	}
 	if s.At != Gate && !s.Runner && !wrongs().NoRunnerOnRecord {
@@ -857,8 +879,8 @@ func Model() lp.Model[Firing] {
 			Skipped, DNow, Canc, HoldOther, Owed, Susp, Cancelled, Refused, InHook, Next, HasCanc, Spawns, Bare, W, S, K, S0, Asked, Through,
 			Der, NoDer, Unallowed, Dangling, TwoRuns, Turned, Stale, Late},
 		Steps: lp.Steps(Take, TakeOwed, Step, Write, Skip, Derive, Start, StartRefused, Create, CreateRest, CreateRestLast,
-			Place, Ask, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, EndCancelledRest, EndCancelledRestLast, FinishCancel),
-		Assumes: lp.Steps(Match, Unmatch, EndsOK, EndsBad, EndsCancel, RestOK, RestOKLast, RestBad, RestBadLast, RestCancel,
+			Place, Ask, AskRest, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, EndCancelledRest, EndCancelledRestLast, FinishCancel),
+		Assumes: lp.Steps(Match, Unmatch, Taken, EndsOK, EndsBad, EndsCancel, RestOK, RestOKLast, RestBad, RestBadLast, RestCancel,
 			RestCancelLast, OtherGivesUp, Suspend, Lift, Cancel, Refuse, Allow, Unack, ShapeNext, ShapeCanc, ShapeSpawns, ShapeBare,
 			ShapeAsks, ShapeDenied),
 		Always: []lp.Statement[Firing]{
