@@ -3,6 +3,7 @@ package obligation
 import (
 	"fmt"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,9 @@ import (
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
 )
+
+// kindReached is every state the model reaches, searched once for the tests here.
+var kindReached = sync.OnceValue(func() []kind.Firing { return lp.Explore(kind.Model()).Reached() })
 
 // WHAT A STEP READS IS WHAT THE MODEL SAYS IT READS. A step's proof takes each read the code
 // marks (Saw) to be the model's fact, whatever expression the code hands in. Here that is
@@ -27,7 +31,7 @@ func TestWhatAViewSaysAtEveryStateOfTheModel(t *testing.T) {
 	// The states, as a view can tell them apart.
 	seen := map[kind.Firing]bool{}
 	var states []kind.Firing
-	for _, s := range lp.Explore(kind.Model()).Reached() {
+	for _, s := range kindReached() {
 		if !s.Rec {
 			continue
 		}
@@ -239,4 +243,79 @@ func viewsSay(t *testing.T, states []kind.Firing) {
 	if checked != len(states) {
 		t.Errorf("%d of %d states read", checked, len(states))
 	}
+}
+
+// The same of the mark that a position's writes were made, which a step reads beside the
+// record (Engine.made): whether it stands, whether it carries a trouble or derives, and
+// whether this engine has made the derives.
+func TestWhatAViewSaysOfTheMarkAtEveryStateOfTheModel(t *testing.T) {
+	seen := map[kind.Firing]bool{}
+	var states []kind.Firing
+	for _, s := range kindReached() {
+		if !s.Rec {
+			continue
+		}
+		p := kind.Firing{Rec: true, At: s.At, InHook: s.InHook, Canc: s.Canc, Pending: s.Pending, Acked: s.Acked, Skipped: s.Skipped, DNow: s.DNow}
+		// What the derives are is the mark's to say, and a mark with a trouble carries none.
+		p.Bare = s.Bare || !s.Acked || s.Skipped
+		if !seen[p] {
+			seen[p] = true
+			states = append(states, p)
+		}
+	}
+	w := newWorld(t)
+	rev := w.install(ana, "view-mark", "review", &Shape{Gates: []string{"a"}, Action: &Action{Writes: true}})
+	subject := entity.RefAt(chartersSubjects(rev.At), "s")
+	w.touch(subject, true)
+	for _, s := range states {
+		r := Record{Rev: rev, Subject: subject, Matched: 7, Holding: true, Pending: s.Pending}
+		switch {
+		case s.At == kind.Gate:
+			r.At = Gate
+		case s.Canc:
+			r.At = ".onCancelled"
+		case s.InHook:
+			r.At = ".onDone"
+		}
+		entitytest.Set(t, w.system, r.Ref(), entity.Raw(r.payload()))
+		if _, _, err := w.system.Write(entity.Write{At: r.markAt(), Value: entity.Removed()}); err != nil {
+			t.Fatal(err)
+		}
+		if s.Acked {
+			mark := entity.Obj{}
+			if s.Skipped {
+				mark["trouble"] = "it could not be worked out"
+			} else if !s.Bare {
+				mark["derives"] = []any{entity.Obj{"at": derivedAt(r).String(), "value": 1}}
+			}
+			if _, _, err := w.system.Write(entity.Write{At: r.markAt(), Value: mark.Payload()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e := w.engine() // what an engine has made is its own, and lost with it
+		if s.DNow {
+			e.derived = map[string]bool{e.derivedKey(r): true}
+		}
+		v, ok, err := e.view(r.ID())
+		if err != nil || !ok {
+			t.Fatalf("%+v: stands=%v err=%v", s, ok, err)
+		}
+		if err := e.made(v); err != nil {
+			t.Fatal(err)
+		}
+		for _, rd := range []struct {
+			name      string
+			got, want bool
+		}{
+			{"acked", v.acked(), s.Acked},
+			{"skipped", v.skipped(), s.Skipped},
+			{"bare", v.bare(), s.Bare},
+			{"derivedNow", v.derivedNow(), s.DNow},
+		} {
+			if rd.got != rd.want {
+				t.Errorf("%s reads %v where the model's fact is %v, at %+v", rd.name, rd.got, rd.want, s)
+			}
+		}
+	}
+	t.Logf("%d states of the model, as a read of the mark can tell them apart", len(states))
 }

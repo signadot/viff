@@ -336,7 +336,45 @@ type view struct {
 	sus       suspensions //
 	covered   bool        // a suspension covers it
 	out       []State     // its outside records, in order
+	m         made        // the mark of its position's writes, where a step has read it (Engine.made)
 }
+
+// made is what the subject says of the writes of the record's position, and what this engine
+// has made of their derives.
+type made struct {
+	mark    entity.Payload
+	stands  bool // the mark stands
+	removed bool // no mark stands and none will: the patch removed the subject (Start reads it)
+	trouble bool // the mark carries a trouble: the patch could not be worked out, and was skipped
+	derives bool // the mark carries derives
+	now     bool // this engine has made them
+}
+
+// made reads the mark of the record's position into the view.
+func (e *Engine) made(v *view) error {
+	mark, marked, err := e.marked(v.r)
+	if err != nil {
+		return err
+	}
+	m := made{mark: mark, stands: marked}
+	if marked {
+		m.trouble = entity.Str(mark, "trouble") != ""
+		ds := ir.Uncomment(entity.Get(mark, "derives"))
+		m.derives = ds != nil && len(ds.Values) > 0
+	}
+	e.mu.Lock()
+	m.now = e.derived[e.derivedKey(v.r)]
+	e.mu.Unlock()
+	v.m = m
+	return nil
+}
+
+// What a step reads of the mark, after Engine.made. bare says nothing where no mark stands:
+// the derives are the mark's.
+func (v *view) acked() bool      { return kind.Acked.Saw(v.k, v.m.stands || v.m.removed) }
+func (v *view) skipped() bool    { return kind.Skipped.Saw(v.k, v.m.trouble) }
+func (v *view) bare() bool       { return kind.Bare.Saw(v.k, !v.m.derives) }
+func (v *view) derivedNow() bool { return kind.DNow.Saw(v.k, v.m.now) }
 
 // held: a suspension holds it. A record at an onCancelled, under a cancelled revision, is not
 // held by one.
@@ -1242,11 +1280,10 @@ func (e *Engine) Write(id string) (bool, error) {
 		return false, nil
 	}
 	r := v.r
-	_, marked, err := e.marked(r)
-	if err != nil {
+	if err := e.made(v); err != nil {
 		return false, err
 	}
-	if kind.Acked.Saw(v.k, marked) {
+	if v.acked() {
 		return false, nil
 	}
 	// Whether the rule's last trouble about the subject stands, read before the writes are
@@ -1416,21 +1453,17 @@ func (e *Engine) Derive(id string) (bool, error) {
 		return false, nil
 	}
 	r := v.r
-	mark, marked, err := e.marked(r)
-	if err != nil {
+	if err := e.made(v); err != nil {
 		return false, err
 	}
-	if !kind.Acked.Saw(v.k, marked) || kind.Skipped.Saw(v.k, marked && entity.Str(mark, "trouble") != "") {
+	if !v.acked() || v.skipped() {
 		return false, nil
 	}
-	e.mu.Lock()
-	made := e.derived[e.derivedKey(r)]
-	e.mu.Unlock()
-	if kind.DNow.Saw(v.k, made) {
+	if v.derivedNow() {
 		return false, nil
 	}
-	ds := ir.Uncomment(entity.Get(mark, "derives"))
-	if kind.Bare.Saw(v.k, ds == nil || len(ds.Values) == 0) {
+	ds := ir.Uncomment(entity.Get(v.m.mark, "derives"))
+	if v.bare() {
 		// Nothing to derive: nothing is done, and the walk goes on to the start in the same
 		// look. A step that did nothing is no step.
 		return false, nil
@@ -1512,21 +1545,12 @@ func (e *Engine) Start(id string) (bool, error) {
 	}
 	r := v.r
 	t := v.asRecord()
-	mark, marked, err := e.marked(r)
-	if err != nil {
-		return false, err
-	}
 	// The writes are marked made: by the mark, or, where the patch removed the subject, by
 	// the subject's absence. Their derives are made: this engine made them, or there are none.
-	acked, trouble, derived, bare := marked, false, false, true
-	if marked {
-		trouble = entity.Str(mark, "trouble") != ""
-		if ds := ir.Uncomment(entity.Get(mark, "derives")); !trouble && ds != nil && len(ds.Values) > 0 {
-			bare = false
-			e.mu.Lock()
-			derived = e.derived[e.derivedKey(r)]
-			e.mu.Unlock()
-		}
+	if err := e.made(v); err != nil {
+		return false, err
+	}
+	if v.m.stands {
 		t.require(entity.Require{At: r.markAt(), Pattern: entity.Present()})
 	} else {
 		_, stands, err := e.System.Get(r.Subject)
@@ -1538,14 +1562,14 @@ func (e *Engine) Start(id string) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			acked = work.Removes
+			v.m.removed = work.Removes
 		}
 		t.require(entity.Require{At: r.Subject.At(), Absent: true})
 	}
-	if !kind.Acked.Saw(v.k, acked) {
+	if !v.acked() {
 		return false, nil
 	}
-	if !kind.Bare.Saw(v.k, bare) && !kind.DNow.Saw(v.k, derived) && !kind.Skipped.Saw(v.k, trouble) {
+	if !v.bare() && !v.derivedNow() && !v.skipped() {
 		return false, nil
 	}
 	if atCanc {
