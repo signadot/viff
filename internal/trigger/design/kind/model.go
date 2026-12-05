@@ -131,6 +131,7 @@ type Wrong struct {
 	GateLeavesOnFirst      bool // a record leaves its gate when one ask has ended, not all
 	StartWithoutDerives    bool // a position is started on its mark alone
 	NoRunnerOnRecord       bool // a runner is asked before the task's record names it
+	HeldAskOutlivesRecord  bool // an ask a suspension withdrew is left to be put again when its record goes
 }
 
 var wrong Wrong
@@ -187,34 +188,36 @@ var (
 	Late      = lp.GhostFact(Firings, func(s *Firing) *bool { return &s.Late })
 
 	// The engine's.
-	Take                 = lp.NewStep(Firings, Engine, (*Firing).Take)
-	TakeOwed             = lp.NewStep(Firings, Engine, (*Firing).TakeOwed)
-	Step                 = lp.NewStep(Firings, Engine, (*Firing).Step)
-	Write                = lp.NewStep(Firings, Engine, (*Firing).Write)
-	Skip                 = lp.NewStep(Firings, Engine, (*Firing).Skip)
-	Derive               = lp.NewStep(Firings, Engine, (*Firing).Derive)
-	Place                = lp.NewStep(Firings, Engine, (*Firing).Place)
-	AskAgain             = lp.NewStep(Firings, Engine, (*Firing).AskAgain)
-	Repose               = lp.NewStep(Firings, Engine, (*Firing).Repose)
-	CreateRest           = lp.NewStep(Firings, Engine, (*Firing).CreateRest)
-	CreateRestLast       = lp.NewStep(Firings, Engine, (*Firing).CreateRestLast)
-	HoldRest             = lp.NewStep(Firings, Engine, (*Firing).HoldRest)
-	HoldRestLast         = lp.NewStep(Firings, Engine, (*Firing).HoldRestLast)
-	ReposeRest           = lp.NewStep(Firings, Engine, (*Firing).ReposeRest)
-	ReposeRestLast       = lp.NewStep(Firings, Engine, (*Firing).ReposeRestLast)
-	Hold                 = lp.NewStep(Firings, Engine, (*Firing).Hold)
-	Start                = lp.NewStep(Firings, Engine, (*Firing).Start)
-	StartRefused         = lp.NewStep(Firings, Engine, (*Firing).StartRefused)
-	Create               = lp.NewStep(Firings, Engine, (*Firing).Create)
-	Ask                  = lp.NewStep(Firings, Engine, (*Firing).Ask)
-	AskRest              = lp.NewStep(Firings, Engine, (*Firing).AskRest)
-	EndCancelled         = lp.NewStep(Firings, Engine, (*Firing).EndCancelled)
-	EndCancelledRest     = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRest)
-	EndCancelledRestLast = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRestLast)
-	FinishCancel         = lp.NewStep(Firings, Engine, (*Firing).FinishCancel)
-	EngineSteps          = []string{"Take", "TakeOwed", "Step", "Write", "Skip", "Derive", "Start", "StartRefused",
-		"Create", "CreateRest", "CreateRestLast", "Place", "Ask", "AskRest", "Hold", "HoldRest", "HoldRestLast", "Repose", "ReposeRest", "ReposeRestLast", "EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "FinishCancel"}
-	CancelledSteps = []string{"EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "FinishCancel", "Write", "Derive", "Start"}
+	Take                     = lp.NewStep(Firings, Engine, (*Firing).Take)
+	TakeOwed                 = lp.NewStep(Firings, Engine, (*Firing).TakeOwed)
+	Step                     = lp.NewStep(Firings, Engine, (*Firing).Step)
+	Write                    = lp.NewStep(Firings, Engine, (*Firing).Write)
+	Skip                     = lp.NewStep(Firings, Engine, (*Firing).Skip)
+	Derive                   = lp.NewStep(Firings, Engine, (*Firing).Derive)
+	Place                    = lp.NewStep(Firings, Engine, (*Firing).Place)
+	AskAgain                 = lp.NewStep(Firings, Engine, (*Firing).AskAgain)
+	Repose                   = lp.NewStep(Firings, Engine, (*Firing).Repose)
+	CreateRest               = lp.NewStep(Firings, Engine, (*Firing).CreateRest)
+	CreateRestLast           = lp.NewStep(Firings, Engine, (*Firing).CreateRestLast)
+	HoldRest                 = lp.NewStep(Firings, Engine, (*Firing).HoldRest)
+	HoldRestLast             = lp.NewStep(Firings, Engine, (*Firing).HoldRestLast)
+	ReposeRest               = lp.NewStep(Firings, Engine, (*Firing).ReposeRest)
+	ReposeRestLast           = lp.NewStep(Firings, Engine, (*Firing).ReposeRestLast)
+	Hold                     = lp.NewStep(Firings, Engine, (*Firing).Hold)
+	Start                    = lp.NewStep(Firings, Engine, (*Firing).Start)
+	StartRefused             = lp.NewStep(Firings, Engine, (*Firing).StartRefused)
+	Create                   = lp.NewStep(Firings, Engine, (*Firing).Create)
+	Ask                      = lp.NewStep(Firings, Engine, (*Firing).Ask)
+	AskRest                  = lp.NewStep(Firings, Engine, (*Firing).AskRest)
+	EndCancelled             = lp.NewStep(Firings, Engine, (*Firing).EndCancelled)
+	EndCancelledRest         = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRest)
+	EndCancelledRestLast     = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRestLast)
+	EndCancelledRestHeld     = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRestHeld)
+	EndCancelledRestHeldLast = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRestHeldLast)
+	FinishCancel             = lp.NewStep(Firings, Engine, (*Firing).FinishCancel)
+	EngineSteps              = []string{"Take", "TakeOwed", "Step", "Write", "Skip", "Derive", "Start", "StartRefused",
+		"Create", "CreateRest", "CreateRestLast", "Place", "Ask", "AskRest", "Hold", "HoldRest", "HoldRestLast", "Repose", "ReposeRest", "ReposeRestLast", "EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "EndCancelledRestHeld", "EndCancelledRestHeldLast", "FinishCancel"}
+	CancelledSteps = []string{"EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "EndCancelledRestHeld", "EndCancelledRestHeldLast", "FinishCancel", "Write", "Derive", "Start"}
 
 	// Everybody else's.
 	Match          = lp.Assumed(Firings, (*Firing).Match)
@@ -275,6 +278,16 @@ func (s *Firing) giveUp() {
 }
 
 func open(o Out) bool { return o == Created || o == InHand }
+
+// live: open, or an ask a suspension withdrew to be put again. What a cancel ends, and what
+// the commit that removes a record at its gate withdraws for good: an ask left to be put
+// again has nobody to put it, and the next firing of the rule about the subject would join it.
+func live(o Out) bool { return open(o) || (o == Held && !wrongs().HeldAskOutlivesRecord) }
+
+// outlived: an ask a suspension withdrew is left standing as its record goes.
+func (s *Firing) outlived() bool {
+	return wrongs().HeldAskOutlivesRecord && (s.Out == Held || s.RHeld)
+}
 
 // verdict: what the gates have come to. It is decided when every ask has
 // settled or been withdrawn for good, and is yes if every one settled on
@@ -476,6 +489,7 @@ func (s *Firing) Step() bool {
 				s.move(Action, false)
 				return true
 			}
+			s.Dangling = s.Dangling || s.outlived()
 			s.remove()
 			return true
 		}
@@ -756,7 +770,7 @@ func (s *Firing) Repose() bool {
 // the task, or the gate's first ask. A task that obeys is the world's
 // (EndsCancel).
 func (s *Firing) EndCancelled() bool {
-	if !s.Rec || !s.Cancelled || !open(s.Out) {
+	if !s.Rec || !s.Cancelled || !live(s.Out) {
 		return false
 	}
 	if wrongs().SuspensionBeforeCancel && s.Susp {
@@ -780,6 +794,21 @@ func (s *Firing) EndCancelledRestLast() bool {
 	return s.rest(&s.ROpen, &s.RCanc, true)
 }
 
+// EndCancelledRestHeld: the same of one a suspension withdrew, which is ended with the rest:
+// a cancel is not held by a suspension.
+func (s *Firing) EndCancelledRestHeld() bool {
+	if !s.Cancelled || (wrongs().SuspensionBeforeCancel && s.Susp) || wrongs().HeldAskOutlivesRecord {
+		return false
+	}
+	return s.rest(&s.RHeld, &s.RCanc, false)
+}
+func (s *Firing) EndCancelledRestHeldLast() bool {
+	if !s.Cancelled || (wrongs().SuspensionBeforeCancel && s.Susp) || wrongs().HeldAskOutlivesRecord {
+		return false
+	}
+	return s.rest(&s.RHeld, &s.RCanc, true)
+}
+
 // FinishCancel: under a cancelled revision, the record waits on nothing
 // still running. One system commit drops what it carried and moves it to the
 // position's onCancelled, where it has one and nothing ended some other way;
@@ -791,6 +820,10 @@ func (s *Firing) FinishCancel() bool {
 	if wrongs().SuspensionBeforeCancel && s.Susp {
 		return false
 	}
+	if (s.Out == Held || s.RHeld) && !wrongs().HeldAskOutlivesRecord {
+		return false // EndCancelled ends it first
+	}
+	s.Dangling = s.Dangling || s.outlived()
 	if (s.Out == None || s.Out == ToCreate || s.Out == EndedCancelled) && s.At == Action && s.HasCanc {
 		s.move(Action, true)
 		return true
@@ -826,9 +859,10 @@ func (s *Firing) EndsOK() bool {
 }
 
 // EndsBad: it failed or was denied, or its runner was lost for good and the
-// system wrote the end.
+// system wrote the end; or its record was made and no runner would take it,
+// and its end was written with the reason.
 func (s *Firing) EndsBad() bool {
-	if s.Out != InHand {
+	if !open(s.Out) {
 		return false
 	}
 	s.Out = EndedBad
@@ -880,7 +914,7 @@ func Model() lp.Model[Firing] {
 			Skipped, DNow, Canc, HoldOther, Owed, Susp, Cancelled, Refused, InHook, Next, HasCanc, Spawns, Bare, W, S, K, S0, Asked, Through,
 			Der, NoDer, Unallowed, Dangling, TwoRuns, Turned, Stale, Late},
 		Steps: lp.Steps(Take, TakeOwed, Step, Write, Skip, Derive, Start, StartRefused, Create, CreateRest, CreateRestLast,
-			Place, Ask, AskRest, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, EndCancelledRest, EndCancelledRestLast, FinishCancel),
+			Place, Ask, AskRest, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, EndCancelledRest, EndCancelledRestLast, EndCancelledRestHeld, EndCancelledRestHeldLast, FinishCancel),
 		Assumes: lp.Steps(Match, Unmatch, Taken, EndsOK, EndsBad, EndsCancel, RestOK, RestOKLast, RestBad, RestBadLast, RestCancel,
 			RestCancelLast, OtherGivesUp, Suspend, Lift, Cancel, Refuse, Allow, Unack, ShapeNext, ShapeCanc, ShapeSpawns, ShapeBare,
 			ShapeAsks, ShapeDenied),

@@ -1,7 +1,9 @@
 package kind
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.viff.dev/viff/internal/lp"
@@ -32,8 +34,13 @@ func TestTheSearchLooks(t *testing.T) {
 		{"the gate leaves on the first answer", Wrong{GateLeavesOnFirst: true}, []string{"the action begins only if every ask was allowed, and none is left open", "an action is come to through the gate", "onCancelled writes at most where the walk had got"}},
 		{"start without derives", Wrong{StartWithoutDerives: true}, []string{"a position is started only after its derives"}},
 		{"no runner on the record", Wrong{NoRunnerOnRecord: true}, []string{"a task is started on one runner"}},
+		{"a held ask outlives its record", Wrong{HeldAskOutlivesRecord: true}, []string{"the action begins only if every ask was allowed, and none is left open"}},
 		{"the mark removed by a subject writer", Wrong{AckCanBeRemoved: true}, []string{"each position's writes at most once", "a task is created after its position's writes"}},
 	} {
+		// One wrong design by name, for a question about it: LP_WRONG="held ask".
+		if only := os.Getenv("LP_WRONG"); only != "" && !strings.Contains(c.name, only) {
+			continue
+		}
 		wrong = c.w
 		got := search(t)
 		wrong = Wrong{}
@@ -68,7 +75,9 @@ func search(t *testing.T) (broken []string) {
 	}
 	dead := slices.DeleteFunc(r.Dead, func(n string) bool {
 		return (n == "Unack" && !wrongs().AckCanBeRemoved) || (n == "AskAgain" && !wrongs().NoRunnerOnRecord) ||
-			(n == "Ask" && canAsk) || (n == "AskRest" && canAskRest)
+			(n == "Ask" && canAsk) || (n == "AskRest" && canAskRest) ||
+			// The design that leaves a held ask standing has no step that ends one.
+			(strings.HasPrefix(n, "EndCancelledRestHeld") && wrongs().HeldAskOutlivesRecord)
 	})
 	if len(dead) > 0 {
 		broken = append(broken, "steps never possible")
