@@ -2052,7 +2052,8 @@ func (e *Engine) endCancelled(id string) (bool, error) {
 	if !v.stands(ok) || !v.isCancelled() {
 		return false, nil
 	}
-	if v.open() {
+	// What is live is ended: what is open, and an ask a suspension withdrew to be put again.
+	if v.open() || v.heldBySuspension() {
 		sp := kind.EndCancelled.Begin(v.k)
 		ended, err := e.endOutside(v, 0)
 		if err != nil || !ended {
@@ -2063,23 +2064,47 @@ func (e *Engine) endCancelled(id string) (bool, error) {
 		sp.End()
 		return true, nil
 	}
-	if !v.restOpen() {
-		return false, nil
-	}
-	i, last := v.firstRest(Out.open)
-	if last {
-		sp := kind.EndCancelledRestLast.Begin(v.k)
+	if v.restOpen() {
+		i, last := v.firstRest(Out.open)
+		if last {
+			sp := kind.EndCancelledRestLast.Begin(v.k)
+			ended, err := e.endOutside(v, i)
+			if err != nil || !ended {
+				sp.Cancel()
+				return false, err
+			}
+			kind.ROpen.Set(v.k, false)
+			kind.RCanc.Set(v.k, true)
+			sp.End()
+			return true, nil
+		}
+		sp := kind.EndCancelledRest.Begin(v.k)
 		ended, err := e.endOutside(v, i)
 		if err != nil || !ended {
 			sp.Cancel()
 			return false, err
 		}
-		kind.ROpen.Set(v.k, false)
 		kind.RCanc.Set(v.k, true)
 		sp.End()
 		return true, nil
 	}
-	sp := kind.EndCancelledRest.Begin(v.k)
+	if !v.restHeld() {
+		return false, nil
+	}
+	i, last := v.firstRest(func(o Out) bool { return o == Held })
+	if last {
+		sp := kind.EndCancelledRestHeldLast.Begin(v.k)
+		ended, err := e.endOutside(v, i)
+		if err != nil || !ended {
+			sp.Cancel()
+			return false, err
+		}
+		kind.RHeld.Set(v.k, false)
+		kind.RCanc.Set(v.k, true)
+		sp.End()
+		return true, nil
+	}
+	sp := kind.EndCancelledRestHeld.Begin(v.k)
 	ended, err := e.endOutside(v, i)
 	if err != nil || !ended {
 		sp.Cancel()

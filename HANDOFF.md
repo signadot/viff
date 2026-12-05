@@ -1,9 +1,10 @@
 # Handoff: the step proofs, on `lp-premises`
 
-State of this worktree on 2026-12-05. Branch `lp-premises`: `lp` (`b1c6f8ed`), the static prover
-(four commits), the `lp-markers` work carried over (18 commits), and what was added since.
-Everything is local commits; nothing is pushed, and `origin/lp-premises` is the four prover
-commits before the rebase.
+State of this worktree on 2026-12-05. Branch `lp-premises`, rebased that day on `lp`
+(`9ea194b1`): the static prover, the `lp-markers` work carried over, and what was added since,
+33 commits. Everything is local commits; nothing is pushed, and `origin/lp-premises` is the
+four prover commits from before the first rebase, so a push is a force push. The tip before
+this rebase is tagged `lp-premises-pre-rebase-2`.
 
 ## What this branch is for
 
@@ -27,13 +28,12 @@ Twelve engine functions are proved to be steps of the model `internal/trigger/de
 | `Hold` | `Hold`, `HoldRest`, `HoldRestLast` | 8s |
 | `Repose` | `Repose`, `ReposeRest`, `ReposeRestLast` | 9s |
 | `FinishCancel` | `FinishCancel` | 26s |
-| `endCancelled` (each pass of `EndCancelled`) | `EndCancelled`, `EndCancelledRest`, `EndCancelledRestLast` | 7s |
+| `endCancelled` (each pass of `EndCancelled`) | `EndCancelled`, `EndCancelledRest`, `EndCancelledRestLast`, `EndCancelledRestHeld`, `EndCancelledRestHeldLast` | 18s |
 
 The first seven together: 59s on reach v0.1.6. Each was checked against broken versions.
 
-All twelve together: 273s, measured while another job had the machine at a load of about 9;
-alone and then, `gate` was 16s and `leave` 21s. The times in the table are from separate runs
-on a quiet machine, before the model's last two changes, and want measuring again.
+All twelve together, after the rebase: 133s (load about 5). The times in the table are from
+separate runs before the rebase, but for `endCancelled`.
 
 Not marked: `TakeOwed` (as a step), and the queue.
 
@@ -68,9 +68,12 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
 - **`design/kind`**: the firing model with the rule's shape taken out. A record is at its gate
   or at an action. One ask of the gate stands for any ask; the others are six yes/no facts
   (`RNew`, `ROpen`, `RHeld`, `ROK`, `RBad`, `RCanc`). Supposed of the rule: `Asks`, `HasDenied`,
-  `Next`, `HasCanc`, `Spawns`, `Bare`. 437,648 states, 6s. `Ask` and `AskRest` change no record;
+  `Next`, `HasCanc`, `Spawns`, `Bare`. 462,224 states, 6s. `Ask` and `AskRest` change no record;
   that a task or ask is in hand is supposed of the runner or the ask system (`Taken`). An
-  onCancelled is a hook (`InHook`), as the store's position says. `design/firing` (one rule, 12,496
+  onCancelled is a hook (`InHook`), as the store's position says. From `lp`'s changes to the
+  engine: an ask a suspension withdrew is live, so a cancel ends it and `FinishCancel` waits
+  for that; and a task no runner will take ends failed from created (`EndsBad`, supposed of
+  others, though the engine's `Place` and `Create` write it: those paths are not marked). `design/firing` (one rule, 12,496
   states) is still there, and the replay (`obligation/model_test.go`) still runs on it.
 - **Markers in the engine**: reads are said once, as methods on `view` (`v.stands`, `v.pending`,
   `v.isCovered`, ...). Each model step has its own `Begin`/`End` path.
