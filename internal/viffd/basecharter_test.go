@@ -19,14 +19,13 @@ import (
 
 func calendarFact(t *testing.T, srv *Server, name, field string) string {
 	t.Helper()
-	for range 400 {
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		ent, ok, err := srv.Store.Get(entity.ViffRef(schedule.System, name))
 		if err == nil && ok {
 			if v := entity.Str(ent.Payload, field); v != "" {
 				return v
 			}
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("mirror.schedule.%s never carried %s", name, field)
 	return ""
@@ -86,10 +85,7 @@ func TestTheCalendarIsDerivedFromTheHourlyTick(t *testing.T) {
 	if err := srv.tickAt("minutely", first.Add(time.Minute)); err != nil {
 		t.Fatalf("second minute: %v", err)
 	}
-	for range 400 {
-		if got := calendarFact(t, srv, "time", "time"); got == "03:31" {
-			break
-		}
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline) && calendarFact(t, srv, "time", "time") != "03:31"; {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got := calendarFact(t, srv, "time", "time"); got != "03:31" {
@@ -127,10 +123,7 @@ func TestTheCalendarIsDerivedFromTheHourlyTick(t *testing.T) {
 	if err := srv.tickAt("hourly", first.Add(21*time.Hour)); err != nil {
 		t.Fatalf("next day: %v", err)
 	}
-	for range 400 {
-		if got := calendarFact(t, srv, "date", "date"); got == "2026-09-19" {
-			break
-		}
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline) && calendarFact(t, srv, "date", "date") != "2026-09-19"; {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got := calendarFact(t, srv, "date", "date"); got != "2026-09-19" {
