@@ -21,7 +21,6 @@
 //	GET    /schema                            -                     the schema document
 //	GET    /schema/{name}                     -                     one definition of it
 //	GET    /whoami                            -                     WhoAmI                       accounts.go
-//	POST   /scope/delete?scope=               -                     204
 //
 //	The store
 //	GET    /state?at=&paths=                  -                     entity.Doc
@@ -118,8 +117,7 @@
 // An answer to a question (POST /asks/{id}/answer, /tasks/{id}/resolve) answers 204 when it
 // settles the question, and 202 and Recorded while the question waits for more answers.
 //
-// Most routes take `?scope=`, which names the copy-on-write scope a request reads or writes;
-// absent is baseline. The query parameters shown are the ones a route's meaning turns on.
+// A request that names a `?scope=` is refused: scopes were removed. The query parameters shown are the ones a route's meaning turns on.
 // `?probe` is `true` or `false`, and anything else is refused: an install probes unless told
 // false, and a listing only when told true, since a reachability column is as of now.
 //

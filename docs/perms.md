@@ -223,14 +223,6 @@ work would run. So a wide selector does not reach into places that somebody else
 [Control](control.md) has the commands, and [the reference](reference/perms.md#suspending) has
 the rule in full.
 
-<a id="scopes"></a>
-## Scopes
-
-Baseline's records also apply in a [scope](glossary.md#scope). Opening a scope is not a way
-around a grant. A grant made *in* a scope is copy-on-write, like anything else written there. It
-applies in that scope, baseline never sees it, and it goes when the scope goes.
-[The reference](reference/perms.md#scopes) says why grants layer this way and tasks do not.
-
 ## Where the rest is
 
 [platform/perms.md](platform/perms.md), in the repository, has the `system:` parts, the root

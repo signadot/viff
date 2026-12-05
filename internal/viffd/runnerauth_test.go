@@ -121,13 +121,6 @@ func TestARegistrationNamesTheRunnersSubject(t *testing.T) {
 		t.Fatalf("an iod account with a registered runner's subject = %v", err)
 	}
 
-	// A principal is one thing across the viff instance: a subject in a named scope is refused, since the
-	// door reads the baseline registrations and would neither admit nor refuse the runner.
-	resp = postTony(t, ts.URL+"/runners?probe=false&scope=sandbox", map[string]any{"name": "gpu3", "url": face.URL, "subject": runnerSub})
-	if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "baseline") {
-		t.Fatalf("a subject in a scope = %s: %s", resp.Status, body)
-	}
-
 	// A viff instance naming no workload issuer refuses a subject, naming the config that would let it.
 	plain := testServer(t)
 	tsPlain := httptest.NewServer(plain.Handler())

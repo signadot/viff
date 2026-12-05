@@ -101,7 +101,7 @@ type LogdStore struct {
 	logger *slog.Logger
 	gate   *watchGate // the line a watch waits in to open on sess
 
-	cfg LogdConfig // retained so Scope() can clone it for a scoped child
+	cfg LogdConfig
 
 	mu          sync.Mutex
 	rev         int64 // highest logd commit observed (by the lazy root watch, when running)
@@ -129,11 +129,8 @@ type LogdStore struct {
 
 	past pastReads // the answers of reads at commits already made (matchAt)
 
-	scopesMu sync.Mutex
-	scopes   map[string]*LogdStore // lazily-created scoped children, keyed by scope name
-
 	// pumps are the watches this store holds on prefixes, one per prefix path, shared by every
-	// subscriber to that prefix (pump). A scoped child has its own, on its own session.
+	// subscriber to that prefix (pump).
 	pumpsMu sync.Mutex
 	pumps   map[string]*pump
 }
@@ -162,10 +159,6 @@ type LogdConfig struct {
 	Addr     string // logd address, e.g. "localhost:9091"
 	ClientID string // identifies this client to logd
 	Root     string // top-level path segment; defaults to DefaultRoot ("viff")
-	// Scope selects a copy-on-write scope: reads see the scope overlaid on baseline
-	// and writes land in the scope, isolated from baseline. Empty means baseline
-	// (the only kind that may DeleteScope). Usually set via Scope(), not directly.
-	Scope string
 	// ConnectTimeout bounds the initial session connect; 0 uses the default. A caller that
 	// retries (waiting for logd/docd to come up) sets this short so each attempt fails fast.
 	ConnectTimeout time.Duration
@@ -188,7 +181,7 @@ func OpenLogdStore(cfg LogdConfig) (*LogdStore, error) {
 	if root == "" {
 		root = DefaultRoot
 	}
-	cfg.Root = root // retain the resolved root so scoped children inherit it
+	cfg.Root = root
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -202,7 +195,6 @@ func OpenLogdStore(cfg LogdConfig) (*LogdStore, error) {
 		sess := libctl.NewLogdSession(&libctl.LogdSessionConfig{
 			Addr:     cfg.Addr,
 			ClientID: cfg.ClientID + suffix,
-			Scope:    cfg.Scope, // "" = baseline; non-empty = COW scope for every op
 			// One budget for every interaction with the store, including the ones
 			// libctl bounds by its own number rather than the caller's. Since go-tony
 			// v0.0.128 the handshake takes min(wireTimeout, the caller's deadline), so
@@ -1525,17 +1517,16 @@ func (s *LogdStore) ListAtErrCommit(at []string, depth int, pred func(Ref) bool)
 
 // WatchSubtree observes one (system,kind) slice — the kinded subtree
 // <root>.<system>.<kind> — or, when kind is "", a whole system (<root>.<system>, all
-// its kinds), streaming a change Event per entity and carrying this store's scope. This
+// its kinds), streaming a change Event per entity. This
 // is the per-trigger observation an engine uses: it watches precisely the subtree its
 // trigger matches, rather than the whole viff instance (docd routes a subtree watch at/below
-// its path; a root watch is out of scope by design). A system-level watch is the
+// its path; a root watch is left out by design). A system-level watch is the
 // broadest a trigger may take — a truly global (system-less) watch is disallowed.
 //
 // It maintains the subtree as a document by APPLYING each watch event — a State
 // replaces it, a Patch is applied via tony.Patch — and emits the diff of the
 // reconstructed entity set vs the last snapshot. It never interprets the patch's
-// structure: logd owns the delta encoding and is free to change it — a scoped watch does
-// not even deliver the patch that was committed — so viff can't and shouldn't decode it
+// structure: logd owns the delta encoding and is free to change it, so viff can't and shouldn't decode it
 // by hand, and decoding it is how the first appearance came to be silently dropped. A
 // burst of events is applied then diffed once. unsub (or closing the store) stops it.
 //
@@ -1641,69 +1632,6 @@ func nodesAt(node *ir.Node, depth int, fn func(segs []string, v *ir.Node)) {
 		rec(node, nil)
 	}
 }
-
-// Scope returns a copy-on-write view isolated to the named scope: writes land in
-// the scope, and reads/observe/Since see the scope overlaid on baseline. The child
-// is a full LogdStore whose sessions carry the scope; it is created lazily and
-// cached, since callers ask for a scope per request and each child holds live
-// sessions and a watch. An empty name (or this store's own scope) returns self.
-//
-// On a failure to establish the scoped sessions, this degrades to the baseline
-// view rather than failing the request path (the Store interface has no error
-// channel here); such a write would land in baseline, visible via Get.
-func (s *LogdStore) Scope(name string) Store {
-	if name == "" || name == s.cfg.Scope {
-		return s
-	}
-	s.scopesMu.Lock()
-	defer s.scopesMu.Unlock()
-	if s.scopes == nil {
-		s.scopes = map[string]*LogdStore{}
-	}
-	if child, ok := s.scopes[name]; ok {
-		return child
-	}
-	childCfg := s.cfg
-	childCfg.Scope = name
-	childCfg.ClientID = s.cfg.ClientID + "-scope-" + name
-	child, err := OpenLogdStore(childCfg)
-	if err != nil {
-		return s // degrade to baseline; cannot isolate right now
-	}
-	s.scopes[name] = child
-	return child
-}
-
-// DeleteScope drops a scope and all of its copy-on-write data, and tears down any
-// cached child for it. It must be called on a baseline store (empty Scope); logd
-// rejects the request from a scoped session.
-func (s *LogdStore) DeleteScope(name string) error {
-	if s.cfg.Scope != "" {
-		return errBaselineOnly
-	}
-	s.scopesMu.Lock()
-	child := s.scopes[name]
-	delete(s.scopes, name)
-	s.scopesMu.Unlock()
-	if child != nil {
-		child.Close() // stop the child's watch + sessions before the data goes away
-	}
-	ctx, cancel := s.reqCtx()
-	defer cancel()
-	// Its scratch too, which logd's delete knows nothing of: scratch has no scopes, and the
-	// scope's stands under a root of its own (scratchPath). Cleared first, so a scope whose
-	// scratch could not be cleared still stands to be deleted again.
-	if _, err := s.sess.ScratchWrite(ctx, scopeScratchRoot(s.root, name), deleteOp()); err != nil {
-		return fmt.Errorf("clearing scope %s's scratch: %w", name, err)
-	}
-	return s.sess.DeleteScope(ctx, name)
-}
-
-var errBaselineOnly = errString("DeleteScope must be called on a baseline (unscoped) store")
-
-type errString string
-
-func (e errString) Error() string { return string(e) }
 
 // --- Store: observation ---
 
@@ -2310,7 +2238,7 @@ func (s *LogdStore) applyDelta(doc, patch *ir.Node) *ir.Node {
 	if err != nil {
 		s.logger.Warn("a watch delta did not apply; the watched document is behind, and the "+
 			"level payload of every event it answers is stale until the watch reseeds",
-			"root", s.root, "scope", s.cfg.Scope, "err", err)
+			"root", s.root, "err", err)
 		return doc
 	}
 	return nd
@@ -2367,14 +2295,6 @@ func (s *LogdStore) Close() error {
 	subs := s.subs
 	s.subs = map[int]*observer{}
 	s.mu.Unlock()
-
-	s.scopesMu.Lock()
-	children := s.scopes
-	s.scopes = nil
-	s.scopesMu.Unlock()
-	for _, child := range children {
-		child.Close()
-	}
 
 	for _, o := range subs {
 		close(o.ch)

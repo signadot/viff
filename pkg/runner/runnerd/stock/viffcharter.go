@@ -73,7 +73,7 @@ func viffCharterTools(cl *delivery.Client) []viff.Tool {
 				}
 				return tonyText(node)
 			}
-			files, notes, under, err := charterfile.Read(node, r.Full, "", true)
+			files, notes, under, err := charterfile.Read(node, r.Full, true)
 			if err != nil {
 				return "not read: " + err.Error(), true, nil
 			}
@@ -125,10 +125,8 @@ func viffCharterTools(cl *delivery.Client) []viff.Tool {
 			if err != nil {
 				return "", false, fmt.Errorf("the viff instance's answer does not read: %w", err)
 			}
-			// A task's install is baseline's, as all its acts on viff are (delivery refuses a
-			// scope), so the report names none.
 			var out strings.Builder
-			charterfile.Installed(&out, node, "", true)
+			charterfile.Installed(&out, node, true)
 			return strings.TrimSpace(out.String()), false, nil
 		}),
 		toolOf(cl, verbs.CharterRemove, task.StepViffCharterRemove, "not removed", func(a verbs.Args) (delivery.Request, error) {
@@ -143,7 +141,7 @@ func viffCharterTools(cl *delivery.Client) []viff.Tool {
 			if err != nil {
 				return "not removed: " + err.Error(), true, nil
 			}
-			return charterfile.Removed(names, split, "", false, true), false, nil
+			return charterfile.Removed(names, split, false, true), false, nil
 		}),
 	}
 }

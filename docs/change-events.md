@@ -59,11 +59,7 @@ Two facts decide the design:
    would have left it out. logd forwards *what this commit wrote*, and it knows nothing about
    the earlier state.
 
-   This holds for a watch on baseline. A watch in a [scope](glossary.md#scope) over a
-   copy-on-write overlay is different. There, logd computes the scope's view again and sends a
-   *computed* diff between two states of the scope. Its first delta is diffed from an empty or
-   null state, so it is a `!replace` and not an additive merge. logd chooses how to encode a
-   delta. See "Consuming a delta" below.
+   logd chooses how to encode a delta. See "Consuming a delta" below.
 
 So the watch is already a stream of edges. One event per commit is one transition, and the delta
 *is* the edge. Viff does not need to react to levels only and lose short-lived states, because
@@ -152,14 +148,12 @@ and logd decides it, not viff:
 
 | Watch | What its deltas are |
 |---|---|
-| a watch on baseline | the writer's patch, verbatim: a plain object merge |
-| a scoped copy-on-write watch | a *computed* diff. The first event is a `!replace`, diffed from null. Later events are merges. |
+| a watch of viff's own writes | the writer's patch, verbatim: a plain object merge |
 | a foreign writer | it might use `!delete`/`!insert` |
 
 A consumer can inspect the *structure* of a patch to see which entities appeared. That consumer
 misses some, and it does not say so. A walk that expects a merge cannot pull the new key out of a
-`!replace`. A consumer that reads deltas this way fires N−1 validators for an N-file
-scoped tree, because it drops the first scoped delta, the `!replace`.
+`!replace`. A consumer that reads deltas this way drops what a `!replace` carried.
 
 So the contract is: **apply the delta, do not decode it.** A subtree watcher keeps the watched
 subtree as a document. It applies each event to the document, whatever operations the event

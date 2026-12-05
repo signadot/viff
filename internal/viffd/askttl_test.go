@@ -252,7 +252,7 @@ func TestASuspendedAskIsKeptPastItsKeep(t *testing.T) {
 	entitytest.Set(t, asTester(srv), subject, entity.Obj{"stage": "open"}.Payload())
 	id := waitRuleQuestion(t, srv, "ship", subject.String())
 	ref := mirror.QuestionRef(id)
-	if code, _, msg := suspendAs(t, ts, "suspend", "", "", api.FlowSelect{Charter: "*", Subject: subject.String(), Why: "hold it"}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "suspend", "", api.FlowSelect{Charter: "*", Subject: subject.String(), Why: "hold it"}); code != http.StatusOK {
 		t.Fatalf("suspend = %d %s", code, msg)
 	}
 	rec := waitQuestionStatus(t, srv, id, mirror.QuestionOrphaned)
@@ -263,7 +263,7 @@ func TestASuspendedAskIsKeptPastItsKeep(t *testing.T) {
 	if _, ok, _ := srv.Store.Get(ref); !ok {
 		t.Fatal("a suspended ask was removed after the keep")
 	}
-	if code, _, msg := suspendAs(t, ts, "resume", "", "", api.FlowSelect{Charter: "*", Subject: subject.String()}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "resume", "", api.FlowSelect{Charter: "*", Subject: subject.String()}); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
 	rec = waitQuestionStatus(t, srv, id, mirror.QuestionPending)

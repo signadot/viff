@@ -102,8 +102,7 @@ iods' tests that run against a real viffd, and, for github, linear and slack, th
 too, moved whole so that the fakes both kinds share stay unexported.
 
 - `pkg/entity/` — the store. It is one tree of data, and a kinded path addresses each node.
-  The store can be watched, and every commit has a revision. It is durable, and a *scope* is a
-  copy-on-write view of it. It runs over logd and docd. Every write names who made it. A node
+  The store can be watched, and every commit has a revision. It is durable. It runs over logd and docd. Every write names who made it. A node
   belongs to whoever created it, and the store refuses a write that the node's permissions do
   not allow ([permissions](docs/perms.md)).
 - `internal/trigger/` — the rule engine. A rule matches when all of its conditions hold. All the gates
@@ -162,7 +161,7 @@ does the site mkdocs builds from it. Start with:
   [entities](docs/reference/entities.md), [tasks](docs/reference/tasks.md),
   [resolvers](docs/reference/resolvers.md), [runners](docs/reference/runners.md),
   [iods](docs/reference/io.md) and [the five that ship](docs/reference/iod.md),
-  [scopes](docs/reference/scopes.md), [MCP](docs/reference/mcp.md),
+  [MCP](docs/reference/mcp.md),
   [the store](docs/reference/store.md), [representation](docs/reference/representation.md).
 - [Kubernetes deploy](deploy/README.md) — build the image (`make docker`) and run viff on a
   cluster.

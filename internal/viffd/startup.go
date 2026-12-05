@@ -149,7 +149,7 @@ func (s *Server) awaiting(phases ...string) error {
 func (s *Server) SeedError() error { return s.seedErr }
 
 // StartServing is Start for a server that is about to serve: it takes the lifetime context
-// synchronously — scoped engines need it, and a request may arrive immediately — and runs the
+// synchronously — a request may arrive immediately — and runs the
 // restore behind it.
 //
 // It exists because `viff up` served nothing until Start returned. The restore is several
@@ -167,7 +167,7 @@ func (s *Server) StartServing(ctx context.Context) {
 // task:instance entities a previous run left running — since this is the monolith
 // (the task runtime restarts with the engine, so those tasks are gone).
 func (s *Server) Start(ctx context.Context) {
-	s.ctx = ctx // scoped engines (created later, per scope) start under this
+	s.ctx = ctx
 	// Nothing is suspended that the records do not say, and nothing runs until they have been
 	// read: the table holds everything from here until phaseSuspensions loads it.
 	if s.susp.Loaded() {

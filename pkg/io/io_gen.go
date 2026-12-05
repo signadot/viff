@@ -140,11 +140,6 @@ func (s *Entity) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["owns"] = ir.FromSlice(slice)
 	}
 
-	// Field: Scope
-	if s.Scope != "" {
-		irMap["scope"] = ir.FromString(string(s.Scope))
-	}
-
 	// Field: Out (optional)
 	if s.Out != nil {
 		node, err = s.Out.ToTonyIR(opts...)
@@ -246,12 +241,6 @@ func (s *Entity) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			} else {
 				return fmt.Errorf("%s: expected array, got %v", "field \"owns\"", fieldNodeUnwrapped.Type)
 			}
-		case "scope":
-			// Field: Scope
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "scope", fieldNodeUnwrapped.Type)
-			}
-			s.Scope = string(fieldNodeUnwrapped.String)
 		case "out":
 			// Field: Out
 			s.Out = &OutHalf{}
@@ -609,11 +598,6 @@ func (s *Row) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["owns"] = ir.FromSlice(slice)
 	}
 
-	// Field: Scope
-	if s.Scope != "" {
-		irMap["scope"] = ir.FromString(string(s.Scope))
-	}
-
 	// Field: Out (optional)
 	if s.Out != nil {
 		node, err = s.Out.ToTonyIR(opts...)
@@ -757,12 +741,6 @@ func (s *Row) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			} else {
 				return fmt.Errorf("%s: expected array, got %v", "field \"owns\"", fieldNodeUnwrapped.Type)
 			}
-		case "scope":
-			// Field: Scope
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "scope", fieldNodeUnwrapped.Type)
-			}
-			s.Scope = string(fieldNodeUnwrapped.String)
 		case "out":
 			// Field: Out
 			s.Out = &OutHalf{}

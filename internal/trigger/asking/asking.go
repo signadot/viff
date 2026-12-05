@@ -43,12 +43,11 @@ type Asker struct {
 	lifted chan struct{}
 
 	Owner   func() string                               // the engine's id owner
-	Scope   func() string                               // the scope a question is asked in
 	At      func() string                               // the charter package's address
 	Selects func(t rules.Trigger, subj entity.Ref) bool // does the rule still select the subject
 	Settled func(rule string, subj entity.Ref) []string // the suspensions holding a subject's work
 	// moveDeadline moves a standing question's clock; nil where nothing can.
-	MoveDeadline func(scope, id string, at time.Time) error
+	MoveDeadline func(id string, at time.Time) error
 	// checkAnswerers refuses answerers that cannot carry the gate.
 	CheckAnswerers func(answerers []string, need int, options []task.Option) error
 }
@@ -270,10 +269,6 @@ func (ak *Asker) Question(t rules.Trigger, g gate.Gate, id, spawns string, oc fi
 		// The named layer for a FIRING's gates, which a spawn has had all along and a
 		// rule did not. Empty leaves the question to the standing layer, and then to
 		// the docket a person reads.
-		// And WHICH scope is asking, for the same reason a spawn carries it: the
-		// question is about this engine's subject, which outside this scope is an entity
-		// that does not exist.
-		Scope: ak.Scope(),
 		// And which CHARTER's rule is asking. Origin above is the rule's NAME, which is
 		// unique in a charter and not across them, so a docket that printed it alone
 		// left the reader to guess which `review` this was.
@@ -391,7 +386,7 @@ func (ak *Asker) Ask(ctx context.Context, fl *firing.Flight, t rules.Trigger, oc
 					if ak.MoveDeadline == nil {
 						return
 					}
-					if err := ak.MoveDeadline(d.Scope, d.ID, at); err != nil {
+					if err := ak.MoveDeadline(d.ID, at); err != nil {
 						ak.Trace("gate %s/%s on %s: moving its deadline to %s: %v", t.Name, gname, subj, want, err)
 						return
 					}

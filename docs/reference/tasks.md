@@ -654,8 +654,6 @@ viff flow resume -subject demo.pr.2
 ```
 
 Every verb here needs `control` of each task it reaches ([who may](../control.md#who-may)).
-With `-scope`, a verb over one task reaches only the tasks that the scope started
-([what a scope owns](scopes.md#what-a-scope-owns)). Drop the flag to address baseline.
 
 ## Where a task runs is a seam
 

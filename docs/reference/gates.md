@@ -352,9 +352,6 @@ One question, and one task, however many paths reach it. A question posed again 
 stands on it delivers that answer ([the answer is written first](#the-answer-is-written-first)),
 and the firing hears it.
 
-**A scope is not covered.** Its questions are in the scope's own store, and nothing lists them
-at startup.
-
 **If viff stops between settling a question and starting the work, the spawn is lost.** The
 record is answered, so nothing poses it again. The same gap exists between `patch` and `spawn`
 inside one action. An action is not atomic: a crash in the middle leaves the half that landed.

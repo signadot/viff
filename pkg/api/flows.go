@@ -49,8 +49,6 @@ type FlowRow struct {
 	Charter   string `tony:"field=charter,omitzero"`
 	Recursive bool   `tony:"field=recursive,omitzero"`
 	Subject   string `tony:"field=subject,omitzero"`
-	// Scope is the scope a suspension was made in.
-	Scope string `tony:"field=scope,omitzero"`
 	// HeldBy is who holds a live task at its boundary: `operator` for `flow suspend --task`, and
 	// the suspensions that paused it.
 	HeldBy []string `tony:"field=heldBy,omitzero"`
@@ -59,7 +57,7 @@ type FlowRow struct {
 	// Still is what else covers everything a lifted suspension did — on a resume, the suspensions
 	// the lifted pair is still held by.
 	Still []string `tony:"field=still,omitzero"`
-	// Holding is what a suspension is holding now, across the engines of its scope.
+	// Holding is what a suspension is holding now, .
 	Holding *SuspensionHolding `tony:"field=holding,omitzero"`
 	// Covers is whether a suspension names anything installed: false for one whose charter or
 	// rule is gone — renamed, moved, removed — which holds nothing and fails open.
@@ -116,7 +114,7 @@ type FlowCount struct {
 	Subjects int `tony:"field=subjects"`
 }
 
-// SuspensionCount is what a scope's suspensions hold now: how many are in force, the live tasks
+// SuspensionCount is what the suspensions hold now: how many are in force, the live tasks
 // they hold and the distinct subjects those are about, the questions they have withdrawn and the
 // launches they have parked. Each is counted once however many suspensions cover it.
 //

@@ -92,12 +92,8 @@ func Name(id string) string {
 // string. Raw also REPLACES, so re-installing a rule cannot leave a field of the version
 // before it standing in the version after.
 //
-// ScopeField is the scope the record belongs to, absent for baseline: a scoped store reads
-// baseline layered underneath, so a listing in a scope returns both, and only the record can
-// say which is which. AtField is the ADDRESS the charter was installed at — the subtree its
-// rules may write in — absent for baseline, which may write anywhere: the same idea one axis
-// over. A scope says whose COPY of the viff instance a rule acts in; an address says which part of
-// the viff instance it acts on.
+// AtField is the ADDRESS the charter was installed at — the subtree its rules may write in —
+// absent for baseline, which may write anywhere.
 //
 // TaskField is the task whose tools installed a rule, absent for one a person or the system
 // installed, and TaskEnvironmentField what that task could hand on when it did, the systems
@@ -105,7 +101,6 @@ func Name(id string) string {
 // outside their own.
 const (
 	SpecField            = "spec"
-	ScopeField           = "scope"
 	AtField              = "at"
 	TaskField            = "task"
 	TaskEnvironmentField = "taskEnvironment"
@@ -117,30 +112,25 @@ const (
 // woken by a change there (edge.Look.At).
 const MadeKey = "made"
 
-// Payload builds a declaration's record: the spec, plus the scope when the charter acts in one
-// and the address it was installed at. One builder, so a rule and a stratum cannot drift on
-// either. WHOSE it is, is not in it: that is its owner record's to say, and a second statement
+// Payload builds a declaration's record: the spec, plus the address it was installed at. One
+// builder, so a rule and a stratum cannot drift on it. WHOSE it is, is not in it: that is its owner record's to say, and a second statement
 // beside it is one that can disagree.
-func Payload(spec *ir.Node, scope, at string) entity.Obj {
+func Payload(spec *ir.Node, at string) entity.Obj {
 	p := entity.Obj{SpecField: entity.Raw(spec)}
-	if scope != "" {
-		p[ScopeField] = scope
-	}
 	if at != "" {
 		p[AtField] = at
 	}
 	return p
 }
 
-// A Record is one rule's or one stratum's record as it stands: where, whose charter — by scope
-// and address — and the declaration it holds, which the engine decodes.
+// A Record is one rule's or one stratum's record as it stands: where, whose charter — by
+// address — and the declaration it holds, which the engine decodes.
 type Record struct {
 	Ref  entity.Ref
 	Kind string // RuleKind or StratumKind
 	Name string // the name inside the id (Name)
-	// Scope and At are the charter the record belongs to: a scope's own, or baseline's; a
-	// package's, by its address, or baseline's.
-	Scope, At string
+	// At is the charter the record belongs to: a package's, by its address, or baseline's.
+	At string
 	// Spec is the declaration as it was installed, nil where the record holds none.
 	Spec *ir.Node
 	// Task is the task whose tools installed a rule, and TaskEnvironment what it could hand on;
@@ -163,7 +153,6 @@ func Decode(ent entity.Entity, rev int64) (Record, error) {
 	default:
 		return r, fmt.Errorf("%s is not a rule's or a stratum's record", ent.Ref)
 	}
-	r.Scope = entity.Str(ent.Payload, ScopeField)
 	r.At = entity.Str(ent.Payload, AtField)
 	r.Spec = entity.Get(ent.Payload, SpecField)
 	r.Task = entity.Str(ent.Payload, TaskField)

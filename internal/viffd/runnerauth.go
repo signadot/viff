@@ -425,8 +425,7 @@ func (s *Server) relayTask(e api.Runner, presented, id string) (principal, provi
 		return "", "", "", turnAway(http.StatusForbidden, "runner %s carries a request for task %s, and "+
 			why, append([]any{e.Principal(), id}, args...)...)
 	}
-	scope, _ := s.hostedScope(id)
-	store := entity.As(s.storeForScope(scope), entity.SystemMirror)
+	store := entity.As(s.Store, entity.SystemMirror)
 	ref := mirror.Ref(id)
 	rec, ok, err := store.Get(ref)
 	if err != nil {

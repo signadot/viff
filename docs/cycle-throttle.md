@@ -195,8 +195,6 @@ report can come up short, and the report says so.
 
 - **A restart is a fresh cause.** A restart loses the map and resets every chain. That is the
   correct reading of a restart, not a limitation.
-- **A scope adds no chain.** No charter runs in a [scope](glossary.md#scope), so no rule
-  writes there.
 - **Everything else is external, and external is the safe default.**
 
 ## Corners that do not run

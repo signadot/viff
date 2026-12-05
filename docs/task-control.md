@@ -150,9 +150,6 @@ stops a task that nobody has asked about for that long, and ends it `failed`,
 `orphaned: true`. A viff instance that comes back later attaches again all the same, and what it
 reads is that end.
 
-The reconcile reads baseline's tasks. A task run by hand in a [scope](glossary.md#scope) is
-not resumed: its record keeps the status it had.
-
 An open question follows the task that asks it.
 
 - A resumed task keeps its pending gates on the [docket](glossary.md#docket), under the same
@@ -181,10 +178,6 @@ Each spawn binds its runner. The binding is `runner: <name>` in the charter or s
 an installed runner, as `agent.name` names an agent the runner offers. There is no in-memory
 shortcut: `viff task cancel|say` and `viff flow suspend -task` go through the same dispatch as
 for a remote task.
-
-The dispatch is per [scope](glossary.md#scope). With `-scope`, it reaches a task that the scope
-spawned. It refuses a task that the scope inherited, and names the scope that holds it (see
-[what a scope owns](reference/scopes.md#what-a-scope-owns)).
 
 One dispatch for every task forces the contract to be complete. It keeps local tasks equivalent
 to remote tasks.
@@ -269,8 +262,8 @@ run without what it asked for.
 | `credential` | the token viff signed for the task when its rule's gate passed ([gates](reference/gates.md#a-credential-for-what-a-gate-let-through)). It carries a secret. The runner hands it to the task as a file named by `VIFF_CREDENTIAL_FILE`, and never says it back. |
 
 A row's ask rides whole, but what silence settles on and its `labels` are viff's to act on,
-and a runner reads neither. What stays in viff and is not sent is the scope the task was
-spawned into, whom it acts for, and whom its questions naming nobody are held out to. The
+and a runner reads neither. What stays in viff and is not sent is
+whom it acts for, and whom its questions naming nobody are held out to. The
 runner says which row matched; viff adds the rest when it poses the question.
 
 **A launch is idempotent by id while the task runs.** A second launch of a live id answers `200`

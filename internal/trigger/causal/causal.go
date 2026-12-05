@@ -63,7 +63,7 @@ type Link struct {
 	Parent int64  // the commit that woke the firing that wrote this one; 0 = it began a chain
 }
 
-// causal is the store a firing writes through. Everything but Write and Scope delegates to the
+// causal is the store a firing writes through. Everything but Write delegates to the
 // engine's own store, so it is a stamp and not a second store implementation.
 type Writes struct {
 	entity.Store
@@ -101,14 +101,6 @@ func (c Writes) Write(w entity.Write) (bool, int64, error) {
 		}
 	}
 	return committed, rev, err
-}
-
-// Scope re-wraps rather than delegating, which is the whole reason it is spelled out. The
-// embedded Store's Scope would hand back the INNER store, so a scoped write off a causal store
-// would silently lose the stamp and read as external — a hole that would open the first time
-// anything scoped inside a firing, and would look like the throttle simply not noticing.
-func (c Writes) Scope(name string) entity.Store {
-	return Writes{Store: c.Store.Scope(name), t: c.t, chain: c.chain, parent: c.parent, Principal: c.Principal}
 }
 
 // recordCause places a commit in its chain: one hop further from the external write than the

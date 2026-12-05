@@ -55,12 +55,13 @@ func TestWhatViffHostedOfATaskIsDroppedAfterItEnds(t *testing.T) {
 	// timer has been armed and passed.
 	waitRetired(t, srv, clock, "brief")
 
-	first := srv.host("again", hostedTask{scope: "first"})
+	first := srv.host("again", hostedTask{subject: "first"})
 	srv.retire("again", first)
-	srv.host("again", hostedTask{scope: "second"})
+	srv.host("again", hostedTask{subject: "second"})
 	clock.Advance(2 * srv.HostedRetention)
-	if sc, ok := srv.hostedScope("again"); !ok || sc != "second" {
-		t.Errorf("a later run's entry is %q (%v), want it kept past the first run's retention", sc, ok)
+	if v, ok := srv.hosted.Load("again"); !ok || v.(hostedTask).subject != "second" {
+		sc := v
+		t.Errorf("a later run's entry is %v (%v), want it kept past the first run's retention", sc, ok)
 	}
 }
 
@@ -89,13 +90,14 @@ func TestARunsEndLeavesALaterRunsEntry(t *testing.T) {
 	srv.HostedRetention = time.Hour
 	clock := clockOf(t, srv)
 
-	first := srv.host("twice", hostedTask{scope: "first"})
+	first := srv.host("twice", hostedTask{subject: "first"})
 	srv.reflect(srv.Store, "twice", first, client.HTTP(remote.URL).Attach("twice"), mirror.Meta{Runner: remote.URL})
-	srv.host("twice", hostedTask{scope: "second"})
+	srv.host("twice", hostedTask{subject: "second"})
 
 	waitTaskStatus(t, srv, "twice", "done")
 	clock.Advance(2 * srv.HostedRetention)
-	if sc, ok := srv.hostedScope("twice"); !ok || sc != "second" {
-		t.Errorf("the later run's entry is %q (%v), want it kept past the first run's end", sc, ok)
+	if v, ok := srv.hosted.Load("twice"); !ok || v.(hostedTask).subject != "second" {
+		sc := v
+		t.Errorf("the later run's entry is %v (%v), want it kept past the first run's end", sc, ok)
 	}
 }

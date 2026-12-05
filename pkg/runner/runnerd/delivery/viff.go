@@ -133,12 +133,6 @@ func StepOf(req Request) (task.Step, string) {
 	if err != nil {
 		return task.Step{}, "the query does not read: " + err.Error()
 	}
-	// NO SCOPE: a task's acts on viff are its owner's in baseline, whatever scope the task ran
-	// in, and the tools send none. A query that names one is not the tools', and where it goes
-	// is not the task's to choose.
-	if q.Has("scope") {
-		return task.Step{}, "a task's acts on viff are its owner's in baseline: the query names no scope"
-	}
 	switch {
 	case req.Op == OpViffDataPut && strings.TrimSpace(req.Body) == "":
 		return task.Step{}, "a write carries what it writes"

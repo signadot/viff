@@ -33,7 +33,7 @@ func (r *Rules) AskBase(rec obligation.Record, gate string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ids.GateID(ids.Owner("", at), rec.Rev.Rule, gate, []entity.Ref{rec.Subject}), nil
+	return ids.GateID(ids.Owner(at), rec.Rev.Rule, gate, []entity.Ref{rec.Subject}), nil
 }
 
 // Question is the question the record's firing asks at a gate, under id: built as the old
@@ -74,7 +74,7 @@ func (r *Rules) Question(rec obligation.Record, gate, id string) (q task.GateQue
 func (r *Rules) asker(rec obligation.Record, rd reading) *asking.Asker {
 	return &asking.Asker{
 		Store: rd.store, Troubles: &trouble.Log{}, Trace: func(string, ...any) {},
-		Scope: func() string { return "" }, At: func() string { return rec.Rev.At },
+		At: func() string { return rec.Rev.At },
 		CheckAnswerers: func(answerers []string, need int, options []task.Option) error {
 			return asking.CheckAnswerers(r.System, answerers, need, options)
 		},

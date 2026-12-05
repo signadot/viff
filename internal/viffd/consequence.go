@@ -44,7 +44,7 @@ func (s *Server) askerOf(p entity.Payload) string {
 //
 // Answers whether this resolution claimed the question, and where it did not, the claim that
 // holds it. An error is the store's: nothing is known, and nothing ran. store is the
-// question's, as the system: a scope's question is recorded in its scope, and the claim with it.
+// question's, as the system.
 func (s *Server) consequence(store entity.Store, id string, res task.Resolution) (claimed bool, standing askClaim, err error) {
 	ref := mirror.AskRef(id)
 	open, err := codec.ParseNode([]byte(`!not.has-path followed`), codec.Tony)

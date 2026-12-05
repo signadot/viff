@@ -18,8 +18,8 @@ import (
 )
 
 // Suspensions (docs/control.md): one record per thing suspended, keyed by what it covers,
-// holding who holds it and why. The records are the durable half and the table — one per scope,
-// baseline's on the server and a scope's beside its engine — is what every engine asks. Only the
+// holding who holds it and why. The records are the durable half and the table is what the
+// engine asks. Only the
 // functions here write either, under one lock and in the same order, so the table never learns
 // of a suspension by observing the store.
 
@@ -30,19 +30,15 @@ var errSuspensionsLoading = errors.New("the suspensions are still being restored
 // errNoSuspension is a lift of a suspension nobody holds.
 var errNoSuspension = errors.New("no such suspension")
 
-// readSuspensions reads a scope's records. A scoped store reads baseline's through the overlay,
-// so a record is the scope's only when its stamp says so, as a rule record is. A read that did
-// not happen is reported as one, so whatever loads the table asks again.
-func readSuspensions(store entity.Store, scope string) ([]suspend.Suspension, error) {
+// readSuspensions reads the suspensions' records. A read that did not happen is reported as
+// one, so whatever loads the table asks again.
+func readSuspensions(store entity.Store) ([]suspend.Suspension, error) {
 	ents, err := entity.BelowErr(store, suspend.Is, 1, entity.ViffRoot, charter.System, charter.SuspensionKind)
 	if err != nil {
 		return nil, entity.Unread(fmt.Errorf("the suspensions could not be read, so everything stays held: %w", err))
 	}
 	var out []suspend.Suspension
 	for _, ent := range ents {
-		if entity.Str(ent.Payload, "scope") != scope {
-			continue
-		}
 		sus, err := suspend.Of(ent.Payload)
 		if err != nil {
 			// Not dropped silently, and not fatal: the rest are still suspensions somebody made.
@@ -58,10 +54,10 @@ func readSuspensions(store entity.Store, scope string) ([]suspend.Suspension, er
 	return out, nil
 }
 
-// restoreSuspensions loads baseline's table, the first phase of Start: nothing is re-attached or
+// restoreSuspensions loads the table, the first phase of Start: nothing is re-attached or
 // restored until it has, and until then the table holds everything.
 func (s *Server) restoreSuspensions() error {
-	recs, err := readSuspensions(s.Store, "")
+	recs, err := readSuspensions(s.Store)
 	if err != nil {
 		return err
 	}
@@ -69,7 +65,7 @@ func (s *Server) restoreSuspensions() error {
 	return nil
 }
 
-// hold makes by a holder of the suspension in scope, writing its record and then its table under
+// hold makes by a holder of the suspension, writing its record and then its table under
 // the one lock. The record is the system's; who holds it is what `held` says. Engine code holding
 // a suspension of its own calls this with a system principal.
 func (s *Server) hold(sus suspend.Suspension, by, why string, rules []string) (suspend.Suspension, error) {
@@ -108,7 +104,7 @@ func (s *Server) hold(sus suspend.Suspension, by, why string, rules []string) (s
 	return sus, nil
 }
 
-// release is a resume of the suspension by id in scope, by by. A person's resume lifts it,
+// release is a resume of the suspension by id, by by. A person's resume lifts it,
 // whoever held it; the system's removes only the system's own hold, so an automatic suspension
 // lifting itself never lifts a person's. lifted says which happened; rest is the suspension as it
 // stands after a hold was removed.
@@ -159,7 +155,7 @@ func (s *Server) release(id, by string) (rest suspend.Suspension, lifted bool, e
 // time it applies (docs/perms.md#suspending); this refuses a record its writer has no standing for
 // at all.
 func (s *Server) maySuspend(w http.ResponseWriter, r *http.Request, sus suspend.Suspension, act string) bool {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	principal := principalOf(r)
 	charter, hasCharter := sus.CharterPlace()
 	subject, hasSubject := sus.SubjectPlace()
@@ -191,10 +187,10 @@ func (s *Server) maySuspend(w http.ResponseWriter, r *http.Request, sus suspend.
 }
 
 // suspensionRow is a suspension as the wire carries it: named by the flags that reach it, with
-// who holds it and why, and what it holds now across the engines of its scope.
+// who holds it and why, and what it holds now.
 func (s *Server) suspensionRow(sus suspend.Suspension) api.FlowRow {
 	out := api.FlowRow{Kind: api.FlowRowSuspension, ID: sus.ID(), Charter: sus.CharterFlag(),
-		Recursive: sus.Recursive, Subject: sus.Subject, Scope: sus.Scope, Held: []api.SuspensionHolder{},
+		Recursive: sus.Recursive, Subject: sus.Subject, Held: []api.SuspensionHolder{},
 		Holding: &api.SuspensionHolding{}}
 	covers := false
 	// What it holds is read from the firings' records. Unreadable, it is left out of the
@@ -238,8 +234,8 @@ func heldBySuspension(w http.ResponseWriter, r *http.Request, what string, by []
 			"suspension's flags lifts it, and `viff flow --args` prints them", what, strings.Join(by, ", ")))
 }
 
-// suspensionCount is what status says of a scope's suspensions: how many are in force and what
-// they hold now across the scope's engines, or nil when none is in force.
+// suspensionCount is what status says of the suspensions: how many are in force and what
+// they hold now, or nil when none is in force.
 func (s *Server) suspensionCount() *api.SuspensionCount {
 	tbl := s.susp
 	n := len(tbl.List())

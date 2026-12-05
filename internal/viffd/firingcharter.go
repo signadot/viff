@@ -34,20 +34,6 @@ import (
 // (docs/platform/engine.md). A request is applied whole or rejected whole, so there is nothing to
 // undo here, and nothing to wait for once it is applied.
 
-// scopeRefused refuses a charter command about a scope where rules run as records, having
-// answered it: there is one queue and one reconciler, for the tree, and a scope has no
-// charter there (Scott's decision, 2026-12-03: scopes are not kept up, and are to be thought
-// through again or removed). Nothing is changed, and nothing of the scope's is read.
-func (s *Server) scopeRefused(w http.ResponseWriter, r *http.Request) bool {
-	scope := r.URL.Query().Get("scope")
-	if scope == "" {
-		return false
-	}
-	http.Error(w, fmt.Sprintf("scope %s: a scope has no charter on a server that runs rules as records; nothing was changed", scope),
-		http.StatusBadRequest)
-	return true
-}
-
 // charterOf is a charter group as an apply carries it: its rules and levels by name, each as
 // its author wrote it, and its declaration.
 func charterOf(g charterGroup) (queue.Charter, error) {
@@ -287,7 +273,7 @@ func (s *Server) checkCharterQueued(store entity.Store, at string, docs []*ir.No
 // addCharterQueued is addCharter where rules run as records.
 func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs []*ir.Node, hold *taskCharter) {
 	q := r.URL.Query()
-	store, at, prune := s.scopedStore(r), q.Get("at"), q.Get("prune")
+	store, at, prune := s.storeFor(r), q.Get("at"), q.Get("prune")
 	installer := entity.PrincipalOf(store)
 	switch {
 	case installer == "":
@@ -395,7 +381,7 @@ func answered(w http.ResponseWriter, a queue.Answer) {
 
 // ask adds a request as whoever r is made as, and waits for its answer.
 func (s *Server) ask(r *http.Request, req queue.Request) (queue.Answer, error) {
-	n, err := queue.Add(s.firings.system, entity.PrincipalOf(s.scopedStore(r)), req)
+	n, err := queue.Add(s.firings.system, entity.PrincipalOf(s.storeFor(r)), req)
 	if err != nil {
 		return queue.Answer{}, err
 	}

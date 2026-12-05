@@ -1,7 +1,6 @@
 package entity
 
 import (
-	"fmt"
 	"testing"
 )
 
@@ -81,60 +80,5 @@ func TestScratchIsCheckedAtItsAddress(t *testing.T) {
 	}
 	if n, err := face(SystemDefault).ScratchRead(ref); err != nil || n == nil {
 		t.Errorf("the system could not read scratch: %v, %v", n, err)
-	}
-}
-
-// SCRATCH FOLLOWS THE STORE'S SCOPE: a scoped store's scratch stands beside baseline's and not
-// on it, since scratch has no scopes of its own, and it goes when the scope does.
-func TestScratchFollowsTheStoresScope(t *testing.T) {
-	s := openStore(t)
-	ref := RefAt("probe", "iods", "x", "out")
-	if err := s.ScratchWrite(ref, Obj{"delivered": 1}.Payload()); err != nil {
-		t.Fatal(err)
-	}
-	scoped := func() Scratch {
-		t.Helper()
-		sc, ok := ScratchOf(s.Scope("sandbox"))
-		if !ok {
-			t.Fatal("a scoped store has no scratch face")
-		}
-		return sc
-	}
-	if n, err := scoped().ScratchRead(ref); err != nil || n != nil {
-		t.Fatalf("the scope reads baseline's scratch: %v, %v", n, err)
-	}
-	// The scope holds a record of its own, as a scope with a registration in it does; a scope
-	// with nothing in the document is not one logd will delete.
-	if ok, _, err := s.Scope("sandbox").Write(Write{At: RefAt("probe", "iods", "x").At(), Value: Obj{"name": "x"}.Payload()}); err != nil || !ok {
-		t.Fatalf("writing the scope's record: ok=%v err=%v", ok, err)
-	}
-	if err := scoped().ScratchWrite(ref, Obj{"delivered": 7}.Payload()); err != nil {
-		t.Fatal(err)
-	}
-	delivered := func(sc Scratch) string {
-		t.Helper()
-		n, err := sc.ScratchRead(ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n == nil {
-			return ""
-		}
-		return fmt.Sprint(ToObj(n)["delivered"])
-	}
-	if got := delivered(s); got != "1" {
-		t.Errorf("a scoped write reached baseline's scratch: delivered %q, want 1", got)
-	}
-	if got := delivered(scoped()); got != "7" {
-		t.Errorf("the scope's scratch reads delivered %q, want 7", got)
-	}
-	if err := s.DeleteScope("sandbox"); err != nil {
-		t.Fatal(err)
-	}
-	if got := delivered(scoped()); got != "" {
-		t.Errorf("the scope's scratch outlived the scope: delivered %q", got)
-	}
-	if got := delivered(s); got != "1" {
-		t.Errorf("deleting the scope took baseline's scratch: delivered %q, want 1", got)
 	}
 }

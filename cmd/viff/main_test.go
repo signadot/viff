@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("VIFF_CONFIG", filepath.Join(dir, "none.tony"))
-	for _, k := range []string{"VIFF_AGENT", "VIFF_ADDR", "VIFF_SCOPE"} {
+	for _, k := range []string{"VIFF_AGENT", "VIFF_ADDR"} {
 		os.Unsetenv(k)
 	}
 	os.Setenv("VIFF_USER", tester)

@@ -66,7 +66,7 @@ func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "1"),
 		entity.Obj{"stage": "open"}.Payload())
 
-	spawnScoped(t, ts, "run-1", "")
+	spawnTask(t, ts, "run-1")
 	first := occurrenceOf(t, store, "run-1")
 	waitTerminal(t, store, "run-1")
 	if first == 0 {
@@ -78,7 +78,7 @@ func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 	// apart.
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "2"),
 		entity.Obj{"stage": "open"}.Payload())
-	spawnScoped(t, ts, "run-1", "")
+	spawnTask(t, ts, "run-1")
 
 	second := occurrenceOf(t, store, "run-1")
 	if second <= first {

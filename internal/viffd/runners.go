@@ -47,7 +47,7 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if who := entity.PrincipalOf(s.scopedStore(r)); e.Name == LocalRunnerName && !entity.IsSystem(who) {
+	if who := entity.PrincipalOf(s.storeFor(r)); e.Name == LocalRunnerName && !entity.IsSystem(who) {
 		http.Error(w, fmt.Sprintf("runner %q: the name is `viff up`'s, for the runner it starts beside itself; "+
 			"register this one under another", e.Name), http.StatusBadRequest)
 		return
@@ -66,9 +66,7 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 	}
 	// The subject names a token this viff instance has to verify, so it is refused where nothing
 	// could: a registration nobody can ever prove is a runner that takes no spawn and says why
-	// too late. And it is refused in a named scope: a principal is one thing across the viff instance,
-	// and the door reads the baseline registrations, so a subject written anywhere else would
-	// neither admit the runner's token nor refuse its bare name.
+	// too late.
 	if !runner.IsStaticSubject(e.Subject) && s.workloadIssuer() == nil {
 		http.Error(w, fmt.Sprintf("runner %q: a subject is a workload token's, and this viff instance names "+
 			"no issuer of workload tokens (auth.iod.issuer in its config), so nothing could verify %s",
@@ -81,12 +79,6 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("runner %q: a runner registered with a subject takes this viff instance's calls "+
 			"by the tokens it signs, and this viff instance issues none (auth.issuer in its config), so it could "+
 			"never prove itself to %s", e.Name, e.Subject), http.StatusBadRequest)
-		return
-	}
-	if sc := r.URL.Query().Get("scope"); sc != "" {
-		http.Error(w, fmt.Sprintf("runner %q: a subject makes the runner a principal, which is one thing "+
-			"across the viff instance and not a scope's: register it with its subject in the baseline, not in %q",
-			e.Name, sc), http.StatusBadRequest)
 		return
 	}
 	// One subject, one principal: the door takes a token for the first name that claims
@@ -130,7 +122,7 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 	// May they register it at all? Asked BEFORE the probe, because the probe presents this
 	// viff's token to the url the body names: a caller the write would refuse must not have
 	// had the token sent to an address of their choosing first.
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	if who := entity.PrincipalOf(store); who != "" && !entity.IsSystem(who) {
 		ref := runnerEntityRef(e.Name)
 		_, stands, err := store.Get(ref)
@@ -222,7 +214,7 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listRunners(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	probe, ok := probeParam(w, r, false)
 	if !ok {
 		return
@@ -282,7 +274,7 @@ func runnerRow(instances []entity.Entity, e api.Runner, probe func(api.Runner) (
 
 func (s *Server) getRunner(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ent, ok, err := s.scopedStore(r).Get(runnerEntityRef(name))
+	ent, ok, err := s.storeFor(r).Get(runnerEntityRef(name))
 	if !installed(w, r, fmt.Sprintf("runner %q", name), ok, err) {
 		return
 	}
@@ -299,8 +291,8 @@ func (s *Server) getRunner(w http.ResponseWriter, r *http.Request) {
 // already gone — and this says so beforehand rather than in the report afterwards.
 func (s *Server) checkRunner(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	e, ok, err := findRunnerErr(s.scopedStore(r), entity.JoinSegs([]string{name}))
-	if why := unreadableRunner(s.scopedStore(r), name); !ok && err == nil && why != nil {
+	e, ok, err := findRunnerErr(s.storeFor(r), entity.JoinSegs([]string{name}))
+	if why := unreadableRunner(s.storeFor(r), name); !ok && err == nil && why != nil {
 		// A check reads the runner, not the registration: one this viff instance can't read is added
 		// again, and a check saying "not installed" would send the operator to add a second.
 		codec.HTTPError(w, r, http.StatusConflict, why.Error())
@@ -315,7 +307,7 @@ func (s *Server) checkRunner(w http.ResponseWriter, r *http.Request) {
 	// words, recorded the way a task's status is, and anybody who may read the runner may ask.
 	// One that answered and did not prove it is the runner registered has that recorded in
 	// place of its words, and takes no spawn until a check finds it proving itself.
-	out, code, err := s.describeAgain(s.storeForScope(r.URL.Query().Get("scope")), e, 1)
+	out, code, err := s.describeAgain(s.Store, e, 1)
 	if err != nil {
 		http.Error(w, err.Error(), code)
 		return
@@ -432,7 +424,7 @@ func (s *Server) probeRunners() error {
 // The removal ITSELF is never refused — `--leave` always succeeds — because this builds no
 // drain, and a refusal with no way to satisfy it would be a trap.
 func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	name := r.PathValue("name")
 	ref := runnerEntityRef(name)
 	e, ok, err := findRunnerErr(store, entity.JoinSegs([]string{name}))

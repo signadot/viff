@@ -102,8 +102,6 @@ func (d deafMirror) Write(w entity.Write) (bool, int64, error) {
 	return d.Store.Write(w)
 }
 
-func (d deafMirror) Scope(name string) entity.Store { return deafMirror{d.Store.Scope(name), d.lose} }
-
 func TestAnInstallTheStoreDidNotRecordIsTakenBackOut(t *testing.T) {
 	lose := &atomic.Bool{}
 	srv := serverWith(t, runnerdtest.Scripted, deafMirror{entitytest.Store(t), lose})

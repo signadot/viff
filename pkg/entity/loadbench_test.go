@@ -39,7 +39,7 @@ func TestLoadUnderWatches(t *testing.T) {
 
 	s := openStore(t)
 
-	// Every watch is on its own (system, kind) slice, the shape a scoped engine takes: one
+	// Every watch is on its own (system, kind) slice, the shape an engine takes: one
 	// subtree watch per installed trigger, all multiplexed on the one session.
 	var delivered atomic.Int64
 	var lastEvent atomic.Int64 // unix nanos of the most recent event seen

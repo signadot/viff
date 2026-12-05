@@ -67,7 +67,20 @@ func (rt *router) handle(pattern string, h http.HandlerFunc, req string, ret ret
 	if rt.byTask != nil && strings.Contains(path, "/tasks/{id}") {
 		h = rt.byTask(h)
 	}
-	rt.mux.HandleFunc(pattern, h)
+	rt.mux.HandleFunc(pattern, noScope(h))
+}
+
+// noScope refuses a request that names a scope. Scopes were removed; a client from before
+// names one to keep its writes apart, and answered as if it had named none they would land in
+// the store everybody shares.
+func noScope(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("scope") {
+			http.Error(w, "scopes were removed: the request names one, and nothing was changed", http.StatusBadRequest)
+			return
+		}
+		h(w, r)
+	}
 }
 
 // handleUnattributed is handle for a route whose caller is no principal and acts as none: what

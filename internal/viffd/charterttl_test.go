@@ -89,13 +89,4 @@ func TestACharterTTLIsAPackagesDuration(t *testing.T) {
 	if got := checkAt(t, ts, "repos.r", ttlPackage("repos.r.hello", "2s")); got.Verdict != "installs" {
 		t.Errorf("the check of a charter with a ttl = %+v", got)
 	}
-
-	// A scope has no charter, with a ttl or without one.
-	resp, err := httpPost(ts.URL+"/charter?scope=sandbox", "application/tony", strings.NewReader(ttlPackage("repos.r.hello", "2s")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "a scope has no charter") {
-		t.Errorf("a ttl installed in a scope = %s %s, want it refused", resp.Status, body)
-	}
 }

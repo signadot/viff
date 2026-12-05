@@ -42,7 +42,7 @@ import (
 // saw one by one (refresh). A view over a store whose watches cannot be asked is brought up by
 // that read for every read above its watermark, which is right and costs a mirror read each.
 //
-// A view that is not loaded — a scope whose mirror has not loaded yet, a view nobody tracked —
+// A view that is not loaded — one nobody tracked —
 // reads each record it asks about, and a record it read before R is read again for a check at R
 // (recordAt): the same rule, one key at a time.
 
@@ -200,11 +200,8 @@ func (a *Attribution) refresh(s Store) error {
 		}
 	}
 	a.mu.Lock()
-	moved := a.replace(rev, nodes, rootRec)
+	a.replace(rev, nodes, rootRec)
 	a.mu.Unlock()
-	for _, key := range moved {
-		a.dropInScopes(s, key)
-	}
 	return nil
 }
 
@@ -293,21 +290,16 @@ func (a *Attribution) follow(s Store, root bool, c Commit) {
 		}
 		return
 	}
-	var moved []string
 	for _, ev := range c.Changes {
 		key, ok := mirrorKey(ev.Ref)
 		if !ok {
 			continue
 		}
 		a.applyLocked(key, ev)
-		moved = append(moved, key)
 	}
 	*at = c.Rev
 	a.advancedLocked()
 	a.mu.Unlock()
-	for _, key := range moved {
-		a.dropInScopes(s, key)
-	}
 }
 
 // servedAt is the view for what was served at rev: this one, once the loaded mirror is known to

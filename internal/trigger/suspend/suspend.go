@@ -6,7 +6,7 @@ package suspend
 // launch is parked. docs/control.md describes it, and docs/control.md#suspending says what it
 // does to rules; this file is the record and the table an engine asks.
 //
-// The table is one per scope and written by one writer — the route that also writes the store,
+// The table is written by one writer — the route that also writes the store,
 // in the same order — so it is never fed by a watch that could race that writer.
 
 import (
@@ -42,7 +42,7 @@ func Is(r entity.Ref) bool {
 	return r.ChildOf(entity.ViffRoot, charter.System, charter.SuspensionKind)
 }
 
-// Suspension is one record: what it covers, the scope it was made in, and who holds it.
+// Suspension is one record: what it covers, and who holds it.
 type Suspension struct {
 	// Charter is an installed charter's address, "" for baseline's, or Every for every charter.
 	Charter string
@@ -53,8 +53,6 @@ type Suspension struct {
 	// Subject is the path the suspension holds work about, as a rule's subject is a path: a
 	// segment of Every reaches any name there. `*` is the path every address is under.
 	Subject string
-	// Scope is the scope the suspension was made in, "" for baseline, as a rule record's.
-	Scope string
 	// Held is who holds it, by principal. A suspension stands while anybody does.
 	Held map[string]Holder
 
@@ -209,9 +207,6 @@ func (s Suspension) Payload() entity.Payload {
 	if s.Recursive {
 		p["recursive"] = true
 	}
-	if s.Scope != "" {
-		p[charter.ScopeField] = s.Scope
-	}
 	held := entity.Obj{}
 	for who, h := range s.Held {
 		held[who] = h.payload()
@@ -245,7 +240,6 @@ func Of(p entity.Payload) (Suspension, error) {
 	if err != nil {
 		return Suspension{}, err
 	}
-	s.Scope = entity.Str(p, charter.ScopeField)
 	s.Held = map[string]Holder{}
 	for who, h := range entity.Fields(entity.Get(p, "held")) {
 		hold := Holder{Why: entity.Str(h, "why"), Since: entity.Str(h, "since"),
@@ -399,7 +393,7 @@ func ParseCharterFlag(s string) (charter, rule string) {
 	return s, Every
 }
 
-// Suspensions is one scope's table: the suspensions in force, held in memory and written only by
+// Suspensions is the table: the suspensions in force, held in memory and written only by
 // the route that writes their records. Until it has loaded it answers suspended for everything,
 // since a table that failed open on a restart would resume what somebody stopped on purpose.
 type Table struct {
@@ -438,7 +432,7 @@ func (t *Table) Attach(l Listener) {
 	t.mu.Unlock()
 }
 
-// Load fills the table from the records its scope's store holds, and marks it loaded.
+// Load fills the table from the records the store holds, and marks it loaded.
 func (t *Table) Load(records []Suspension) {
 	t.mu.Lock()
 	for _, s := range records {

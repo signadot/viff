@@ -19,12 +19,12 @@ func TestACancelIsRecordedAsWhoeverMadeIt(t *testing.T) {
 	srv := askingServer(t)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	spawnScoped(t, ts, "run-1", "")
+	spawnTask(t, ts, "run-1")
 
-	if code, msg := control(t, ts, "/tasks/run-1/cancel", "", map[string]any{"reason": "done here", "by": "user:mallory@example.com"}); code != http.StatusBadRequest {
+	if code, msg := control(t, ts, "/tasks/run-1/cancel", map[string]any{"reason": "done here", "by": "user:mallory@example.com"}); code != http.StatusBadRequest {
 		t.Fatalf("a cancel by somebody else = %d %q, want 400", code, msg)
 	}
-	if code, msg := control(t, ts, "/tasks/run-1/cancel", "", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
+	if code, msg := control(t, ts, "/tasks/run-1/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("a cancel = %d %q, want 204", code, msg)
 	}
 	deadline := time.After(waitLong)

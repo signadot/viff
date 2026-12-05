@@ -89,7 +89,7 @@ func firingOf(s string) (n, m int64, ok bool) {
 // taskOfRequest is the id of the task a request names, in the request's view; false means
 // refused, having written the response.
 func (s *Server) taskOfRequest(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
-	id, err := taskNamed(s.scopedStore(r), name)
+	id, err := taskNamed(s.storeFor(r), name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return "", false

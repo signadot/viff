@@ -214,23 +214,6 @@ haskv "$(curl -s -H 'Accept: application/json, application/tony;q=0.5' \
 	"http://$ADDR/entity?at=demo.pr.1")" stage open || die "a mixed Accept did not negotiate"
 ok "the wire negotiates (Accept honored, json refused with 406)"
 
-# ── scope: copy-on-write isolation (docd overlays) ───────────────────────────
-# Note: a scope created here is not torn down — there is no general scope teardown yet, only
-# connect's. The throwaway data dir reclaims the overlay. See docs/scope-lifecycle.md.
-step "scope isolation (--scope)"
-SC="iso$$"
-v --scope "$SC" data demo pr 9 --put '{"stage":"scoped-only"}' >/dev/null || die "scoped data --put failed"
-has "$(v --scope "$SC" data demo pr 9)" 'scoped-only' || die "scope does not see its own write"
-ok "scoped write visible inside scope $SC"
-# the overlay must not leak into the baseline
-if has "$(v data demo pr 9 2>/dev/null || true)" 'scoped-only'; then
-	die "scoped write leaked into the baseline"
-fi
-ok "scoped write invisible in the baseline (isolation)"
-# ...but a baseline entity IS visible from within the scope (copy-on-write read-through)
-haskv "$(v --scope "$SC" data demo pr 1)" stage open || die "scope cannot read the baseline (no read-through)"
-ok "baseline entity readable from the scope (read-through)"
-
 # ── reactive core: a non-gated trigger auto-advances its subject ─────────────
 step "charter -a + drive (reactive core)"
 # The charter below is written in JSON — still accepted, and this is the check that says
@@ -695,19 +678,6 @@ for prompt in explain-charter why-not; do
 	has "$prompts" "\"name\":\"$prompt\"" || die "prompts/list does not name $prompt: $prompts"
 done
 ok "prompts/list names explain-charter and why-not"
-
-# ── scopes: a scoped write is the scope, and a scope owns only what it creates ───────
-step "scopes"
-SCOPE="smoke$$"
-v --scope "$SCOPE" data smokescope x 1 --put '{k: v}' >/dev/null || die "a scoped --put failed"
-haskv "$(v --scope "$SCOPE" data smokescope x 1)" k v || die "the scope does not read its own write"
-v data smokescope x 1 >/dev/null 2>&1 && die "a scoped write is visible from baseline"
-ok "a write under --scope $SCOPE lands in the scope and not in baseline"
-# A suspension is a control write, and a scope owns what it creates: from the scope, baseline's
-# package is refused with the sentence every control write refuses in.
-out=$(v --scope "$SCOPE" flow suspend --charter smoke-susp --why "not mine" 2>&1) && die "a scope suspended baseline's package: $out"
-has "$out" "baseline's" || die "the scope's refusal does not say whose the charter is: $out"
-ok "--scope $SCOPE suspend of baseline's package is refused, naming baseline"
 
 # ── status ───────────────────────────────────────────────────────────────────
 step "status"

@@ -56,13 +56,6 @@ cannot hold a buffer on the far side of a network.
 | Gate resolution | Viff *observes* a pending gate through the store, because `mirror` projects it. Viff *answers* the gate out of band, through the [resolver](glossary.md#resolver). Firing runs off the observe goroutine, so a gate that waits for a person does not stall observation. |
 | The engine | A suspension and a cancel are records in the store. The engine reads them each time it looks at a firing, before it takes the firing's next step: cancelled first, then suspended, then the step. Every step is a commit that is conditional on the suspensions and the cancel mark as the engine read them. So a suspension that lands between the read and the commit stops the step, and an operator can halt a runaway flow however much the engine has to do. |
 
-At the surface, control of a task is per [scope](glossary.md#scope). A steer with `-scope`
-reaches the tasks that scope started and nothing inherited. When it cannot reach the work, it
-says which scope holds the work. It does not steer baseline from a scope, or a scope from
-baseline. No charter runs in a scope, so a suspension is baseline's. What a scope owns
-is in [scopes](reference/scopes.md#what-a-scope-owns). That page also says why a control
-write cannot be copy-on-write, as a write to the world is.
-
 A [suspension](glossary.md#suspension) has a durable record, and so has an operator's hold on
 one task. Neither takes effect by being observed on the stream of changes:
 
@@ -93,5 +86,4 @@ The pieces can be split into separate services behind the interfaces that they u
 
 So a split is a change of deployment, not a new design.
 
-Next: [the reference](reference/README.md#commands) for the commands of this design, and
-[scopes](reference/scopes.md) for how a developer works beside a running viff instance without touching it.
+Next: [the reference](reference/README.md#commands) for the commands of this design.

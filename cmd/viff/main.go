@@ -35,7 +35,6 @@ type globals struct {
 	OFmt  string `cli:"name=ofmt aliases=o desc='output format: tony | yaml (viff does not render json)'"`
 	IFmt  string `cli:"name=ifmt aliases=i desc='input format for stdin, extensionless files and typed payloads: tony | json | yaml (a file suffix wins)'"`
 	Color string `cli:"name=color default=auto desc='colorize output: auto (a terminal only) | always | never'"`
-	Scope string `cli:"name=scope desc='operate in a copy-on-write scope: an overlay isolated from baseline'"`
 }
 
 var g = &globals{Addr: defaultAddr}
@@ -159,9 +158,6 @@ func rootCmd() *cli.Command {
 	if appCfg.Addr != "" {
 		g.Addr = appCfg.Addr
 	}
-	if appCfg.Scope != "" {
-		g.Scope = appCfg.Scope
-	}
 	gopts, err := cli.StructOpts(g)
 	if err != nil {
 		panic(err)
@@ -175,10 +171,6 @@ func rootCmd() *cli.Command {
 		switch o.Name {
 		case "addr":
 			o.WithDefault(g.Addr)
-		case "scope":
-			if g.Scope != "" {
-				o.WithDefault(g.Scope)
-			}
 		case "ofmt":
 			o.WithDefault(appCfg.Format.ResolveOutput().String())
 		case "ifmt":
@@ -329,7 +321,7 @@ func noArgs(cmd *cli.Command, name string, args []string) error {
 }
 
 // leaf builds a client subcommand that takes no positionals of its own but still
-// parses trailing global flags (--addr/--scope/-o) before running fn — so e.g.
+// parses trailing global flags (--addr/-o) before running fn — so e.g.
 // `viff status --addr host:port` is honored, not just `viff --addr … status`.
 // The synopsis must start with the command name: the cli help lists a command by the
 // first word of its synopsis (see TestEverySynopsisStartsWithItsCommandName).

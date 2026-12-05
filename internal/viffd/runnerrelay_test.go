@@ -113,7 +113,7 @@ func TestARunnerRelaysTheOwnerOfATaskItHosts(t *testing.T) {
 	}
 
 	// Ended, it is carried for nobody.
-	if code, msg := control(t, ts, "/tasks/on-gpu/cancel", "", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
+	if code, msg := control(t, ts, "/tasks/on-gpu/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("cancel = %d %s", code, msg)
 	}
 	waitTaskStatus(t, srv, "on-gpu", "cancelled")
@@ -292,7 +292,7 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 	}
 
 	// The task ends; the ask is the owner's, and stands.
-	if code, msg := control(t, ts, "/tasks/raiser/cancel", "", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
+	if code, msg := control(t, ts, "/tasks/raiser/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("cancel = %d %s", code, msg)
 	}
 	waitTaskStatus(t, srv, "raiser", "cancelled")

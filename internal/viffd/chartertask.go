@@ -36,8 +36,7 @@ import (
 // records the task and what it could hand on (trigger.Trigger.Task, TaskEnvironment), and AT EACH
 // FIRING the spawn, bound, is held to that (spawnerFor): a `$[repo]` the firing binds to a
 // repository the task never reached does not launch. The rule keeps its own hold because it
-// outlives the task's record: a scoped task's record goes with its scope, and its install went
-// to baseline. Autonomy and credential are written into the spawn and never bound, so the
+// outlives the task's record. Autonomy and credential are written into the spawn and never bound, so the
 // install has them whole.
 //
 // A rule the task's owner installs over the task's is theirs, and held by nothing the task was.
@@ -127,8 +126,8 @@ func (h *taskCharter) holds(t rules.Trigger) error {
 // heldByItsTask is why a spawn of rule, bound by its firing, would reach beyond the task that
 // installed the rule, or nil: within what the task could hand on when it installed it
 // (Trigger.TaskEnvironment, launched.handsOn then), which the rule's record keeps. A rule no task
-// installed is held by nothing here. The task's own record is not read: it may be gone, with the
-// scope the task ran in, while the rule stands.
+// installed is held by nothing here. The task's own record is not read: it may be gone
+// while the rule stands.
 func (s *Server) heldByItsTask(rule rules.Trigger, spec launch.Spec) error {
 	if rule.Task == "" {
 		return nil

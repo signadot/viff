@@ -157,7 +157,7 @@ type View struct {
 //
 // Subjects come from the mirror rather than from the live registry, so a subject whose work
 // has all finished still has a tree — which is the point of asking after the fact. The mirror and
-// the entities are read through the first engine's store, which is baseline's or a scope's.
+// the entities are read through the first engine's store.
 //
 // EACH TASK IS RENDERED BY THE ENGINE THAT MINTED IT. A package's charter runs in an engine of its
 // own, so its rules, its live tasks, who holds them and which suspensions cover them are that

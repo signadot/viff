@@ -172,8 +172,7 @@ The install and `viff charter --check` refuse a spawn beyond the task, and an at
 be bound, such as `repo: $[subject.value.repo]`, is within where some value of it could be. The rule
 records the task, and what the task could hand on when it installed it. At each firing the spawn,
 bound, is held to that, after the task has ended too and whatever becomes of the task's record: a
-firing that binds a repository the task never reached fails, with the reason in `err`. A task in a
-scope installs in baseline, as everything a task does on viff is done. `viff charter` says which
+firing that binds a repository the task never reached fails, with the reason in `err`. `viff charter` says which
 task installed a rule in a note beside the file. A rule the person installs over the task's is theirs, held by
 nothing the task was.
 
@@ -480,9 +479,6 @@ Where viff was down for longer than the store keeps history, the engine cannot l
 commit it missed. It moves its cursor to the head and records the gap. Then each rule looks
 once at the state that stands, as a newly installed rule does. A condition that still holds is
 seen. A change that came and went inside the gap is not.
-
-**No charter runs in a scope.** A charter command with `-scope` is refused, and nothing is
-changed ([scopes](scopes.md#the-charter-a-scope-runs)).
 
 **The charter is a place in the store**, like any other. `mirror.trigger.*` and
 `mirror.task.*` are the engine's own records. A rule reaches either only with a path that

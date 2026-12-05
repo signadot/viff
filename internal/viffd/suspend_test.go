@@ -14,11 +14,11 @@ import (
 	"go.viff.dev/viff/pkg/mirror"
 )
 
-// suspendAs posts `flow suspend` or `flow resume` as a principal, in scope when one is named, and
+// suspendAs posts `flow suspend` or `flow resume` as a principal, and
 // hands back the status, the row when there is one, and the body's text.
-func suspendAs(t *testing.T, ts *httptest.Server, verb, as, scope string, sel api.FlowSelect) (int, api.FlowRow, string) {
+func suspendAs(t *testing.T, ts *httptest.Server, verb, as string, sel api.FlowSelect) (int, api.FlowRow, string) {
 	t.Helper()
-	code, msg := flowAct(t, ts, verb, as, scope, sel)
+	code, msg := flowAct(t, ts, verb, as, sel)
 	var out api.FlowRow
 	if code == http.StatusOK {
 		if err := codec.Unmarshal([]byte(msg), &out, codec.Tony); err != nil {
@@ -26,18 +26,6 @@ func suspendAs(t *testing.T, ts *httptest.Server, verb, as, scope string, sel ap
 		}
 	}
 	return code, out, msg
-}
-
-// suspensionsIn lists the suspensions in force in a scope: the listing's suspension rows.
-func suspensionsIn(t *testing.T, ts *httptest.Server, scope string) []api.FlowRow {
-	t.Helper()
-	var out []api.FlowRow
-	for _, row := range flowRows(t, ts, scope, api.FlowSelect{}) {
-		if row.Kind == api.FlowRowSuspension {
-			out = append(out, row)
-		}
-	}
-	return out
 }
 
 // startedServer is a server that has run its restore, serving.
@@ -55,10 +43,10 @@ func startedServer(t *testing.T) (*Server, *httptest.Server) {
 func TestASuspensionIsMadeOnlyByTheRouteAndSaysWhy(t *testing.T) {
 	_, ts := startedServer(t)
 
-	if code, _, msg := suspendAs(t, ts, "suspend", "", "", api.FlowSelect{Charter: "viff-dev.drift", Subject: "*"}); code != http.StatusBadRequest || !strings.Contains(msg, "why") {
+	if code, _, msg := suspendAs(t, ts, "suspend", "", api.FlowSelect{Charter: "viff-dev.drift", Subject: "*"}); code != http.StatusBadRequest || !strings.Contains(msg, "why") {
 		t.Fatalf("suspend with no why = %d %s, want 400 asking for it", code, msg)
 	}
-	if code, _, msg := suspendAs(t, ts, "suspend", "", "", api.FlowSelect{Charter: "*", Subject: "*", Why: "everything"}); code != http.StatusBadRequest {
+	if code, _, msg := suspendAs(t, ts, "suspend", "", api.FlowSelect{Charter: "*", Subject: "*", Why: "everything"}); code != http.StatusBadRequest {
 		t.Fatalf("suspend of every charter about every subject = %d %s, want 400", code, msg)
 	}
 	resp := putAs(t, "", ts.URL, "mirror.trigger.suspension.x", entity.Obj{"charter": "*"}.Payload())
@@ -150,7 +138,7 @@ func TestAWithdrawnQuestionKeepsItsBallotsAndIsAskedAgain(t *testing.T) {
 		t.Fatalf("alice's ballot = %d, want it recorded as 1 of 2", code)
 	}
 
-	code, held, msg := suspendAs(t, ts, "suspend", "", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1", Why: "hold the release"})
+	code, held, msg := suspendAs(t, ts, "suspend", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1", Why: "hold the release"})
 	if code != http.StatusOK {
 		t.Fatalf("suspend = %d %s", code, msg)
 	}
@@ -187,7 +175,7 @@ func TestAWithdrawnQuestionKeepsItsBallotsAndIsAskedAgain(t *testing.T) {
 	}
 	stays()
 
-	if code, _, msg := suspendAs(t, ts, "resume", "", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1"}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "resume", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1"}); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
 	rec = waitQuestionStatus(t, srv, id, mirror.QuestionPending)
@@ -224,7 +212,7 @@ func TestAWithdrawnQuestionsClockStops(t *testing.T) {
 	entitytest.Set(t, asTester(srv), subject, entity.Obj{"stage": "open"}.Payload())
 	id := waitRuleQuestion(t, srv, "ship", subject.String())
 
-	if code, _, msg := suspendAs(t, ts, "suspend", "", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1", Why: "hold"}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "suspend", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1", Why: "hold"}); code != http.StatusOK {
 		t.Fatalf("suspend = %d %s", code, msg)
 	}
 	waitQuestionStatus(t, srv, id, mirror.QuestionOrphaned)
@@ -236,7 +224,7 @@ func TestAWithdrawnQuestionsClockStops(t *testing.T) {
 	}.Payload()}); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, msg := suspendAs(t, ts, "resume", "", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1"}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "resume", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1"}); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
 	rec := waitQuestionStatus(t, srv, id, mirror.QuestionPending)
@@ -263,13 +251,13 @@ func TestMootnessDuringASuspensionEndsTheFiring(t *testing.T) {
 	subject := entity.RefAt("demo", "release", "1")
 	entitytest.Set(t, asTester(srv), subject, entity.Obj{"stage": "open"}.Payload())
 	id := waitRuleQuestion(t, srv, "ship", subject.String())
-	if code, _, msg := suspendAs(t, ts, "suspend", "", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1", Why: "hold"}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "suspend", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1", Why: "hold"}); code != http.StatusOK {
 		t.Fatalf("suspend = %d %s", code, msg)
 	}
 	waitQuestionStatus(t, srv, id, mirror.QuestionOrphaned)
 	entitytest.Set(t, asTester(srv), subject, entity.Obj{"stage": "withdrawn"}.Payload())
 	time.Sleep(200 * time.Millisecond)
-	if code, _, msg := suspendAs(t, ts, "resume", "", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1"}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "resume", "", api.FlowSelect{Charter: "*", Subject: "demo.release.1"}); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -284,5 +272,5 @@ func TestMootnessDuringASuspensionEndsTheFiring(t *testing.T) {
 // runVerb posts `flow suspend|resume --task` and hands back the status and the body's text.
 func runVerb(t *testing.T, ts *httptest.Server, verb, id string) (int, string) {
 	t.Helper()
-	return flowAct(t, ts, verb, "", "", api.FlowSelect{Task: id})
+	return flowAct(t, ts, verb, "", api.FlowSelect{Task: id})
 }

@@ -375,8 +375,7 @@ func (s *Server) markRanWith(ref entity.Ref, row int, with entity.Obj) bool {
 	for k, v := range with {
 		mark[k] = v
 	}
-	// ON THE RECORD THAT STANDS: a mark never creates a stub where the ask is not, as it would for
-	// a question kept in a scope this store does not see.
+	// ON THE RECORD THAT STANDS: a mark never creates a stub where the ask is not.
 	marked, _, err := entity.As(s.Store, entity.SystemDocket).Write(entity.Write{
 		At:    ref.At(),
 		Value: entity.Obj{ranField: mark}.Payload(),

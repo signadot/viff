@@ -271,17 +271,15 @@ func Charters(node *ir.Node, segs []string) []Charter {
 // Read is the charter at the address full, from the tree GET /charter answered there, as the file
 // that installs it, the notes that say what the file cannot (the marks on its rules), and the
 // addresses of the charters under it, each read at its own path. A notes's address, and those
-// under, are kinded paths where kpaths, and the steps a command line takes otherwise. In a scope
-// a file carries no `at:`, since the scope's charter is its whole copy rather than a place in the
-// tree.
-func Read(tree *ir.Node, full, scope string, kpaths bool) (files []*ir.Node, notes, under []string, err error) {
+// under, are kinded paths where kpaths, and the steps a command line takes otherwise.
+func Read(tree *ir.Node, full string, kpaths bool) (files []*ir.Node, notes, under []string, err error) {
 	segs, err := AddrSegs(full)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for _, c := range Charters(tree, segs) {
 		if len(c.Segs) == len(segs) {
-			file, said := File(c.Node, FileAt(c, scope), kpaths)
+			file, said := File(c.Node, c.Addr(), kpaths)
 			files, notes = append(files, file), append(notes, said...)
 			continue
 		}
@@ -294,15 +292,6 @@ func Read(tree *ir.Node, full, scope string, kpaths bool) (files []*ir.Node, not
 // read at its own path.
 func UnderNote(here string, under []string) string {
 	return fmt.Sprintf("note: under %s: %s — each is read at its own path", here, strings.Join(under, ", "))
-}
-
-// FileAt is the `at:` a charter's file carries: its address, or none for baseline — and none in a
-// scope.
-func FileAt(c Charter, scope string) string {
-	if scope != "" {
-		return ""
-	}
-	return c.Addr()
 }
 
 // File renders the charter a tree node holds as the file that installs it at `at`, and the notes

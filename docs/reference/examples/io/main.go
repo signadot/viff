@@ -75,7 +75,7 @@ func main() {
 type demo struct{ git *viffio.Git }
 
 // Root is the slice this source owns and is the SINGLE WRITER of: `git.*`, `linear.*`,
-// whatever you are reflecting. One source per system per scope — viff refuses an install
+// whatever you are reflecting. One source per system — viff refuses an install
 // that cannot be proved disjoint from the ones already standing.
 func (d *demo) Root() string { return d.git.Root() }
 

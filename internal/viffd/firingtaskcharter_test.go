@@ -169,7 +169,7 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 	}
 
 	// The task ends and its record goes; its rule stands, held within what its request said.
-	if code, msg := control(t, ts, "/tasks/installer/cancel", "", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
+	if code, msg := control(t, ts, "/tasks/installer/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("cancel = %d %s", code, msg)
 	}
 	waitTaskStatus(t, srv, "installer", "cancelled")
@@ -193,7 +193,7 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		t.Helper()
 		for _, e := range entity.Below(srv.Store, mirror.IsTaskish, 2, entity.ViffRoot, mirror.System) {
 			if e.Ref.Under(entity.ViffRoot, mirror.System, mirror.InstanceKind) && entity.Str(e.Payload, "flow") == "repos.r.task.pr."+id {
-				if code, msg := control(t, ts, "/tasks/"+url.PathEscape(e.Ref.Name())+"/cancel", "", map[string]any{"reason": "the test goes on"}); code != http.StatusNoContent {
+				if code, msg := control(t, ts, "/tasks/"+url.PathEscape(e.Ref.Name())+"/cancel", map[string]any{"reason": "the test goes on"}); code != http.StatusNoContent {
 					t.Fatalf("cancelling the task of the firing about %s = %d %s", id, code, msg)
 				}
 				eventually(t, "the task of the firing about "+id+" cancelled", func() bool {

@@ -56,11 +56,11 @@ func (h *idleHandle) Err() string                                      { return 
 func (*idleHandle) Refused() map[string]int                            { return nil }
 func (*idleHandle) Agent() (string, map[string]string)                 { return "", nil }
 
-// flowRows lists the rows `GET /flows` answers in a scope, narrowed by a selection.
-func flowRows(t *testing.T, ts *httptest.Server, scope string, sel api.FlowSelect) []api.FlowRow {
+// flowRows lists the rows `GET /flows` answers, narrowed by a selection.
+func flowRows(t *testing.T, ts *httptest.Server, sel api.FlowSelect) []api.FlowRow {
 	t.Helper()
 	q := url.Values{}
-	for k, v := range map[string]string{"scope": scope, "task": sel.Task, "charter": sel.Charter, "subject": sel.Subject} {
+	for k, v := range map[string]string{"task": sel.Task, "charter": sel.Charter, "subject": sel.Subject} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -91,14 +91,10 @@ func taskIDs(rows []api.FlowRow) []string {
 	return out
 }
 
-// flowAct posts a flow verb as a principal, in scope when one is named, and hands back the status
-// and the body's text.
-func flowAct(t *testing.T, ts *httptest.Server, verb, as, scope string, sel api.FlowSelect) (int, string) {
+// flowAct posts a flow verb as a principal, and hands back the status and the body's text.
+func flowAct(t *testing.T, ts *httptest.Server, verb, as string, sel api.FlowSelect) (int, string) {
 	t.Helper()
 	u := ts.URL + "/flow/" + verb
-	if scope != "" {
-		u += "?scope=" + scope
-	}
 	doc, err := codec.Marshal(sel, codec.Tony)
 	if err != nil {
 		t.Fatal(err)
@@ -123,20 +119,16 @@ func steered(t *testing.T, msg string) api.Steered {
 }
 
 // A task somebody runs by hand is a flow, as a rule's is: `task run --subject demo.pr.1` is
-// listed by `viff flow` and held by `flow suspend --task`, in baseline and in a scope, each from
-// its own scope. One about no subject is the flow of its own id.
+// listed by `viff flow` and held by `flow suspend --task`. One about no subject is the flow of its own id.
 func TestAHandSpawnedTaskIsAFlow(t *testing.T) {
 	srv := askingServer(t) // each run blocks on its first action, so it is live while this looks
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	run := func(id, subject, scope string) {
+	run := func(id, subject string) {
 		t.Helper()
 		url := ts.URL + "/tasks"
-		if scope != "" {
-			url += "?scope=" + scope
-		}
 		spec := map[string]any{"script": "true", "environment": stepEnv, "autonomy": stepAsks}
 		if subject != "" {
 			spec["subject"] = subject
@@ -149,11 +141,11 @@ func TestAHandSpawnedTaskIsAFlow(t *testing.T) {
 			t.Fatalf("task run %s: %s %s", id, resp.Status, raw)
 		}
 	}
-	hold := func(id, scope string) []string {
+	hold := func(id string) []string {
 		t.Helper()
-		code, msg := flowAct(t, ts, "suspend", tester, scope, api.FlowSelect{Task: id})
+		code, msg := flowAct(t, ts, "suspend", tester, api.FlowSelect{Task: id})
 		if code != http.StatusOK {
-			t.Fatalf("flow suspend --task %s --scope %q = %d %s", id, scope, code, msg)
+			t.Fatalf("flow suspend --task %s = %d %s", id, code, msg)
 		}
 		var row api.FlowRow
 		if err := codec.Unmarshal([]byte(msg), &row, codec.Tony); err != nil {
@@ -162,8 +154,8 @@ func TestAHandSpawnedTaskIsAFlow(t *testing.T) {
 		return row.HeldBy
 	}
 
-	run("base-run", "demo.pr.1", "")
-	run("loose-run", "", "")
+	run("base-run", "demo.pr.1")
+	run("loose-run", "")
 
 	subjects := func(rows []api.FlowRow) string {
 		var out []string
@@ -172,12 +164,33 @@ func TestAHandSpawnedTaskIsAFlow(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := subjects(flowRows(t, ts, "", api.FlowSelect{})); got != "base-run@demo.pr.1,loose-run@loose-run" {
+	if got := subjects(flowRows(t, ts, api.FlowSelect{})); got != "base-run@demo.pr.1,loose-run@loose-run" {
 		t.Fatalf("flows = %v, want the subject run by hand and the subjectless run as its own id", got)
 	}
-	for _, c := range [][2]string{{"base-run", ""}, {"loose-run", ""}} {
-		if by := hold(c[0], c[1]); len(by) != 1 || by[0] != "operator" {
-			t.Fatalf("flow suspend --task %s is held by %v, want the operator", c[0], by)
+	for _, id := range []string{"base-run", "loose-run"} {
+		if by := hold(id); len(by) != 1 || by[0] != "operator" {
+			t.Fatalf("flow suspend --task %s is held by %v, want the operator", id, by)
 		}
 	}
+}
+
+// spawnTask posts a task run.
+func spawnTask(t *testing.T, ts *httptest.Server, id string) {
+	t.Helper()
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": id, "spawn": map[string]any{"script": "true", "environment": stepEnv, "autonomy": stepAsks}})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("spawn %s: %s: %s", id, resp.Status, strings.TrimSpace(string(raw)))
+	}
+}
+
+// control posts a control write — a task verb or a gate answer — as the tester, and hands back
+// the status and the body's text.
+func control(t *testing.T, ts *httptest.Server, path string, body any) (int, string) {
+	t.Helper()
+	resp := postTony(t, ts.URL+path, body)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, strings.TrimSpace(string(raw))
 }

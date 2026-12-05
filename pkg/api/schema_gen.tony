@@ -536,7 +536,6 @@ define:
   id: .[string]
   kind: .[string]
   recursive: .[bool]
-  scope: .[string]
   still: .[array(string)]
   subject: .[string]
   task: .[string]

@@ -13,7 +13,6 @@
 #
 #   ./viff up                       # in another terminal (or: make seed-demo)
 #   ./scripts/seed-demo.sh
-#   ./scripts/seed-demo.sh --scope me        # …into a copy-on-write scope instead of baseline
 #   ./scripts/seed-demo.sh --clean           # remove what a previous run seeded
 #
 # Env: VIFF (the binary, default: ./viff then `viff` on PATH), VIFF_ADDR (the viff instance to
@@ -26,14 +25,11 @@ set -euo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 
 clean=false
-scope=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--clean) clean=true ;;
-	--scope) scope=(--scope "$2"); shift ;;
-	--scope=*) scope=(--scope "${1#*=}") ;;
 	-h | --help)
-		sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -79,7 +75,7 @@ if ! printf '%s\n' "$_viff_cmds" | grep -qE '^ *data '; then
      Rebuild it (go build -o viff ./cmd/viff), remove a stale ./viff so \$PATH wins,
      or point VIFF=<path> at a current one."
 fi
-v() { "$BIN" ${scope[@]+"${scope[@]}"} "$@"; }
+v() { "$BIN" "$@"; }
 
 # Talk to it before writing to it: every failure below would otherwise be one "connection
 # refused" per command, which reads as a broken script rather than a viff instance that isn't up.
@@ -166,28 +162,26 @@ done
 [ -n "$GID" ] && ok "demo-review is holding demo.pr.1 at a gate: $GID" ||
 	printf '  \033[33m~\033[0m no gate yet — `viff question` in a moment\n'
 
-scope_note=""
-[ ${#scope[@]} -gt 0 ] && scope_note=" ${scope[*]}"
 cat <<EOF
 
 seeded. What to type next:
 
-  $BIN$scope_note data                        what is there (also: data demo)
-  $BIN$scope_note charter                      the charter you just installed
-  $BIN$scope_note question                     the decision demo-review is holding
-  $BIN$scope_note question approve ${GID:-<id>}
+  $BIN data                        what is there (also: data demo)
+  $BIN charter                      the charter you just installed
+  $BIN question                     the decision demo-review is holding
+  $BIN question approve ${GID:-<id>}
                                         …and it spawns a 45s review task:
-  $BIN$scope_note flows                        the subjects with live work
-  $BIN$scope_note flow show 'demo.pr."1"'      what is happening to this one, and what comes next
-  $BIN$scope_note tasks                    the review task itself
+  $BIN flows                        the subjects with live work
+  $BIN flow show 'demo.pr."1"'      what is happening to this one, and what comes next
+  $BIN tasks                    the review task itself
 
 Watch it move (another terminal, before approving):
 
-  $BIN$scope_note watch demo
+  $BIN watch demo
 
 Then drive it yourself — a put is how you speak to the viff instance:
 
-  $BIN$scope_note data demo pr 2 --put '{stage: open}'   open the draft; demo-review fires again
+  $BIN data demo pr 2 --put '{stage: open}'   open the draft; demo-review fires again
 
 Undo it all with: $0 --clean
 EOF

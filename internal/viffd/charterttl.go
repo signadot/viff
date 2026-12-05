@@ -22,8 +22,7 @@ import (
 // (trigger.PackageRef) and replaced whole by each fielded install as they are: installing the
 // file again renews it, and installing it with no `ttl:` leaves it standing until it is removed.
 // The shorthand — bare rules at a path — declares nothing, so it leaves the expiry as it stands.
-// Baseline has none, as it has no `reads:`: it is not removed whole. Nor has a scope's charter,
-// which goes with its scope.
+// Baseline has none, as it has no `reads:`: it is not removed whole.
 //
 // The install writes `expires`, its own instant plus the ttl, where `viff charter` reads it
 // back: the file says `ttl:`, which installs as it was written, and the instant is a note beside

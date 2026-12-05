@@ -35,7 +35,6 @@
 #
 #   ./viff up                        # in another terminal
 #   ./scripts/lineage.sh
-#   ./scripts/lineage.sh --scope me   # …into a copy-on-write scope instead of baseline
 #   ./scripts/lineage.sh --clean      # remove what a previous run wrote
 #
 # Env: VIFF (the binary, default: ./viff then `viff` on PATH), VIFF_ADDR (the viff instance to
@@ -45,17 +44,11 @@ set -euo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 
 clean=false
-scope=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--clean) clean=true ;;
-	--scope)
-		scope=(--scope "$2")
-		shift
-		;;
-	--scope=*) scope=(--scope "${1#*=}") ;;
 	-h | --help)
-		sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -100,7 +93,7 @@ if ! printf '%s\n' "$_viff_cmds" | grep -qE '^ *data '; then
      Rebuild it (go build -o viff ./cmd/viff), remove a stale ./viff so \$PATH wins,
      or point VIFF=<path> at a current one."
 fi
-v() { "$BIN" ${scope[@]+"${scope[@]}"} "$@"; }
+v() { "$BIN" "$@"; }
 
 v status >/dev/null 2>&1 ||
 	die "no viff answering at ${VIFF_ADDR:-its default address} — start one with \`$BIN up\` (or pass VIFF_ADDR=host:port)"
@@ -191,18 +184,11 @@ step "checking nobody owns what this is about to write"
 owned=$(v sources -o tony 2>/dev/null |
 	grep -E '^[[:space:]]*- at:[[:space:]]*"?(git|github)[.:]' |
 	sed -E 's|.*at:[[:space:]]*"?([a-z]+)[.:].*|\1|' | sort -u | tr '\n' ' ' || true)
-if [ -n "${owned// /}" ] && [ ${#scope[@]} -eq 0 ]; then
+if [ -n "${owned// /}" ]; then
 	printf '\n'
 	note "a source already claims: $owned"
 	note "its converge tombstones what it covers and does not find, so these fixtures would"
-	note "vanish under it. Remove it for the demo, or run this in a scope of its own:"
-	die "$0 --scope demo   (then $0 --scope demo --clean)"
-elif [ -n "${owned// /}" ]; then
-	# A scope is a copy-on-write overlay, and a source reflects into BASELINE — so the
-	# fixtures are somewhere its converge does not reach. Checked rather than assumed: a
-	# scoped fixture in the git slice survives a converge of a real git source, and does not
-	# appear in baseline at all.
-	ok "a source claims $owned, but this run is scoped — its converge does not reach here"
+	die "vanish under it. Remove it for the demo."
 else
 	ok "no source claims git.* or github.*, so the fixtures are this script's to write"
 fi
@@ -382,8 +368,7 @@ step "the release: three ids reassembled without a fourth"
 # before that step is correct, which is what makes it a confusing failure rather than an
 # obvious one.
 #
-# Counting the task entities was the first attempt and is a PROXY, wrong in three ways. A
-# --scope run's task lands in baseline while its release does not. A task entity appears some
+# Counting the task entities was the first attempt and is a PROXY, wrong in two ways. A task entity appears some
 # time after the task starts, so two runs close together count the same number. And deleting a
 # task entity does not make the engine forget the task — the count can be smaller than what
 # the engine holds, which is exactly the case that collides.
@@ -400,7 +385,7 @@ REL_SUBJ="lintag.release.\"v1.4.$rev\""
 # shellcheck disable=SC2086
 v data $REL --put '{stage: cut, target: main}' >/dev/null
 until_ok 100 "the manifest never landed" \
-	bash -c "$BIN ${scope[*]} data $REL 2>/dev/null | grep -q shipped"
+	bash -c "$BIN data $REL 2>/dev/null | grep -q shipped"
 # shellcheck disable=SC2086
 v data $REL
 printf '\n'
@@ -427,7 +412,7 @@ step "the flow, which is keyed by exactly one of them"
 # If this is what fails, the release is a subject the engine already had a task for — see the
 # loop above, which exists to make that impossible.
 until_ok 150 "no flow appeared for $REL_SUBJ — is a task already recorded for it? (viff data mirror task instance lin-release-manifest@$REL_SUBJ)" \
-	bash -c "$BIN ${scope[*]} flows 2>/dev/null | grep -q '$REL_SUBJ'"
+	bash -c "$BIN flows 2>/dev/null | grep -q '$REL_SUBJ'"
 v flow
 ok "the flow's subject is $REL_SUBJ — one id, not a merged one"
 note "the task can reach the others because the manifest is on its subject: \`viff task get\`"

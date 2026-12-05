@@ -394,7 +394,7 @@ func installReply(cc *cli.Context, sending string, q url.Values, defs []*ir.Node
 	if err != nil {
 		return fmt.Errorf("%s: %w", sending, err)
 	}
-	if _, err := installAnswer(cc.Out, resp, c.Scope, asSteps); err != nil {
+	if _, err := installAnswer(cc.Out, resp, asSteps); err != nil {
 		return fmt.Errorf("charter -a: %w", err)
 	}
 	return nil
@@ -402,25 +402,25 @@ func installReply(cc *cli.Context, sending string, q url.Values, defs []*ir.Node
 
 // installAnswer writes what an install answered to w, naming addresses as sp spells them, and
 // says whether any rule is still arming; a refusal is the error, in the server's words.
-func installAnswer(w io.Writer, resp *http.Response, scope string, sp spelling) (arming bool, err error) {
+func installAnswer(w io.Writer, resp *http.Response, sp spelling) (arming bool, err error) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusCreated {
 		return false, fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
-	return reportInstalled(w, body, respFmt(resp), scope, sp), nil
+	return reportInstalled(w, body, respFmt(resp), sp), nil
 }
 
 // reportInstalled says what an install answered, as charterfile.Installed says it, and whether
 // any rule is still arming.
-func reportInstalled(w io.Writer, body []byte, format codec.Format, scope string, sp spelling) bool {
+func reportInstalled(w io.Writer, body []byte, format codec.Format, sp spelling) bool {
 	node, err := codec.ParseNode(body, format)
 	if err != nil {
 		// Installed, and the report is unreadable: say the first and do not pretend the second.
 		fmt.Fprintln(w, "installed")
 		return false
 	}
-	return charterfile.Installed(w, node, scope, sp == asKPaths)
+	return charterfile.Installed(w, node, sp == asKPaths)
 }
 
 const (
@@ -517,5 +517,5 @@ func charterRmVia(c *client.Client, names []string, at int, recurse bool, sp spe
 		msg, _ := io.ReadAll(resp.Body)
 		return "", fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
-	return charterfile.Removed(names, at, c.Scope, recurse, sp == asKPaths), nil
+	return charterfile.Removed(names, at, recurse, sp == asKPaths), nil
 }

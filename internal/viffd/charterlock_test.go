@@ -109,29 +109,29 @@ func TestABlockedInstallAnswers503(t *testing.T) {
 	}
 }
 
-// THE OUTER LOCK. scopeMu is taken by packageEngine, and nothing may reach for the charter lock
+// THE OUTER LOCK. paceMu is taken by packageEngine, and nothing may reach for the charter lock
 // while holding it — the two would deadlock the first time an install ran while a restore held
-// the registry. The canary: hold scopeMu and take the charter lock the way a violation would,
+// the registry. The canary: hold paceMu and take the charter lock the way a violation would,
 // and see that this ordering is the one that works while the reverse is what wedges.
 func TestTheCharterLockIsTheOuterLock(t *testing.T) {
 	srv := testServer(t)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		// The correct order: charter lock, then anything that takes scopeMu.
+		// The correct order: charter lock, then anything that takes paceMu.
 		release, err := srv.lockCharter(context.Background())
 		if err != nil {
 			t.Errorf("lockCharter: %v", err)
 			return
 		}
 		defer release()
-		srv.scopeMu.Lock()
-		srv.scopeMu.Unlock()
+		srv.paceMu.Lock()
+		srv.paceMu.Unlock()
 	}()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("charter lock then scopeMu deadlocked — the ordering rule is inverted somewhere")
+		t.Fatal("charter lock then paceMu deadlocked — the ordering rule is inverted somewhere")
 	}
 }
 

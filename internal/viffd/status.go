@@ -72,16 +72,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		// its mark from every answer that carries a commit — reads, writes, watch events, and
 		// the heartbeat. So an idle viff tracks the head from a request it was making anyway,
 		// and this handler stops opening a root watch per call to find out.
-		StoreRev: s.Store.Head(),
-		Flows:    s.flowCount(r.URL.Query().Get("scope")),
-		Gates:    len(pendingQuestions(s.scopedStore(r))),
-		// In force in the scope asked about; a scope nobody has opened holds none.
+		StoreRev:    s.Store.Head(),
+		Flows:       s.flowCount(),
+		Gates:       len(pendingQuestions(s.storeFor(r))),
 		Suspensions: s.suspensionCount(),
-		Tasks:       taskCount(s.scopedStore(r)),
+		Tasks:       taskCount(s.storeFor(r)),
 		Fired:       s.firedTotal(),
 		Firings:     s.firingsStatus(),
-		Runners:     runnerRefs(s.scopedStore(r)),
-		IOs:         ioRefs(s.scopedStore(r)),
+		Runners:     runnerRefs(s.storeFor(r)),
+		IOs:         ioRefs(s.storeFor(r)),
 		Charter:     s.charterTop(),
 		Runner:      s.localRunnerStatus(), // the local runner, asked now
 		LLM:         s.LLM,                 // secrets-safe: are agent creds configured on THIS server
@@ -131,9 +130,7 @@ func (s *Server) permsStatus() *api.Perms {
 // increments, and nothing persists it, so a restart is the one thing that takes it back to 0.
 // Read it as "has this viff instance ever acted", not as a gauge of what is in flight — `flows` is the
 // live one.
-//
-// Scopes are left out for the reason the census leaves them out: a scope is one party's
-// overlay, and status answers for this viff.
+
 // firingsStatus counts what has gone wrong at the rules' firings, over baseline and every
 // package, and is nil when nothing has: a status with no `firings` is one with none in trouble.
 func (s *Server) firingsStatus() *api.Firings {

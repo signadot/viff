@@ -81,15 +81,12 @@ func (s *Server) readSelection(w http.ResponseWriter, r *http.Request) (api.Flow
 	return b, true
 }
 
-// listFlows is `GET /flows`: the live tasks and the suspensions of the request's scope that its
+// listFlows is `GET /flows`: the live tasks and the suspensions that its
 // selection names, everything when nothing narrows it. The rows are what an act with the same
 // flags reaches: a task by id; or, for a charter and a subject — an absent one being `*` — the
 // live tasks a suspension in those words would hold, and the one suspension a resume in them
 // would lift, the record whose id the flags spell.
 func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	sel := selectionQuery(r)
 	rows := []api.FlowRow{}
 	if sel.Task != "" {
@@ -142,10 +139,8 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 	writeOut(w, r, http.StatusOK, rows)
 }
 
-// flowCount is how much work is live in a scope: its tasks, and the distinct subjects they are
-// about, across every engine the scope may see (flowEngines) — a package's charter runs in an
-// engine of its own, so baseline's registry alone is blind to the work a packaged rule started.
-func (s *Server) flowCount(scope string) api.FlowCount {
+// flowCount is how much work is live: the tasks, and the distinct subjects they are about.
+func (s *Server) flowCount() api.FlowCount {
 	var out api.FlowCount
 	subjects := map[string]bool{}
 	// The tasks the firings have in hand, and those no rule started.
@@ -172,9 +167,6 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 		if row, ok := s.holdTask(w, r, b.Task, true); ok {
 			writeOut(w, r, http.StatusOK, row)
 		}
-		return
-	}
-	if s.scopeRefused(w, r) {
 		return
 	}
 	sus, ok := holdSelection(w, b)
@@ -240,9 +232,6 @@ func (s *Server) flowResume(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if s.scopeRefused(w, r) {
-		return
-	}
 	sus, ok := holdSelection(w, b)
 	if !ok {
 		return
@@ -293,26 +282,23 @@ func holdSelection(w http.ResponseWriter, b api.FlowSelect) (suspend.Suspension,
 }
 
 // holdTask takes or lifts the operator's hold on one run, wherever it runs: `flow suspend|resume
-// --task`, and the runtime's `/tasks/{id}/pause|resume`. The task is the request's scope's own
-// and control over it is held, asked in that order as every control verb asks; a resume of a run
+// --task`, and the runtime's `/tasks/{id}/pause|resume`. Control over the task
+// is held, as every control verb asks; a resume of a run
 // a suspension holds is refused naming it, since it would run what the suspension covers. The
 // engine tracking the run marks the hold the operator's, so a suspension's lift leaves it; a run
 // no engine tracks is held through its handle. A firing's task, where rules run as records, is
 // held by a mark the reconciler reads (holdFiringTask). False means refused, having written the response.
 func (s *Server) holdTask(w http.ResponseWriter, r *http.Request, id string, hold bool) (api.FlowRow, bool) {
-	holder, ok := s.controlledTask(w, r, id)
-	if !ok {
+	if !s.controlledTask(w, r, id) {
 		return api.FlowRow{}, false
 	}
-	if holder == "" {
-		if row, mine, ok := s.holdFiringTask(w, r, id, hold); mine {
-			return row, ok
-		}
-		if row, mine, ok := s.holdBareTask(w, r, id, hold); mine {
-			return row, ok
-		}
+	if row, mine, ok := s.holdFiringTask(w, r, id, hold); mine {
+		return row, ok
 	}
-	// A task in a scope, or one whose record is not live: held through its handle.
+	if row, mine, ok := s.holdBareTask(w, r, id, hold); mine {
+		return row, ok
+	}
+	// A task whose record is not live: held through its handle.
 	h := s.attach(id)
 	if h == nil {
 		noSuchTask(w, r, id)
@@ -326,28 +312,14 @@ func (s *Server) holdTask(w http.ResponseWriter, r *http.Request, id string, hol
 	return api.FlowRow{Kind: api.FlowRowTask, Task: id}, true
 }
 
-// controlledTask is what every control verb over one task asks first: that the task is the
-// request's scope's own (owns.go), then that its principal holds control over it. It hands back
-// the scope holding the task; false means refused, having written the response.
-func (s *Server) controlledTask(w http.ResponseWriter, r *http.Request, id string) (string, bool) {
-	holder, found, err := s.taskScope(id, r.URL.Query().Get("scope"))
-	if !s.ownHere(w, r, "task "+id, holder, found, err) {
-		return "", false
-	}
-	if refused(w, entity.Check(s.scopedStore(r), principalOf(r), entity.Control, mirror.Ref(id), "controlling it")) {
-		return "", false
-	}
-	return holder, true
+// controlledTask is what every control verb over one task asks first: that the request's
+// principal holds control over it. False means refused, having written the response.
+func (s *Server) controlledTask(w http.ResponseWriter, r *http.Request, id string) bool {
+	return !refused(w, entity.Check(s.storeFor(r), principalOf(r), entity.Control, mirror.Ref(id), "controlling it"))
 }
 
 // flowSay is `POST /flow/say`: an instruction said to every live task the selection names — one
 // run, or what a charter and a subject select.
-//
-// A SCOPE STEERS ITS OWN. Its engine holds what it started and nothing inherited, so the say
-// reaches there alone; when that reaches nothing and another scope's engine holds work the
-// selection names — baseline's, typically, read through the overlay — it is refused naming it
-// (inherited), since answering `affected: 0` over work that is running would be wrong twice. The
-// same from baseline: a scope's work is not baseline's to steer unaware.
 //
 // CONTROL IS HELD over every task it reaches, asked of each before any is said to: one refused
 // refuses the whole of it, naming that task.
@@ -357,7 +329,7 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Said BY whoever the request is made as (actor), which is who control is asked of below.
-	if b.By, ok = actor(w, s.scopedStore(r), b.By); !ok {
+	if b.By, ok = actor(w, s.storeFor(r), b.By); !ok {
 		return
 	}
 	if b.Task == "" && b.Charter == "" && b.Subject == "" {
@@ -370,7 +342,7 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 	}
 	out := api.Steered{Task: b.Task, Charter: b.Charter, Subject: b.Subject, Verb: "say"}
 	if b.Task != "" {
-		if _, ok := s.controlledTask(w, r, b.Task); !ok {
+		if !s.controlledTask(w, r, b.Task) {
 			return
 		}
 		h := s.attach(b.Task)
@@ -389,9 +361,6 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 		writeOut(w, r, http.StatusOK, out)
 		return
 	}
-	if s.scopeRefused(w, r) {
-		return
-	}
 	sel, err := selectionOf(b)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -404,7 +373,7 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	for _, t := range tasks {
 		if refused(w, entity.Check(store, principalOf(r), entity.Control, mirror.Ref(t.Task), "steering it")) {
 			return
@@ -432,7 +401,7 @@ func (s *Server) flowCancel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, usageCancel, http.StatusBadRequest)
 		return
 	}
-	if _, ok := s.controlledTask(w, r, b.Task); !ok {
+	if !s.controlledTask(w, r, b.Task) {
 		return
 	}
 	h := s.attach(b.Task)

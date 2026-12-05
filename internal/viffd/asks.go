@@ -64,7 +64,7 @@ func (s *Server) postAsk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	asker, ok := actor(w, store, "")
 	if !ok {
 		return
@@ -712,7 +712,7 @@ func (s *Server) resumeAsks() error {
 // stands is itself what its readers may know.
 func (s *Server) deleteAsk(w http.ResponseWriter, r *http.Request) {
 	ref := mirror.AskRef(r.PathValue("id"))
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	if refused(w, entity.Check(store, entity.PrincipalOf(store), entity.OwnerLevel, ref, "withdrawing it")) {
 		return
 	}
@@ -777,7 +777,7 @@ func (s *Server) patchAsk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	asker, ok := actor(w, s.scopedStore(r), "")
+	asker, ok := actor(w, s.storeFor(r), "")
 	if !ok {
 		return
 	}

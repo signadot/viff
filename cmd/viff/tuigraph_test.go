@@ -161,7 +161,6 @@ func TestTheTUIGraphSaysWhenNothingRuns(t *testing.T) {
 func TestTheTUIReadsATaskIDAsItsCharterAndRule(t *testing.T) {
 	for id, want := range map[string][3]string{
 		"shop.orders:pack@shop.orders.order.o7": {"shop.orders", "pack", "shop.orders.order.o7"},
-		"me::shop.orders:pack@x.y":              {"shop.orders", "pack", "x.y"},
 		"run-0492a02316f8":                      {},
 		"demo-count-06b4e350a44d":               {},
 	} {

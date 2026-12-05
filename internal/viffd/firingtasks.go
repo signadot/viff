@@ -142,7 +142,7 @@ func (ft *firingTasks) Work(r obligation.Record, id string) error {
 	launcher := ft.s.dialAt(at)
 	if status != task.Created {
 		if h := attachOn(task.Runner(launcher), id); h != nil {
-			ft.s.follow(store, "", ent, h, func() []string { return nil })
+			ft.s.follow(store, ent, h, func() []string { return nil })
 		}
 		return nil
 	}

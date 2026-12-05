@@ -231,13 +231,6 @@ A suspension needs `control` over the charter or at the subject when it is place
 ([suspending](reference/perms.md#suspending)). Which rules its holder may suspend is worked
 out once, then.
 
-## Scopes
-
-No charter runs in a [scope](reference/scopes.md#scopes), so a scope has no firings to hold.
-`viff flow suspend` and `viff flow resume` with `-charter` or `-subject` are refused with
-`-scope`, and nothing is changed. Without `-scope`, a verb reaches the work of baseline and of
-every package.
-
 ## What is not held
 
 - **A task that cannot hold.** A script runs to its end. A suspension holds what follows

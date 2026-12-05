@@ -122,20 +122,6 @@ Also written: rev, cursor (of the store).
 
 See [Data](reference/entities.md#watching).
 
-### scope
-
-A scope is a named copy-on-write view of the store: `viff data -scope me demo x 1`. A write
-lands in the scope only. A read sees the scope on top of the rest of the store.
-
-See [Scopes](reference/scopes.md#scopes).
-
-### baseline
-
-Baseline is the store outside every scope. A command that names no scope acts on baseline.
-For the charter, see [baseline charter](#baseline-charter).
-
-See [Scopes](reference/scopes.md#scopes).
-
 ## Rules
 
 ### charter
@@ -1134,8 +1120,6 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 
 + [ballot](#ballot)
 
-+ [baseline](#baseline)
-
 + [baseline charter](#baseline-charter)
 
 + [binding](#binding)
@@ -1327,8 +1311,6 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 + [runner](#runner)
 
 + [schedule](#schedule)
-
-+ [scope](#scope)
 
 + [seam](#seam)
 

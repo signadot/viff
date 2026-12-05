@@ -102,15 +102,15 @@ func (sel *flowFlags) list(cc *cli.Context) error {
 		return fmt.Errorf("flow: %w", err)
 	}
 	for _, row := range rows {
-		fmt.Fprintln(cc.Out, rowArgs(row, g.Scope))
+		fmt.Fprintln(cc.Out, rowArgs(row))
 	}
 	return nil
 }
 
 // rowArgs is a row as the flags that name it, each value a word a shell and xargs both read
 // back: `-task <id>` for a live task, `-charter <c> [-recursive] -subject <s>` for a
-// suspension, and the scope the listing was asked in.
-func rowArgs(row api.FlowRow, scope string) string {
+// suspension.
+func rowArgs(row api.FlowRow) string {
 	var words []string
 	flag := func(name, value string) { words = append(words, "-"+name, entity.ShellWord(value)) }
 	switch row.Kind {
@@ -122,9 +122,6 @@ func rowArgs(row api.FlowRow, scope string) string {
 			words = append(words, "-recursive")
 		}
 		flag("subject", row.Subject)
-	}
-	if scope != "" {
-		flag("scope", scope)
 	}
 	return strings.Join(words, " ")
 }

@@ -277,13 +277,9 @@ func (s *Server) taskRunner(id string) (string, error) {
 }
 
 // liveOn is the runner a run of id that has not ended is on, by its record (nil where there is
-// none, or it has ended): in the scope viff launched it in, else baseline.
+// none, or it has ended).
 func (s *Server) liveOn(id string) *string {
-	store := s.Store
-	if sc, ok := s.hostedScope(id); ok {
-		store = s.storeForScope(sc)
-	}
-	e, ok, err := store.Get(mirror.Ref(id))
+	e, ok, err := s.Store.Get(mirror.Ref(id))
 	if err != nil || !ok {
 		return nil
 	}

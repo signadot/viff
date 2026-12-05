@@ -10,7 +10,6 @@ the docs, see [the docs index](../README.md).
 |---|---|
 | [tasks.md](tasks.md) | the task surface: the work, the agent, the environment, the autonomy, attaching, the mirror, and steering |
 | [mcp.md](mcp.md) | `viff mcp`: viff to an agent's host, as you, the tools it serves and how they wait |
-| [scopes.md](scopes.md) | scopes: a private copy of the store, what runs in it, and what it owns |
 | [entities.md](entities.md) | addresses, payloads, merging writes, conditional writes, selection, and watching |
 | [perms.md](perms.md) | permissions in detail: the grammar, the fields of a record, what viff checks on a write and a read, installed things, questions, the seed, and `viff perms`. The model itself is in [../perms.md](../perms.md). |
 | [representation.md](representation.md) | tony, JSON and YAML: what viff reads, what it writes, and why the two differ |
@@ -224,7 +223,6 @@ nothing.
 | Flag | What it does |
 |---|---|
 | `-addr <host:port>` | the viff instance to talk to |
-| `-scope <name>` | work in a copy-on-write scope |
 | `-ofmt`, `-o <tony\|yaml>` | output format (default tony; viff renders no JSON) |
 | `-ifmt`, `-i <tony\|json\|yaml>` | input format for stdin and files with no extension |
 | `-color auto\|always\|never` | color (auto: only on a terminal) |
@@ -283,7 +281,7 @@ are for reading as much as for running: each is a worked example of the surface 
 | `./scripts/charter-shapes.sh` | the coarse shapes that a rule comes in, one command each. It also runs `suspend`/`resume` on one rule, so you can watch the rule hold and then act on the world as it stands ([charters, continued](../tutorial/charters-2.md#stopping-a-rule)) |
 | `./scripts/lineage.sh` | a commit becomes a PR, and the PR becomes a release. It shows how ids from three systems correlate without a fourth id, and the two limits of that design. |
 
-All four take `--scope <name>`, and each one removes what it wrote (`--clean`, or `clean`).
+Each one removes what it wrote (`--clean`, or `clean`).
 
 ## Use viff
 
@@ -293,7 +291,6 @@ All four take `--scope <name>`, and each one removes what it wrote (`--clean`, o
   yes run on your authority.
 - [Permissions, walked](../perms-guide.md): your own data, a task and its gates, a charter
   and what it owns, a gate with nobody behind it, a gate with a resolver.
-- [Scopes](scopes.md): a private copy of the store for your own work and flows.
 
 ## Charters
 

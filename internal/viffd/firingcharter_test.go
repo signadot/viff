@@ -103,52 +103,6 @@ func TestARejectedInstallChangesNothing(t *testing.T) {
 	}
 }
 
-// A scope has no charter where rules run as records: every charter command about one is
-// refused, and nothing of the scope's or the tree's is changed.
-func TestACharterCommandAboutAScopeIsRefused(t *testing.T) {
-	_, ts, system := recordsServer(t)
-	const rule = `{name: r, condition: {subject: {path: "demo.pr.*", value: {a: todo}}}, action: {patch: {a: done}}}`
-	if code, body := install(t, ts, "?at=demo", rule); code != http.StatusCreated {
-		t.Fatalf("the install answered %d: %s", code, body)
-	}
-	before := system.(interface{ Rev() int64 }).Rev()
-	const want = "scope s1: a scope has no charter on a server that runs rules as records"
-	do := func(method, path, body string) (int, string) {
-		t.Helper()
-		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set(api.PrincipalHeader, ali)
-		req.Header.Set("Content-Type", "application/tony")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b)
-	}
-	for _, c := range [][3]string{
-		{http.MethodPost, "/charter?scope=s1&at=demo", rule},
-		{http.MethodPost, "/charter/check?scope=s1&at=demo", rule},
-		{http.MethodGet, "/charter?scope=s1", ""},
-		{http.MethodGet, "/charter/r?scope=s1&at=demo", ""},
-		{http.MethodDelete, "/charter/r?scope=s1&at=demo", ""},
-		{http.MethodDelete, "/charter?scope=s1&at=demo", ""},
-	} {
-		if code, body := do(c[0], c[1], c[2]); code != http.StatusBadRequest || !strings.Contains(body, want) {
-			t.Errorf("%s %s answered %d: %s", c[0], c[1], code, body)
-		}
-	}
-	if now := system.(interface{ Rev() int64 }).Rev(); now != before {
-		t.Errorf("the store went from commit %d to %d", before, now)
-	}
-	if got := headRules(t, system, "demo"); len(got) != 1 {
-		t.Errorf("the head of demo: %v, want the one rule", got)
-	}
-}
-
 func remove(t *testing.T, as, url string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodDelete, url, nil)

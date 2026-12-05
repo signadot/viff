@@ -61,11 +61,6 @@ type Entity struct {
 	// proved apart from.
 	Owns []Own `tony:"field=owns,omitzero"`
 
-	// Scope is the copy-on-write scope this source reflects into; empty is baseline. A scoped
-	// source's reflections fire that scope's triggers and nobody else's, and the registration
-	// lives in the scope it reflects into — so DeleteScope takes it and everything it wrote.
-	Scope string `tony:"field=scope,omitzero"`
-
 	// Out is the OUT half: the places it reads what is asked of it, who it acts as while doing
 	// it, and who may ask. Absent for an io that only reflects, which is most of them today.
 	Out *OutHalf `tony:"field=out,omitzero"`
@@ -366,11 +361,10 @@ func (e Entity) checkReach() error {
 // Read as a DOCUMENT before decoding, for the reason a runner is: gomap ignores what it does
 // not recognise, so `ulr:` would install a source with no address and report success. It
 // matters MORE here than for a runner, which carries one field that could go missing: a dropped
-// `owns` installs a source that claims nothing, which is refused an install beside anything —
-// and a dropped `scope` silently reflects into baseline, where everybody sees it.
+// `owns` installs a source that claims nothing, which is refused an install beside anything.
 func CheckFields(node *ir.Node) error {
 	known := []string{
-		"name", "root", "url", "dial-in", "dir", "owns", "out", "scope",
+		"name", "root", "url", "dial-in", "dir", "owns", "out",
 		"lastReflect", "lastError",
 	}
 	node = codec.Unwrap(node)

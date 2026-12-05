@@ -19,7 +19,7 @@
 #   ./scripts/charter-shapes.sh clean             uninstall all, and delete the entities they acted on
 #
 # Env: VIFF (the binary, default: ./viff then `viff` on PATH), VIFF_ADDR (the viff instance to
-# talk to). --scope <name> works on every subcommand.
+# talk to).
 set -euo pipefail
 
 # The scripts live in scripts/ and act on the checkout above them: the `./viff` a
@@ -170,15 +170,9 @@ die() {
 	exit 1
 }
 
-scope=()
 args=()
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--scope)
-		scope=(--scope "$2")
-		shift
-		;;
-	--scope=*) scope=(--scope "${1#*=}") ;;
 	-h | --help)
 		sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
@@ -215,7 +209,7 @@ if ! printf '%s\n' "$_viff_cmds" | grep -qE '^ *data '; then
      Rebuild it (go build -o viff ./cmd/viff), remove a stale ./viff so \$PATH wins,
      or point VIFF=<path> at a current one."
 fi
-v() { "$BIN" ${scope[@]+"${scope[@]}"} "$@"; }
+v() { "$BIN" "$@"; }
 
 known() {
 	for s in "${SHAPES[@]}"; do [ "$s" = "$1" ] && return 0; done
@@ -279,7 +273,6 @@ next_steps() {
 	# The subject twice: as the STEPS `viff data` takes, and as the one token `flow show`
 	# takes — a flow is keyed by its subject as the store renders it.
 	local sub_at="demo $1 1" sub="demo.$1.\"1\"" c="$BIN"
-	[ ${#scope[@]} -gt 0 ] && c="$BIN ${scope[*]}"
 	printf '\nwhat it did:\n\n  %s data %s\n' "$c" "$sub_at"
 	case "$1" in
 	ask) printf '  %s question               ← it is waiting for you\n  %s question approve <id>\n' "$c" "$c" ;;

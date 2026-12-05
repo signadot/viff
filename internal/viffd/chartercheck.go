@@ -33,9 +33,6 @@ import (
 // against a viff instance whose runners are not up yet. Without it, or with `checked`, the check vets as
 // the install does, whenever it is asked.
 func (s *Server) checkCharter(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	docs, err := codec.ReadNodes(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -61,7 +58,7 @@ func (s *Server) checkCharter(w http.ResponseWriter, r *http.Request) {
 		writeOut(w, r, http.StatusOK, api.CharterCheck{At: at, Verdict: "refused", Refusal: err.Error()})
 		return
 	}
-	writeOut(w, r, http.StatusOK, s.checkCharterQueued(s.scopedStore(r), at, docs, hold, toCome))
+	writeOut(w, r, http.StatusOK, s.checkCharterQueued(s.storeFor(r), at, docs, hold, toCome))
 }
 
 // encoded is a definition as bytes, to tell one that changed from one that did not: the same

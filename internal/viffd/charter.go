@@ -247,9 +247,6 @@ func strNodes(in []string) *ir.Node {
 
 // getCharter answers the charter at an address — the tree above.
 func (s *Server) getCharter(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	at := r.URL.Query().Get("at")
 	depth := -1
 	if d := r.URL.Query().Get("depth"); d != "" {
@@ -320,9 +317,6 @@ func (s *Server) getCharter(w http.ResponseWriter, r *http.Request) {
 // are both named parts of the same program, and a reader seeing `stratum: reflected` beside a
 // rule called `reflected` learns nothing good either.
 func (s *Server) getCharterItem(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	// Rules run as records: the rule as its author wrote it, or the level, read from the
 	// head of the charter at the address.
 	queued, err := s.queuedCharters()
@@ -348,9 +342,6 @@ func (s *Server) getCharterItem(w http.ResponseWriter, r *http.Request) {
 
 // deleteCharterItem removes one rule or one level by name, at an address.
 func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	release, ok := s.lockCharterHTTP(w, r)
 	if !ok {
 		return
@@ -362,7 +353,7 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 	if s.removeQueued(w, r, r.URL.Query().Get("at"), "", r.PathValue("name")) {
 		return
 	}
-	removed, err := s.removeScheduleNamed(s.scopedStore(r), r.URL.Query().Get("at"), r.PathValue("name"))
+	removed, err := s.removeScheduleNamed(s.storeFor(r), r.URL.Query().Get("at"), r.PathValue("name"))
 	switch {
 	case errors.Is(err, entity.ErrForbidden):
 		http.Error(w, err.Error(), http.StatusForbidden)
@@ -387,9 +378,6 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 // wrote down, and (once the levels were in and the rules were not) a package an operator could
 // not remove by correcting the file.
 func (s *Server) addCharter(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	release, ok := s.lockCharterHTTP(w, r)
 	if !ok {
 		return
@@ -747,9 +735,6 @@ type ruleNotes struct {
 
 // deleteCharter uninstalls the charter package at an address — see Server.removePackage.
 func (s *Server) deleteCharter(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	release, ok := s.lockCharterHTTP(w, r)
 	if !ok {
 		return
@@ -813,12 +798,8 @@ func (s *Server) deleteCharterAt(w http.ResponseWriter, r *http.Request, at stri
 	}
 	kind, name := rest[0], rest[1]
 	if kind == "schedules" {
-		// The daemon's record rather than the engine's, and not a scope's.
-		if r.URL.Query().Get("scope") != "" {
-			http.Error(w, "a schedule is not a scope's: it ticks for the viff instance", http.StatusBadRequest)
-			return
-		}
-		removed, err := s.removeScheduleNamed(s.scopedStore(r), at, name)
+		// The daemon's record rather than the engine's.
+		removed, err := s.removeScheduleNamed(s.storeFor(r), at, name)
 		switch {
 		case errors.Is(err, entity.ErrForbidden):
 			http.Error(w, err.Error(), http.StatusForbidden)

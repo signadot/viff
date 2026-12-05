@@ -976,8 +976,8 @@ func taskShortName(id string) string {
 	return rule + "@" + subj
 }
 
-// taskParts is a rule's task id taken apart: the rule (after any package and scope, `pkg:rule`,
-// `me::pkg:rule`) and the subject as the id carries it, an entity.SegToken. A task run by hand
+// taskParts is a rule's task id taken apart: the rule (after any package, `pkg:rule`)
+// and the subject as the id carries it, an entity.SegToken. A task run by hand
 // (`run-…`) has neither.
 func taskParts(id string) (rule, subj string, ok bool) {
 	head, subj, ok := strings.Cut(id, "@")

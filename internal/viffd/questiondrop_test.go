@@ -40,7 +40,7 @@ func TestAnInterruptedHostedTaskWithdrawsItsQuestionAtOnce(t *testing.T) {
 	// An intervention — a pause holds the run, and the machine withdraws whatever gate was
 	// outstanding (effDropGate). The task stands paused, so no terminal sweep can settle the
 	// question first: what leaves it off the docket is the withdrawal the runner reports.
-	if code, msg := control(t, ops, "/tasks/held-1/pause", "", nil); code != http.StatusNoContent {
+	if code, msg := control(t, ops, "/tasks/held-1/pause", nil); code != http.StatusNoContent {
 		t.Fatalf("pause = %d %s", code, msg)
 	}
 

@@ -122,9 +122,8 @@ type Server struct {
 	helloing sync.Map
 	// keptRegistrations is the runners' registrations as the door last read them (runnerauth.go).
 	keptRegistrations keptRegistrations
-	// hosted is what viff knows of each task it launched that the runner does not carry: the
-	// scope its records live in, what it is about, whom it acts for, and whom its questions
-	// naming nobody go to. Keyed by task id; read when the task's runner raises a question.
+	// hosted is what viff knows of each task it launched that the runner does not carry: what
+	// it is about, whom it acts for, and whom its questions naming nobody go to. Keyed by task id; read when the task's runner raises a question.
 	hosted sync.Map
 	// runs is the runs this process follows, and the launches of an id held apart (launch.go).
 	runs runs
@@ -161,24 +160,19 @@ type Server struct {
 	// it is somewhere else.
 	DocdClient string
 
-	// ctx is the lifetime captured at Start; scoped engines start under a child of it.
+	// ctx is the lifetime captured at Start.
 	ctx context.Context
-	// Per-scope engines. A trigger installed under ?scope=<s> runs on a dedicated
-	// engine observing store.Scope(s) — the reactivity for one scope
-	// lives in its own copy-on-write overlay, isolated from baseline and
-	// from other scopes. Created lazily on the first scoped trigger, stopped when the
-	// scope is dropped (POST /scope/delete).
 	// restored reports that Start's phases have finished. /healthz answers with it, so a
 	// probe can tell STARTING from wedged — the two looked identical while nothing listened
 	// until Start returned.
 	restored atomic.Bool
-	scopeMu  sync.Mutex
+	paceMu   sync.Mutex
 	// leftIn is closed once the tasks the viff instance before this one left are re-attached
 	// (reconcileTasks).
 	leftIn   chan struct{}
 	leftOnce sync.Once
-	// charterMu serializes charter MUTATION — one operation at a time, across every address
-	// and scope. A capacity-one channel rather than a mutex, so it can be waited for with a
+	// charterMu serializes charter MUTATION — one operation at a time, across every address.
+	// A capacity-one channel rather than a mutex, so it can be waited for with a
 	// deadline; see charterlock.go for what it does and does not promise.
 	charterMu chan struct{}
 	// charterWait overrides charterLockWait, for a test that has to observe the refusal
@@ -199,7 +193,7 @@ type Server struct {
 	srcMu  sync.Mutex
 	ioRuns map[string]*sourceRun
 
-	// tripPace is the cycle throttle's D. Guarded by scopeMu.
+	// tripPace is the cycle throttle's D. Guarded by paceMu.
 	tripPace    time.Duration
 	tripPaceSet bool
 
@@ -216,8 +210,7 @@ type Server struct {
 	// issues none.
 	issuer *issuer
 
-	// susp is baseline's suspension table, which baseline's engine and every package's ask; a
-	// scope's is beside its engine. suspMu is the one writer's lock: a suspension's record and
+	// susp is the suspension table, which the engine and every package's ask. suspMu is the one writer's lock: a suspension's record and
 	// its table change under it, in that order (suspend.go).
 	susp   *suspend.Table
 	suspMu sync.Mutex
@@ -226,16 +219,16 @@ type Server struct {
 // SetTripPace sets the cycle throttle's pace D. Zero refuses a tripped firing outright instead
 // of pacing it. Unset leaves the default (causal.DefaultTripPace).
 func (s *Server) SetTripPace(d time.Duration) {
-	s.scopeMu.Lock()
+	s.paceMu.Lock()
 	s.tripPace, s.tripPaceSet = d, true
-	s.scopeMu.Unlock()
+	s.paceMu.Unlock()
 }
 
 // tripPaceNow is the cycle throttle's pace as set, or its default: what the reconciler's
 // throttle reads at each trip (bind.Chains).
 func (s *Server) tripPaceNow() time.Duration {
-	s.scopeMu.Lock()
-	defer s.scopeMu.Unlock()
+	s.paceMu.Lock()
+	defer s.paceMu.Unlock()
 	if s.tripPaceSet {
 		return s.tripPace
 	}
@@ -273,7 +266,7 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 	// THE STORE ACTS AS THE SYSTEM unless a request or a firing says otherwise. A mirror's
 	// projection, a question posed, the charter restored at start: none of these was asked for
 	// by anybody outside viff, and a write that names nobody would leave what it creates
-	// ownerless. scopedStore re-derives a view per request, and a firing's causal store stamps
+	// ownerless. storeFor re-derives a view per request, and a firing's causal store stamps
 	// its rule, so this default is what remains when neither applies.
 	store = entity.As(store, entity.SystemDefault)
 	// The root's default, BEFORE the seed: the records the seed writes hold out what it says,
@@ -332,14 +325,7 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 		}
 	}
 	reg.OnPost(func(p task.Pending) {
-		// WHERE this one goes is the ASKER's to say, exactly as it is on the task seam
-		// below — one registry serves baseline and every scoped engine, so a publisher
-		// closed over the baseline store put every scope's firing gates on everybody's
-		// docket, each naming a subject only the scope that raised it can read. That was
-		// git-issue kwxxm8cth12ksn99fhn0 on the task side; a firing's gates are the same
-		// question asked one plane over, and "no task, therefore no scope" was never true
-		// of them: the TRIGGER has a scope whether or not a task exists yet.
-		store := s.storeForScope(p.Question.Scope)
+		store := s.Store
 		if mirror.PostQuestion(store, p, "") {
 			arm(store, p.Question)
 			// A question posed again under a claim is one whose answer is decided and not
@@ -355,22 +341,20 @@ func NewWithStore(store entity.Store, opts ...Option) *Server {
 	// a decision nothing is left to receive. The reason comes with it, because "the task died"
 	// and "an operator redirected the run" retire a question the same way and read to an
 	// answerer completely differently.
-	// …and the retraction goes to the store the post went to, or a scope's question is
-	// published in one place and retired in another, leaving it `pending` forever.
 	reg.OnDropCause(func(q task.GateQuestion, why string, cause error) {
 		// A suspension's withdrawal is kept to be asked again when it lifts; anything else
 		// retires the question.
 		if task.Suspends(cause) {
-			mirror.HoldQuestion(s.storeForScope(q.Scope), q.ID, why)
+			mirror.HoldQuestion(s.Store, q.ID, why)
 			return
 		}
-		mirror.DropQuestion(s.storeForScope(q.Scope), q.ID, why)
+		mirror.DropQuestion(s.Store, q.ID, why)
 	})
 	// NOBODY ANSWERS AN ASK ABOUT SOMETHING THEY CANNOT READ (9ce3bva0, D3): an ask naming
 	// answerers who may not read its subject is refused before it is posed, to the firing or the
 	// action that asked it.
 	reg.OnCheck(func(q task.GateQuestion) error {
-		return checkAudience(s.storeForScope(q.Scope), q)
+		return checkAudience(s.Store, q)
 	})
 
 	s.firings = s.newFirings()
@@ -425,14 +409,13 @@ func hostedQuestion(ht hostedTask, q task.GateQuestion) task.GateQuestion {
 	return q
 }
 
-// hostedTask is what viff keeps of a task it launched, beside what the runner carries: the
-// scope its records live in (its questions land there too), what it is about, whom it acts
-// for, and whom its questions naming nobody are held out to. The runner never reads any of it:
+// hostedTask is what viff keeps of a task it launched, beside what the runner carries: what it
+// is about, whom it acts for, and whom its questions naming nobody are held out to. The runner never reads any of it:
 // the runner says which row matched, and viff adds the rest.
 type hostedTask struct {
-	scope, subject, principal string
-	answerers                 []string
-	autonomy                  task.Autonomy // the launch's, for what the runner never reads of it
+	subject, principal string
+	answerers          []string
+	autonomy           task.Autonomy // the launch's, for what the runner never reads of it
 	// launched is what the launch reached, for what an ask the task raises may spawn to be held
 	// within (taskBound): written at the launch, and read back off the task's record when a
 	// restart resumes it. nil where the record says no launch.
@@ -511,22 +494,13 @@ func (s *Server) hostedOf(id string) hostedTask {
 	return hostedTask{}
 }
 
-// hostedScope is the scope a task viff launched lives in, and whether viff launched it.
-func (s *Server) hostedScope(id string) (string, bool) {
-	v, ok := s.hosted.Load(id)
-	if !ok {
-		return "", false
-	}
-	return v.(hostedTask).scope, true
-}
-
 // checkAudience is mirror.CheckAudience for a question as it will be posed.
 func checkAudience(store entity.Store, q task.GateQuestion) error {
 	return mirror.CheckAudience(store, q.Subject, entity.Canonical(q.Answerers))
 }
 
 // viffdActor is the name viffd acts under on a task's handle when nobody else is named: who
-// cancelled a scope's tasks, for the record.
+// cancelled a task, for the record.
 const viffdActor = "system:viffd"
 
 // mintNonce returns an unguessable path segment.
@@ -539,7 +513,7 @@ func mintNonce() string {
 // follow takes up a run a runner already has, from its record: hosted as at its launch, and
 // reflected with what the record says of that launch, so nothing of it is forgotten. h is the
 // run's handle on its runner, and heldBy who holds the task at its boundary.
-func (s *Server) follow(store entity.Store, scope string, ent entity.Entity, h task.Handle, heldBy func() []string) {
+func (s *Server) follow(store entity.Store, ent entity.Entity, h task.Handle, heldBy func() []string) {
 	run := mirror.RunOf(ent.Payload)
 	runnerRef := entity.Str(ent.Payload, "runner")
 	subject := entity.Str(ent.Payload, "flow")
@@ -550,7 +524,7 @@ func (s *Server) follow(store entity.Store, scope string, ent entity.Entity, h t
 	// a slide of its autonomy is kept where its questions are posed from, whose it is
 	// reads the same as before the restart, and what it was launched with is read back
 	// off its record.
-	ht := hostedTask{scope: scope, subject: subject, principal: entity.Str(ent.Payload, "actsFor"),
+	ht := hostedTask{subject: subject, principal: entity.Str(ent.Payload, "actsFor"),
 		answerers: entity.Strs(ent.Payload, "answerers"), autonomy: mirror.AutonomyOf(ent.Payload)}
 	if env != nil {
 		ht.launched = &launched{*env, entity.Str(ent.Payload, "runnerName"), entity.Str(ent.Payload, "virtualKey")}
@@ -606,7 +580,6 @@ type prepared struct {
 
 // spawning is who a spawn is made by, and what preparing it asks of the engine it is made under.
 type spawning struct {
-	scope    string
 	by       string                       // who the task acts as: the rule, or the pair with whoever it acts for
 	rule     string                       // the rule's own principal
 	named    string                       // the rule's name as a credential says it: the same across its revisions
@@ -693,7 +666,7 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 		// On the task's record from its first write: what it is good for and until when.
 		l.Credential, p.meta.Credential = token, minted
 	}
-	p.ht = hostedTask{scope: sp.scope, subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, p.meta.VirtualKey}} // where this task's records live, so its questions land there too
+	p.ht = hostedTask{subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, p.meta.VirtualKey}}
 	if actsFor != "" {
 		p.ht.answerers = []string{task.PrincipalAnswerer}
 		p.meta.Answerers = p.ht.answerers
@@ -843,8 +816,7 @@ func (s *Server) reconcileTasks() error {
 // noPackage is why a task resumed at start is stopped: its rule's package is not there.
 const noPackage = "the charter package of the rule that started this task could not be restored"
 
-// resumeTasks is resumeLeft over one store, for the tasks mine selects by id: baseline's,
-// or those of scope. engineOf is the engine a task's holds are read from, by its id.
+// resumeTasks is resumeLeft over the store. engineOf is the engine a task's holds are read from, by its id.
 func (s *Server) resumeTasks() error {
 	store := s.Store
 	// The task slice, not the viff. This read at the root was 18.9s of staging's startup.
@@ -906,7 +878,7 @@ func (s *Server) resumeTasks() error {
 			place := task.Runner(s.dialAt(runnerRef))
 			if h := attachOn(place, ent.Ref.Name()); h != nil {
 				// re-attach: observe. It is a task no rule started (bare.go).
-				s.follow(store, "", ent, h, func() []string { return s.bareTaskHeldBy(ent.Ref.Name()) })
+				s.follow(store, ent, h, func() []string { return s.bareTaskHeldBy(ent.Ref.Name()) })
 				continue
 			}
 		}
@@ -1104,7 +1076,6 @@ func (s *Server) Handler() http.Handler {
 	// itself, so a pod that comes up after its registration is verified without anyone asking.
 	rt.handle("POST /runners/hello", s.helloRunner, "", one("viff-runner-check"))
 	rt.handle("DELETE /runners/{name}", s.removeRunner, "", one("viff-removed"))
-	rt.handle("POST /scope/delete", s.deleteScope, "", nothing)
 	// Holding a run or a suspension, and lifting it; saying to live work, and cancelling a run
 	// (flows.go).
 	rt.handle("POST /flow/suspend", s.flowSuspend, "viff-flow-select", one("viff-flow-row"))
@@ -1129,7 +1100,7 @@ func (s *Server) Handler() http.Handler {
 		s.taskControl(w, r, "say")
 	}, "viff-say", one("viff-asked"))
 	// pause/resume the same way: held at the task's next boundary wherever it runs, and asked
-	// of the task's scope and of control first, as every control verb is.
+	// of control first, as every control verb is.
 	rt.handle("POST /tasks/{id}/pause", func(w http.ResponseWriter, r *http.Request) {
 		s.taskControl(w, r, "pause")
 	}, "", nothing)
@@ -1146,7 +1117,7 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		s.answerQuestion(w, r, body, r.PathValue("id"), s.scopedStore(r))
+		s.answerQuestion(w, r, body, r.PathValue("id"), s.storeFor(r))
 	}, "viff-resolve", one("viff-recorded"))
 	// a new autonomy for a running task — runner-agnostic like cancel/say: the handle relays
 	// it, in process or over the wire, and it applies to the task's later steps and not to a
@@ -1167,7 +1138,7 @@ func (s *Server) Handler() http.Handler {
 // under an absence precondition so the first sighting is the one on record, and remembered
 // per process so that a listing costs one write per party rather than one per request.
 //
-// It is a middleware rather than a line in scopedStore because reads present a principal too,
+// It is a middleware rather than a line in storeFor because reads present a principal too,
 // and a party that only ever looked is still a party the viff instance has met.
 //
 // WHO A REQUEST IS FROM is its bearer's, where it carries one: an id_token from an identity
@@ -1329,73 +1300,19 @@ func (s *Server) notePrincipal(p string) {
 	s.users.Store(p, struct{}{})
 }
 
-// deleteScope drops the ?scope copy-on-write overlay and all its data —
-// teardown. It runs against the baseline store (only baseline may delete a scope), so it
-// is independent of scopedStore.
-func (s *Server) deleteScope(w http.ResponseWriter, r *http.Request) {
-	name := r.URL.Query().Get("scope")
-	if name == "" {
-		http.Error(w, "scope delete: ?scope required", http.StatusBadRequest)
-		return
-	}
-	// Stop the scope's SOURCES before its data goes away: a reflector writing into a scope
-	// that no longer exists would be re-creating an overlay nobody asked for, one converge at
-	// a time. This is what makes a scoped source's lifetime free — it has no deregistration
-	// path to forget, because the scope going away takes it.
-	s.stopScopeSources(name)
-	// And its live work, which the shared runtime would otherwise go on running for a scope that
-	// no longer exists, with no records and no store to reflect into: the tasks viff launched
-	// in it.
-	s.hosted.Range(func(id, v any) bool {
-		if v.(hostedTask).scope == name {
-			if h := s.attach(id.(string)); h != nil {
-				h.Cancel("scope "+name+" was deleted", viffdActor)
-			}
-		}
-		return true
-	})
-	// And its perms mirror: the grants the overlay held go with it.
-	if p := entity.PolicyOf(s.Store); p != nil {
-		p.DropScope(name)
-	}
-	if err := s.Store.DeleteScope(name); err != nil {
-		http.Error(w, "scope delete: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+// storeFor is the store a request writes through, acting as the principal the request carried.
+// Every write a handler makes through it is attributed to that principal, and every entity one
+// creates is owned by them — which is what makes a raw `viff d -put` the same kind of write as
+// a `task run`, with no exception to remember.
+func (s *Server) storeFor(r *http.Request) entity.Store {
+	return entity.As(s.Store, principalOf(r))
 }
 
-// scopedStore returns the store view for the request's ?scope (baseline if absent).
-// The seam for a sandbox — the logd-backed store isolates the scope (see
-// docs/deployment-and-steering.md).
-// storeForScope is the store a scope's records belong in: the scope's own overlay, or
-// baseline when the scope is empty. It is the non-HTTP half of scopedStore — same question,
-// asked by machinery that has a task rather than a request.
-func (s *Server) storeForScope(scope string) entity.Store {
-	if scope == "" {
-		return s.Store
-	}
-	return s.Store.Scope(scope)
-}
-
-// scopedStore is the store a request writes through: the scope it named, or baseline, acting as
-// the principal the request carried. Every write a handler makes through it is attributed to
-// that principal, and every entity one creates is owned by them — which is what makes a raw
-// `viff d -put` the same kind of write as a `task run`, with no exception to remember.
-func (s *Server) scopedStore(r *http.Request) entity.Store {
-	store := s.Store
-	if sc := r.URL.Query().Get("scope"); sc != "" {
-		store = s.Store.Scope(sc)
-	}
-	return entity.As(store, principalOf(r))
-}
-
-// asDocket is the store the docket's OWN acts go through on a request's behalf, in the
-// request's scope: the clock settling an overdue question, the layer rule handing one on when a
+// asDocket is the store the docket's OWN acts go through on a request's behalf: the clock settling an overdue question, the layer rule handing one on when a
 // reader arrives or a resolver is removed. Whoever read the docket did not decide those, and a
 // write carrying their name would say they did.
 func (s *Server) asDocket(r *http.Request) entity.Store {
-	return entity.As(s.scopedStore(r), entity.SystemDocket)
+	return entity.As(s.storeFor(r), entity.SystemDocket)
 }
 
 // actor is who an act that records a `by` is BY: the principal the request is made as, which is
@@ -1458,7 +1375,7 @@ func (s *Server) putGroup(w http.ResponseWriter, r *http.Request) {
 	for i, m := range members {
 		stored[i] = m
 	}
-	_, _, err := s.scopedStore(r).Write(entity.Write{At: ref.At(), Value: entity.Obj{entity.MembersField: stored}.Payload()})
+	_, _, err := s.storeFor(r).Write(entity.Write{At: ref.At(), Value: entity.Obj{entity.MembersField: stored}.Payload()})
 	if refused(w, err) {
 		return
 	} else if err != nil {
@@ -1469,7 +1386,7 @@ func (s *Server) putGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	ents, err := entity.BelowErr(store, func(ref entity.Ref) bool { return entity.IsGroup(ref) },
 		1, entity.ViffRoot, entity.PrincipalSystem, entity.GroupKind)
 	if unreadable(w, r, err) {
@@ -1484,7 +1401,7 @@ func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getGroup(w http.ResponseWriter, r *http.Request) {
 	ref := entity.GroupRef(r.PathValue("name"))
-	e, ok, err := s.scopedStore(r).Get(ref)
+	e, ok, err := s.storeFor(r).Get(ref)
 	if unreadable(w, r, err) {
 		return
 	}
@@ -1502,7 +1419,7 @@ func groupRow(ref entity.Ref, payload *ir.Node) api.GroupRow {
 
 func (s *Server) removeGroup(w http.ResponseWriter, r *http.Request) {
 	ref := entity.GroupRef(r.PathValue("name"))
-	if _, _, err := s.scopedStore(r).Write(entity.Write{At: ref.At()}); refused(w, err) {
+	if _, _, err := s.storeFor(r).Write(entity.Write{At: ref.At()}); refused(w, err) {
 		return
 	} else if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -1520,7 +1437,7 @@ func (s *Server) getPerms(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if refused(w, entity.Check(s.scopedStore(r), principalOf(r), entity.Read, ref, "reading its record")) {
+	if refused(w, entity.Check(s.storeFor(r), principalOf(r), entity.Read, ref, "reading its record")) {
 		return
 	}
 	s.answerPerms(w, r, ref)
@@ -1535,12 +1452,12 @@ func (s *Server) getPerms(w http.ResponseWriter, r *http.Request) {
 // records through this verb rather than through `viff data mirror perms` for exactly that
 // reason. The check per record costs a walk through the cache and no read.
 func (s *Server) listPerms(w http.ResponseWriter, r *http.Request) {
-	ents, err := entity.BelowErr(entity.As(s.scopedStore(r), entity.SystemPerms), nil, 1,
+	ents, err := entity.BelowErr(entity.As(s.storeFor(r), entity.SystemPerms), nil, 1,
 		entity.ViffRoot, entity.PermsSystem, entity.PermsKind)
 	if unreadable(w, r, err) {
 		return
 	}
-	store, who := s.scopedStore(r), principalOf(r)
+	store, who := s.storeFor(r), principalOf(r)
 	out := make([]api.PermsRecord, 0, len(ents)+1)
 	// THE ROOT'S FIRST, since it is what every other record hangs from — and it stands beside
 	// the mirror rather than in it, so the listing above cannot carry it.
@@ -1599,7 +1516,7 @@ func (s *Server) putPerms(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	if refused(w, entity.CheckTake(store, who, ref, "setting its record")) {
 		return
 	}
@@ -1681,12 +1598,8 @@ func grantsAt(ref entity.Ref, list entity.Payload) ([]entity.Grant, error) {
 
 // answerPerms writes a node's record back, read as the system since the mirror is not the
 // requester's to read; the caller has established that the requester owns the node.
-//
-// THROUGH THE SCOPE THE EDIT WENT THROUGH. A scope's mirror is its own, layered as the store is,
-// so a record written in a scope stands in the overlay — and reading it back from baseline
-// answered 404 for a record that had just been written, or worse, baseline's older one.
 func (s *Server) answerPerms(w http.ResponseWriter, r *http.Request, ref entity.Ref) {
-	rec, ok, err := entity.As(s.scopedStore(r), entity.SystemPerms).Get(entity.PermsRef(ref))
+	rec, ok, err := entity.As(s.storeFor(r), entity.SystemPerms).Get(entity.PermsRef(ref))
 	if unreadable(w, r, err) {
 		return
 	}
@@ -1814,9 +1727,9 @@ func (s *Server) listDocket(w http.ResponseWriter, r *http.Request) {
 	// A reader arriving is when a deadline is evaluated: the docket a person opens is the
 	// docket as of now, and `⊤` is a person reading.
 	out := make([]api.DocketRow, 0)
-	ents, readErr := pendingQuestionsErr(s.scopedStore(r))
+	ents, readErr := pendingQuestionsErr(s.storeFor(r))
 	if s.settleOverdueIn(s.asDocket(r), ents) {
-		ents, readErr = pendingQuestionsErr(s.scopedStore(r))
+		ents, readErr = pendingQuestionsErr(s.storeFor(r))
 	}
 	// WHAT A RESOLVER SERVES FOR YOU is its to answer, so the docket leaves it out; `?served`
 	// puts it back, saying which resolver serves it (9ce3bva0, stage 5).
@@ -1825,7 +1738,7 @@ func (s *Server) listDocket(w http.ResponseWriter, r *http.Request) {
 	// pending ask they may read, which is the whole docket (`viff question` against `--all`).
 	waiting := r.URL.Query().Get("waiting") == "me"
 	for _, ent := range ents {
-		if waiting && !waitsOn(s.scopedStore(r), principalOf(r), ent.Payload) {
+		if waiting && !waitsOn(s.storeFor(r), principalOf(r), ent.Payload) {
 			continue
 		}
 		servedBy, err := s.servedFor(principalOf(r), ent.Payload)
@@ -1950,7 +1863,7 @@ func (s *Server) answerAsk(w http.ResponseWriter, r *http.Request) {
 	if !pathID(w, r, &body.ID) {
 		return
 	}
-	s.answerQuestion(w, r, body, "", s.scopedStore(r))
+	s.answerQuestion(w, r, body, "", s.storeFor(r))
 }
 
 // pathID puts the ask the path names into a body's id, and refuses a body naming another: the path
@@ -1997,7 +1910,7 @@ func (s *Server) listAsks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := principalOf(r)
-	ents, err := entity.BelowErr(s.scopedStore(r), mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem)
+	ents, err := entity.BelowErr(s.storeFor(r), mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem)
 	if unreadable(w, r, err) {
 		return
 	}
@@ -2034,7 +1947,7 @@ func (s *Server) sayOnAsk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "say is required: a say with no words is nothing said", http.StatusBadRequest)
 		return
 	}
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	var ok bool
 	if body.By, ok = actor(w, store, body.By); !ok {
 		return
@@ -2143,15 +2056,6 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 	res.Authenticated = authenticatedBy(r)
 	res.Via = relayedBy(r)
 
-	// THE SCOPE'S OWN, first. The awaiter is delivered to out-of-band and the record is written
-	// through `store` afterwards, and the two are in different scopes the moment a question is
-	// answered from a scope that did not pose it: delivered to baseline's awaiter, recorded as
-	// answered in the overlay, baseline's record still pending. A scope owns what it creates
-	// (owns.go), so that answer is refused naming whose the question is.
-	holder, found, err := s.questionScope(body.ID, r.URL.Query().Get("scope"))
-	if !s.ownHere(w, r, "question "+body.ID, holder, found, err) {
-		return
-	}
 	// NOT UNTIL IT IS POSED (posed): a question is answered against its own record and its own
 	// options, and one that has neither yet is not answered against the docket's row and the
 	// default two.
@@ -2453,8 +2357,8 @@ func (s *Server) deliver(store entity.Store, id string, res task.Resolution, own
 // pending with a claim on it: a delivery that failed, or a crash between the claim and the
 // delivery, left the answer decided and not heard. Called where the question is posed again,
 // which is when something waits on it once more, and by a settle that found the claim standing.
-// Nothing to finish is nil. store is the question's, a scope's question being recorded in its
-// scope, and the answer is recorded through it: as the system where the one asking is not the
+// Nothing to finish is nil. The answer is recorded through
+// store: as the system where the one asking is not the
 // claim's own answerer, since the answer is theirs and not whoever happened to post or answer
 // next.
 func (s *Server) finishSettle(store entity.Store, id, owner string) error {
@@ -2715,13 +2619,13 @@ func (s *Server) addResolver(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, at := range ats {
-			if err := s.answerConflict(s.scopedStore(r), res, at); err != nil {
+			if err := s.answerConflict(s.storeFor(r), res, at); err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
 		}
 	}
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	before, err := entity.ActsAs(store, ref)
 	if unreadable(w, r, err) {
 		return
@@ -2747,7 +2651,7 @@ func (s *Server) addResolver(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listResolvers(w http.ResponseWriter, r *http.Request) {
 	out := make([]resolver.Row, 0)
-	resolvers, bad, readErr := readRegistrations[resolver.Resolver](s.scopedStore(r), resolver.System, resolver.IsResolver)
+	resolvers, bad, readErr := readRegistrations[resolver.Resolver](s.storeFor(r), resolver.System, resolver.IsResolver)
 	for _, res := range resolvers {
 		out = append(out, resolver.Row{Resolver: res, At: resolver.Ref(res.Name).String()})
 	}
@@ -2767,7 +2671,7 @@ func (s *Server) listResolvers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getResolver(w http.ResponseWriter, r *http.Request) {
 	ref := resolver.Ref(r.PathValue("name"))
-	e, ok, err := s.scopedStore(r).Get(ref)
+	e, ok, err := s.storeFor(r).Get(ref)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -2805,12 +2709,12 @@ func (s *Server) answerFor(w http.ResponseWriter, r *http.Request, grant bool) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	who, ok := actor(w, s.scopedStore(r), "")
+	who, ok := actor(w, s.storeFor(r), "")
 	if !ok {
 		return
 	}
 	ref := resolver.Ref(r.PathValue("name"))
-	res, found := resolver.Find(s.scopedStore(r), ref.String())
+	res, found := resolver.Find(s.storeFor(r), ref.String())
 	// A revoke needs no resolver standing: a grant to one since removed is still yours to take back.
 	if !found && grant {
 		http.Error(w, fmt.Sprintf("no resolver %s", ref), http.StatusNotFound)
@@ -2865,7 +2769,7 @@ func (s *Server) answerFor(w http.ResponseWriter, r *http.Request, grant bool) {
 		}
 	}
 	if grant {
-		if err := s.answerConflict(s.scopedStore(r), res, at); err != nil {
+		if err := s.answerConflict(s.storeFor(r), res, at); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
@@ -2914,7 +2818,7 @@ func (s *Server) answerConflict(store entity.Store, res resolver.Resolver, at en
 
 func (s *Server) removeResolver(w http.ResponseWriter, r *http.Request) {
 	ref := resolver.Ref(r.PathValue("name"))
-	if _, ok, err := s.scopedStore(r).Get(ref); err != nil {
+	if _, ok, err := s.storeFor(r).Get(ref); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	} else if !ok {
@@ -2929,7 +2833,7 @@ func (s *Server) removeResolver(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the grants to it were not taken back, so it stands: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	if _, _, err := s.scopedStore(r).Write(entity.Write{At: ref.At(), Value: nil}); err != nil {
+	if _, _, err := s.storeFor(r).Write(entity.Write{At: ref.At(), Value: nil}); err != nil {
 		if refused(w, err) {
 			return
 		}
@@ -3040,7 +2944,7 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 	// `Viff-Principal:` trailer — so a body naming somebody else is a run signed by a party
 	// who never asked for it.
 	var ok bool
-	if body.Principal, ok = actor(w, s.scopedStore(r), body.Principal); !ok {
+	if body.Principal, ok = actor(w, s.storeFor(r), body.Principal); !ok {
 		return
 	}
 	id, err := spawnID(body)
@@ -3050,19 +2954,15 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// NOT UNDER SOMEBODY ELSE'S ID: an id names one party's work, and a run under one that
 	// stands writes over the record the last run left.
-	if owner, other, err := entity.OwnedByOther(s.scopedStore(r), mirror.Ref(id), body.Principal); unreadable(w, r, err) {
+	if owner, other, err := entity.OwnedByOther(s.storeFor(r), mirror.Ref(id), body.Principal); unreadable(w, r, err) {
 		return
 	} else if other {
 		http.Error(w, fmt.Sprintf("task id %q stands as %s's: an id names one party's work, so run "+
 			"this under another id (or a `name`, and the id is derived from it)", id, owner), http.StatusConflict)
 		return
 	}
-	// Honor --scope: mirror the task:instance into that scope's copy-on-write view, not
-	// baseline — else a scoped run leaks into baseline (a baseline watch would see it). On the
-	// memory store Scope is a passthrough, so isolation only applies to the docd/logd store.
-	// And whose it is: the record of a task somebody typed is owned by whoever typed it.
-	scope := r.URL.Query().Get("scope")
-	store := s.scopedStore(r)
+	// Whose it is: the record of a task somebody typed is owned by whoever typed it.
+	store := s.storeFor(r)
 	spec := body.Spawn
 	if err := spec.CheckByHand(); err != nil {
 		http.Error(w, "spawn."+err.Error(), http.StatusBadRequest)
@@ -3080,7 +2980,7 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := vet.AutonomyAnswerers(s.storeForScope(scope), spec.Autonomy); err != nil {
+	if err := vet.AutonomyAnswerers(s.Store, spec.Autonomy); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -3124,41 +3024,32 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "spawn: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	// The same scope the record above goes to, so this run's questions reach the docket of
-	// whoever asked for it rather than everybody's; and whom it acts for, which its rows naming
-	// nobody ask.
-	h := s.launch(store, id, hostedTask{scope: scope, subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, mirror.Meta{
+	// Whom it acts for, which its rows naming nobody ask.
+	h := s.launch(store, id, hostedTask{subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, mirror.Meta{
 		// What it was asked and what ran it, on the record as a rule's spawn puts them: the
 		// two facts a reader of this task wants beside its status, and for a task on a named
 		// runner the record is the only place they can be read without that runner.
 		Prompt: spec.Prompt, Agent: recordAgent(spec.Agent), Script: spec.Script != "",
 		Subject: spec.Subject, Autonomy: spec.Autonomy, ActsFor: actsFor, Git: l.Repos(), Lease: spec.Lease,
 		Environment: &spec.Environment, VirtualKey: named,
-		HeldBy: func() []string {
-			if scope != "" {
-				return nil // a scope's task is not a flow: nothing holds it
-			}
-			return s.bareTaskHeldBy(id)
-		},
+		HeldBy: func() []string { return s.bareTaskHeldBy(id) },
 		// No Occurrence: nothing caused this one, so there is no commit to name and the
 		// mirror stamps the revision its own first write landed at instead. Reading
 		// Store.Rev() here looked obvious and is a store ROUND TRIP — it opens a watch when
 		// none is live — which put a network call in front of the record write and let the
 		// task's first gate question arrive before the record it is about.
 	})
-	// A FLOW, like a rule's task, where it is baseline's: one of the tasks no rule started, read
-	// from its record (bare.go), so `viff flow` lists it, the flow verbs reach it, and it is
-	// held now where something holds its subject's work. A task in a scope is not a flow.
-	if scope == "" {
-		s.startBare(id, h)
-	}
+	// A FLOW, like a rule's task: one of the tasks no rule started, read from its record
+	// (bare.go), so `viff flow` lists it, the flow verbs reach it, and it is held now where
+	// something holds its subject's work.
+	s.startBare(id, h)
 	writeOut(w, r, http.StatusOK, api.Spawned{ID: id})
 }
 
 // listTasks is the task list: the task records, each stamped with its runner so a client sees
 // where a task runs.
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
-	out, err := s.taskSnapshots(s.scopedStore(r))
+	out, err := s.taskSnapshots(s.storeFor(r))
 	if err != nil {
 		codec.HTTPError(w, r, http.StatusBadGateway, err.Error())
 		return
@@ -3183,17 +3074,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	writeOut(w, r, http.StatusOK, out)
 }
 
-// taskSnapshots is the task list for one store view (baseline, or a ?scope overlay): the task
-// records, each stamped with its runner.
-//
-// The runtime and a runner are scope-blind — they hold every task globally — so a
-// bare list would leak a scope's tasks into baseline (and across
-// scopes). The one record that carries scope is the task:instance:<id> entity that
-// mirror.Reflect writes (synchronously, at spawn) into the spawning scope's copy-on-write
-// store. So a task belongs to this view iff its instance entity is visible here: the
-// overlay's own writes, plus baseline seen through the overlay. On a store without real
-// scopes every instance would be visible in every scope, making this a no-op — the
-// isolation boundary is the store's (real on docd/logd).
+// taskSnapshots is the task list: the task records, each stamped with its runner.
 //
 // The ROWS come from the task:instance mirror alone, and nothing here asks a runner anything:
 // a task on a named runner is reached through its record, not through a union of registries,
@@ -3289,18 +3170,6 @@ func taskOf(id string, payload entity.Payload) api.Task {
 	return t
 }
 
-// scopeMembers returns the set of task ids whose task:instance entity is visible in
-// store — the scope's membership.
-func (s *Server) scopeMembers(store entity.Store) map[string]bool {
-	ids := map[string]bool{}
-	for _, e := range entity.Below(store, func(ref entity.Ref) bool {
-		return mirror.IsTask(ref)
-	}, 1, entity.ViffRoot, mirror.System, mirror.InstanceKind) {
-		ids[e.Ref.Name()] = true
-	}
-	return ids
-}
-
 // isTask reports whether id names a task the runner its record names holds.
 //
 // A runner that did not answer reports false here, which is not the same fact and is the best
@@ -3331,13 +3200,7 @@ func (s *Server) isTask(id string) bool {
 // still existing, which is what keeps removing a runner from orphaning work that is running
 // perfectly well (see reconcileTasks, and docs/runners.md on what a restart does).
 func (s *Server) placeOf(id string) task.Runner {
-	// In the scope the task lives in, where viff launched it: a scoped task's record is in its
-	// scope's overlay, and baseline holds none.
-	store := s.Store
-	if sc, ok := s.hostedScope(id); ok {
-		store = s.storeForScope(sc)
-	}
-	e, ok, err := store.Get(mirror.Ref(id))
+	e, ok, err := s.Store.Get(mirror.Ref(id))
 	if err != nil || !ok {
 		return nil
 	}
@@ -3406,12 +3269,12 @@ func (s *Server) attach(id string) task.Handle {
 // A TASK IS READ AS ITS RECORD IS. The snapshot, the event stream and the inbox are the task's
 // prompt, its transcript, its result and the answers queued for its worker; the record
 // (`mirror.task.instance.<id>`) holds less than any of them, and is the one of the four the
-// check reaches by itself. So each is asked through the record, in the scope the request names.
+// check reaches by itself. So each is asked through the record.
 //
 // A worker that has claimed nothing holds nothing on the record, and reads none of these: what
 // it needs before the claim is where to dial, which taskDial answers.
 func (s *Server) mayReadTask(w http.ResponseWriter, r *http.Request, id string) bool {
-	_, _, err := s.scopedStore(r).Get(mirror.Ref(id))
+	_, _, err := s.storeFor(r).Get(mirror.Ref(id))
 	return !unreadable(w, r, err)
 }
 
@@ -3424,7 +3287,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	// The record: a task runs on a registered runner, and viff's account of it is what it
 	// mirrored.
 	var rec entity.Payload
-	if e, ok, _ := s.scopedStore(r).Get(mirror.Ref(id)); ok && entity.ToObj(e.Payload) != nil {
+	if e, ok, _ := s.storeFor(r).Get(mirror.Ref(id)); ok && entity.ToObj(e.Payload) != nil {
 		rec = e.Payload
 	}
 	if rec == nil {
@@ -3459,9 +3322,8 @@ func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// IN THE REQUEST'S VIEW, as `GET /tasks/{id}` answers: a task whose record this store does not
-	// hold is no task here, though the runner hosting it would stream it to whoever reached it. A
-	// scope's task read from baseline, or from another scope, is not found.
-	if _, ok, _ := s.scopedStore(r).Get(mirror.Ref(id)); !ok {
+	// hold is no task here, though the runner hosting it would stream it to whoever reached it.
+	if _, ok, _ := s.storeFor(r).Get(mirror.Ref(id)); !ok {
 		noSuchTask(w, r, id)
 		return
 	}
@@ -3553,11 +3415,8 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request, op string) 
 		}
 		return
 	}
-	// THE SCOPE'S OWN, first: the runtime below hosts baseline's tasks and every scope's, and
-	// found by id, a task is reached whatever scope asked. A scope owns what it creates
-	// (owns.go), so a control write addressed from the wrong scope is refused naming the right
-	// one, before anything is relayed and before whether the asker may control it is asked.
-	if _, ok := s.controlledTask(w, r, id); !ok {
+	// Whether the asker may control it, before anything is relayed.
+	if !s.controlledTask(w, r, id) {
 		return
 	}
 	// CANCEL, SAY AND AUTONOMY GO THROUGH THE HANDLE WHEREVER THE TASK RUNS: each records who
@@ -3584,7 +3443,7 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request, op string) 
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		by, ok := actor(w, s.scopedStore(r), body.By)
+		by, ok := actor(w, s.storeFor(r), body.By)
 		if !ok {
 			return
 		}
@@ -3598,7 +3457,7 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request, op string) 
 			http.Error(w, "instruction required", http.StatusBadRequest)
 			return
 		}
-		by, ok := actor(w, s.scopedStore(r), body.By)
+		by, ok := actor(w, s.storeFor(r), body.By)
 		if !ok {
 			return
 		}
@@ -3631,7 +3490,7 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request, op string) 
 		// runner, viff's part and the record all hold the one autonomy the task runs under.
 		body.Autonomy = body.Autonomy.OrDefault()
 		// $principal is whom the task acts for, which its record says (`actsFor:`).
-		e, _, err := s.scopedStore(r).Get(mirror.Ref(id))
+		e, _, err := s.storeFor(r).Get(mirror.Ref(id))
 		if unreadable(w, r, err) {
 			return
 		}
@@ -3641,12 +3500,11 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request, op string) 
 				return
 			}
 		}
-		scope, _ := s.hostedScope(id)
-		if err := vet.AutonomyAnswerers(s.storeForScope(scope), body.Autonomy); err != nil {
+		if err := vet.AutonomyAnswerers(s.Store, body.Autonomy); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		by, ok := actor(w, s.scopedStore(r), body.By)
+		by, ok := actor(w, s.storeFor(r), body.By)
 		if !ok {
 			return
 		}
@@ -3684,12 +3542,9 @@ func (s *Server) taskControl(w http.ResponseWriter, r *http.Request, op string) 
 // yet. A read, so the address rides the query string rather than a body (steering is POST).
 //
 // It is derived per request from the charter, the mirror and the live registry (see
-// trigger.FlowTreesAcross), over every engine the scope may see. Nothing about the tree is stored: a materialized one would be the
+// trigger.FlowTreesAcross), over every engine. Nothing about the tree is stored: a materialized one would be the
 // flows[subject] index that a flow-as-a-query deliberately replaced.
 func (s *Server) flowTree(w http.ResponseWriter, r *http.Request) {
-	if s.scopeRefused(w, r) {
-		return
-	}
 	addr := r.URL.Query().Get("subject")
 	if addr == "" {
 		http.Error(w, "subject required (an entity address, e.g. demo.pr.1 or demo.pr.*)", http.StatusBadRequest)

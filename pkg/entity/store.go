@@ -18,7 +18,7 @@ import (
 // Since (a query by revision, docd-native) is the source of truth.
 //
 // EVERY method here is required. There used to be four optional capability interfaces
-// (Lister, ScopeDeleter, SubtreeWatcher, ConditionalCommitter) that the one store
+// (Lister, SubtreeWatcher, ConditionalCommitter) that the one store
 // implemented and every consumer type-asserted for, and the branches taken when the
 // assertion failed were unreachable — one of them claimed a run "best-effort", which is
 // to say it would have permitted the double-run the claim exists to prevent. A capability
@@ -134,7 +134,7 @@ type Store interface {
 	PathsMatching(at *kpath.KPath, depth int, pattern *ir.Node, as *Narrow) (paths []Path, reached bool, err error)
 	// WatchSubtree observes exactly the slice standing at a prefix of an address — one
 	// (system, kind), or a whole system given the system alone — rather than the whole store.
-	// It is what a scoped trigger watches, so that observation is precisely what the trigger
+	// It is what a trigger watches, so that observation is precisely what the trigger
 	// matches and no root watch is held.
 	//
 	// A PREFIX rather than a (system, kind) pair, because that is what it always was: the
@@ -178,15 +178,6 @@ type Store interface {
 	// phase, not an error; the error is a request the store cannot make at all. The two above
 	// are this with the wait made for the caller.
 	Watch(prefix []string, at *kpath.KPath, opts WatchOptions) (*Watch, error)
-	// Scope returns a view of the store isolated to the named scope: writes land in
-	// the scope, reads and Observe/Since see the baseline layered with the scope.
-	// This is the seam for a sandbox: one party's work overlaid on the shared viff (see
-	// docs/deployment-and-steering.md). The docd/logd-backed store implements real
-	// copy-on-write scopes.
-	Scope(name string) Store
-	// DeleteScope drops a copy-on-write scope and all of its data.
-	// Only the baseline store may: a scoped view refuses.
-	DeleteScope(name string) error
 }
 
 // ABSENCE IS NOT A PATTERN, and used to be spelled as one: `Absent()` returned `!irtype null`,

@@ -295,7 +295,7 @@ func TestAThensTaskIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 	id := askID(t, ask(t, victor, ts.URL, `{name: land, question: "Land it?", to: [oscar@example.com], on: [{match: {verdict: proceed}, then: {spawn: {script: "sleep 300"}}}]}`))
 	land := mirror.AskRef(id)
 	posed(t, srv, land)
-	code, body := flowAct(t, ts, "suspend", victor, "", api.FlowSelect{Subject: land.String(), Why: "a test"})
+	code, body := flowAct(t, ts, "suspend", victor, api.FlowSelect{Subject: land.String(), Why: "a test"})
 	var sus api.FlowRow
 	if err := codec.Unmarshal([]byte(body), &sus, codec.Tony); code != http.StatusOK || err != nil {
 		t.Fatalf("the suspension answered %d: %s (%v)", code, body, err)

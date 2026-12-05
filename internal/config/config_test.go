@@ -14,7 +14,6 @@ import (
 func TestLayering(t *testing.T) {
 	etc := filepath.Join(t.TempDir(), "viff.tony")
 	if err := os.WriteFile(etc, []byte(`addr: "sys:1"
-scope: "baseline"
 llm: { model: "gpt-4o", apiKey: "sys-key", virtualKey: "sys-vk" }
 `), 0o644); err != nil {
 		t.Fatal(err)
@@ -32,12 +31,9 @@ llm: { apiKey: "user-key" }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// user patches: addr overridden, llm.apiKey overridden; system model/scope/vk kept.
+	// user patches: addr overridden, llm.apiKey overridden; system model/vk kept.
 	if c.Addr != "user:2" {
 		t.Errorf("addr = %q, want user:2 (user patches system)", c.Addr)
-	}
-	if c.Scope != "baseline" {
-		t.Errorf("scope = %q, want baseline (from system, not patched)", c.Scope)
 	}
 	if c.LLM.APIKey != "user-key" {
 		t.Errorf("llm.apiKey = %q, want user-key (patched)", c.LLM.APIKey)
@@ -78,7 +74,7 @@ func TestNoFiles(t *testing.T) {
 func TestLayersMayBeDifferentDialects(t *testing.T) {
 	etcDir, xdg := t.TempDir(), t.TempDir()
 	// system layer in JSON…
-	write(t, filepath.Join(etcDir, "viff.json"), `{"addr": "sys:1", "scope": "baseline",
+	write(t, filepath.Join(etcDir, "viff.json"), `{"addr": "sys:1",
 		"llm": {"model": "gpt-4o", "apiKey": "sys-key"}}`)
 	// …patched by a user layer in YAML.
 	write(t, filepath.Join(xdg, "viff.yaml"), "addr: user:2\nllm:\n  apiKey: user-key\n")
@@ -92,7 +88,7 @@ func TestLayersMayBeDifferentDialects(t *testing.T) {
 	if c.Addr != "user:2" {
 		t.Errorf("addr = %q, want user:2 (the YAML layer patches the JSON one)", c.Addr)
 	}
-	if c.Scope != "baseline" || c.LLM.Model != "gpt-4o" {
+	if c.LLM.Model != "gpt-4o" {
 		t.Errorf("values from the JSON layer were lost: %+v", c)
 	}
 	if c.LLM.APIKey != "user-key" {
@@ -247,7 +243,7 @@ func withLayers(t *testing.T, systemBase, xdgDir string) {
 	t.Cleanup(func() { SystemPath = old })
 	t.Setenv("XDG_CONFIG_HOME", xdgDir)
 	for _, k := range []string{
-		EnvConfigPath, "VIFF_ADDR", "VIFF_SCOPE", "VIFF_USER",
+		EnvConfigPath, "VIFF_ADDR", "VIFF_USER",
 		"VIFF_FORMAT", "VIFF_OUTPUT_FORMAT", "VIFF_WIRE_FORMAT",
 		"OPENAI_MODEL", "PORTKEY_API_KEY", "PORTKEY_VIRTUAL_KEY", "PORTKEY_BASE_URL",
 	} {

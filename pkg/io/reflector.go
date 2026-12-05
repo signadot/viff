@@ -232,13 +232,12 @@ func (rf *Reflector) converge(ctx context.Context, rn Reflection) (int, error) {
 		//
 		// Cancelling used to end the pass only where Run selects on ctx.Done, which is between
 		// passes — so a stop signalled mid-pass let every remaining write land, and against a
-		// scope being deleted that is a slice re-created one entity at a time in an overlay
-		// nobody asked for. A 700-entity first pass makes the window a quarter of an hour.
+		// source being removed that is a slice written one entity at a time after the stop. A 700-entity first pass makes the window a quarter of an hour.
 		//
 		// It is a ctx check rather than a precondition because a precondition is what converge
 		// deliberately gave up: the note below measures conditional writes at 3–24/second
 		// against ~1500 unconditional, and paying that back per entity to defend against a
-		// deleted scope would be the same trade the ownership rule already refused. An atomic
+		// stop would be the same trade the ownership rule already refused. An atomic
 		// load costs nothing and answers the same question.
 		//
 		// It cannot be airtight — a cancel landing between this check and the write still gets
@@ -296,8 +295,7 @@ func (rf *Reflector) converge(ctx context.Context, rn Reflection) (int, error) {
 		if desired[p.at.String()] {
 			continue
 		}
-		// Fenced as the writes above are, and for the sharper reason: a tombstone written into
-		// a scope that has just gone away re-creates the overlay in order to record an absence.
+		// Fenced as the writes above are.
 		if err := ctx.Err(); err != nil {
 			return wrote, err
 		}

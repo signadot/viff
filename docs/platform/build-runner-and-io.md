@@ -398,8 +398,8 @@ reflection on the wire.
    covers that half.
 2. **A read that failed is an error.** It is never an empty answer. An empty answer with
    covers tells viff that the external system is empty, and viff removes what was there.
-3. **One iod for one place in one scope.** The install compares the claim of the iod with the
-   claim of every installed iod in the same scope. It refuses an install that it cannot prove
+3. **One iod for one place.** The install compares the claim of the iod with the
+   claim of every installed iod. It refuses an install that it cannot prove
    separate, with `409` and both claims in the message.
 4. **The root you name is the root the iod says.** Viff refuses
    `viff iod add … -root github` for the sample with `400`, because the sample says `git`.

@@ -92,8 +92,7 @@ func TestDialInIsRefusedUntilItIsBuilt(t *testing.T) {
 }
 
 // A field the decoder would drop, named while somebody is present. It matters more here than
-// for a runner: a dropped `owns` installs a source that claims nothing, and a dropped `scope`
-// reflects into baseline where everybody sees it.
+// for a runner: a dropped `owns` installs a source that claims nothing.
 func TestRegistrationCheckFields(t *testing.T) {
 	parse := func(t *testing.T, src string) entity.Payload {
 		t.Helper()
@@ -115,7 +114,7 @@ func TestRegistrationCheckFields(t *testing.T) {
 	}
 	// Everything viff itself writes is known, so `viff iod show` piped back into
 	// `viff iod add` is not refused for carrying what it was just handed.
-	full := "{name: a, root: git, url: \"http://x:1\", owns: [{at: \"git.*.a/*\"}], scope: s, " +
+	full := "{name: a, root: git, url: \"http://x:1\", owns: [{at: \"git.*.a/*\"}], " +
 		"lastReflect: \"2026-01-01T00:00:00Z\", lastError: \"\"}"
 	if err := viffio.CheckFields(parse(t, full)); err != nil {
 		t.Fatalf("a registration viff wrote should be re-installable: %v", err)
@@ -150,7 +149,7 @@ func TestRegistrationFindAndList(t *testing.T) {
 	write(viffio.Entity{Name: "laptop", Root: "git", URL: "http://a:1",
 		Owns: []viffio.Own{{At: "git.*.viff/*"}}})
 	write(viffio.Entity{Name: "build", Root: "git", Dir: "/repos"})
-	write(viffio.Entity{Name: "eng", Root: "linear", URL: "http://b:1", Scope: "s"})
+	write(viffio.Entity{Name: "eng", Root: "linear", URL: "http://b:1"})
 
 	got := viffio.List(store)
 	if len(got) != 3 {

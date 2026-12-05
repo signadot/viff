@@ -89,10 +89,6 @@ func taskOf(id string) (charter, rule, subj string, ok bool) {
 		return "", "", "", false
 	}
 	charter, rule = head[:i], head[i+1:]
-	// A scope comes first: `me::pkg:rule`.
-	if j := strings.LastIndex(charter, "::"); j >= 0 {
-		charter = charter[j+2:]
-	}
 	return charter, rule, subj, charter != "" && rule != ""
 }
 

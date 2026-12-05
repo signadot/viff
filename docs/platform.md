@@ -53,5 +53,3 @@ These pages say why a part is shaped the way it is.
   viff.
 - [Control on the platform](platform/control.md): the routes of a hold, and what a
   suspension does to rules.
-- [Scopes on the platform](platform/scopes.md): docd, logd and the engine of a
-  scope.

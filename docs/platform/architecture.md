@@ -46,7 +46,7 @@ compare-and-swap from it.
 `Get` reads one address and `List` reads many. `Observe` is a fast hint, and it may drop
 events. The source of truth is the replay, `watch … since=<rev>`, which reads from a cursor.
 Every event carries the entity as it was at its commit. logd and docd give the store
-durability and copy-on-write scopes. See
+durability. See
 [change events](../change-events.md).
 
 **`trigger`** is the engine that reacts. It has two parts, and each is a loop over records in
@@ -96,9 +96,7 @@ latest run. Each run also writes `mirror.task.run.<id>@<occurrence>`
 ([tasks](../reference/tasks.md)). Ask the instance what the work is doing now. Ask the runs what
 happened before.
 
-**`viffd`** assembles the parts and serves HTTP. It owns *scopes*: each scope is a
-copy-on-write view of the store. One engine runs the rules of every charter, on the root store;
-no charter runs in a scope. At
+**`viffd`** assembles the parts and serves HTTP. One engine runs the rules of every charter, on the root store. At
 start it reconciles the tasks a previous run left: it resumes some and orphans the others.
 
 **`runner`** is how a task runs outside the viff process. It is described below.
@@ -165,16 +163,6 @@ The segment `mirror` at the front of viff's own records is a segment like any ot
 A revision of the store always grows, and the numbers have gaps. Viff treats a revision as an
 opaque cursor. The event stream of a task has a cursor of its own, for resuming. Nothing
 assumes that the numbers are dense, and every reader catches up with `since`.
-
-**Scopes.** A scope is a copy-on-write overlay. A read sees the scope on top of baseline. A
-write lands in the scope only. Your own work and your flows in progress live in a
-private scope. The scope is isolated from baseline and from other developers, and one
-`DeleteScope` removes it.
-
-A scope holds a copy of the world. It does not hold a copy of the program: tasks and gates
-are referenced, and no charter runs in a scope. So a scope steers and answers the tasks it
-started, and viff refuses the rest. A grant made in a scope governs that scope alone
-([what a scope owns](../reference/scopes.md#what-a-scope-owns)).
 
 **The charter is durable.** A charter is records: each request that changed it, with the rules
 it carried, and a head that names the rule revisions that stand. Nothing is installed again at
