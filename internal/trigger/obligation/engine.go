@@ -1113,19 +1113,12 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 	if r.At == Gate {
 		return e.Asks.Create(e.as(r.Rev), r, v.shape.Gates[i], r.Outside[i])
 	}
-	m, refused, err := e.Tasks.Spec(r)
+	// Whether the task can be started was asked when the record came to name it (Start), and
+	// is not asked again here: the record is made as the model's Create makes it. A task no
+	// runner takes now stays `created`, and Place says why until one does.
+	m, _, err := e.Tasks.Spec(r)
 	if err != nil {
 		return false, err
-	}
-	if refused != "" {
-		// It could be started when the firing's record came to name it (Start), and cannot
-		// be now: its runner is gone, or its limits moved. Its record is left as Start
-		// leaves one refused there, ended failed with the reason, and the firing goes on
-		// from a task that failed. Left unmade, no step applied to the firing again.
-		if err := e.Tasks.Refuse(r, r.Outside[i], refused); err != nil {
-			return false, err
-		}
-		return true, nil
 	}
 	if m.Occurrence == 0 {
 		m.Occurrence = r.Matched // the commit that woke the firing
