@@ -281,7 +281,11 @@ func (f *firings) run(ctx context.Context, idle time.Duration) {
 			did, err := f.engine.Once(0)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "viff: a round of the reconciler: %v\n", err)
-			} else if did > 0 || f.engine.Stale() {
+			}
+			// A round that stepped something looks again at once, whether or not a firing
+			// went wrong in it: the ones it stepped have their next steps. One that stepped
+			// nothing and went wrong waits to be woken, and does not spin.
+			if did > 0 || (err == nil && f.engine.Stale()) {
 				seen = -1 // look again at once
 				continue
 			}

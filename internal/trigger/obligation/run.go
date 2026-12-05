@@ -153,10 +153,14 @@ func (e *Engine) Once(limit int) (did int, err error) {
 	stepped, unreached := 0, -1
 	of := map[int64]int{} // by the number of the firing's revision
 	var left []Record     // the firings the round did not reach
+	var failed error      // what went wrong with single firings, each of which the round went on past
 	defer func() {
 		if err != nil {
 			return
 		}
+		// A firing that could not be stepped is the round's error, and is no reason to say
+		// nothing of the round: the pace is said first.
+		defer func() { err = failed }()
 		pace := queue.Pace{Steppable: stepped}
 		if unreached < 0 {
 			recs, rerr := Records(e.System)
@@ -266,10 +270,15 @@ func (e *Engine) Once(limit int) (did int, err error) {
 		}
 		left = left[1:]
 		step, err := e.Reconcile(r.ID())
-		if err != nil {
-			return did, fmt.Errorf("the firing %s: %w", r.ID(), err)
-		}
 		unreached--
+		if err != nil {
+			// One firing's trouble is its own: a runner that is gone, a write refused as it
+			// stands. The others are stepped all the same, and it is asked again next round.
+			// Stopping here left every firing listed after it unstepped for as long as it
+			// went wrong, and the pace unsaid, which the queue of charter requests waits on.
+			failed = errors.Join(failed, fmt.Errorf("the firing %s: %w", r.ID(), err))
+			continue
+		}
 		if step != "" {
 			did++
 			stepped++

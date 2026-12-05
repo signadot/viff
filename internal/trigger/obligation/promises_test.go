@@ -581,3 +581,78 @@ func setElsewhere(w *world, ref entity.Ref) {
 	_, _, err := w.system.Write(entity.Write{At: ref.At(), Value: entity.Obj{"n": w.rev()}.Payload()})
 	w.must(err)
 }
+
+// A task the firing's record came to name while it could be started, and that cannot be when
+// its record is to be made: the record is left ended failed with the reason, as a task refused
+// at the start is, and the firing goes on from a task that failed.
+func TestATaskRefusedAfterItsFiringNamedItIsLeftFailed(t *testing.T) {
+	w := newWorld(t)
+	shape := modelShape()
+	shape.Action.Seq[0].OnFailed = &Action{Writes: true}
+	r := w.run(shape).along(toStarted...)
+	id := r.rec().Outside[0]
+	w.mu.Lock()
+	w.refused = "no runner offers it"
+	w.mu.Unlock()
+	if step, err := r.e.Reconcile(r.rec().ID()); err != nil || step != "create" {
+		t.Fatalf("step %q (%v), want create", step, err)
+	}
+	p := w.subjectPayload(mirror.Ref(id))
+	if entity.Str(p, "status") != string(task.Failed) || !strings.Contains(entity.Str(p, "err"), "no runner offers it") {
+		t.Fatalf("the task's record: status %q err %q, want failed with the reason", entity.Str(p, "status"), entity.Str(p, "err"))
+	}
+	if step, err := r.e.Reconcile(r.rec().ID()); err != nil || step != "step" {
+		t.Fatalf("after the record is left: step %q (%v), want step", step, err)
+	}
+	if rec := r.rec(); rec.At != "[0].onFailed" || rec.Ended != id {
+		t.Errorf("after the refused task: %+v", rec)
+	}
+}
+
+// failingFor is the runners, with one subject's tasks failing to be asked about at all.
+type failingFor struct {
+	Tasks
+	subject entity.Ref
+}
+
+func (f failingFor) Spec(r Record) (mirror.Meta, string, error) {
+	if r.Subject.String() == f.subject.String() {
+		return mirror.Meta{}, "", errors.New("the runners did not answer")
+	}
+	return f.Tasks.Spec(r)
+}
+
+// One firing that cannot be stepped does not stop the others: the round steps them, says its
+// pace, and reports the one that went wrong.
+func TestAFiringThatGoesWrongDoesNotStopTheOthers(t *testing.T) {
+	w := newWorld(t)
+	bad := w.run(modelShape()).along(toDerived...)
+	good := w.run(modelShape()).along(toDerived...)
+	e := w.engine()
+	e.Tasks = failingFor{Tasks: e.Tasks, subject: bad.rec().Subject}
+	// Each round steps what it can. The one firing goes wrong at its start, every round.
+	var wrong error
+	for range 8 {
+		_, err := e.Once(0)
+		if err != nil {
+			wrong = err
+		}
+		if len(good.rec().Outside) > 0 {
+			break
+		}
+	}
+	if wrong == nil || !strings.Contains(wrong.Error(), bad.rec().ID()) {
+		t.Fatalf("the rounds' error is %v, want one naming %s", wrong, bad.rec().ID())
+	}
+	if rec := good.rec(); len(rec.Outside) == 0 {
+		t.Errorf("the firing beside one that goes wrong was not started: %+v", rec)
+	}
+	if rec := bad.rec(); !rec.Pending {
+		t.Errorf("the firing that goes wrong was started: %+v", rec)
+	}
+	head := w.rev()
+	e.Once(0)
+	if p := e.Pace(); p.Looked < head {
+		t.Errorf("the pace after a round with a firing that went wrong: %+v, want looked up to %d at least", p, head)
+	}
+}
