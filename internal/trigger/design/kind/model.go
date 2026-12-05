@@ -349,6 +349,7 @@ func (s *Firing) move(p Pos, canc bool) {
 	s.shapeless()
 	s.noRest()
 	s.At, s.Canc, s.Out, s.Runner, s.Pending, s.Acked = p, canc, None, false, true, false
+	s.InHook = s.InHook || canc // an onCancelled is a hook
 	s.Skipped, s.DNow, s.Der = false, false, false
 }
 

@@ -495,14 +495,25 @@ func (e *Engine) view(id string) (*view, bool, error) {
 	return v, true, nil
 }
 
-// found says what the outside records were read to be. The engine makes some of what happens
-// to them and the runners, the ask system and whoever votes make the rest, unseen until read:
-// a run set beside the model has those changes from here.
+// found says what the record and its outside records were read to be. Of the record that is
+// what the engine's own steps said they left, said again from the store; of the outside
+// records the engine makes some of what happens and the runners, the ask system and whoever
+// votes make the rest, unseen until read. A run set beside the model has those changes from
+// here, and a step that said it left what the store does not hold is found at the next read.
 func (v *view) found() {
 	first, runner := kind.None, false
 	if len(v.out) > 0 {
 		first, runner = outOf(v.out[0].Out), v.r.At != Gate && v.out[0].Runner
 	}
+	at := kind.Action
+	if v.r.At == Gate {
+		at = kind.Gate
+	}
+	kind.Rec.Found(v.k, true)
+	kind.At.Found(v.k, at)
+	kind.InHook.Found(v.k, v.r.At.Hook())
+	kind.Canc.Found(v.k, v.r.At.Cancelling())
+	kind.Pending.Found(v.k, v.r.Pending)
 	kind.Outside.Found(v.k, first)
 	kind.Runner.Found(v.k, runner)
 	kind.RNew.Found(v.k, v.rest(func(o Out) bool { return o == Owed }))
@@ -1121,6 +1132,7 @@ func (e *Engine) leave(v *view) (bool, error) {
 	}
 	if how == Cancelled {
 		kind.Canc.Set(v.k, true)
+		kind.InHook.Set(v.k, true) // an onCancelled is a hook
 	} else {
 		kind.InHook.Set(v.k, hook)
 	}
@@ -2101,6 +2113,7 @@ func (e *Engine) FinishCancel(id string) (bool, error) {
 			kind.Skipped.Set(v.k, false)
 			kind.DNow.Set(v.k, false)
 			kind.Canc.Set(v.k, true)
+			kind.InHook.Set(v.k, true) // an onCancelled is a hook
 			kind.Outside.Set(v.k, kind.None)
 			kind.Runner.Set(v.k, false)
 			kind.Pending.Set(v.k, true)

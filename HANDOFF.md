@@ -12,17 +12,18 @@ slow replay tests can be cut. Per-step symbolic proofs, not state walks.
 
 ## Where it stands
 
-Eleven engine functions are proved to be steps of the model `internal/trigger/design/kind`:
+Twelve engine functions are proved to be steps of the model `internal/trigger/design/kind`:
 
 | Engine function (`obligation/engine.go`) | Model steps | Time |
 |---|---|---|
 | `Place` | `Place` | 3s |
-| `Create` | `Create` | 2s |
+| `Create` | `Create`, `CreateRest`, `CreateRestLast` | 8s |
 | `leave` (`Step` at an action) | `Step` | 20s |
 | `gate` (`Step` at the gate) | `Step` | 11s |
 | `Start` | `Start`, `StartRefused` | 18s |
 | `Write` | `Write`, `Skip` | 2.5s |
 | `Derive` | `Derive` | 2s |
+| `Ask` | `Ask`, `AskRest` | 9s |
 | `Hold` | `Hold`, `HoldRest`, `HoldRestLast` | 8s |
 | `Repose` | `Repose`, `ReposeRest`, `ReposeRestLast` | 9s |
 | `FinishCancel` | `FinishCancel` | 26s |
@@ -30,8 +31,14 @@ Eleven engine functions are proved to be steps of the model `internal/trigger/de
 
 The first seven together: 59s on reach v0.1.6. Each was checked against broken versions.
 
-Not marked: `Ask`, `TakeOwed` (as a step), and the queue. No existing test has been removed or
-shortened.
+All twelve together: 273s, measured while another job had the machine at a load of about 9;
+alone and then, `gate` was 16s and `leave` 21s. The times in the table are from separate runs
+on a quiet machine, before the model's last two changes, and want measuring again.
+
+Not marked: `TakeOwed` (as a step), and the queue.
+
+The engine's nineteen scenarios, 27 runs, are followed beside the model to the end, and the
+test fails where one is not. The replay is cut from 154 runs to 16 (15s to 3s).
 
 ## How to run
 
@@ -61,7 +68,9 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
 - **`design/kind`**: the firing model with the rule's shape taken out. A record is at its gate
   or at an action. One ask of the gate stands for any ask; the others are six yes/no facts
   (`RNew`, `ROpen`, `RHeld`, `ROK`, `RBad`, `RCanc`). Supposed of the rule: `Asks`, `HasDenied`,
-  `Next`, `HasCanc`, `Spawns`, `Bare`. 441,968 states, 5s. `design/firing` (one rule, 12,496
+  `Next`, `HasCanc`, `Spawns`, `Bare`. 437,648 states, 6s. `Ask` and `AskRest` change no record;
+  that a task or ask is in hand is supposed of the runner or the ask system (`Taken`). An
+  onCancelled is a hook (`InHook`), as the store's position says. `design/firing` (one rule, 12,496
   states) is still there, and the replay (`obligation/model_test.go`) still runs on it.
 - **Markers in the engine**: reads are said once, as methods on `view` (`v.stands`, `v.pending`,
   `v.isCovered`, ...). Each model step has its own `Begin`/`End` path.
@@ -74,7 +83,11 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
 - **`viffd/flowsmodel_test.go`**: the flows listing asked at every model state it can tell
   apart, records written by hand, no engine, 1.3s.
 - **`obligation/walks_proof_test.go`**: the engine's nineteen scenario tests followed beside
-  the model. Logs findings, does not fail. 1 of 27 runs is followed to the end.
+  the model, 27 runs, all followed; it fails on a finding. What the engine does not do (a task
+  taken in hand, an end, a vote) it says as found at each read of a record (`view.found`,
+  `Fact.Found`), with the record's own position and pending: a step that said it left what
+  the store does not hold is found at the next read. `lp.Follow` explains a change between two
+  reads by one step or by several of the steps the model supposes others take.
 
 ## Findings worth keeping
 
@@ -107,20 +120,20 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
 - **A width too small is silent garbage.** Four bits holds every value the model has now.
 - `site/` is in viff's `.gitignore`; `internal/lp/static/site` was force-added.
 
-## Open decision
+## Decided
 
-Whose step is "in hand"? The model's `Ask` moves a task or ask from created to in hand. The
-engine's `Ask` changes no record and is repeatable; the store's "in hand" is written later by
-the runner or the ask system. Recommended: the model follows the store (`Ask` repeatable, "in
-hand" supposed of the world), which touches the "never stuck" and "one runner" statements.
-Nothing is started. Marking `Ask`, and so the run-time walk check, waits on this.
+"In hand" is the store's: the model's `Ask` changes no record and is repeatable, and `Taken` is
+supposed of the runner or the ask system. The search does not count a step that changes nothing
+as taken, so the design's test asks `Ask` and `AskRest` themselves whether they can be.
 
 ## Next, in order
 
-1. Settle `Ask` and mark it. (`Hold`, `Repose`, `EndCancelled`, `FinishCancel` are done.)
-2. `Create` of a second ask said as the model's `CreateRest`/`CreateRestLast`, so runs follow.
-3. Make the walk check pass and fail on findings; then cut the replay to a few runs and retire
-   `design/firing`.
+1. Done: `Ask` marked; a second ask's `Create`; the walk check passes and fails on findings; the
+   replay cut to 16 runs.
+2. The other two slow engine tests, about 20s each: `TestEachConditionOfEachCommit` and
+   `TestACrashAnywhereEndsWhereAnUninterruptedRunEnds`. Neither is touched.
+3. Retire `design/firing`: the replay, and the `take`/`read` helpers three test files use, are
+   written against it, and `design/kind` takes its `Key` from it.
 4. `viffd`: shorten the two 20s polls and the three serial pace tests (about 40 to 50s of 189s
    wall); merge the filter and schema families; move rule-installing view tests to model-state
    tests; add a few instance journeys (`test/smoke.sh` is the only one today).
@@ -130,7 +143,9 @@ Nothing is started. Marking `Ask`, and so the run-time walk check, waits on this
 
 - The prover's own test suite has not been run against the batching change.
 - `make check-layers` has not been run (`pkg/entity` now imports `internal/lp`).
-- The model's wrong-design check takes 130s.
+- The model's wrong-design check takes 150s, 190s on a busy machine.
+- The scenarios take no path with a third ask, a `Create` under a suspension, or a second
+  `Derive`: broken versions of those are caught by the proofs and not by the walk check.
 - The prover's encoding alternates between two near-identical circuits for some questions.
 - The earlier `PLAN.md` is in the session scratchpad, which a reboot can clear:
   `/private/tmp/claude-501/-Users-scott-Dev-scratch-proofex/73019f49-341d-40da-a552-b9effca1d8c0/scratchpad/`
