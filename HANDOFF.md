@@ -1,7 +1,9 @@
-# Handoff: `lp-markers`
+# Handoff: the step proofs, on `lp-premises`
 
-State of this worktree on 2026-12-04. Branch `lp-markers`, on `lp` (`6807fe15`) plus a merge of
-`origin/lp-premises` (the static prover). Everything is local commits; nothing is pushed.
+State of this worktree on 2026-12-05. Branch `lp-premises`: `lp` (`b1c6f8ed`), the static prover
+(four commits), the `lp-markers` work carried over (18 commits), and what was added since.
+Everything is local commits; nothing is pushed, and `origin/lp-premises` is the four prover
+commits before the rebase.
 
 ## What this branch is for
 
@@ -10,22 +12,26 @@ slow replay tests can be cut. Per-step symbolic proofs, not state walks.
 
 ## Where it stands
 
-Seven engine functions are proved to be steps of the model `internal/trigger/design/kind`:
+Eleven engine functions are proved to be steps of the model `internal/trigger/design/kind`:
 
 | Engine function (`obligation/engine.go`) | Model steps | Time |
 |---|---|---|
 | `Place` | `Place` | 3s |
 | `Create` | `Create` | 2s |
-| `leave` (`Step` at an action) | `Step` | 12s |
-| `gate` (`Step` at the gate) | `Step` | 7s |
-| `Start` | `Start`, `StartRefused` | 17s |
+| `leave` (`Step` at an action) | `Step` | 20s |
+| `gate` (`Step` at the gate) | `Step` | 11s |
+| `Start` | `Start`, `StartRefused` | 18s |
 | `Write` | `Write`, `Skip` | 2.5s |
 | `Derive` | `Derive` | 2s |
+| `Hold` | `Hold`, `HoldRest`, `HoldRestLast` | 8s |
+| `Repose` | `Repose`, `ReposeRest`, `ReposeRestLast` | 9s |
+| `FinishCancel` | `FinishCancel` | 26s |
+| `endCancelled` (each pass of `EndCancelled`) | `EndCancelled`, `EndCancelledRest`, `EndCancelledRestLast` | 7s |
 
-All seven: 46 to 48s, the same on repeated runs. Each was checked against broken versions.
+The first seven together: 59s on reach v0.1.6. Each was checked against broken versions.
 
-Not marked: `Ask`, `Hold`, `Repose`, `EndCancelled`, `FinishCancel`, `TakeOwed` (as a step), and
-the queue. No existing test has been removed or shortened.
+Not marked: `Ask`, `TakeOwed` (as a step), and the queue. No existing test has been removed or
+shortened.
 
 ## How to run
 
@@ -111,7 +117,7 @@ Nothing is started. Marking `Ask`, and so the run-time walk check, waits on this
 
 ## Next, in order
 
-1. Settle `Ask`, then mark `Ask`, `Hold`, `Repose`, `EndCancelled`, `FinishCancel`.
+1. Settle `Ask` and mark it. (`Hold`, `Repose`, `EndCancelled`, `FinishCancel` are done.)
 2. `Create` of a second ask said as the model's `CreateRest`/`CreateRestLast`, so runs follow.
 3. Make the walk check pass and fail on findings; then cut the replay to a few runs and retire
    `design/firing`.
