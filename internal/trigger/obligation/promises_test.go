@@ -582,26 +582,41 @@ func setElsewhere(w *world, ref entity.Ref) {
 	w.must(err)
 }
 
-// A task the firing's record came to name while it could be started, and that no runner takes
-// by the time its record is to be made: the record is made all the same, as the model's Create
-// makes it, and it is placed when a runner takes it. The firing is not left without a step.
-func TestATaskRefusedAfterItsFiringNamedItIsStillMade(t *testing.T) {
-	w := newWorld(t)
-	r := w.run(modelShape()).along(toStarted...)
-	id := r.rec().Outside[0]
-	w.mu.Lock()
-	w.refused = "no runner offers it"
-	w.mu.Unlock()
-	if step, err := r.e.Reconcile(r.rec().ID()); err != nil || step != "create" {
-		t.Fatalf("step %q (%v), want create", step, err)
+// One rule for a task that cannot be started, wherever that is found: its record is left ended
+// failed with the reason, and the firing goes on from a task that failed. Found after the
+// firing's record came to name the task, before its record is made or before it is placed, it
+// is not left `created` with no step and no runner to cancel it on.
+func TestATaskThatCanNoLongerBeStartedIsLeftFailed(t *testing.T) {
+	for _, k := range []struct {
+		what  string
+		along []string
+		step  string
+	}{
+		{"before its record is made", toStarted, "create"},
+		{"before it is placed", toCreated, "place"},
+	} {
+		w := newWorld(t)
+		shape := modelShape()
+		shape.Action.Seq[0].OnFailed = &Action{Writes: true}
+		r := w.run(shape).along(k.along...)
+		id := r.rec().Outside[0]
+		w.mu.Lock()
+		w.refused = "no runner offers it"
+		w.mu.Unlock()
+		if step, err := r.e.Reconcile(r.rec().ID()); err != nil || step != k.step {
+			t.Fatalf("%s: step %q (%v), want %s", k.what, step, err, k.step)
+		}
+		p := w.subjectPayload(mirror.Ref(id))
+		if entity.Str(p, "status") != string(task.Failed) || !strings.Contains(entity.Str(p, "err"), "no runner offers it") {
+			t.Fatalf("%s: the task's record: status %q err %q, want failed with the reason", k.what, entity.Str(p, "status"), entity.Str(p, "err"))
+		}
+		if step, err := r.e.Reconcile(r.rec().ID()); err != nil || step != "step" {
+			t.Fatalf("%s: after the record is left: step %q (%v), want step", k.what, step, err)
+		}
+		if rec := r.rec(); rec.At != "[0].onFailed" || rec.Ended != id {
+			t.Errorf("%s: after the refused task: %+v", k.what, rec)
+		}
 	}
-	if p := w.subjectPayload(mirror.Ref(id)); entity.Str(p, "status") != string(task.Created) {
-		t.Fatalf("the task's record: status %q, want created", entity.Str(p, "status"))
-	}
-	w.mu.Lock()
-	w.refused = ""
-	w.mu.Unlock()
-	r.along("Place", "Ask", "EndsOK")
 }
 
 // failingFor is the runners, with one subject's tasks failing to be asked about at all.

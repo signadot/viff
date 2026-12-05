@@ -87,8 +87,9 @@ type Tasks interface {
 	// Spec is what the record's position starts: what its task's record is opened with. refused
 	// says why it cannot be started at all: no runner offers it, or it is outside its limits.
 	Spec(r Record) (m mirror.Meta, refused string, err error)
-	// Runner is the runner the task is given to.
-	Runner(r Record, id string) (addr, name, subject string, err error)
+	// Runner is the runner the task is given to, or why it cannot be started at all, as Spec
+	// says it.
+	Runner(r Record, id string) (addr, name, subject, refused string, err error)
 	// Work asks the runner the task's record names to work it. It is repeatable: a runner
 	// that has the task is attached to.
 	Work(r Record, id string) error
@@ -500,7 +501,7 @@ type taken struct {
 //
 // It is made in commits of at most takeChunk subjects. Each is conditional on each hold as
 // read, which says the commit is not taken already, and for each rule on its revision not
-// being cancelled. The cursor is no condition of it and it does not move the cursor: Pass
+// being cancelled, and on the cursor as read, behind the commit. It does not move the cursor: Pass
 // does, once the commit is taken. So a take that stops part way is made again, and takes only
 // what was not taken. Which rules stand is read at the commit looked at, not at the head.
 //
@@ -1136,12 +1137,15 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 	if r.At == Gate {
 		return e.Asks.Create(e.as(r.Rev), r, v.shape.Gates[i], r.Outside[i])
 	}
-	// Whether the task can be started was asked when the record came to name it (Start), and
-	// is not asked again here: the record is made as the model's Create makes it. A task no
-	// runner takes now stays `created`, and Place says why until one does.
-	m, _, err := e.Tasks.Spec(r)
+	m, refused, err := e.Tasks.Spec(r)
 	if err != nil {
 		return false, err
+	}
+	if refused != "" {
+		// It could be started when the record came to name it (Start), and cannot be now.
+		// One rule for a task that cannot be started, wherever that is found: its record is
+		// left ended failed with the reason, and the firing goes on from a task that failed.
+		return true, e.Tasks.Refuse(r, r.Outside[i], refused)
 	}
 	if m.Occurrence == 0 {
 		m.Occurrence = r.Matched // the commit that woke the firing
@@ -1177,9 +1181,14 @@ func (e *Engine) Place(id string) (bool, error) {
 	if err != nil || !ok || v.r.At == Gate || len(v.out) == 0 || v.out[0].Out != Created || v.out[0].Runner || v.covered || v.cancelled {
 		return false, err
 	}
-	addr, name, subject, err := e.Tasks.Runner(v.r, v.r.Outside[0])
+	addr, name, subject, refused, err := e.Tasks.Runner(v.r, v.r.Outside[0])
 	if err != nil {
 		return false, err
+	}
+	if refused != "" {
+		// As at Create: a task `created` that no runner takes is ended failed with the
+		// reason. Left `created` it had no step, and no runner an operator could cancel it on.
+		return true, e.Tasks.Refuse(v.r, v.r.Outside[0], refused)
 	}
 	actsFor, err := e.taskActsFor(v.r.Outside[0])
 	if err != nil {

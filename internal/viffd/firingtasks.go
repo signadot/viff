@@ -64,15 +64,12 @@ func (ft *firingTasks) Spec(r obligation.Record) (mirror.Meta, string, error) {
 }
 
 // Runner is the runner the task is routed to, as it is routed now.
-func (ft *firingTasks) Runner(r obligation.Record, id string) (addr, name, subject string, err error) {
+func (ft *firingTasks) Runner(r obligation.Record, id string) (addr, name, subject, refused string, err error) {
 	p, _, refused, err := ft.prepare(r, id, false)
-	if err != nil {
-		return "", "", "", err
+	if err != nil || refused != "" {
+		return "", "", "", refused, err
 	}
-	if refused != "" {
-		return "", "", "", fmt.Errorf("task %s cannot be placed: %s", id, refused)
-	}
-	return p.place.launcher.Ref(), p.place.name, p.place.subject, nil
+	return p.place.launcher.Ref(), p.place.name, p.place.subject, "", nil
 }
 
 // Refuse leaves the record of a task that cannot be started: opened as the task's would be, and
