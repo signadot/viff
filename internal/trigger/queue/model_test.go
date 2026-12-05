@@ -37,6 +37,9 @@ type run struct {
 	// matchedAt is a commit at which the rule matched and which the cursor is still behind,
 	// 0 where there is none; cursor is the last commit it has passed.
 	matchedAt int64
+	// taken says that commit is taken for the rule and subject: with the engine's record of
+	// the two, which this package does not have.
+	taken bool
 }
 
 func (r *run) rev(n uint8) Rev { return Rev{At: r.at, Rule: "review", N: r.base + int64(n)} }
@@ -120,20 +123,34 @@ func (r *run) take(step string) bool {
 		r.matchedAt = rev
 		return true
 	case "Take":
-		// The cursor passes the commit: a record under the revision that stood there, unless
-		// it is cancelled.
-		if r.q == nil || r.matchedAt == 0 {
+		// A record under the revision that stood at the commit matched, where the commit is
+		// not taken already and the revision is not cancelled. The cursor stays behind it.
+		if r.q == nil || r.matchedAt == 0 || r.taken {
 			return false
 		}
 		n := r.stoodAt(r.matchedAt)
-		r.matchedAt = 0
 		if n == 0 {
 			t.Fatalf("Take: nothing stood at the commit matched")
 		}
-		if _, _, err := r.system.Write(entity.Write{At: r.record(n).At(), Value: entity.Obj{"revision": r.rev(n).String()}.Payload(),
+		if committed, _, err := r.system.Write(entity.Write{At: r.record(n).At(), Value: entity.Obj{"revision": r.rev(n).String()}.Payload(),
 			When: []entity.Require{r.rev(n).NotCancelled()}}); err != nil {
 			t.Fatal(err)
+		} else if !committed {
+			return false
 		}
+		r.taken = true
+		return true
+	case "Pass":
+		// The cursor passes the commit, once it is taken or its revision is cancelled.
+		if r.q == nil || r.matchedAt == 0 {
+			return false
+		}
+		if !r.taken {
+			if gone, err := Cancelled(r.system, r.rev(r.stoodAt(r.matchedAt))); err != nil || !gone {
+				return false
+			}
+		}
+		r.matchedAt, r.taken = 0, false
 		return true
 	case "Cancel1":
 		return cancel(1)
@@ -226,6 +243,7 @@ func (r *run) read() revisions.Charter {
 	must(err)
 	_, s.R2, err = r.system.Get(r.record(2))
 	must(err)
+	s.Taken = r.taken
 	if r.matchedAt != 0 {
 		s.Matched = r.stoodAt(r.matchedAt)
 	}
@@ -235,7 +253,7 @@ func (r *run) read() revisions.Charter {
 // facts is a model state without its ghosts, which say what has been seen and are not kept.
 func facts(s revisions.Charter) revisions.Charter {
 	return revisions.Charter{Up: s.Up, Added: s.Added, Processed: s.Processed, Kind2: s.Kind2, Out1: s.Out1, Out2: s.Out2,
-		Head: s.Head, C1: s.C1, C2: s.C2, R1: s.R1, R2: s.R2, Matched: s.Matched}
+		Head: s.Head, C1: s.C1, C2: s.C2, R1: s.R1, R2: s.R2, Matched: s.Matched, Taken: s.Taken}
 }
 
 // see asks the code what the model's observer notes, in the state s, and what the model does

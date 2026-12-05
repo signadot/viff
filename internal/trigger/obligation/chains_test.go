@@ -129,8 +129,8 @@ func TestAFiringTheThrottleRefusesIsRemoved(t *testing.T) {
 	if !r.gone() || r.hold().stands || r.wrote("") != 0 {
 		t.Fatalf("gone=%v hold=%v wrote=%d; want removed with nothing written", r.gone(), r.hold().stands, r.wrote(""))
 	}
-	if w.rev() != head+2 { // the take, and the remove
-		t.Errorf("%d commits, want the take and the remove", w.rev()-head)
+	if w.rev() != head+3 { // the take, the cursor's pass, and the remove
+		t.Errorf("%d commits, want the take, the pass and the remove", w.rev()-head)
 	}
 	if len(chains.asked) != 1 || len(chains.wrote) != 0 {
 		t.Errorf("asked %d times and told of %d writes, want 1 and 0", len(chains.asked), len(chains.wrote))
