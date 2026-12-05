@@ -36,6 +36,7 @@ type world struct {
 	refused   string                 // why a task would be refused, "" if it is not
 	denies    map[string]bool        // the principals whose writes the store refuses
 	overdue   bool                   // a task asked to cancel has passed the time limit
+	deaf      error                  // what asking a runner to cancel comes to, nil if it hears
 	lost      map[string]bool        // tasks nothing can work any more
 	asked     map[string]int         // how often each task's runner was asked to work it
 	noDerives bool                   // the rules derive nothing
@@ -314,7 +315,14 @@ func (f *fakeTasks) tell(what, id string) error {
 
 func (f *fakeTasks) Hold(id string) error   { return f.tell("hold", id) }
 func (f *fakeTasks) Resume(id string) error { return f.tell("resume", id) }
-func (f *fakeTasks) Cancel(id string) error { return f.tell("cancel", id) }
+func (f *fakeTasks) Cancel(id string) error {
+	if err := f.tell("cancel", id); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.deaf
+}
 
 func (f *fakeTasks) Lost(id string) (bool, error) {
 	f.mu.Lock()

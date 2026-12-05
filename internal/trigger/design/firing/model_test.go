@@ -29,6 +29,7 @@ func TestTheSearchLooks(t *testing.T) {
 		{"the gate leaves on the first answer", Wrong{GateLeavesOnFirst: true}, []string{"the action begins only if every ask was allowed, and none is left open", "the walk is in order", "onCancelled writes at most where the walk had got"}},
 		{"start without derives", Wrong{StartWithoutDerives: true}, []string{"a position is started only after its derives"}},
 		{"no runner on the record", Wrong{NoRunnerOnRecord: true}, []string{"a task is started on one runner"}},
+		{"a held ask outlives its record", Wrong{HeldAskOutlivesRecord: true}, []string{"the action begins only if every ask was allowed, and none is left open"}},
 		{"the mark removed by a subject writer", Wrong{AckCanBeRemoved: true}, []string{"each position's writes at most once", "a task is created after its position's writes"}},
 	} {
 		wrong = c.w

@@ -199,6 +199,8 @@ func (fa *firingAsks) Withdraw(id string, suspension bool) (entity.Path, any) {
 		"orphanedAt":          fa.s.now().UTC().Format(time.RFC3339Nano),
 		"why":                 "the rule no longer selects its subject, so the question it asked is moot",
 		mirror.WaitingOnField: entity.Removed(),
+		// For good: an ask a suspension had withdrawn is no longer to be put again.
+		mirror.SuspendedField: entity.Removed(),
 	}
 	if suspension {
 		rec["why"] = "its rule is suspended: it is asked again when the suspension is lifted"
