@@ -16,7 +16,7 @@ type Status struct {
 	StoreRev int64     `tony:"field=storeRev"`
 	Flows    FlowCount `tony:"field=flows"`
 	Gates    int       `tony:"field=gates"`
-	// Suspensions is what is suspended in the scope asked about, absent when nothing is.
+	// Suspensions is what is suspended, absent when nothing is.
 	Suspensions *SuspensionCount `tony:"field=suspensions,omitzero"`
 	Tasks       int              `tony:"field=tasks"`
 	Fired       int              `tony:"field=fired"`

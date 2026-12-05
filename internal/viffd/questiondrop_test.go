@@ -40,7 +40,7 @@ func TestAnInterruptedHostedTaskWithdrawsItsQuestionAtOnce(t *testing.T) {
 	// An intervention — a pause holds the run, and the machine withdraws whatever gate was
 	// outstanding (effDropGate). The task stands paused, so no terminal sweep can settle the
 	// question first: what leaves it off the docket is the withdrawal the runner reports.
-	if code, msg := control(t, ops, "/tasks/held-1/pause", "", nil); code != http.StatusNoContent {
+	if code, msg := control(t, ops, "/tasks/held-1/pause", nil); code != http.StatusNoContent {
 		t.Fatalf("pause = %d %s", code, msg)
 	}
 
@@ -49,7 +49,7 @@ func TestAnInterruptedHostedTaskWithdrawsItsQuestionAtOnce(t *testing.T) {
 	// the drop can say what actually happened to it. A record reading "the task that raised it
 	// ended without it being answered" is the sweep having tidied up afterwards, which is what
 	// was happening before — true, late, and not news anybody can act on.
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		q := entity.ToObj(mustGet(t, srv.Store, mirror.QuestionRef(qid)))
 		if q["status"] == mirror.QuestionOrphaned {

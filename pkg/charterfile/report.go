@@ -110,20 +110,11 @@ func InstallAt(q url.Values, docs []*ir.Node) (string, error) {
 }
 
 // Installed says what went where, in both coordinates, from what POST /charter answered (node,
-// api.Installed); scope is the install's.
-//
-// "baseline" is the unpackaged charter — the one that may write anywhere — and it is also the
-// word for the default SCOPE, so a scoped install that says only "baseline" reads as the one
-// place it did not go. A scope is the coordinate somebody carries in a flag and forgets, which
-// is exactly the one a report owes them back.
+// api.Installed). "baseline" is the unpackaged charter — the one that may write anywhere.
 //
 // It answers whether any rule is still ARMING — accepted, its watch not open yet — which a caller
 // that asked the install to wait turns into its exit status.
-func Installed(w io.Writer, node *ir.Node, scope string, kpaths bool) (arming bool) {
-	inScope := ""
-	if scope != "" {
-		inScope = " in scope " + scope
-	}
+func Installed(w io.Writer, node *ir.Node, kpaths bool) (arming bool) {
 	packaged := false
 	list := codec.Unwrap(field(node, "installed"))
 	if list == nil || list.Type != ir.ArrayType {
@@ -143,7 +134,6 @@ func Installed(w io.Writer, node *ir.Node, scope string, kpaths bool) (arming bo
 			// a person reads.
 			where, packaged = "package "+Spelled(at, kpaths), true
 		}
-		where += inScope
 		if strata == 0 {
 			fmt.Fprintf(w, "%s: installed %d trigger(s)\n", where, rules)
 		} else {
@@ -226,18 +216,15 @@ func pruned(w io.Writer, node *ir.Node, kpaths bool) {
 	}
 }
 
-// Removed is what a removal of names says went, at as Query takes it, scope the removal's: a
-// package leaves its writes behind, and a rule removed in a SCOPE was the scope's own — an
-// inherited one is refused as baseline's — so baseline holds what it held.
+// Removed is what a removal of names says went, at as Query takes it: a package leaves its
+// writes behind.
 //
 // WHAT WENT is said back, because the path said it and a path is easy to mistype.
-func Removed(names []string, at int, scope string, recurse, kpaths bool) string {
+func Removed(names []string, at int, recurse, kpaths bool) string {
 	_, reach := SplitAt(names, at)
 	name, kind, item := lastItem(reach)
 	where := Spelled(entity.JoinSegs(names), kpaths)
 	switch {
-	case item && scope != "":
-		return fmt.Sprintf("removed the %s %s in scope %s; baseline is untouched", oneOfKind(kind), name, scope)
 	case item:
 		return fmt.Sprintf("removed the %s %s", oneOfKind(kind), name)
 	case recurse:

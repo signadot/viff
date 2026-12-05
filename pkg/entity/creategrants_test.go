@@ -44,7 +44,7 @@ func (l *landed) Write(w entity.Write) (bool, int64, error) {
 // with `grants: []` is refused to a stranger from the moment it commits — before the watch
 // that keeps the check's view has delivered its record, and before its writer has done anything
 // after the commit — and a live watch as the stranger never carries it, while the node made
-// after it with the default does. So in a scope opened through the view.
+// after it with the default does.
 func TestANodeCreatedWithGrantsIsHiddenFromItsFirstCommit(t *testing.T) {
 	raw := entitytest.OpenStore(t)
 	window := &landed{Store: raw}
@@ -53,13 +53,7 @@ func TestANodeCreatedWithGrantsIsHiddenFromItsFirstCommit(t *testing.T) {
 	if err := entity.Track(t.Context(), system); err != nil {
 		t.Fatal(err)
 	}
-	// And a scope opened through it, whose view of the mirror is its own and kept the same way.
-	side := system.Scope("side")
-	if err := entity.Track(t.Context(), side); err != nil {
-		t.Fatal(err)
-	}
 	bob := entity.As(system, "user:bob@example.com")
-	bobSide := entity.As(side, "user:bob@example.com")
 	ch, unsub, err := bob.WatchSubtree(2, "ask")
 	if err != nil {
 		t.Fatal(err)
@@ -93,9 +87,6 @@ func TestANodeCreatedWithGrantsIsHiddenFromItsFirstCommit(t *testing.T) {
 		if _, found, err := bob.Get(node); found || err == nil {
 			t.Errorf("bob read %s at its first commit, created holding out nothing: found=%v err=%v", node, found, err)
 		}
-		if _, found, err := bobSide.Get(node); found || err == nil {
-			t.Errorf("bob read %s in a scope at its first commit: found=%v err=%v", node, found, err)
-		}
 		watched(rev)
 	}
 	for i := range 5 {
@@ -106,9 +97,6 @@ func TestANodeCreatedWithGrantsIsHiddenFromItsFirstCommit(t *testing.T) {
 		}
 		if _, found, err := bob.Get(node); found || err == nil {
 			t.Fatalf("bob read %s after it was created holding out nothing: found=%v err=%v", node, found, err)
-		}
-		if _, found, err := bobSide.Get(node); found || err == nil {
-			t.Fatalf("bob read %s in a scope after it was created: found=%v err=%v", node, found, err)
 		}
 		if _, found, err := entity.As(system, victor).Get(node); err != nil || !found {
 			t.Fatalf("victor cannot read the node he created: %v %v", found, err)

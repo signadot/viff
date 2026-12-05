@@ -261,12 +261,12 @@ func TestStateTakesAPath(t *testing.T) {
 // a verb, so nothing after it belongs to anyone else.
 //
 // It is asked of a ROOT option as well as one of state's own, because that is the case that
-// prompted it — `viff data lineage --scope m` — and the second Parse runs up the command tree
+// prompted it — `viff data lineage --addr m` — and the second Parse runs up the command tree
 // exactly as the first did.
 func TestStateTakesFlagsAfterThePath(t *testing.T) {
 	// The flags under test are GLOBAL ones, so parsing them writes to g — restored here, or
-	// every test after this one runs in scope "m" rendering yaml.
-	defer func(addr, scope string) { g.Addr, g.Scope = addr, scope }(g.Addr, g.Scope)
+	// every test after this one asks "m" and renders yaml.
+	defer func(addr string) { g.Addr = addr }(g.Addr)
 	defer func(f string) { g.OFmt = f }(g.OFmt)
 
 	// A FRESH COMMAND PER CASE: the flags parse into the command's config, so one parsed --if
@@ -276,7 +276,7 @@ func TestStateTakesFlagsAfterThePath(t *testing.T) {
 		{"demo", "pr", "--paths"},
 		{"--paths", "demo", "pr"},
 		{"demo", "pr", "*", "--if", "{stage: open}"},
-		{"demo", "pr", "--scope", "m"},
+		{"demo", "pr", "--addr", "127.0.0.1:1"},
 		{"demo", "pr", "-o", "yaml"},
 	} {
 		// No server is running, so reaching the dial is proof the parse got that far: a usage

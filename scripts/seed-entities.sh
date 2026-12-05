@@ -9,7 +9,6 @@
 #
 #   ./viff up                         # in another terminal
 #   ./scripts/seed-entities.sh
-#   ./scripts/seed-entities.sh --scope me      # …into a copy-on-write scope instead of baseline
 #   ./scripts/seed-entities.sh --clean         # remove what a previous run seeded
 #
 # Env: VIFF (the binary, default: ./viff then `viff` on PATH), VIFF_ADDR (the viff instance to
@@ -21,17 +20,11 @@ set -euo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 
 clean=false
-scope=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--clean) clean=true ;;
-	--scope)
-		scope=(--scope "$2")
-		shift
-		;;
-	--scope=*) scope=(--scope "${1#*=}") ;;
 	-h | --help)
-		sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -75,7 +68,7 @@ if ! printf '%s\n' "$_viff_cmds" | grep -qE '^ *data '; then
      Rebuild it (go build -o viff ./cmd/viff), remove a stale ./viff so \$PATH wins,
      or point VIFF=<path> at a current one."
 fi
-v() { "$BIN" ${scope[@]+"${scope[@]}"} "$@"; }
+v() { "$BIN" "$@"; }
 
 v status >/dev/null 2>&1 ||
 	die "no viff answering at ${VIFF_ADDR:-its default address} — start one with \`$BIN up\`"
@@ -130,25 +123,23 @@ ok "viff-tutorial.task.*       two high-priority, one low"
 ok "viff-tutorial.ci.*         build green, e2e red"
 ok "viff-tutorial.person.*     two reviewers"
 
-scope_note=""
-[ ${#scope[@]} -gt 0 ] && scope_note=" ${scope[*]}"
 cat <<EOF
 
 seeded. Now select over it:
 
-  $BIN$scope_note data                                                              the whole viff instance, one document
-  $BIN$scope_note data viff-tutorial pr                                            by where it lives
-  $BIN$scope_note data viff-tutorial pr 1                                          one of them
-  $BIN$scope_note data --at 'viff-tutorial.pr.*.stage'                             one field of each, keyed by id
-  $BIN$scope_note data viff-tutorial pr '*' --if '{stage: open}'                   by what it says
-  $BIN$scope_note data viff-tutorial pr '*' --if '{stage: !or [open, merged]}'     …with an operator
-  $BIN$scope_note data viff-tutorial pr '*' --if '{urgent: true}' --if-at labels   …rooted inside the payload
-  $BIN$scope_note data --paths viff-tutorial pr                                    just the addresses
+  $BIN data                                                              the whole viff instance, one document
+  $BIN data viff-tutorial pr                                            by where it lives
+  $BIN data viff-tutorial pr 1                                          one of them
+  $BIN data --at 'viff-tutorial.pr.*.stage'                             one field of each, keyed by id
+  $BIN data viff-tutorial pr '*' --if '{stage: open}'                   by what it says
+  $BIN data viff-tutorial pr '*' --if '{stage: !or [open, merged]}'     …with an operator
+  $BIN data viff-tutorial pr '*' --if '{urgent: true}' --if-at labels   …rooted inside the payload
+  $BIN data --paths viff-tutorial pr                                    just the addresses
 
 And watch it move (another terminal), then write to it:
 
-  $BIN$scope_note watch --if '{stage: open}' viff-tutorial pr '*'
-  $BIN$scope_note data viff-tutorial pr 2 --put '{stage: open}'
+  $BIN watch --if '{stage: open}' viff-tutorial pr '*'
+  $BIN data viff-tutorial pr 2 --put '{stage: open}'
 
 Undo it all with: $0 --clean
 EOF

@@ -83,7 +83,6 @@ export const tabs: Tab[] = [
           { label: 'Overview', slug: 'reference', icon: 'grid' },
           { label: 'Charter model', slug: 'trigger-model', icon: 'file' },
           { label: 'Tasks', slug: 'reference/tasks', icon: 'terminal' },
-          { label: 'Scopes', slug: 'reference/scopes', icon: 'layers' },
           { label: 'MCP', slug: 'reference/mcp', icon: 'plug' },
           { label: 'Glossary', slug: 'glossary', icon: 'book' },
           { label: 'Permissions', slug: 'perms', icon: 'lock' },

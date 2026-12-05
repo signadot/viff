@@ -18,7 +18,6 @@ An installed [iod](../glossary.md#iod) is the data at `mirror.iods.<name>`:
 | `dial-in` | the iod dials viff. It is designed, and refused at install until it is built |
 | `owns` | the addresses this iod claims to be the single writer of (see below) |
 | `out` | its out half: where it reads what is asked of it, whom it acts as, and who may ask (see below) |
-| `scope` | the copy-on-write scope it reflects into. Empty is baseline |
 | `lastReflect` | when viff last *wrote* from this iod. Viff writes it |
 | `lastError` | the last failure of the reflection. The next success clears it. Viff writes it |
 
@@ -116,7 +115,7 @@ may hold any character, `@`, `/` and `:` among them, so no separator could add a
 the string. A second part goes beside `at`, as a field.
 
 An install with no `owns` takes what the probe reported. Viff can prove a registration with no
-claims apart from nothing. So viff refuses it beside any other registration in its scope.
+claims apart from nothing. So viff refuses it beside any other registration.
 
 ## Commands
 
@@ -144,9 +143,6 @@ their health.
 The list is in `viff status` because it is the one line that says whether anything is
 *arriving*. Every other counter moves on what viff already has. So a viff instance whose last iod was
 removed looks the same as a healthy, quiet viff, until that list is empty.
-
-Every command takes the global `-scope`. A scoped iod is installed, listed and removed in the
-scope it reflects into.
 
 ## Routes
 
@@ -274,11 +270,6 @@ Each reflector runs three kinds of pass:
 - an initial full pass;
 - a periodic full pass every `viffd.ResyncEvery` (one minute);
 - a targeted pass for each hint.
-
-Viff does **not** restore scoped registrations on restart. `entity.Store` has no way to list
-scopes, and a scoped store reads baseline layered underneath, so nothing can find them. Scoped
-charters have the same gap. Whatever owns a scope creates it on demand, so the thing that made
-the scope can install into it again.
 
 
 ## The out half
@@ -424,8 +415,7 @@ about now, so a pass costs no commit. The failure that stopped a pass (`lastErro
 began) goes on the registration, written when it begins and removed by the pass that ends it;
 a pass that repeats either writes nothing. `viff iod` reads both and shows them beside the
 columns of the reflection: the report under `report`, the failure under `out.lastError`. So an
-iod with a healthy reflection and an out half refused for an hour does not look healthy. A
-scoped iod's report is its scope's, beside baseline's and not on it, and goes with the scope.
+iod with a healthy reflection and an out half refused for an hour does not look healthy.
 
 The counts are those of the last pass, not totals. Somebody can act on "the last pass delivered
 nothing and failed twice".

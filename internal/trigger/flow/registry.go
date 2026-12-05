@@ -125,30 +125,6 @@ const HeldByOperator = "operator"
 // cancelled it, for the record. The engine is viff's own, so it is the system's.
 const Actor = "system:trigger"
 
-// retire atomically removes a live task by id, returning its flowTask. Whoever retires it
-// (reap, or reapEnded for a record terminal before the task was tracked) is the one that
-// applies its completion hook — the once-guard for it.
-//
-// ONLY FOR THE RUN THE RECORD IS ABOUT. occurrence is the firing the terminal record names
-// (mirror.OccurrenceOf), and a task tracked with one is taken only by a record naming the same:
-// an id names the work, so the run before left its terminal record at this address, and its
-// event can reach reap after the next run took the id — a refused launch's mirror writing
-// `failed` after track has already paid its hook and released the claim, or a terminal replayed
-// from the watch's opening state after the engine opened and fired again. Checked here, under
-// liveMu, and not before: a check made before the lock would let the entry change under it.
-// A task tracked with none (adopted, or a firing no commit caused) has only its id to go by.
-func (r *Registry) Retire(id string, occurrence int64) (Task, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	fp, ok := r.live[id]
-	if !ok || (fp.Occurrence != 0 && fp.Occurrence != occurrence) {
-		return Task{}, false
-	}
-	delete(r.live, id)
-	r.ends++ // owed from here, until applyHook has taken it (Busy)
-	return fp, true
-}
-
 // retireHandle is retire scoped to a specific handle: it removes the entry only if the tracked
 // handle still matches, and not a successor that took the id.
 func (r *Registry) RetireHandle(id string, h task.Handle) (Task, bool) {
@@ -220,28 +196,6 @@ func (r *Registry) Handle(id string) (task.Handle, bool) {
 	return fp.Handle, ok
 }
 
-// CancelLive cancels every live task this engine tracks, and every one tracked after it, for
-// the owner of an engine whose program is going away with the store it runs over — a scope
-// being deleted. It answers the ids it cancelled.
-//
-// NO COMPLETION HOOK RUNS for them. Each is forgotten before its handle is cancelled, so the
-// reaper that would apply its onCancelled finds nothing to retire: a hook is part of the program
-// being deleted, and one run now would write into, or spawn work into, a scope that is gone.
-func (r *Registry) CancelLive(reason string) []string {
-	r.mu.Lock()
-	live := r.live
-	r.live = map[string]Task{}
-	r.dropped = reason
-	r.mu.Unlock()
-	ids := make([]string, 0, len(live))
-	for id, fp := range live {
-		fp.Handle.Cancel(reason, Actor)
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
 // HeldBy is who holds a live task, empty when nothing does or the task is not live here.
 func (r *Registry) HeldBy(id string) []string {
 	r.mu.Lock()
@@ -282,13 +236,6 @@ type Running struct {
 	Handle     task.Handle
 }
 
-// Busy reports whether a task of the engine is running, or the end of one is still being taken.
-func (r *Registry) Busy() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.live) > 0 || r.ends > 0
-}
-
 // Running is the tasks the engine tracks.
 func (r *Registry) Running() []Running {
 	r.mu.Lock()
@@ -325,27 +272,6 @@ func (r *Registry) Begin() bool {
 	return true
 }
 
-// beginHook counts the taking of a task's end as in progress, and answers false where the engine
-// was stopped: the end is then not taken here. The end was owed (retire, owe), and hookDone
-// says it is taken.
-func (r *Registry) BeginHook() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.halted {
-		r.ends--
-		return false
-	}
-	r.hooks.Add(1)
-	return true
-}
-
-func (r *Registry) HookDone() {
-	r.hooks.Done()
-	r.mu.Lock()
-	r.ends--
-	r.mu.Unlock()
-}
-
 // owe counts the end of a task that was never live as owed, for a caller about to take it
 // (applyHook): retire does it for one that was.
 func (r *Registry) Owe() {
@@ -354,65 +280,12 @@ func (r *Registry) Owe() {
 	r.mu.Unlock()
 }
 
-// isClosing reports whether the engine's charter is being taken down.
-func (r *Registry) IsClosing() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.closing
-}
-
-// closeContext is the context that ends when the engine closes.
-func (r *Registry) CloseContext() context.Context {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.closeContextLocked()
-	return r.closeCtx
-}
-
-func (r *Registry) closeContextLocked() {
-	if r.closeCtx == nil {
-		r.closeCtx, r.closeNow = context.WithCancel(context.Background())
-	}
-}
-
-// shut closes the registry to new work and waits for what was in progress: nothing launches
-// after it, and the ends of the tasks that are running are still taken.
-func (r *Registry) Shut() {
-	r.mu.Lock()
-	r.closing = true
-	r.closeContextLocked()
-	closeNow := r.closeNow
-	r.mu.Unlock()
-	closeNow()
-	r.work.Wait()
-}
-
 // reopen undoes shut.
 func (r *Registry) Reopen() {
 	r.mu.Lock()
 	r.closing = false
 	r.closeCtx, r.closeNow = nil, nil
 	r.mu.Unlock()
-}
-
-// halt stops the registry for good: nothing begins, the work and the ends in progress are waited
-// for, and the tasks that were live are handed back, dropped for why.
-func (r *Registry) Halt(why string) []Running {
-	r.mu.Lock()
-	r.closing, r.halted = true, true
-	r.closeContextLocked()
-	closeNow := r.closeNow
-	r.mu.Unlock()
-	closeNow()
-	r.work.Wait()
-	r.hooks.Wait()
-
-	r.mu.Lock()
-	live := r.live
-	r.live = map[string]Task{}
-	r.dropped = why
-	r.mu.Unlock()
-	return running(live)
 }
 
 // newFlowRegistry is an empty registry, open.

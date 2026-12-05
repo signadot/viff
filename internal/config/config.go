@@ -53,8 +53,7 @@ const EnvConfigPath = "VIFF_CONFIG"
 //
 //tony:schemagen=viff-config,notag
 type Config struct {
-	Addr  string `tony:"field=addr,omitzero"`
-	Scope string `tony:"field=scope,omitzero"`
+	Addr string `tony:"field=addr,omitzero"`
 	// User is the principal this CLI acts as: who every request is made by, and so who every
 	// write it causes is attributed to and who owns what it creates. An email for a person,
 	// which goes on the wire as `user:<email>`; a principal of another kind spelled as one
@@ -663,7 +662,7 @@ func exists(path string) bool {
 // Load reads and merges the file layers, then folds in environment overrides. It
 // ALWAYS returns a usable config with env applied, even when the file layer fails: a
 // broken or partial ~/.config/viff.tony must never silently drop env-provided values
-// (addr, scope, llm creds) and, say, strand you on the scripted driver. On a file
+// (addr, llm creds) and, say, strand you on the scripted driver. On a file
 // error it returns that config plus the error (for the caller to warn about).
 func Load() (*Config, error) {
 	c := &Config{}
@@ -764,7 +763,6 @@ func readNode(path string) (*ir.Node, error) {
 // JSON needs no setting at all — it is parsed as tony wherever it turns up.
 func (c *Config) applyEnv() error {
 	c.Addr = envOr("VIFF_ADDR", c.Addr)
-	c.Scope = envOr("VIFF_SCOPE", c.Scope)
 	c.User = envOr("VIFF_USER", c.User)
 	c.Agent = envOr("VIFF_AGENT", c.Agent)
 	c.SystemCharter = envOr("VIFF_SYSTEM_CHARTER", c.SystemCharter)

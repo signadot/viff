@@ -127,7 +127,7 @@ func (s *Server) claimAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	who, ok := actor(w, s.scopedStore(r), "")
+	who, ok := actor(w, s.storeFor(r), "")
 	if !ok {
 		return
 	}
@@ -276,7 +276,7 @@ func (s *Server) verifyAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	who, ok := actor(w, s.scopedStore(r), "")
+	who, ok := actor(w, s.storeFor(r), "")
 	if !ok {
 		return
 	}
@@ -388,7 +388,7 @@ func (s *Server) linkAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	who, ok := actor(w, s.scopedStore(r), "")
+	who, ok := actor(w, s.storeFor(r), "")
 	if !ok {
 		return
 	}
@@ -503,7 +503,7 @@ func saysWord(body, said string) bool {
 
 // listAccounts is the caller's bindings, under every provider.
 func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	who := entity.PrincipalOf(store)
 	ents, err := entity.BelowErr(store, isAccount, 3, entity.ViffRoot, "identity")
 	if err != nil {
@@ -524,7 +524,7 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 // agent:*, so an io answers as the person who wrote a comment without keeping a table of its own.
 // Under the mode that admits people only verified, an `asserted` binding is not answered.
 func (s *Server) whoIsAccount(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	provider := r.PathValue("provider")
 	sub, login := r.URL.Query().Get("sub"), r.URL.Query().Get("login")
 	if (sub == "") == (login == "") {
@@ -571,7 +571,7 @@ func (s *Server) whoIsAccount(w http.ResponseWriter, r *http.Request) {
 
 // revokeAccount removes the caller's own binding of an account.
 func (s *Server) revokeAccount(w http.ResponseWriter, r *http.Request) {
-	who, ok := actor(w, s.scopedStore(r), "")
+	who, ok := actor(w, s.storeFor(r), "")
 	if !ok {
 		return
 	}

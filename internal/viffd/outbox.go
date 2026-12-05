@@ -8,8 +8,8 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/match"
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/send"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
@@ -40,64 +40,6 @@ func ioFor(r entity.Reader, place string) (viffio.Entity, bool) {
 		}
 	}
 	return viffio.Entity{}, false
-}
-
-// setPackageSends installs a package's outboxes: each `to` is an out place a registered io reads,
-// the record says what is declared, and each outbox is held out to the io that reads it — and no
-// longer to one whose entry went.
-func (s *Server) setPackageSends(store entity.Store, installer, at string, sends, was []send.Send) error {
-	confine, err := match.ParseAt(at)
-	if err != nil {
-		return err
-	}
-	readers := make([]string, len(sends))
-	for i, send := range sends {
-		e, ok := ioFor(s.Store, send.To)
-		if !ok {
-			return fmt.Errorf("sends: %s is no io's out place — an outbox sends to a place a "+
-				"registered io reads (`viff iod` lists them, with their `out.places`)", send.To)
-		}
-		readers[i] = e.Out.As
-	}
-	var field any = entity.Removed()
-	if len(sends) > 0 {
-		field = send.Stamp(sends)
-	}
-	if _, _, err := store.Write(entity.Write{
-		At:    entity.Path{Ref: charter.PackageRef(confine.Stamp())},
-		Value: entity.Obj{charter.AtField: confine.Stamp(), send.SendsField: field}.Payload(),
-	}); err != nil {
-		return fmt.Errorf("sends: recording the declaration: %w", err)
-	}
-	reader := map[string]string{}
-	for i, send := range sends {
-		reader[send.From] = readers[i]
-		if err := holdOutbox(store, installer, send.From, readers[i]); err != nil {
-			return fmt.Errorf("sends: %s: %w", send.From, err)
-		}
-	}
-	// What an entry that went, or now sends to another io, held out to the io it sent to. An io
-	// no longer registered took its grants back when it was removed (releaseOutboxesTo).
-	for _, old := range was {
-		e, ok := ioFor(s.Store, old.To)
-		if ok && reader[old.From] != e.Out.As {
-			releaseOutbox(store, old.From, e.Out.As)
-		}
-	}
-	return nil
-}
-
-// holdOutbox holds an outbox out to the io that reads it, as seedOut holds out an io's own out
-// place: the package's installer takes the place, and the io READS beneath it and OWNS each status
-// it creates there, so nobody forges one. The package's rules ask as its installer, who owns the
-// place and so reads and writes beneath it already, statuses included (owners above co-own).
-func holdOutbox(store entity.Store, installer, from, as string) error {
-	ref, err := entity.ParseAddr(from)
-	if err != nil {
-		return err
-	}
-	takePlace(store, installer, ref, "outbox")
-	return grantOutbox(store, ref, as)
 }
 
 // grantOutbox writes an outbox's grant line for the io acting as `as`, BESIDE whatever else the
@@ -173,21 +115,21 @@ func releaseOutbox(store entity.Store, from, as string) {
 	}
 }
 
-// packageSends is what a package's record says it sends, nil for none.
-func (s *Server) packageSends(at string) ([]send.Send, error) {
-	decl, had, err := s.packageDecl(at)
-	if err != nil || !had {
-		return nil, err
-	}
-	return send.Of(decl), nil
-}
-
 // outboxesTo is every declared outbox sending to place, in package order.
 func (s *Server) outboxesTo(place string) []send.Send {
 	var out []send.Send
-	for _, ent := range entity.Below(s.Store, charter.IsPackage, 2,
-		entity.ViffRoot, charter.System) {
-		for _, send := range send.Of(ent.Payload) {
+	// Those the queue's charters declare, in address order.
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "viff: the outboxes sending to %s: the charters could not be read: %v\n", place, err)
+		return out
+	}
+	for _, at := range sortedKeys(heads) {
+		sends, err := send.FromNode(heads[at].Declare, at)
+		if err != nil {
+			continue // refused when it was applied; unreachable here
+		}
+		for _, send := range sends {
 			if send.To == place {
 				out = append(out, send)
 			}

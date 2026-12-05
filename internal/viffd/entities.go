@@ -188,7 +188,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	if refused(w, readableAt(store, principalOf(r), sel)) {
 		return
 	}
@@ -273,7 +273,7 @@ func (s *Server) getEntity(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	e, ok, err := s.scopedStore(r).Get(ref)
+	e, ok, err := s.storeFor(r).Get(ref)
 	if refused(w, err) {
 		return // may not be read, which is neither "absent" nor "the store is down"
 	}
@@ -307,7 +307,7 @@ func (s *Server) getEntity(w http.ResponseWriter, r *http.Request) {
 // not through here.
 //
 // It is not a lock on the DATA. A reader still reads it (that is the point of it being
-// entities), the engine still writes it, and a scope's own copy still layers over it. What is
+// entities), and the engine still writes it. What is
 // refused is one path — the generic write — because every legitimate change to viff's own
 // state has a verb: `viff c -a`, `viff resolver add`, `viff question approve`. A ballot
 // is not among them, deliberately: `vote.*` is the world's half, since casting one is an act
@@ -332,7 +332,7 @@ func (s *Server) deleteEntity(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	if _, _, err := s.scopedStore(r).Write(entity.Write{
+	if _, _, err := s.storeFor(r).Write(entity.Write{
 		At: entity.Path{Ref: ref, Access: q.Get("sub")},
 	}); refused(w, err) {
 		return
@@ -377,7 +377,7 @@ func (s *Server) putEntity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	committed, _, err := store.Write(entity.Write{
 		At: entity.Path{Ref: ref, Access: body.Sub}, Value: body.Payload, When: when, Grants: grants,
 	})

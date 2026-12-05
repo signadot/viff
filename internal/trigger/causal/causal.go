@@ -1,7 +1,6 @@
 package causal
 
 import (
-	"context"
 	"log/slog"
 	"slices"
 	"strings"
@@ -64,7 +63,7 @@ type Link struct {
 	Parent int64  // the commit that woke the firing that wrote this one; 0 = it began a chain
 }
 
-// causal is the store a firing writes through. Everything but Write and Scope delegates to the
+// causal is the store a firing writes through. Everything but Write delegates to the
 // engine's own store, so it is a stamp and not a second store implementation.
 type Writes struct {
 	entity.Store
@@ -102,14 +101,6 @@ func (c Writes) Write(w entity.Write) (bool, int64, error) {
 		}
 	}
 	return committed, rev, err
-}
-
-// Scope re-wraps rather than delegating, which is the whole reason it is spelled out. The
-// embedded Store's Scope would hand back the INNER store, so a scoped write off a causal store
-// would silently lose the stamp and read as external — a hole that would open the first time
-// anything scoped inside a firing, and would look like the throttle simply not noticing.
-func (c Writes) Scope(name string) entity.Store {
-	return Writes{Store: c.Store.Scope(name), t: c.t, chain: c.chain, parent: c.parent, Principal: c.Principal}
 }
 
 // recordCause places a commit in its chain: one hop further from the external write than the
@@ -155,41 +146,6 @@ func (ct *Tracker) evictCausesLocked() {
 	for _, r := range revs[:len(revs)/2] {
 		delete(ct.causes, r)
 	}
-}
-
-// causeFor settles which chain a firing about subj belongs to: the revision it inherits its
-// depth from, or 0 to begin a fresh one.
-//
-// A CHAIN IS PER SUBJECT, and this is where that is enforced rather than assumed. The design
-// argues that a repeat of trigger T in a chain is necessarily a repeat on the same subject,
-// because the match grammar has no joins and an action writes only its subject — so a write to S
-// cannot bring S′ into a trigger's selection. That is true and it is not enough. A firing is
-// woken by a COMMIT, not by a subject, and the rule re-selects the whole set at every commit: so
-// a trigger acting on member A writes A, and that commit re-evaluates the trigger, which selects
-// B — already matching, never brought in by anything — and fires about B off A's commit.
-//
-// Counted naively that is a repeat of T at depth+1, and a fan-out over n members walks itself up
-// to depth n: a burst of 30 external writes tripped 17 times before this existed, which is
-// exactly the "width, not depth" case the design says needs no special case. It needs this one.
-// Inheriting only when the waking commit CHANGED this subject restores the property the argument
-// assumed, and costs nothing that matters: a real loop advances its own subject every lap, which
-// is what makes it a loop.
-//
-// A PACED FIRING BEGINS A FRESH CHAIN, for the check and for its writes alike — decided here, in
-// one place, so the two cannot disagree. The token propagates only where the engine hands it
-// straight on; everywhere real time enters it does not survive, and a blocking gate is real time
-// entering. A person answering an ask paces a cycle exactly as a ticker would, and a cycle
-// running at the speed of human approval is a control loop rather than a runaway. (A temporal
-// gate whose formula already holds resolves without waiting, and still counts as pacing — which
-// under-throttles, the direction to err in.)
-func (ct *Tracker) CauseFor(t rules.Trigger, c entity.Commit, subj entity.Ref) int64 {
-	if t.Blocks() {
-		return 0 // it will wait on a decision: real time, so the chain ends here
-	}
-	if !ChangedIn(c, subj) {
-		return 0 // woken by a change to something else: not this subject's chain
-	}
-	return c.Rev
 }
 
 // changedIn reports whether the commit changed the node at ref: written at it, beneath it, or
@@ -315,83 +271,6 @@ func (ct *Tracker) WalkChain(from int64) (names []string, chainRoot int64, compl
 // and moves — logd's throughput is being worked on — so the number is deliberately not derived
 // from it, and config.tripDuration exists for the deployment that wants a different one.
 const DefaultTripPace = time.Second
-
-// pauseFor waits D before letting a tripped firing proceed, and reports whether it should.
-//
-// It aborts when THE CHAIN BREAKS UNDER IT — when the subject is written by anything else while
-// we hold the firing. That write has already re-evaluated the rule, so proceeding would act on a
-// state that has moved, and would do it with a second firing about a subject that already has a
-// fresh one. Aborting is not a loss: if the loop is still looping, the write that broke the wait
-// raised its own firing.
-//
-// The wait happens OFF THE DISPATCH PATH, in the firing's own goroutine, and before claimFlight —
-// sleeping on the dispatch goroutine would stall every other rule behind one runaway, and holding
-// the claim would block the very firing that supersedes this one.
-func (ct *Tracker) PauseFor(ctx context.Context, subj entity.Ref, d time.Duration) bool {
-	broke := make(chan struct{})
-	ct.pacingMu.Lock()
-	if ct.pacing == nil {
-		ct.pacing = map[entity.Ref][]chan struct{}{}
-	}
-	ct.pacing[subj] = append(ct.pacing[subj], broke)
-	ct.pacingMu.Unlock()
-	defer func() {
-		ct.pacingMu.Lock()
-		defer ct.pacingMu.Unlock()
-		rest := ct.pacing[subj][:0]
-		for _, c := range ct.pacing[subj] {
-			if c != broke {
-				rest = append(rest, c)
-			}
-		}
-		if len(rest) == 0 {
-			delete(ct.pacing, subj) // the map holds only what is waiting, so it stays small
-		} else {
-			ct.pacing[subj] = rest
-		}
-	}()
-
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return true
-	case <-broke:
-		return false
-	case <-ctx.Done():
-		return false
-	}
-}
-
-// subjectMoved tells any paced firing about this entity that its subject was written. Called
-// from dispatch for every change, so it must stay a map lookup on a map that holds only the
-// firings currently waiting — which is at most one per (trigger, subject) mid-trip.
-func (ct *Tracker) SubjectMoved(ref entity.Ref) {
-	ct.pacingMu.Lock()
-	waiters := ct.pacing[ref]
-	delete(ct.pacing, ref)
-	ct.pacingMu.Unlock()
-	for _, c := range waiters {
-		close(c)
-	}
-}
-
-// subjectsMoved tells every paced firing whose subject this commit wrote that it is stale. It
-// asks the commit about each subject's own path rather than reading a list of changes at some
-// depth: what a commit changed is a question with a path in it.
-func (ct *Tracker) SubjectsMoved(c entity.Commit) {
-	ct.pacingMu.Lock()
-	subjects := make([]entity.Ref, 0, len(ct.pacing))
-	for ref := range ct.pacing {
-		subjects = append(subjects, ref)
-	}
-	ct.pacingMu.Unlock()
-	for _, ref := range subjects {
-		if c.Changed(ref) {
-			ct.SubjectMoved(ref)
-		}
-	}
-}
 
 // tripCount reports how many firings have been refused for running past the bound.
 func (ct *Tracker) TripCount() int {

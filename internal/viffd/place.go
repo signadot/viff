@@ -88,18 +88,14 @@ func actsAsInstaller(store entity.Store, ref entity.Ref, installer, before strin
 }
 
 // takeBackOut removes a place an install has just made and actsAsInstaller refused. As the
-// system, in the request's scope: the installer does not own it, which is the fault, so its
+// system: the installer does not own it, which is the fault, so its
 // removal is not theirs to make. A place that stood before the install is left standing — the
 // install wrote over it and what it replaced is not kept here — and the refusal has said so.
 func (s *Server) takeBackOut(r *http.Request, ref entity.Ref, stood bool) {
 	if stood {
 		return
 	}
-	store := s.Store
-	if scope := r.URL.Query().Get("scope"); scope != "" {
-		store = store.Scope(scope)
-	}
-	if _, _, err := store.Write(entity.Write{At: ref.At()}); err != nil {
+	if _, _, err := s.Store.Write(entity.Write{At: ref.At()}); err != nil {
 		fmt.Fprintf(os.Stderr, "viff: taking %s back out after an install nobody owns: %v\n", ref, err)
 	}
 }

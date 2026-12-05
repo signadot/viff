@@ -664,6 +664,12 @@ func ModifyFrom(ctx context.Context, s Store, ref Ref, cur Payload, exists bool,
 	return Modify(ctx, s, ref, fn)
 }
 
+// Replacing is the value a write merges at a node to make next the whole of what stands there,
+// given cur, what the writer read there: next as data, and a removal for every field of cur
+// that next does not mention. It is what Modify writes. The writer that means "nothing changed
+// in between" says so beside it, with Unchanged(cur) as the write's precondition.
+func Replacing(next, cur Payload) Payload { return withRemovals(AsData(next), cur) }
+
 // withRemovals adds an explicit deleteOp() for every field of old that next does not mention, so
 // a read-modify-write that drops a field drops it in the store too. The tag is what makes it a
 // removal rather than a value — a bare null would be stored and handed back like any other

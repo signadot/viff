@@ -61,31 +61,31 @@ arity. The engine knows that a next hook exists, and never how many remain. So a
 that way cannot say where it is. `seq` states the depth.
 
 Breadth is what independent rules that match the same condition already do. A task id carries
-both directions. `review@demo.pr.1` and `hold@demo.pr.1` are two roots about one subject.
-`review.onDone@demo.pr.1` extends one chain. Breadth *inside* a chain would lose that reading.
+both directions. `review@demo.pr.1@…` and `hold@demo.pr.1@…` are two roots about one subject.
+`review.onDone@demo.pr.1@…` extends one chain. Breadth *inside* a chain would lose that reading.
 
 `seq` and `spawn` exclude each other on one action. Otherwise "does the sequence wait for the
 spawn?" would have no answer.
 
 A chain holds at most one `seq`. So "the sequence this task belongs to" is one ancestor, and not a
-stack. This keeps the idempotence of a re-fire a predicate, and not a search.
+stack. So where a firing is in its rule is one position, and not a search.
 
 ## Ids drop the brackets
 
-Brackets break on a shell. `zsh` rejects `review.seq[2]@demo.pr.1` with `no matches found` before
+Brackets break on a shell. `zsh` rejects `review.seq[2]@demo.pr.1@12.4480` with `no matches found` before
 viff sees it, and people paste ids onto command lines all the time. The join is `@` and not `-`,
 because rule names use `-` too, and a `-` join could not be decoded back.
 
 ## One reserved name
 
-The progress facts use one reserved name, not a family. Flat keys for each rule, like
-`review.step`, would reserve an open set of names out of a payload that is the author's own
-document. A single `@sys` root reserves one name, and documents it once, as `flow` is one
+What the engine writes on a subject uses one reserved name, not a family. Flat keys for each
+rule, like `review.made`, would reserve an open set of names out of a payload that is the
+author's own document. A single `@sys` root reserves one name, and documents it once, as `flow` is one
 reserved key on task entities. Nested predicates keep it readable.
 
 The two halves under it are separate because they grow differently. `charter` gains a key for
 each rule. `meta` gains a field for each concern of the lifecycle. Flat, they would collide: a
-rule *named* `vanishing` would write its progress exactly where the marker of the lifecycle goes.
+rule *named* `vanishing` would write its marks exactly where the marker of the lifecycle goes.
 
 The name is `@sys`. The sigil says "reserved" at a glance and leaves every plain word to authors,
 and the name does not carry the product's, so renaming the product touches no stored payload.
@@ -94,16 +94,18 @@ and is a plain word to a shell. `~sys` is not, since a shell reads it as a user'
 A leading dot is the other one to avoid: kpath reads `.x.meta.vanishing` back as
 `x.meta.vanishing`, and drops the dot without a word instead of refusing it.
 
-## `done` and `ended` are published
+## A firing's position is not on its subject
 
-A match compares a value against a pattern. It never compares one field of a payload against
-another. A join spelled `step == steps` cannot be written. A join spelled `{step: 3}` stops
-meaning "finished" without a word, as soon as the sequence gains an element. So the engine latches
-`done`, and the join matches that.
+Where a firing is, a sequence's position included, is on the firing obligation record, which
+is the system's. The subject is the author's document, and anybody who may write it could
+change a position written there. On the subject the engine keeps only the mark that a
+position's writes were made, because that mark must land in the same write as the patch it
+marks. [How rules run](../platform/engine.md) has the whole design.
 
-`done` and `ended` are two fields, because they are two facts. A join that asks for `done` must
-not start to match a run that gave up.
+## Nobody types a firing
 
-`shape` is a hash and not a stored copy, because these sequences can run for a long time. A
-snapshot kept for each live sequence is a floor of retention that the store can never compact
-past. To refuse to continue, viff needs to detect the change, not to reconstruct it.
+A task's id ends in its firing, so that two firings down in the same hook have two tasks.
+The firing is two numbers no person knows. So a command takes the id without it, and the
+server finds the task: the live one, or the latest firing's where none is live. Where several
+are live it refuses and lists them, because picking one would act on a run the person did not
+mean.

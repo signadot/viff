@@ -137,7 +137,6 @@ define:
   localRunner: .[nullable(bool)]
   perms: !viff-perms-config null
   repoCharters: .[array(viff-repo-charter-config)]
-  scope: .[string]
   shellEnv: .[array(string)]
   systemCharter: .[string]
   tripDuration: .[string]

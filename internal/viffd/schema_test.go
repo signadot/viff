@@ -13,7 +13,6 @@ import (
 	"go.viff.dev/viff/internal/schema"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
-	"go.viff.dev/viff/pkg/mirror"
 )
 
 // The route table names signatures by string, which is the one thing about it that can be
@@ -424,37 +423,6 @@ func published(t *testing.T, ts *httptest.Server, path string) *ir.Node {
 		t.Fatalf("parse %s: %v", path, err)
 	}
 	return doc
-}
-
-// The two steer routes answer in ONE shape carrying the verb and the selection it was asked about,
-// rather than a shape per verb whose key names what happened.
-func TestSteerRoutesShareOneShapeCarryingTheVerb(t *testing.T) {
-	srv := testServer(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	srv.Eng.Adopt("demo.pr.1", "run", newIdleHandle(t))
-	testerOwns(t, srv, mirror.Ref("run")) // as the spawn that made it would have left it
-
-	for _, c := range []struct{ path, body, wantVerb string }{
-		{"/flow/say", `{subject: "demo.pr.*", text: "hi"}`, "say"},
-		{"/flow/cancel", `{task: run}`, "cancel"},
-	} {
-		resp, err := httpPost(ts.URL+c.path, "application/tony", strings.NewReader(c.body))
-		if err != nil {
-			t.Fatalf("post %s: %v", c.path, err)
-		}
-		var got api.Steered
-		if err := codec.Decode(resp.Body, &got, codec.Tony); err != nil {
-			t.Fatalf("decode %s: %v", c.path, err)
-		}
-		resp.Body.Close()
-		if got.Verb != c.wantVerb || got.Affected != 1 {
-			t.Errorf("%s = %+v, want verb %q reaching the one run", c.path, got, c.wantVerb)
-		}
-		if got.Subject+got.Task == "" {
-			t.Errorf("%s = %+v, want the selection it was asked about", c.path, got)
-		}
-	}
 }
 
 // The bodies of the runner contract are published, each under its name: a runner in another

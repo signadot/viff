@@ -81,7 +81,7 @@ func TestGateOnPerSpawnRunnerIsAnswerable(t *testing.T) {
 
 	// Wait for the gate to be posed on the far side, then answer it through viff.
 	var qid string
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline); {
 		if q := pendingOn(t, face.Bare, id); q != "" {
 			qid = q
 			break

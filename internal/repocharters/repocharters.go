@@ -144,13 +144,6 @@ func Render(p Params) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// QuestionID is the id of the question a candidate tree raises, as the charter spells it: the
-// propose task's id with the number of the call that asks, its second action after the script
-// itself.
-func QuestionID(repo, tree string) string {
-	return "repo-charters." + repo + ":propose@repo-charters." + repo + ".candidate." + tree + "~2"
-}
-
 // answererFlags is the ask's answerers as the call tool takes them: one `-answerers` per
 // grantee, each a quoted word in the script's shell.
 func answererFlags(quoted []string) string {

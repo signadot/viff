@@ -42,10 +42,28 @@ func claimAsk(t *testing.T, srv *Server, ref entity.Ref, res task.Resolution) {
 func TestTheClaimSettlesAQuestion(t *testing.T) {
 	srv, ts := askingViff(t)
 	const alice, bob, carol, dave = "user:alice@example.com", "user:bob@example.com", "user:carol@example.com", "user:dave@example.com"
+	// The posting delivers a claim it finds standing, so the claim is written once the posting
+	// is over: written while it was still going, bob's no was delivered by it, one run in four
+	// on a busy machine.
+	over := make(chan string, 16)
+	told := func(id string) { over <- id }
+	srv.afterPost.Store(&told)
 	id := askID(t, ask(t, alice, ts.URL, `{name: ship, question: "Ship?", to: [bob@example.com, carol@example.com, dave@example.com],
 		on: [{match: {verdict: proceed}, then: {spawn: {prompt: "announce it", environment: {systems: {network: {mode: open}}}}}}]}`))
 	ref := mirror.AskRef(id)
 	posed(t, srv, ref)
+	for deadline := time.After(waitLong); ; {
+		select {
+		case got := <-over:
+			if got != id {
+				continue
+			}
+		case <-deadline:
+			t.Fatalf("the posting of %s never ended", id)
+		}
+		break
+	}
+	srv.afterPost.Store(nil)
 	claimAsk(t, srv, ref, task.Choose(task.Deny, bob))
 	// An ask being settled is not changed: a new edit is one the claim could never be
 	// delivered to.

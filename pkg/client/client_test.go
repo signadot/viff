@@ -230,10 +230,10 @@ func TestNewStampsThisBuildAndThePrincipal(t *testing.T) {
 }
 
 // The path is escaped, so an id carrying a "#" 404s instead of silently truncating to the wrong
-// route; the scope and the wire format ride every request; json, which viff does not render,
+// route; the wire format rides every request; json, which viff does not render,
 // falls back to tony.
-func TestURLEscapesAndCarriesScopeAndWire(t *testing.T) {
-	c := &client.Client{Addr: "viff:9797", Scope: "dev", Wire: codec.JSON}
+func TestURLEscapesAndCarriesTheWire(t *testing.T) {
+	c := &client.Client{Addr: "viff:9797", Wire: codec.JSON}
 	u, err := url.Parse(c.URL("/tasks/run-x#d1/events", url.Values{"since": {"7"}}))
 	if err != nil {
 		t.Fatal(err)
@@ -242,8 +242,8 @@ func TestURLEscapesAndCarriesScopeAndWire(t *testing.T) {
 		t.Errorf("the # was not escaped: path %q, fragment %q", u.EscapedPath(), u.Fragment)
 	}
 	q := u.Query()
-	if q.Get("scope") != "dev" || q.Get("since") != "7" || q.Get(codec.FormatParam) != codec.Tony.String() {
-		t.Errorf("query %q, want scope dev, since 7, and the tony wire", u.RawQuery)
+	if q.Get("since") != "7" || q.Get(codec.FormatParam) != codec.Tony.String() {
+		t.Errorf("query %q, want since 7 and the tony wire", u.RawQuery)
 	}
 }
 

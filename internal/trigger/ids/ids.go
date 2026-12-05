@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
-	"go.viff.dev/viff/internal/trigger/match"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -67,36 +66,6 @@ func SeqChain(carrier string, i int) string {
 	return fmt.Sprintf("%s.%s[%d]", carrier, SeqField, i)
 }
 
-// seqIndexOf reads a chain that addresses a sequence ELEMENT, returning the carrier's chain
-// and the index. ok is false for any other chain — a hook, a root, or a chain whose last
-// segments are not `seq[n]`.
-func SeqIndexOf(chain string) (carrier string, idx int, ok bool) {
-	kp, err := kpath.Parse(chain)
-	if err != nil {
-		return "", 0, false
-	}
-	last := kp.LastSegment()
-	if last == nil || last.Index == nil {
-		return "", 0, false
-	}
-	parent := kp.Parent()
-	if parent == nil {
-		return "", 0, false
-	}
-	// The segment BEFORE the index must be the seq field: `review.seq[2]`, never a bare
-	// `review[2]`, which the grammar has no way to produce but a hand-built chain could.
-	pl := parent.LastSegment()
-	if pl == nil || pl.Field == nil || *pl.Field != SeqField {
-		return "", 0, false
-	}
-	// The carrier is the action HOLDING the seq — everything above the `seq` field itself.
-	gp := parent.Parent()
-	if gp == nil {
-		return "", 0, false
-	}
-	return gp.String(), *last.Index, true
-}
-
 // chainUnder reports whether target lies at or below prefix, comparing SEGMENTS rather than
 // characters — so `review.seq` does not match a trigger named `review.sequel` (which cannot
 // exist today, since a trigger name may not contain a dot, but the check should not depend on
@@ -120,28 +89,13 @@ func OwnerOf(id string) string {
 	return head[:strings.LastIndex(head, AtSep)+1]
 }
 
-// OwnerAt is the Owner of the engine of the charter package at an address in baseline.
-func OwnerAt(at match.Subtree) string {
-	var path []string
-	if at.Confined() {
-		path = at.Path()
+// Owner is the prefix naming the charter an id is minted in: the charter address's token and
+// AtSep, where there is an address.
+func Owner(at []string) string {
+	if len(at) == 0 {
+		return ""
 	}
-	return Owner("", path)
-}
-
-// ownerOf is the prefix naming the engine an id is minted in: the scope's token and ScopeSep,
-// then the charter address's token and AtSep, each only when there is one.
-func Owner(scope string, at []string) string {
-	var b strings.Builder
-	if scope != "" {
-		b.WriteString(ownerToken([]string{scope}))
-		b.WriteString(ScopeSep)
-	}
-	if len(at) > 0 {
-		b.WriteString(ownerToken(at))
-		b.WriteString(AtSep)
-	}
-	return b.String()
+	return ownerToken(at) + AtSep
 }
 
 // ownerToken is entity.SegToken with ':' and '@' rewritten too, since both bound an id's parts
@@ -269,22 +223,18 @@ const SeqField = "seq"
 // Go field name), so the FIRST '@' is always the boundary, whatever the address carries.
 const ChainSep = "@"
 
-// AtSep and ScopeSep bound WHICH ENGINE minted an id from the chain it was minted for, in every
-// id a firing mints — its task, its gate question. A rule is (scope,
-// charter address, name), and names are unique only within an engine, while every engine of a
-// viff shares one runtime and one question registry: without the two, baseline's `review` and
-// a package's `review` about one subject would spawn under one task id and wait on one question.
+// AtSep bounds WHICH CHARTER minted an id from the chain it was minted for, in every id a
+// firing mints — its task, its gate question. A rule is (charter address, name), and names are
+// unique only within a charter, while every charter of a viff shares one runtime and one
+// question registry: without it, baseline's `review` and a package's `review` about one subject
+// would spawn under one task id and wait on one question.
 //
 //	review.onDone@demo.pr.1                 baseline's rule
 //	viff-dev.drift:claim@git.viff.head    a package's, at its address
-//	me::review@demo.pr.1                    scope me's
 //
-// Each is absent when empty, so baseline's ids read as they always have. Neither character can
+// It is absent when the address is empty, so baseline's ids read as they always have. It cannot
 // stand in a chain (validTriggerName refuses ':' and a descent appends a Go field name), and the
-// scope and the address are rendered as tokens with none of ':', '@' or '~' (ownerToken), so the
-// first "::" bounds the scope, the next ':' the address, and the first '@' the chain: the
-// composition is injective, and the spellings `viff flow --charter` reads share it.
-const (
-	AtSep    = ":"
-	ScopeSep = "::"
-)
+// address is rendered as a token with none of ':', '@' or '~' (ownerToken), so the first ':'
+// bounds the address and the first '@' the chain: the composition is injective, and the
+// spellings `viff flow --charter` reads share it.
+const AtSep = ":"

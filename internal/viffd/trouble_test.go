@@ -45,7 +45,7 @@ func TestARuleInTroubleIsMarkedInTheCharterAndCountedInTheStatus(t *testing.T) {
 	resp.Body.Close()
 
 	var listing string
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if listing = charterListing(t, ts.URL); strings.Contains(listing, "trouble:") {
 			break

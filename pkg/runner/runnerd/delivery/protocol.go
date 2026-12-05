@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // Request / Reply are the whole protocol, and each op is an act the runner performs for the
@@ -267,7 +268,29 @@ func (r *rights) take(n int) ([]*os.File, error) {
 		}
 		files = append(files, os.NewFile(uintptr(fd), "stream"))
 	}
+	// THE RECEIPT: one byte on the last descriptor, which says this side holds them all. The
+	// sender keeps its own copies open until it reads it (streamTaken). On macOS a socket whose
+	// sender closes its copy while the receiver is taking it reads end-of-file from then on,
+	// its peer open or not; Linux has no such window. Nothing is done about a write that
+	// fails: the sender then gives the hand-off up, which is right for an end that is gone.
+	_, _ = files[len(files)-1].Write([]byte{0})
 	return files, nil
+}
+
+// streamTakenWait bounds the sender's wait for the receipt of a stream frame's descriptors.
+const streamTakenWait = 10 * time.Second
+
+// streamTaken waits for the receipt (take) on near, the sender's end of the pair whose far end
+// was the last descriptor sent. Until it returns nil the sender closes none of what it sent.
+func streamTaken(near net.Conn) error {
+	if err := near.SetReadDeadline(time.Now().Add(streamTakenWait)); err != nil {
+		return err
+	}
+	var b [1]byte
+	if _, err := io.ReadFull(near, b[:]); err != nil {
+		return fmt.Errorf("the task did not say it holds the descriptors: %w", err)
+	}
+	return near.SetReadDeadline(time.Time{})
 }
 
 // unclaimed is whether a batch came with bytes read wholly before a frame starting at start,

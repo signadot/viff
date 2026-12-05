@@ -54,7 +54,6 @@ define:
   out: .[nullable(viff-iod-out)]
   owns: .[array(viff-iod-own)]
   root: .[string]
-  scope: .[string]
   url: .[string]
 signature:
   name: viff-installed-iod
@@ -93,7 +92,6 @@ define:
   report: .[nullable(viff-iod-report)]
   root: .[string]
   running: .[nullable(bool)]
-  scope: .[string]
   unreadable: .[string]
   url: .[string]
   warning: .[string]

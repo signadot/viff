@@ -60,7 +60,31 @@ func (noopExec) Execute(_ context.Context, tu task.ToolUse) (task.StepResult, []
 // sayServer hosts tasks driven as the prompt says: `talk` a conversation of many slow steps,
 // `mute` many slow steps and no conversation, `turn` a conversation that goes quiet at once.
 func sayServer(t *testing.T) (*Server, *httptest.Server) {
+	srv, ts, _ := sayServerHeld(t)
+	return srv, ts
+}
+
+// heldDriver takes steps until its channel is closed, and then ends.
+type heldDriver struct{ ends <-chan struct{} }
+
+func (d heldDriver) Next(ctx context.Context, _ task.StepResult) (task.ToolUse, bool, error) {
+	select {
+	case <-d.ends:
+		return task.ToolUse{}, false, nil
+	case <-time.After(20 * time.Millisecond):
+		return task.ToolUse{Name: "noop"}, true, nil
+	case <-ctx.Done():
+		return task.ToolUse{}, false, ctx.Err()
+	}
+}
+
+// sayServerHeld is sayServer, and what lets a task spawned with the prompt "held" end: it runs
+// until that is called, and at the latest until the test is over.
+func sayServerHeld(t *testing.T) (*Server, *httptest.Server, func()) {
 	t.Helper()
+	heldEnds := make(chan struct{})
+	end := sync.OnceFunc(func() { close(heldEnds) })
+	t.Cleanup(end)
 	build := func(l runner.Launch, reg *task.Registry) *task.Task {
 		var d task.Driver
 		switch l.Prompt {
@@ -68,6 +92,10 @@ func sayServer(t *testing.T) (*Server, *httptest.Server) {
 			d = talkingDriver{&slowDriver{steps: 200}}
 		case "turn":
 			d = talkingDriver{&slowDriver{}}
+		case "held":
+			// Runs until the test lets it end, so words said to it are said while it runs
+			// however long the saying takes.
+			d = heldDriver{heldEnds}
 		default:
 			d = &slowDriver{steps: 10}
 		}
@@ -82,7 +110,7 @@ func sayServer(t *testing.T) (*Server, *httptest.Server) {
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return srv, ts
+	return srv, ts, end
 }
 
 func spawnSaying(t *testing.T, url, as, id, prompt string, converse bool) {
@@ -110,7 +138,7 @@ func sayTo(t *testing.T, url, as, id, words string) string {
 
 func waitAsk(t *testing.T, srv *Server, id, status string) entity.Payload {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok && entity.Str(e.Payload, "status") == status {
 			return e.Payload
@@ -144,7 +172,7 @@ func TestWordsToATaskWaitingOnYourTurnAnswerIt(t *testing.T) {
 	srv, ts := sayServer(t)
 	const alice = "user:alice@example.com"
 	spawnSaying(t, ts.URL, alice, "run-turn", "turn", true)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for srv.turnOf("run-turn") == "" && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -164,14 +192,15 @@ func TestWordsToATaskWaitingOnYourTurnAnswerIt(t *testing.T) {
 
 // Words a task never takes — it holds no conversation — are withdrawn when it ends, saying so.
 func TestWordsATaskEndsWithoutHearingAreWithdrawn(t *testing.T) {
-	srv, ts := sayServer(t)
+	srv, ts, end := sayServerHeld(t)
 	const alice = "user:alice@example.com"
-	spawnSaying(t, ts.URL, alice, "run-mute", "mute", false)
+	spawnSaying(t, ts.URL, alice, "run-mute", "held", false)
 	id := sayTo(t, ts.URL, alice, "run-mute", "anyone there?")
 	// While it waits, it is no person's to answer, and not on the docket.
 	if docket := bodyOf(t, getAs(t, alice, ts.URL+"/asks?all=true")); strings.Contains(docket, "anyone there?") {
 		t.Fatalf("words to a task are on the docket: %s", docket)
 	}
+	end()
 	rec := waitAsk(t, srv, id, mirror.QuestionOrphaned)
 	if !strings.Contains(entity.Str(rec, "why"), "before it heard this") {
 		t.Fatalf("the unheard say does not say why: %s", fmtPayload(rec))
@@ -211,7 +240,7 @@ func TestWordsToAFlowAreAnAskToEachTask(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("flow say: %s: %s", resp.Status, bodyOf(t, resp))
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		for _, e := range entity.Below(srv.Store, mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem) {
 			if mirror.TaskTo(e.Payload) == "run-flow" && entity.Str(e.Payload, "answer") == mirror.Heard {

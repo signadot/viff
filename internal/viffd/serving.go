@@ -65,12 +65,12 @@ func (s *Server) servedAsks(w http.ResponseWriter, r *http.Request) {
 			http.StatusForbidden)
 		return
 	}
-	res, found := resolver.Find(s.scopedStore(r), ref.String())
+	res, found := resolver.Find(s.storeFor(r), ref.String())
 	if !found {
 		http.Error(w, fmt.Sprintf("no resolver %s", ref), http.StatusNotFound)
 		return
 	}
-	ents, err := pendingQuestionsErr(s.scopedStore(r))
+	ents, err := pendingQuestionsErr(s.storeFor(r))
 	if unreadable(w, r, err) {
 		return
 	}
@@ -221,7 +221,7 @@ func (s *Server) servedFor(principal string, p entity.Payload) (string, error) {
 // askServed is GET /asks/{id}/served: which resolver serves the ask for the caller, if any. Asked
 // of an ask the caller may read.
 func (s *Server) askServed(w http.ResponseWriter, r *http.Request) {
-	e, found, err := s.scopedStore(r).Get(mirror.AskRef(r.PathValue("id")))
+	e, found, err := s.storeFor(r).Get(mirror.AskRef(r.PathValue("id")))
 	if refused(w, err) {
 		return
 	} else if err != nil {

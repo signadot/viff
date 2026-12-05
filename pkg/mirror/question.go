@@ -488,6 +488,18 @@ const (
 // knowing the shape of a Go struct, and the three lists are what a gate predicate already
 // speaks in (`GateMatch.Verbs`, `.Resources`, `.Paths`).
 func PostQuestion(store entity.Store, p task.Pending, taskID string) (posed bool) {
+	return postQuestion(store, p, taskID, "")
+}
+
+// PostFiringQuestion publishes the ask a firing obligation record poses, with the firing on it
+// (FiringField) in the write that poses it. Nothing waits on such an ask in memory, so the field
+// is what an answer finds it by: written after, an answer that arrives between the two writes
+// finds a pending question that nobody is waiting on, and is told there is none.
+func PostFiringQuestion(store entity.Store, p task.Pending, firing string) (posed bool) {
+	return postQuestion(store, p, "", firing)
+}
+
+func postQuestion(store entity.Store, p task.Pending, taskID, firing string) (posed bool) {
 	q := p.Question
 	rec := entity.Obj{
 		"id":      q.ID,
@@ -500,6 +512,9 @@ func PostQuestion(store entity.Store, p task.Pending, taskID string) (posed bool
 		rec[FromField] = FromTask(taskID)
 	case q.Origin != "":
 		rec[FromField] = FromRule(q.Origin, q.At)
+	}
+	if firing != "" {
+		rec[FiringField] = firing
 	}
 	// Which edit of a person's ask this is, where it is one: what an answer names (Tally).
 	if q.Edit != 0 {
@@ -1389,4 +1404,26 @@ func ownerOnRecord(store entity.Store, ref entity.Ref) (string, error) {
 		return "", err
 	}
 	return entity.Str(rec.Payload, entity.OwnerField), nil
+}
+
+// FiringField is, on a rule's ask, the firing obligation record that poses it: the ask of a
+// firing no process waits on, whose answer the record is read for.
+const FiringField = "firing"
+
+// SettleFiringAsk settles an ask that a firing obligation record poses, in one conditional
+// write: the resolution as its claim (`followed`) and the account of it (`status: answered`,
+// the verdict, who and when) together, if the ask is pending and no claim stands. Nothing
+// waits on such an ask in memory, so there is no delivery to make after the claim: whoever
+// walks the firing reads the claim. It reports whether the write landed; where it did not, the
+// ask was withdrawn, or another answer settled it.
+func SettleFiringAsk(store entity.Store, id string, res task.Resolution, now time.Time) (bool, error) {
+	ref := QuestionRef(id)
+	open := entity.Val("followed").WithTag("!not.has-path")
+	rec := answerRecord(res)
+	rec["followed"] = ClaimRecord(res, now)
+	landed, _, err := store.Write(entity.Write{
+		At: ref.At(), Value: rec.Payload(),
+		When: []entity.Require{{Pattern: entity.Obj{"status": QuestionPending}.Payload()}, {Pattern: open}},
+	})
+	return landed, err
 }

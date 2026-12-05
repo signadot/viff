@@ -162,12 +162,11 @@ func TestAPruneLeavesWhatTheDirectoryHolds(t *testing.T) {
 	}
 }
 
-// A REFUSED PRUNE PUTS BACK WHAT IT TOOK OUT OF THE PACKAGES IT KEEPS, as well as the installs. The
-// file keeps a rule that derives into a level it leaves out, so the level refuses to go — after
-// the rule the file also left out has gone — and the request is refused: that rule still stands.
-// The package with no file was uninstalled ahead of the install, which is not undone, and the
-// refusal names it.
-func TestARefusedPrunePutsBackWhatItRemoved(t *testing.T) {
+// A REFUSED PRUNE CHANGES NOTHING: a pruning request is one step, as any charter request is. The
+// file keeps a rule that derives into a level it leaves out, so the request is refused, and
+// what it would have taken out stands: the rule and the level of the package it keeps, its
+// schedule, and the package it has no file for.
+func TestARefusedPruneChangesNothing(t *testing.T) {
 	serve(t)
 	first := writeTree(t, map[string]string{
 		"keep.tony": keepFile,
@@ -185,8 +184,8 @@ func TestARefusedPrunePutsBackWhatItRemoved(t *testing.T) {
 	if err == nil {
 		t.Fatal("a prune taking out a level a kept rule derives into was accepted")
 	}
-	if !strings.Contains(err.Error(), "sync.gone") || !strings.Contains(err.Error(), "uninstalled") {
-		t.Errorf("the refusal does not say the package the prune leaves out was uninstalled: %v", err)
+	if !strings.Contains(err.Error(), "nothing was installed") || strings.Contains(err.Error(), "uninstalled") {
+		t.Errorf("the refusal does not say that nothing was done: %v", err)
 	}
 	got, err := runCLI(t, "charter", "sync", "keep")
 	if err != nil {
@@ -197,8 +196,8 @@ func TestARefusedPrunePutsBackWhatItRemoved(t *testing.T) {
 			t.Errorf("a refused prune left %q out:\n%s", want, got)
 		}
 	}
-	if got, _ := runCLI(t, "charter", "sync", "gone"); strings.Contains(got, "name: mark") {
-		t.Errorf("the package the prune leaves out stands after the prune uninstalled it:\n%s", got)
+	if got, _ := runCLI(t, "charter", "sync", "gone"); !strings.Contains(got, "name: mark") {
+		t.Errorf("a refused prune uninstalled the package it leaves out:\n%s", got)
 	}
 }
 

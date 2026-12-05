@@ -6,7 +6,7 @@ package suspend
 // launch is parked. docs/control.md describes it, and docs/control.md#suspending says what it
 // does to rules; this file is the record and the table an engine asks.
 //
-// The table is one per scope and written by one writer — the route that also writes the store,
+// The table is written by one writer — the route that also writes the store,
 // in the same order — so it is never fed by a watch that could race that writer.
 
 import (
@@ -42,7 +42,7 @@ func Is(r entity.Ref) bool {
 	return r.ChildOf(entity.ViffRoot, charter.System, charter.SuspensionKind)
 }
 
-// Suspension is one record: what it covers, the scope it was made in, and who holds it.
+// Suspension is one record: what it covers, and who holds it.
 type Suspension struct {
 	// Charter is an installed charter's address, "" for baseline's, or Every for every charter.
 	Charter string
@@ -53,8 +53,6 @@ type Suspension struct {
 	// Subject is the path the suspension holds work about, as a rule's subject is a path: a
 	// segment of Every reaches any name there. `*` is the path every address is under.
 	Subject string
-	// Scope is the scope the suspension was made in, "" for baseline, as a rule record's.
-	Scope string
 	// Held is who holds it, by principal. A suspension stands while anybody does.
 	Held map[string]Holder
 
@@ -70,7 +68,31 @@ type Holder struct {
 	Why        string
 	Since      string
 	Occurrence int64
+	// Rules is the rules this holder's hold is on, each by its key (RuleKey), in order: the
+	// rules the suspension's charter side named that stood when the hold was submitted and
+	// that the holder might then suspend. A server that runs rules as records writes it, and
+	// its reconciler reads nothing else of the charter side (Lists): a rule installed later
+	// is not held, and nobody's permission is asked again. nil on a hold written without it.
+	Rules []string
 }
+
+// RuleKey names a rule for a holder's list: its charter's address and its name. A new revision
+// of the rule has the same key.
+func RuleKey(at, rule string) string { return at + ids.AtSep + rule }
+
+// Lists reports whether some holder's hold is on the rule (Holder.Rules).
+func (s Suspension) Lists(at, rule string) bool {
+	key := RuleKey(at, rule)
+	for _, h := range s.Held {
+		if slices.Contains(h.Rules, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// SubjectMatch is the subjects the suspension names, as a selector.
+func (s Suspension) SubjectMatch() match.Match { return s.subjectM }
 
 // NewSuspension reads the parts of a suspension into their one spelling, so two spellings of one
 // address are one record: addresses are parsed and rendered by segment, never compared as
@@ -185,9 +207,6 @@ func (s Suspension) Payload() entity.Payload {
 	if s.Recursive {
 		p["recursive"] = true
 	}
-	if s.Scope != "" {
-		p[charter.ScopeField] = s.Scope
-	}
 	held := entity.Obj{}
 	for who, h := range s.Held {
 		held[who] = h.payload()
@@ -200,6 +219,13 @@ func (h Holder) payload() entity.Payload {
 	o := entity.Obj{"why": h.Why, "since": h.Since}
 	if h.Occurrence != 0 {
 		o["occurrence"] = h.Occurrence
+	}
+	if h.Rules != nil {
+		rules := make([]any, len(h.Rules))
+		for i, r := range h.Rules {
+			rules[i] = r
+		}
+		o["rules"] = rules
 	}
 	return o.Payload()
 }
@@ -214,11 +240,19 @@ func Of(p entity.Payload) (Suspension, error) {
 	if err != nil {
 		return Suspension{}, err
 	}
-	s.Scope = entity.Str(p, charter.ScopeField)
 	s.Held = map[string]Holder{}
 	for who, h := range entity.Fields(entity.Get(p, "held")) {
-		s.Held[who] = Holder{Why: entity.Str(h, "why"), Since: entity.Str(h, "since"),
+		hold := Holder{Why: entity.Str(h, "why"), Since: entity.Str(h, "since"),
 			Occurrence: mirror.OccurrenceOf(h)}
+		if list := ir.Uncomment(entity.Get(h, "rules")); list != nil && list.Type == ir.ArrayType {
+			hold.Rules = []string{}
+			for _, v := range list.Values {
+				if v != nil && v.Type == ir.StringType {
+					hold.Rules = append(hold.Rules, v.String)
+				}
+			}
+		}
+		s.Held[who] = hold
 	}
 	return s, nil
 }
@@ -359,7 +393,7 @@ func ParseCharterFlag(s string) (charter, rule string) {
 	return s, Every
 }
 
-// Suspensions is one scope's table: the suspensions in force, held in memory and written only by
+// Suspensions is the table: the suspensions in force, held in memory and written only by
 // the route that writes their records. Until it has loaded it answers suspended for everything,
 // since a table that failed open on a restart would resume what somebody stopped on purpose.
 type Table struct {
@@ -398,19 +432,7 @@ func (t *Table) Attach(l Listener) {
 	t.mu.Unlock()
 }
 
-// Detach drops an engine from the table, when the engine stops.
-func (t *Table) Detach(e Listener) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for i, x := range t.engines {
-		if x == e {
-			t.engines = append(t.engines[:i], t.engines[i+1:]...)
-			return
-		}
-	}
-}
-
-// Load fills the table from the records its scope's store holds, and marks it loaded.
+// Load fills the table from the records the store holds, and marks it loaded.
 func (t *Table) Load(records []Suspension) {
 	t.mu.Lock()
 	for _, s := range records {

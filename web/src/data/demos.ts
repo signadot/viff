@@ -50,15 +50,6 @@ export const demos: Record<string, Demo> = {
       { t: 'fix-ci.a91   done · checks green', c: 'ok' },
     ],
   },
-  'reference/scopes': {
-    title: 'viff data -scope',
-    lines: [
-      { t: "viff data -scope try acme pr 1 --put '{stage: open}'", c: 'p' },
-      { t: "→ written in scope 'try' · baseline untouched", c: 'dim' },
-      { t: 'viff watch -scope try', c: 'p' },
-      { t: '● the rule fires in the scope only', c: 'ok' },
-    ],
-  },
   'reference/mcp': {
     title: 'viff mcp',
     lines: [

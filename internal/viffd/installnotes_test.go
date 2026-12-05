@@ -54,49 +54,6 @@ func charterListing(t *testing.T, url string) string {
 	return string(raw)
 }
 
-// A rule naming a stratum that is not installed is held, and the install SAYS so to whoever
-// sent it: it is counted out of the rules installed, named with the stratum it waits for, and
-// listed in the charter marked held. A misspelled `stratum:` is this, and it read "installed 1".
-func TestAHeldRuleIsSaidToItsInstaller(t *testing.T) {
-	srv := testServer(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	got := installFile(t, ts.URL, `{
-		name: waits,
-		stratum: sdcl,
-		condition: {subject: {path: "demo.pr.*", value: {stage: open}}},
-		action: {patch: {stage: reviewed}},
-	}`)
-	if len(got) != 1 {
-		t.Fatalf("answer = %v, want one package", got)
-	}
-	if n := count(got[0]["rules"]); n != 0 {
-		t.Errorf("rules = %d, want 0: the one rule is held and can fire on nothing", n)
-	}
-	held, _ := got[0]["held"].([]any)
-	if len(held) != 1 {
-		t.Fatalf("held = %v, want the rule named", got[0]["held"])
-	}
-	if h, _ := held[0].(map[string]any); h["rule"] != "waits" || h["waits"] != "waiting for stratum sdcl" || h["arming"] != nil {
-		t.Errorf("held = %v, want rule waits, waiting for stratum sdcl, and not arming", held[0])
-	}
-	if listing := charterListing(t, ts.URL); !strings.Contains(listing, "name: waits") ||
-		!strings.Contains(listing, `held: "waiting for stratum sdcl"`) {
-		t.Errorf("the charter does not list the held rule as held:\n%s", listing)
-	}
-
-	// The stratum arrives: the rule installs, and is listed as any other.
-	got = installFile(t, ts.URL, `{name: sdcl, level: 0, match: "demo"}`)
-	if got[0]["held"] != nil {
-		t.Errorf("installing the stratum: held = %v", got[0]["held"])
-	}
-	if listing := charterListing(t, ts.URL); !strings.Contains(listing, "name: waits") ||
-		strings.Contains(listing, "held:") {
-		t.Errorf("the rule is still listed as held once its stratum is in:\n%s", listing)
-	}
-}
-
 // A file that carries a rule and the stratum it names holds nothing: what the author is told is
 // how things stand when the install ends.
 func TestARuleWhoseStratumIsInTheFileIsNotHeld(t *testing.T) {

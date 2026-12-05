@@ -2201,6 +2201,11 @@ func (s *AskRecord) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["posedCursor"] = ir.FromInt(int64(s.PosedCursor))
 	}
 
+	// Field: Firing
+	if s.Firing != "" {
+		irMap["firing"] = ir.FromString(string(s.Firing))
+	}
+
 	// Field: Suspended
 	if s.Suspended {
 		irMap["suspended"] = ir.FromBool(bool(s.Suspended))
@@ -2580,6 +2585,12 @@ func (s *AskRecord) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected number, got %v", "posedCursor", fieldNodeUnwrapped.Type)
 			}
 			s.PosedCursor = int64(*fieldNodeUnwrapped.Int64)
+		case "firing":
+			// Field: Firing
+			if fieldNodeUnwrapped.Type != ir.StringType {
+				return fmt.Errorf("field %q: expected string, got %v", "firing", fieldNodeUnwrapped.Type)
+			}
+			s.Firing = string(fieldNodeUnwrapped.String)
 		case "suspended":
 			// Field: Suspended
 			if fieldNodeUnwrapped.Type != ir.BoolType {
@@ -2956,6 +2967,11 @@ func (s *AskRow) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 	// Field: PosedCursor
 	if s.PosedCursor != 0 {
 		irMap["posedCursor"] = ir.FromInt(int64(s.PosedCursor))
+	}
+
+	// Field: Firing
+	if s.Firing != "" {
+		irMap["firing"] = ir.FromString(string(s.Firing))
 	}
 
 	// Field: Suspended
@@ -3342,6 +3358,12 @@ func (s *AskRow) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected number, got %v", "posedCursor", fieldNodeUnwrapped.Type)
 			}
 			s.PosedCursor = int64(*fieldNodeUnwrapped.Int64)
+		case "firing":
+			// Field: Firing
+			if fieldNodeUnwrapped.Type != ir.StringType {
+				return fmt.Errorf("field %q: expected string, got %v", "firing", fieldNodeUnwrapped.Type)
+			}
+			s.Firing = string(fieldNodeUnwrapped.String)
 		case "suspended":
 			// Field: Suspended
 			if fieldNodeUnwrapped.Type != ir.BoolType {
@@ -3724,6 +3746,11 @@ func (s *DocketRow) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 	// Field: PosedCursor
 	if s.PosedCursor != 0 {
 		irMap["posedCursor"] = ir.FromInt(int64(s.PosedCursor))
+	}
+
+	// Field: Firing
+	if s.Firing != "" {
+		irMap["firing"] = ir.FromString(string(s.Firing))
 	}
 
 	// Field: Suspended
@@ -4118,6 +4145,12 @@ func (s *DocketRow) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected number, got %v", "posedCursor", fieldNodeUnwrapped.Type)
 			}
 			s.PosedCursor = int64(*fieldNodeUnwrapped.Int64)
+		case "firing":
+			// Field: Firing
+			if fieldNodeUnwrapped.Type != ir.StringType {
+				return fmt.Errorf("field %q: expected string, got %v", "firing", fieldNodeUnwrapped.Type)
+			}
+			s.Firing = string(fieldNodeUnwrapped.String)
 		case "suspended":
 			// Field: Suspended
 			if fieldNodeUnwrapped.Type != ir.BoolType {
@@ -7537,11 +7570,6 @@ func (s *FlowRow) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["subject"] = ir.FromString(string(s.Subject))
 	}
 
-	// Field: Scope
-	if s.Scope != "" {
-		irMap["scope"] = ir.FromString(string(s.Scope))
-	}
-
 	// Field: HeldBy
 	if len(s.HeldBy) > 0 {
 		slice := make([]*ir.Node, len(s.HeldBy))
@@ -7656,12 +7684,6 @@ func (s *FlowRow) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected string, got %v", "subject", fieldNodeUnwrapped.Type)
 			}
 			s.Subject = string(fieldNodeUnwrapped.String)
-		case "scope":
-			// Field: Scope
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "scope", fieldNodeUnwrapped.Type)
-			}
-			s.Scope = string(fieldNodeUnwrapped.String)
 		case "heldBy":
 			// Field: HeldBy
 			if fieldNodeUnwrapped.Type == ir.ArrayType {

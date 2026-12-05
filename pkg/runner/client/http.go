@@ -115,7 +115,7 @@ func (p *httpRunner) Ref() string { return p.base }
 // It returns an error because nil could not carry one. It used to report nil for a runner with
 // no tasks, for one that answered 500, and for one that never answered at all — and the
 // comment here claimed the mirror covered the difference. It does not: viffd reads the mirror
-// as a scope-membership FILTER over what the runner reported, not as a fallback source, so an
+// as a FILTER over what the runner reported, not as a fallback source, so an
 // unreachable runner's tasks were absent from the list and the response was a clean 200
 // that was simply short. The same shape as the discarded launch status above, on the read plane
 // (git-issue 6mnmxj6mh12krz3ae1n0).

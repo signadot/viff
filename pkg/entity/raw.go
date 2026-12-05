@@ -229,9 +229,9 @@ func compose(head, tag string) string {
 // accepted, and gone. Same for `!get-path` and `!list-path`, which answer with a value read from
 // somewhere else and therefore answer differently against a base that has moved.
 //
-// So the storage vocabulary is asked as well, and it is the substrate's own: logd holds a SCOPED
-// write to it (tx.checkStorableInScope) and lets a baseline write past, so a baseline write is
-// exactly the case nothing else covers. Asking both keeps the viff-specific message — with its
+// So the storage vocabulary is asked as well, and it is the substrate's own: logd holds a write in
+// one of its own scopes to it (tx.checkStorableInScope) and lets any other past, and viff
+// writes in none, so viff's writes are exactly the case nothing else covers. Asking both keeps the viff-specific message — with its
 // AsData/Raw hint — for the operators it already named, and adds the ones whose IsPatch says
 // yes while the store says no.
 func CheckPatchable(p Payload) error {

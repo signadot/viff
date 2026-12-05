@@ -396,12 +396,11 @@ func (s *Server) describeAgain(store entity.Store, e api.Runner, tries int) (api
 		if err := writeDescribed(store, e.Name, desc); err != nil {
 			return out, http.StatusInternalServerError, err
 		}
-		s.offersChanged()
+		go s.installWaitingSystemCharters()
 	case client.Unverified:
 		if err := removeDescribed(store, e.Name); err != nil {
 			return out, http.StatusInternalServerError, err
 		}
-		s.kickEngines() // what it offered is gone, and a pass says so to the rules that spawned on it
 	}
 	return out, http.StatusOK, nil
 }
@@ -426,8 +425,7 @@ func (s *Server) relayTask(e api.Runner, presented, id string) (principal, provi
 		return "", "", "", turnAway(http.StatusForbidden, "runner %s carries a request for task %s, and "+
 			why, append([]any{e.Principal(), id}, args...)...)
 	}
-	scope, _ := s.hostedScope(id)
-	store := entity.As(s.storeForScope(scope), entity.SystemMirror)
+	store := entity.As(s.Store, entity.SystemMirror)
 	ref := mirror.Ref(id)
 	rec, ok, err := store.Get(ref)
 	if err != nil {

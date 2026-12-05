@@ -5,71 +5,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.viff.dev/viff/internal/trigger/action"
-	"go.viff.dev/viff/internal/trigger/condition"
-	"go.viff.dev/viff/internal/trigger/rules"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	"go.viff.dev/viff/pkg/mirror"
 )
-
-// /status summarizes the running viff instance: it reports the store revision and live
-// counts, which move as the viff instance is driven.
-func TestStatus(t *testing.T) {
-	srv := testServer(t) // no daemons needed
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	get := func() map[string]any {
-		t.Helper()
-		resp, err := http.Get(ts.URL + "/status")
-		if err != nil {
-			t.Fatalf("status: %v", err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status = %d", resp.StatusCode)
-		}
-		var m map[string]any
-		decodeResp(t, resp, &m)
-		return m
-	}
-
-	m := get()
-	for _, k := range []string{"storeRev", "flows", "gates", "tasks", "fired"} {
-		if _, ok := m[k]; !ok {
-			t.Fatalf("status missing %q: %v", k, m)
-		}
-	}
-	// THE CHARTER IS COUNTED WHERE IT IS INSTALLED, not once at the top. A top-level `rules`
-	// counted BASELINE's alone while every number beside it counts the whole viff instance, so a viff instance
-	// whose program is packaged reported none.
-	if n := charterCount(t, m, "rules"); n != 0 {
-		t.Fatalf("charter rules = %v, want 0 on a fresh viff instance", n)
-	}
-
-	// Install a trigger and write an entity; the counts move.
-	if err := srv.Eng.AddTrigger(rules.Trigger{
-		Name:      "t",
-		Condition: condition.Condition{Subject: matchAt("demo.*.*", nil)},
-		// A rule must have an action (git-issue b2g9hsnfh12ks5vqg9n0). What it writes is not
-		// what this counts — the counts on /status are.
-		Action: action.Action{Patch: entity.Obj{"seen": true}.Payload()},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	entitytest.Set(t, srv.Store, entity.RefAt("demo", "x", "1"), entity.Obj{"k": "v"}.Payload())
-
-	m = get()
-	if n := charterCount(t, m, "rules"); n != 1 {
-		t.Fatalf("charter rules = %v, want 1 after install", n)
-	}
-	if rev, _ := codec.AsInt64(m["storeRev"]); rev < 1 {
-		t.Fatalf("storeRev = %v, want >= 1 after a Put", rev)
-	}
-}
 
 // Status names the installed sources. This is the one line that says a source is REGISTERED:
 // every counter above it moves on what viff was already given, so a viff instance whose source was
@@ -232,10 +173,6 @@ func TestStatusFiredCountsEveryEngine(t *testing.T) {
 		return ok && entity.Str(e.Payload, "saw") == "yes"
 	})
 
-	// Baseline holds no rule and has fired at nothing, which is the reading this replaces.
-	if n := srv.Eng.Fired(); n != 0 {
-		t.Fatalf("baseline fired %d times over a charter it does not hold", n)
-	}
 	if n := fired(); n < 1 {
 		t.Fatalf("fired = %d over a package whose rule has acted", n)
 	}

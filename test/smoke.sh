@@ -214,23 +214,6 @@ haskv "$(curl -s -H 'Accept: application/json, application/tony;q=0.5' \
 	"http://$ADDR/entity?at=demo.pr.1")" stage open || die "a mixed Accept did not negotiate"
 ok "the wire negotiates (Accept honored, json refused with 406)"
 
-# ── scope: copy-on-write isolation (docd overlays) ───────────────────────────
-# Note: a scope created here is not torn down — there is no general scope teardown yet, only
-# connect's. The throwaway data dir reclaims the overlay. See docs/scope-lifecycle.md.
-step "scope isolation (--scope)"
-SC="iso$$"
-v --scope "$SC" data demo pr 9 --put '{"stage":"scoped-only"}' >/dev/null || die "scoped data --put failed"
-has "$(v --scope "$SC" data demo pr 9)" 'scoped-only' || die "scope does not see its own write"
-ok "scoped write visible inside scope $SC"
-# the overlay must not leak into the baseline
-if has "$(v data demo pr 9 2>/dev/null || true)" 'scoped-only'; then
-	die "scoped write leaked into the baseline"
-fi
-ok "scoped write invisible in the baseline (isolation)"
-# ...but a baseline entity IS visible from within the scope (copy-on-write read-through)
-haskv "$(v --scope "$SC" data demo pr 1)" stage open || die "scope cannot read the baseline (no read-through)"
-ok "baseline entity readable from the scope (read-through)"
-
 # ── reactive core: a non-gated trigger auto-advances its subject ─────────────
 step "charter -a + drive (reactive core)"
 # The charter below is written in JSON — still accepted, and this is the check that says
@@ -696,19 +679,6 @@ for prompt in explain-charter why-not; do
 done
 ok "prompts/list names explain-charter and why-not"
 
-# ── scopes: a scoped write is the scope, and a scope owns only what it creates ───────
-step "scopes"
-SCOPE="smoke$$"
-v --scope "$SCOPE" data smokescope x 1 --put '{k: v}' >/dev/null || die "a scoped --put failed"
-haskv "$(v --scope "$SCOPE" data smokescope x 1)" k v || die "the scope does not read its own write"
-v data smokescope x 1 >/dev/null 2>&1 && die "a scoped write is visible from baseline"
-ok "a write under --scope $SCOPE lands in the scope and not in baseline"
-# A suspension is a control write, and a scope owns what it creates: from the scope, baseline's
-# package is refused with the sentence every control write refuses in.
-out=$(v --scope "$SCOPE" flow suspend --charter smoke-susp --why "not mine" 2>&1) && die "a scope suspended baseline's package: $out"
-has "$out" "baseline's" || die "the scope's refusal does not say whose the charter is: $out"
-ok "--scope $SCOPE suspend of baseline's package is refused, naming baseline"
-
 # ── status ───────────────────────────────────────────────────────────────────
 step "status"
 # `rules` is inside the charter census now — counted where each charter is, since the top-level
@@ -758,7 +728,14 @@ rules:
     patch:
       stage: awaiting-approval
 TONY
-v charter -a --file "$tmp/strata.tony" >/dev/null || die "mixed strata+rules charter did not install"
+# A LEVEL IS THE ADDRESS'S OWNER'S TO ADD, as it is to change or remove: it is part of the charter
+# at that address, which has one owner, and at the root that is the admin. So the file is refused
+# whole for somebody else, and installs for the owner.
+out=$(v charter -a --file "$tmp/strata.tony" 2>&1) && die "a level was added at the root by one who does not own it: $out"
+has "$out" "needs owner" || die "the refusal of a level added by a non-owner does not say what it needs: $out"
+has "$(v charter)" 'smoke-sdlc' && die "a refused charter left its ordering behind"
+ok "a level at the root is refused to one who does not own it, and nothing installs"
+VIFF_USER=user:admin@viff v charter -a --file "$tmp/strata.tony" >/dev/null || die "mixed strata+rules charter did not install"
 has "$(v charter)" 'smoke-sdlc' || die "the ordering did not install"
 ok "one file installs strata and rules, strata first"
 
@@ -813,7 +790,7 @@ v charter -a -f - >/dev/null 2>&1 <<'TONY' && die "a derive that does not climb 
         a: 1
 TONY
 ok "a derive landing at or below its own level is refused at install"
-v charter -r strata smoke-observe >/dev/null 2>&1 && die "removed a stratum still holding rules"
+VIFF_USER=user:admin@viff v charter -r strata smoke-observe >/dev/null 2>&1 && die "removed a stratum still holding rules"
 ok "removing a stratum with rules in it is refused"
 
 # ── restart: the charter is durable ──────────────────────────────────────────

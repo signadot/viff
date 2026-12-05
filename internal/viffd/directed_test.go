@@ -16,16 +16,30 @@ import (
 	"go.viff.dev/viff/pkg/mirror"
 )
 
+// ruleQuestion is the id of the pending ask a rule's gate put about a subject, read from the
+// asks' records.
+func ruleQuestion(srv *Server, rule, subject string) (string, bool) {
+	ents, err := entity.BelowErr(entity.As(srv.Store, entity.SystemDefault), nil, 1, entity.ViffRoot, mirror.AskSystem)
+	if err != nil {
+		return "", false
+	}
+	for _, e := range ents {
+		if entity.Str(entity.Get(e.Payload, mirror.FromField), "rule") == rule && entity.Str(e.Payload, "subject") == subject &&
+			entity.Str(e.Payload, "status") == mirror.QuestionPending {
+			return e.Ref.Name(), true
+		}
+	}
+	return "", false
+}
+
 // waitRuleQuestion waits for the rule's pending question about a subject, and for its record.
 func waitRuleQuestion(t *testing.T, srv *Server, rule, subject string) string {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
-		for _, p := range srv.Reg.Pending() {
-			if p.Question.Origin == rule && p.Question.Subject == subject {
-				if _, ok, _ := srv.Store.Get(entity.PermsRef(mirror.QuestionRef(p.Question.ID))); ok {
-					return p.Question.ID
-				}
+		if id, ok := ruleQuestion(srv, rule, subject); ok {
+			if _, ok, _ := srv.Store.Get(entity.PermsRef(mirror.QuestionRef(id))); ok {
+				return id
 			}
 		}
 		select {
@@ -191,12 +205,10 @@ func TestAQuestionIsNotAnswerableBeforeItIsPosed(t *testing.T) {
 	}
 	// The registry alone, with no wait for the store: the earliest an answer can be sent.
 	raised := func(subject string) string {
-		deadline := time.After(3 * time.Second)
+		deadline := time.After(waitLong)
 		for {
-			for _, p := range srv.Reg.Pending() {
-				if p.Question.Origin == "window-ask" && p.Question.Subject == subject {
-					return p.Question.ID
-				}
+			if id, ok := ruleQuestion(srv, "window-ask", subject); ok {
+				return id
 			}
 			select {
 			case <-deadline:

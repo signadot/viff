@@ -35,7 +35,7 @@ func expiryOf(t *testing.T, srv *Server, ref entity.Ref) time.Time {
 // is armed by the watch that sees the expiry written, and a loaded suite delays that watch.
 func gone(t *testing.T, srv *Server, ref entity.Ref) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		if _, ok, _ := srv.Store.Get(ref); !ok {
 			return
@@ -207,7 +207,7 @@ func TestAGateFiredAgainIsANewAsk(t *testing.T) {
 	}
 
 	// Fired again, as a rule does when its latch is taken off.
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); ; time.Sleep(20 * time.Millisecond) {
 		if e, _, _ := srv.Store.Get(pr); entity.Get(e.Payload, "landed") != nil {
 			break
 		}
@@ -252,7 +252,7 @@ func TestASuspendedAskIsKeptPastItsKeep(t *testing.T) {
 	entitytest.Set(t, asTester(srv), subject, entity.Obj{"stage": "open"}.Payload())
 	id := waitRuleQuestion(t, srv, "ship", subject.String())
 	ref := mirror.QuestionRef(id)
-	if code, _, msg := suspendAs(t, ts, "suspend", "", "", api.FlowSelect{Charter: "*", Subject: subject.String(), Why: "hold it"}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "suspend", "", api.FlowSelect{Charter: "*", Subject: subject.String(), Why: "hold it"}); code != http.StatusOK {
 		t.Fatalf("suspend = %d %s", code, msg)
 	}
 	rec := waitQuestionStatus(t, srv, id, mirror.QuestionOrphaned)
@@ -263,7 +263,7 @@ func TestASuspendedAskIsKeptPastItsKeep(t *testing.T) {
 	if _, ok, _ := srv.Store.Get(ref); !ok {
 		t.Fatal("a suspended ask was removed after the keep")
 	}
-	if code, _, msg := suspendAs(t, ts, "resume", "", "", api.FlowSelect{Charter: "*", Subject: subject.String()}); code != http.StatusOK {
+	if code, _, msg := suspendAs(t, ts, "resume", "", api.FlowSelect{Charter: "*", Subject: subject.String()}); code != http.StatusOK {
 		t.Fatalf("resume = %d %s", code, msg)
 	}
 	rec = waitQuestionStatus(t, srv, id, mirror.QuestionPending)

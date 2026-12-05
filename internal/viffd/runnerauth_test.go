@@ -121,13 +121,6 @@ func TestARegistrationNamesTheRunnersSubject(t *testing.T) {
 		t.Fatalf("an iod account with a registered runner's subject = %v", err)
 	}
 
-	// A principal is one thing across the viff instance: a subject in a named scope is refused, since the
-	// door reads the baseline registrations and would neither admit nor refuse the runner.
-	resp = postTony(t, ts.URL+"/runners?probe=false&scope=sandbox", map[string]any{"name": "gpu3", "url": face.URL, "subject": runnerSub})
-	if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "baseline") {
-		t.Fatalf("a subject in a scope = %s: %s", resp.Status, body)
-	}
-
 	// A viff instance naming no workload issuer refuses a subject, naming the config that would let it.
 	plain := testServer(t)
 	tsPlain := httptest.NewServer(plain.Handler())
@@ -437,6 +430,7 @@ func TestTheDescribeIsTheHandshake(t *testing.T) {
 // without a subject has nothing to announce, and a token no registration names is refused at
 // the door.
 func TestTheHelloIsTheCheckAskedByTheRunner(t *testing.T) {
+	serial(t) // it changes how long a hello is retried, which every server reads
 	helloRetryWait = 10 * time.Millisecond
 	_, ts, cluster := runnerServer(t)
 	dir := t.TempDir()
@@ -490,6 +484,7 @@ func TestTheHelloIsTheCheckAskedByTheRunner(t *testing.T) {
 // could not say which of the two it means, so the registration stays undescribed and the runner
 // is told why.
 func TestAHelloOfferingADoerTwiceDescribesNothing(t *testing.T) {
+	serial(t) // it changes how long a hello is retried, which every server reads
 	helloRetryWait = 10 * time.Millisecond
 	_, ts, cluster := runnerServer(t)
 	own := cluster.Token(iodAudience, runnerSub, nil)

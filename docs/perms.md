@@ -19,7 +19,7 @@ The rest of this page says what those words mean, in the order you need them.
 
 | Word | Meaning |
 |---|---|
-| **node** | anything with an [address](glossary.md#address): `demo.pr.1`, a field of it (`demo.pr.1.stage`), or a rule (`mirror.trigger.rule.review`). An address has steps, so every node has nodes above it, up to the root. |
+| **node** | anything with an [address](glossary.md#address): `demo.pr.1`, a field of it (`demo.pr.1.stage`), or a record of viff's own (`mirror.task.instance.<id>`). An address has steps, so every node has nodes above it, up to the root. |
 | **principal** | who is acting: a person, an agent, a runner, or viff itself |
 | **record** | what viff keeps about a node: its owner, the grants on it, and the grants that a node created beneath it starts with. Only viff writes records. You read and set your own records with `viff perms`. |
 | **permission level** | what somebody may do at a node: `read`, `read-write` or `owner`. Each of the three includes the one before it. `control` is a fourth level beside them. It lets somebody steer work: run, cancel, pause, resume, say, change an autonomy, and suspend. |
@@ -222,14 +222,6 @@ subject it names. A suspension covers only the work that its holder has `control
 work would run. So a wide selector does not reach into places that somebody else comes to own.
 [Control](control.md) has the commands, and [the reference](reference/perms.md#suspending) has
 the rule in full.
-
-<a id="scopes"></a>
-## Scopes
-
-Baseline's records also apply in a [scope](glossary.md#scope). Opening a scope is not a way
-around a grant. A grant made *in* a scope is copy-on-write, like anything else written there. It
-applies in that scope, baseline never sees it, and it goes when the scope goes.
-[The reference](reference/perms.md#scopes) says why grants layer this way and tasks do not.
 
 ## Where the rest is
 

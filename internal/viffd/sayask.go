@@ -35,7 +35,7 @@ func (s *Server) sayTo(r *http.Request, taskID string, h task.Handle, words, by 
 	if turn := s.turnOf(taskID); turn != "" {
 		rw := httptest.NewRecorder()
 		s.answerQuestion(rw, r, api.Resolve{ID: turn, Choice: task.Reply, Say: []string{words}, By: by},
-			taskID, s.scopedStore(r))
+			taskID, s.storeFor(r))
 		if rw.Code < 300 {
 			answered = true
 			rec["status"], rec["verdict"], rec["answer"] = mirror.QuestionAnswered, mirror.Heard, mirror.Heard
@@ -47,7 +47,7 @@ func (s *Server) sayTo(r *http.Request, taskID string, h task.Handle, words, by 
 	if err := entity.Establish(s.Store, ref, by, entity.Ref{}, grants); err != nil {
 		return "", err
 	}
-	if _, _, err := s.scopedStore(r).Write(entity.Write{
+	if _, _, err := s.storeFor(r).Write(entity.Write{
 		At: ref.At(), Value: rec.Payload(), When: []entity.Require{entity.Created()},
 	}); err != nil {
 		return "", fmt.Errorf("say: %w", err)

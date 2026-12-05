@@ -21,6 +21,9 @@ type router struct {
 	// unattributed is the patterns a request may WRITE through without saying who makes it
 	// (handleUnattributed). Everything else that is not a read is refused at the door.
 	unattributed map[string]bool
+	// byTask wraps the handler of every route on one task, /tasks/{id}: the task is taken by
+	// its name (taskname.go).
+	byTask func(http.HandlerFunc) http.HandlerFunc
 	// control is the patterns a trusted io may act through for a person it relays
 	// (handleControl): answering a question, saying on it, steering a task or a flow. Said at
 	// registration, so a route renamed or added carries its own answer to "may an io do this for
@@ -61,7 +64,23 @@ func (rt *router) handle(pattern string, h http.HandlerFunc, req string, ret ret
 	rt.routes = append(rt.routes, api.Route{
 		Method: method, Path: path, Request: req, Response: ret.sig, Returns: ret.returns,
 	})
-	rt.mux.HandleFunc(pattern, h)
+	if rt.byTask != nil && strings.Contains(path, "/tasks/{id}") {
+		h = rt.byTask(h)
+	}
+	rt.mux.HandleFunc(pattern, noScope(h))
+}
+
+// noScope refuses a request that names a scope. Scopes were removed; a client from before
+// names one to keep its writes apart, and answered as if it had named none they would land in
+// the store everybody shares.
+func noScope(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("scope") {
+			http.Error(w, "scopes were removed: the request names one, and nothing was changed", http.StatusBadRequest)
+			return
+		}
+		h(w, r)
+	}
 }
 
 // handleUnattributed is handle for a route whose caller is no principal and acts as none: what

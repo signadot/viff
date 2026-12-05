@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -166,7 +167,7 @@ func (s *Server) checkThenSpawn(asker string, n entity.Payload, within *taskBoun
 	if err := mirror.CheckPrincipal(spec.Autonomy, mirror.ActsFor(asker)); err != nil {
 		return http.StatusBadRequest, fmt.Errorf("spawn.autonomy: %w", err)
 	}
-	if err := s.engineOf("").CheckAutonomyAnswerers(spec.Autonomy); err != nil {
+	if err := vet.AutonomyAnswerers(s.Store, spec.Autonomy); err != nil {
 		return http.StatusBadRequest, fmt.Errorf("spawn.autonomy: %w", err)
 	}
 	store := entity.As(s.Store, asker)
@@ -374,8 +375,7 @@ func (s *Server) markRanWith(ref entity.Ref, row int, with entity.Obj) bool {
 	for k, v := range with {
 		mark[k] = v
 	}
-	// ON THE RECORD THAT STANDS: a mark never creates a stub where the ask is not, as it would for
-	// a question kept in a scope this store does not see.
+	// ON THE RECORD THAT STANDS: a mark never creates a stub where the ask is not.
 	marked, _, err := entity.As(s.Store, entity.SystemDocket).Write(entity.Write{
 		At:    ref.At(),
 		Value: entity.Obj{ranField: mark}.Payload(),

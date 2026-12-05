@@ -7,66 +7,60 @@ on. The other protections do not see it:
 | Protection | Why it does not engage |
 |---|---|
 | the no-op suppression of the substrate | Every write is a real change. |
-| `claimFlight` and `working` | Every [firing](glossary.md#firing) completes. |
+| the hold of a rule on its subject | Every [firing](glossary.md#firing) completes. |
 | the latch check at install | Both rules *do* write a field that their subject reads. Each writes it into the other's subject. |
 
 The cycle throttle catches this hazard, and it does not analyse the
-[charter](glossary.md#charter). Every write that an engine makes during a firing carries the
-**causal depth** of the chain that produced it. A runaway is a chain that keeps growing. Nothing
+[charter](glossary.md#charter). Every write that a rule makes during a firing has a
+**causal depth**: how far it stands in the chain that produced it. A runaway is a chain that keeps growing. Nothing
 reasons about what a patch might compute, or about what a predicate might come to satisfy.
 
 ## The mechanism
 
-Each engine keeps a map in memory. The map goes from a store [revision](glossary.md#revision)
+The engine keeps a map in memory. The map goes from a store [revision](glossary.md#revision)
 to the chain that the commit at that revision belongs to. An entry holds three things:
 
 - how deep the commit stands in its chain;
 - which firing wrote the commit;
 - the commit that woke that firing.
 
-A firing looks up the revision of the commit that woke it. It stamps depth+1 on everything it
-writes. A commit that is not in the map has another cause, and it starts a fresh
+A firing looks up the revision of the commit it matched at. Each write it makes is recorded
+at depth+1. A commit that is not in the map has another cause, and it starts a fresh
 [chain](glossary.md#chain-of-firings). The other causes are:
 
 - a person;
 - a task that completes;
 - a mirror;
-- a peer engine;
-- this engine before a restart.
+- the engine before a restart.
 
-A chain that crosses engines is a different question, with a different answer. Between charter
-packages, viff excludes the loop instead of bounding it. A package declares what it reads, and
-the graph over packages must be acyclic at install
-([the charter reference](reference/charter.md#a-charter-can-be-installed-at-an-address)). What
-is left here is a chain within one engine. The depth cap is for that chain.
+One engine runs every charter, baseline's and each package's. So a chain that runs from one
+package into another and back is a chain like any other, and the same cap bounds it. Viff does
+not check at install that the packages' `reads:` make no loop.
 
 The mechanism depends on one fact. A write reports the revision that it landed at
-(`Store.Write`), and the change stream later carries the write at that same revision. Without
-this correspondence, a writer could not recognize its own write when the write comes back. There
-would be nothing to key the map on.
+(`Store.Write`), and the engine later looks at the commit at that same revision. Without
+this correspondence, the engine could not recognize a rule's write when the write comes back.
+There would be nothing to key the map on.
 
-The store that a firing writes *through* applies the stamp. The stamp is not applied at each
-call site. `entity.Modify` takes a `Store`, so every compare-and-swap write gets the stamp
-without knowing that the stamp exists.
-
-A stamp at each call site would be fragile. If ten call sites add it, the eleventh can bypass
-it.
+The engine records a write in one place: where a rule's write for a firing lands. A rule's
+patch to its subject and each of its derives go through that place, so no write of a rule
+escapes the count.
 
 ### The bound is pigeonhole
 
-**The cap is the number of installed rules.** A chain is a path: a firing, the commit it wrote,
-the firing that commit woke, and so on. Each step of the path is one firing of one rule, and the
-rule is one of the installed rules. A path longer than the number of rules has used some rule
+**The cap is the number of rules that stand**, in every charter together. A chain is a path: a
+firing, the commit it wrote, the firing that commit woke, and so on. Each step of the path is
+one firing of one rule, and the rule is one of the rules that stand. A path longer than the number of rules has used some rule
 twice.
 
 Two properties of this argument make the counter cheap:
 
 - The argument assumes nothing about what a firing writes, what a rule selects, or how the
-  machinery of the engine fans out. So no later change to any of those can make the argument
+  engine fans out. So no later change to any of those can make the argument
   false without notice.
 - A commit that wakes several rules branches the chain into several paths. Each path is counted
-  on its own. A depth that is stamped on a write and inherited by its readers measures exactly
-  this.
+  on its own. A depth that is recorded for a write and inherited by the firings it wakes measures
+  exactly this.
 
 The trip is at **depth > cap**, not `>=`. An ordinary rule that converges needs this margin.
 
@@ -84,7 +78,7 @@ removed changes how long a chain can legitimately be.
 The chain of a firing is keyed to its [subject](glossary.md#subject). Viff enforces this. It
 does not assume it.
 
-A firing inherits the depth of the commit that woke it only when that commit **changed the
+A firing inherits the depth of the commit it matched at only when that commit **changed the
 subject that the firing is about**. Otherwise the firing begins a fresh chain. Nothing is lost.
 A real loop changes its own subject on every lap, because that is what makes it a loop. The
 pigeonhole argument still holds over a chain about one subject.
@@ -123,20 +117,21 @@ the speed of the store*, at no declared rate. The cycle itself is not the proble
 The chain continues only where the engine passes it on directly. The chain does not survive a
 step that takes real time:
 
-- a **spawned task**. Its writes arrive later through the API, as external writes.
+- a **spawned task**. Its writes arrive later through the API, as external writes. What the
+  firing itself writes after a task of its own has ended, in a hook, begins a fresh chain too.
 - the **world**. The write of an effector comes back through the mirror as an external write.
 - a **blocking gate**: an ask, a threshold or a deadline. A person who answers an
-  approval paces a cycle exactly as a clock does. A firing that will wait begins a fresh chain,
-  both for the check and for its writes. One place in the code decides this for both, so the two
-  cannot disagree.
-- a **ticker**, where one exists. A tick is a write of the machinery with no chain.
+  approval paces a cycle exactly as a clock does. A firing whose rule has such a gate begins a fresh
+  chain, both for the check and for its writes. One place in the code decides this for both, so
+  the two cannot disagree.
+- a **schedule**. A tick is a write of the system with no chain.
 
 So a paced cycle starts again on every lap and never trips. An unpaced cycle climbs and reaches
 the cap.
 
 Synchronous digital design uses the same rule. A combinational loop is an error. A cycle through
 a register is a state machine. The engine reaches this rule without knowing what a ticker is,
-and without the need for a ticker to exist first.
+and without the need for a schedule to exist first.
 
 ## What a trip does
 
@@ -148,13 +143,15 @@ firing instead, which is a harder stop.
 A trip costs latency, and the state transition still happens. When viff is wrong about a trip,
 this is the less harmful error.
 
-A held firing **aborts if its chain breaks during the wait**. A write to its subject during the
-wait means the world changed. That write has already started the firing that is now correct, so
-the held firing is stale.
+The throttle is asked once about a firing, when the firing is taken and before its first step.
+A tripped firing has its [firing obligation](glossary.md#firing-obligation) record like any
+other, and waits at its gate. Only that record waits: the engine goes on with every other
+firing.
 
-The firing waits in its own goroutine, before it claims its subject. A wait on the dispatch path
-would make every other rule wait behind one runaway. A wait while holding the claim would block
-the firing that replaces it.
+A firing that waited **is removed if its subject no longer matches when the wait is over**, as
+any firing that waited at its gate is. A write during the wait that took the subject out of the
+selection means the world changed, so the held firing is stale. Where `tripDuration` is `0`,
+the tripped firing is removed without running.
 
 **The report is what a trip is for.** Pacing alone turns a runaway into a loop that runs slowly
 forever. So the trip walks the chain back and names the rules that were firing each other:
@@ -178,8 +175,7 @@ The report is at **INFO, not WARN**. A tripped cycle is not always a fault:
 - A charter may loop on purpose, for as long as it likes, once the loop is paced.
 
 The report says which rules loop. The reader decides whether that is a problem. Viff keeps WARN
-for what an operator has to act on. Examples are a write that did not land, and a rule that is
-held for a stratum that never arrives.
+for what an operator has to act on. An example is a write that did not land.
 
 The report names the cycle that *happened*. A static graph over templated patches could only
 warn about a cycle that might happen, so the report is more useful.
@@ -188,7 +184,7 @@ warn about a cycle that might happen, so the report is more useful.
 
 The map has these properties:
 
-- It is per engine.
+- It is the engine's own, and there is one engine.
 - It is in memory, and viff discards it on restart.
 - It is bounded. Once it grows past a few thousand entries, viff drops the oldest half.
 
@@ -199,29 +195,22 @@ report can come up short, and the report says so.
 
 - **A restart is a fresh cause.** A restart loses the map and resets every chain. That is the
   correct reading of a restart, not a limitation.
-- **Scopes cannot cycle.** The contract of `Store.Scope` is that writes land in the overlay,
-  and reads see baseline with the scope on top. So the causal edge runs one way. Baseline writes
-  are visible to the scope. Scope writes are invisible to baseline. Throttling per engine
-  therefore composes.
 - **Everything else is external, and external is the safe default.**
 
 ## Corners that do not run
 
-- **Two baseline engines on one store are not covered.** Each engine throttles its own chains.
+- **Two engines on one store are not covered.** Each engine would throttle its own chains.
   But a write of engine A looks external to engine B, so neither engine bounds a cycle
-  A→B→A. Scopes meet the condition by their structure. Two peers on one baseline do not. Nothing
-  in the tree runs two peers, and the `Engine` type records the constraint.
+  A→B→A. A viff instance runs one engine.
 - **Two rules that write one field are a different hazard, and the throttle does not catch
   them.** The field settles wherever the last write lands, and no chain grows.
 - **Strata would tighten the bound, and the throttle does not use them.** A derive strictly
   increases the level, and nothing writes downward. So a chain that crosses levels could reset
   its counter at every crossing. The cap would then be max|stratum| instead of the whole
-  charter. That part is not built. The cap is the number of installed rules, whether or not a
+  charter. That part is not built. The cap is the number of rules that stand, whether or not a
   charter declares [strata](strata.md). That cap is a usable bound.
-- **One commit, one chain.** `Store.Write` writes one path, and the store emits one commit per
-  delta. So a commit has exactly one cause. logd has transactions. A write of several paths in
-  one atomic step would let one commit carry several chains. The reader would then need a rule
-  to merge them. The obvious rule is the maximum, which errs toward throttling.
+- **One commit, one chain.** Each write a rule makes for a firing is one commit, so a commit
+  has exactly one cause.
 - **The depth is not observable.** By construction, it is internal to the engine. A viff instance that
   could answer "which chains are deep right now" would show a runaway as it develops, before it
   trips. Everything else about a firing is already a fact in the store.

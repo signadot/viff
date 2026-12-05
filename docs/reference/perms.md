@@ -597,7 +597,7 @@ rewrite what they own.
 | a raw put | what it names, as the requester |
 | a spawn | the task, as the requester. For a firing, the task is written `via:` the rule, which is the charter's owner. |
 | a worker's claim | `read-write` and `control` for the claimant on the task and the run |
-| posing and settling a question | as `system:docket`, in the request's scope, whoever is working the task |
+| posing and settling a question | as `system:docket`, whoever is working the task |
 | a grant to a resolver | its `answer` line, at `viff.for.<you>` or at the place |
 | an install | the thing, as its installer, with their record |
 | a suspension | as the system, naming who holds it under `held` |
@@ -646,35 +646,21 @@ closing the place closes what is already in it.
 ## Suspending
 
 `viff flow suspend -charter … -subject …` is a control write ([control](../control.md)). Viff
-checks who may make one twice.
+checks who may make one when it is placed.
 
-**When it is written**, the writer must hold `control` over the charter it names, or at the
-subject it names. Either one is enough. The charter is a package's address, or a rule's own
-record. For a selector with `*` in it, viff checks the part before the first `*`. Viff refuses
-a suspension that names neither.
+**The writer** must hold `control` over the charter it names, or at the subject it names.
+Either one is enough. The charter is a package's address, or a rule's own record. For a
+selector with `*` in it, viff checks the part before the first `*`. Viff refuses a suspension
+that names neither.
 
-**When it applies**: every time work would go on, viff checks the scope's records at that
-moment. A suspension covers the work while its holder holds `control` over the work's charter or
-at its subject. So a wildcard does not reach further as new owners appear beneath it. A check
-that cannot be answered covers the work.
+**The rules it holds** are worked out then, once: the rules that stand, that the suspension
+names, and that the holder may suspend. The holder may suspend a rule with `control` at the
+rule's charter's address, or at the place the suspension's subjects stand under. The list is
+written on the hold. A rule installed later is not on it, so a wildcard does not reach further
+as new rules appear. A suspension that names no rule its holder may suspend is refused.
 
-A rule the system installed is covered only by a system holder. When a holder loses that
-authority, the suspension stops covering new work at once. What it already held stays held until
-somebody resumes it.
+A rule the system installed is held only by a system holder.
 
-<a id="scopes"></a>
-## Scopes
-
-Baseline's grants apply in a [scope](../glossary.md#scope). Viff reads a scope's records
-through the scope's own view of the store, which lies over baseline. So every grant in baseline
-stands in the scope, and a record that changes in baseline is seen in every open scope at once.
-
-A grant made in a scope is copy-on-write, like any write to the world. `viff perms -scope me`,
-and the record every creation in a scope leaves, land in the scope's layer. They apply to the
-scope's writes on top of baseline's, and baseline never sees them. Two scopes may hold different
-owners for one address. Dropping a scope drops its grants.
-
-A task or a gate cannot be acted on from a scope that did not create it
-([what a scope owns](scopes.md#what-a-scope-owns)). Grants layer and tasks do not because a grant
-has no live part. A task is a handle and a gate is an awaiter, and each runs in one engine. A
-grant is a record that a cache reads, and a cache layers as records do.
+A task that no rule started is covered by a suspension about its subject while the holder
+holds `control` at the subject. Viff checks that each time. A check that cannot be answered
+covers the task.

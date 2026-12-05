@@ -35,7 +35,6 @@
 #
 #   ./viff up                        # in another terminal
 #   ./scripts/lineage.sh
-#   ./scripts/lineage.sh --scope me   # …into a copy-on-write scope instead of baseline
 #   ./scripts/lineage.sh --clean      # remove what a previous run wrote
 #
 # Env: VIFF (the binary, default: ./viff then `viff` on PATH), VIFF_ADDR (the viff instance to
@@ -45,17 +44,11 @@ set -euo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 
 clean=false
-scope=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--clean) clean=true ;;
-	--scope)
-		scope=(--scope "$2")
-		shift
-		;;
-	--scope=*) scope=(--scope "${1#*=}") ;;
 	-h | --help)
-		sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -100,7 +93,11 @@ if ! printf '%s\n' "$_viff_cmds" | grep -qE '^ *data '; then
      Rebuild it (go build -o viff ./cmd/viff), remove a stale ./viff so \$PATH wins,
      or point VIFF=<path> at a current one."
 fi
-v() { "$BIN" ${scope[@]+"${scope[@]}"} "$@"; }
+v() { "$BIN" "$@"; }
+# own is v as the owner of the root. An ordering (strata) is part of the charter at an address,
+# and that is its owner's to add, change or remove; at the root that is the admin, which a
+# principal on a local instance may say it is. VIFF_OWNER names another.
+own() { VIFF_USER="${VIFF_OWNER:-user:admin@viff}" "$BIN" "$@"; }
 
 v status >/dev/null 2>&1 ||
 	die "no viff answering at ${VIFF_ADDR:-its default address} — start one with \`$BIN up\` (or pass VIFF_ADDR=host:port)"
@@ -144,20 +141,30 @@ ENTITIES=(
 
 if $clean; then
 	step "clean"
-	for t in "${TRIGGERS[@]}"; do v charter -r rules "$t" >/dev/null 2>&1 || true; done
+	for t in "${TRIGGERS[@]}"; do own charter -r rules "$t" >/dev/null 2>&1 || true; done
 	ok "removed the rules"
 	# The derived entities are ADDRESSED by the engine — the target, the rule, then the subject's
 	# own segments — so they are removed by the address the engine chose, not by one this script
 	# invented.
 	# `--paths` answers in steps, one address per LINE — read a line at a time, and handed over
-	# UNQUOTED so the shell splits it into the steps it is. `--depth 7` is how far BENEATH the
-	# system a trace stands (one for the target's second segment, one for the rule, five for the
-	# pull request); without a bound the walk goes on into every field of every one.
-	for sys in lineage lintag; do
+	# UNQUOTED so the shell splits it into the steps it is. The depth is how far BENEATH the
+	# system a row stands: seven for a trace (one for the target's second segment, one for the
+	# rule, five for the pull request), two for a release.
+	#
+	# ONLY THE ROWS ARE REMOVED, which are the lines with exactly that many steps beneath the
+	# system. The walk also names every place above a row, and with a deeper bound every field
+	# inside one, and a removal at a field of a row already removed writes the row back as empty
+	# objects: a release was left standing as a husk of `{}` after every clean.
+	for spec in "lineage 7" "lintag 2"; do
+		sys=${spec% *} depth=${spec#* }
 		while IFS= read -r e; do
 			# shellcheck disable=SC2086
-			[ -n "$e" ] && v data $e --rm >/dev/null 2>&1 || true
-		done < <(v data --paths --depth 7 "$sys" 2>/dev/null)
+			set -- $e
+			[ $# -eq $((depth + 1)) ] || continue
+			# As the owner: a derived row is its rule's owner's, and the rules are the owner's.
+			# shellcheck disable=SC2086
+			own data $e --rm >/dev/null 2>&1 || true
+		done < <(own data --paths --depth "$depth" "$sys" 2>/dev/null)
 	done
 	# Unquoted: each entry IS the steps of one address, split back by the shell.
 	# shellcheck disable=SC2086
@@ -168,7 +175,7 @@ if $clean; then
 	# the ordering was gone while all three levels stood. The next run then failed to install,
 	# blaming whichever stratum already held level 0, which reads as a collision with somebody
 	# else's charter rather than as this script's own leftovers.
-	for s in "${STRATA[@]}"; do v charter -r strata "$s" >/dev/null 2>&1 || true; done
+	for s in "${STRATA[@]}"; do own charter -r strata "$s" >/dev/null 2>&1 || true; done
 	ok "removed the ordering"
 	printf '\nwhat this script wrote is gone. The tasks it started are left where they are —\nthey are the record that they ran, and removing one would not make the engine forget\nit anyway. The next run keys its release on the store revision, so it does not care.\n'
 	exit 0
@@ -191,18 +198,11 @@ step "checking nobody owns what this is about to write"
 owned=$(v sources -o tony 2>/dev/null |
 	grep -E '^[[:space:]]*- at:[[:space:]]*"?(git|github)[.:]' |
 	sed -E 's|.*at:[[:space:]]*"?([a-z]+)[.:].*|\1|' | sort -u | tr '\n' ' ' || true)
-if [ -n "${owned// /}" ] && [ ${#scope[@]} -eq 0 ]; then
+if [ -n "${owned// /}" ]; then
 	printf '\n'
 	note "a source already claims: $owned"
 	note "its converge tombstones what it covers and does not find, so these fixtures would"
-	note "vanish under it. Remove it for the demo, or run this in a scope of its own:"
-	die "$0 --scope demo   (then $0 --scope demo --clean)"
-elif [ -n "${owned// /}" ]; then
-	# A scope is a copy-on-write overlay, and a source reflects into BASELINE — so the
-	# fixtures are somewhere its converge does not reach. Checked rather than assumed: a
-	# scoped fixture in the git slice survives a converge of a real git source, and does not
-	# appear in baseline at all.
-	ok "a source claims $owned, but this run is scoped — its converge does not reach here"
+	die "vanish under it. Remove it for the demo."
 else
 	ok "no source claims git.* or github.*, so the fixtures are this script's to write"
 fi
@@ -218,9 +218,9 @@ fi
 # price of the shipped vocabulary, it is the same price a real deployment pays, and --clean
 # takes it back.
 step "the ordering, and the rules that cross it"
-for t in "${TRIGGERS[@]}"; do v charter -r rules "$t" >/dev/null 2>&1 || true; done
-for s in "${STRATA[@]}"; do v charter -r strata "$s" >/dev/null 2>&1 || true; done
-v charter -a -f - >/dev/null <<'TONY' || die "the charter did not install"
+for t in "${TRIGGERS[@]}"; do own charter -r rules "$t" >/dev/null 2>&1 || true; done
+for s in "${STRATA[@]}"; do own charter -r strata "$s" >/dev/null 2>&1 || true; done
+own charter -a -f - >/dev/null <<'TONY' || die "the charter did not install"
 strata:
 - name: lin-source
   level: 0
@@ -382,8 +382,7 @@ step "the release: three ids reassembled without a fourth"
 # before that step is correct, which is what makes it a confusing failure rather than an
 # obvious one.
 #
-# Counting the task entities was the first attempt and is a PROXY, wrong in three ways. A
-# --scope run's task lands in baseline while its release does not. A task entity appears some
+# Counting the task entities was the first attempt and is a PROXY, wrong in two ways. A task entity appears some
 # time after the task starts, so two runs close together count the same number. And deleting a
 # task entity does not make the engine forget the task — the count can be smaller than what
 # the engine holds, which is exactly the case that collides.
@@ -400,7 +399,7 @@ REL_SUBJ="lintag.release.\"v1.4.$rev\""
 # shellcheck disable=SC2086
 v data $REL --put '{stage: cut, target: main}' >/dev/null
 until_ok 100 "the manifest never landed" \
-	bash -c "$BIN ${scope[*]} data $REL 2>/dev/null | grep -q shipped"
+	bash -c "$BIN data $REL 2>/dev/null | grep -q shipped"
 # shellcheck disable=SC2086
 v data $REL
 printf '\n'
@@ -427,7 +426,7 @@ step "the flow, which is keyed by exactly one of them"
 # If this is what fails, the release is a subject the engine already had a task for — see the
 # loop above, which exists to make that impossible.
 until_ok 150 "no flow appeared for $REL_SUBJ — is a task already recorded for it? (viff data mirror task instance lin-release-manifest@$REL_SUBJ)" \
-	bash -c "$BIN ${scope[*]} flows 2>/dev/null | grep -q '$REL_SUBJ'"
+	bash -c "$BIN flows 2>/dev/null | grep -q '$REL_SUBJ'"
 v flow
 ok "the flow's subject is $REL_SUBJ — one id, not a merged one"
 note "the task can reach the others because the manifest is on its subject: \`viff task get\`"

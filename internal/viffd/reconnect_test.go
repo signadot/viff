@@ -142,7 +142,7 @@ func TestADisconnectedMirrorSaysSo(t *testing.T) {
 	store := entitytest.Store(t)
 	mirror.Reflect(store, "p", client.HTTP(goneURL).Attach("p"), mirror.Meta{Runner: goneURL})
 
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		e, _, _ := store.Get(mirror.Ref("p"))
 		if entity.ToObj(e.Payload)["observed"] == false {

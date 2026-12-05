@@ -142,7 +142,7 @@ func (t Trigger) WritesSubject() bool {
 }
 
 // reads returns the (system, kind) subtrees a trigger's condition reads: its cause, its
-// condition, and the set it acts on. It is both what a scoped engine watches and what the
+// condition, and the set it acts on. It is both what an engine watches and what the
 // commit skip is asked about — the same list, because a trigger's verdict can only change when
 // something it reads does.
 func (t Trigger) Reads() []match.Subtree {

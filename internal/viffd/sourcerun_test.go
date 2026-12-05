@@ -42,7 +42,7 @@ func repoWithCommit(t *testing.T) string {
 
 func waitForRef(t *testing.T, store entity.Reader, ref entity.Ref) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if _, ok, _ := store.Get(ref); ok {
 			return
@@ -158,7 +158,7 @@ func TestAPassRecordsItselfWithoutChurn(t *testing.T) {
 
 	// The first pass wrote the repo, so it stamps the cursor.
 	waitForRef(t, srv.Store, entity.RefAt(viffio.GitRoot, baseOf(dir), "head"))
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	var stamped string
 	for time.Now().Before(deadline) && stamped == "" {
 		reg, _, _ := srv.Store.Get(ref)
@@ -276,14 +276,7 @@ func TestAPassAfterRemovalDoesNotResurrectTheRegistration(t *testing.T) {
 
 // A SUCCEEDING pass reported after its reflector was stopped writes nothing.
 //
-// This is the half the precondition above cannot cover, and it is a different failure wearing
-// the same clothes. `stillInstalled` is a compare-and-swap, and a compare-and-swap can only be
-// ordered against other WRITES — a scope delete is not one. So the CAS reads `name` present,
-// the overlay is dropped underneath it, and the patch lands anyway and re-creates the
-// registration in a scope that no longer exists, as a stub carrying nothing but a timestamp.
-// TestDeletingAScopeTakesItsSources caught it about one run in five.
-//
-// Nothing about such a pass is an error — it succeeded, moments before the stop — so the
+// This is the half the precondition above does not cover. Nothing about such a pass is an error — it succeeded, moments before the stop — so the
 // cancelled-pass guard does not see it either. The reflector's own context is the only thing
 // that knows, and once it is done this run has no business writing anywhere.
 func TestAPassReportedAfterTheStopWritesNothing(t *testing.T) {

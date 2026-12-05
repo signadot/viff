@@ -36,7 +36,7 @@ func TestTheDeployAnnouncementAnnouncesOnlyNewTags(t *testing.T) {
 		entitytest.Set(t, srv.Store, entity.RefAt("git", "viff", "ref", tag), entity.Obj{"name": tag, "sha": "abc"}.Payload())
 	}
 
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		e, ok, _ := srv.Store.Get(box("deploy/staging.2"))
 		if ok && entity.Str(e.Payload, "to") != "" {

@@ -2,6 +2,7 @@ package viffd
 
 import (
 	"bytes"
+	"context"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -66,7 +67,8 @@ func TestTheCheckFindsNoChangeAfterARestart(t *testing.T) {
 
 	store := entitytest.Store(t)
 	first := issuing(t, serverWith(t, runnerdtest.Scripted, store))
-	first.Start(t.Context())
+	ctx, stop := context.WithCancel(t.Context())
+	first.Start(ctx)
 	ts := httptest.NewServer(first.Handler())
 	registerRunner(t, ts, "viff-runner", "viff") // the tree's spawns name it
 	installCharter(t, ts, "", tree)
@@ -77,6 +79,7 @@ func TestTheCheckFindsNoChangeAfterARestart(t *testing.T) {
 		}
 	}
 	ts.Close()
+	stop() // the first viff is gone before the next starts: one queue and one reconciler to a store
 
 	second := serverWith(t, runnerdtest.Scripted, store)
 	second.Start(t.Context())

@@ -55,7 +55,7 @@ func (sp spelling) of(at string) string { return charterfile.Spelled(at, sp == a
 // what the file cannot: the marks on its rules, and the charters under it, spelled as sp spells
 // an address.
 func renderCharterFile(w, notesTo io.Writer, tree *ir.Node, full string, f filters, out codec.Format, color bool, sp spelling) error {
-	files, notes, under, err := charterfile.Read(tree, full, g.Scope, sp == asKPaths)
+	files, notes, under, err := charterfile.Read(tree, full, sp == asKPaths)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func writeCharterDir(cc *cli.Context, tree *ir.Node, full, dir string) error {
 			parts = append(parts, seg)
 		}
 		parts = append(parts, charterFileName+out.Suffix())
-		file, said := charterfile.File(c.Node, charterfile.FileAt(c, g.Scope), false)
+		file, said := charterfile.File(c.Node, c.Addr(), false)
 		if len(file.Fields) == 0 {
 			continue // baseline with nothing in it: `{}` installs nothing and says nothing
 		}

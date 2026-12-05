@@ -84,7 +84,7 @@ func TestWordsToAnEndedTaskAreRefused(t *testing.T) {
 		_ = client.Decode(resp, &out)
 		t.Fatalf("words to an ended task: %s (taken as %q), want 409", resp.Status, out.ID)
 	}
-	if code, msg := flowAct(t, ts, "say", alice, "", api.FlowSelect{Task: "run-done", Text: "still there?"}); code != http.StatusConflict {
+	if code, msg := flowAct(t, ts, "say", alice, api.FlowSelect{Task: "run-done", Text: "still there?"}); code != http.StatusConflict {
 		t.Fatalf("flow say to an ended task: %d %s, want 409", code, msg)
 	}
 	for _, e := range entity.Below(srv.Store, mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem) {
@@ -145,7 +145,7 @@ func TestAnAskThatCannotBeAskedAgainSaysSo(t *testing.T) {
 	second := serverWith(t, runnerdtest.Scripted, entitytest.StoreAt(t, addr))
 	second.Start(t.Context())
 	t.Cleanup(second.stopAllIOs)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		e, _, _ := second.Store.Get(mirror.AskRef(id))
 		if s := entity.Str(e.Payload, "status"); s != "" && s != mirror.QuestionPending {

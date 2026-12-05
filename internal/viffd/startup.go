@@ -7,7 +7,6 @@ import (
 	"sort"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/pkg/entity"
 )
 
@@ -27,9 +26,7 @@ const (
 	phaseResume      = "re-attached tasks"
 	phaseSuspensions = "loaded the suspensions"
 	phaseTasks       = "reconciled tasks"
-	phaseCharter     = "restored the charter"
-	phasePackages    = "restored packages"
-	phaseSettle      = "settled tasks and claims"
+	phaseFirings     = "started the reconciler"
 	phaseSystem      = "installed the system charter"
 	phaseSystems     = "installed the systems' documents"
 	phaseDeadlines   = "armed deadlines"
@@ -147,44 +144,12 @@ func (s *Server) awaiting(phases ...string) error {
 	return nil
 }
 
-// charterIn waits for an engine's charter to be read from its records (trigger.Engine.Restored):
-// the follow's opening picture, every rule and level standing in the store placed, armed or
-// pending with why. A charter not in by restoreWait is reported as a read that did not happen,
-// with what the store is doing for the watch, so the phase is asked again until it is and
-// status says so meanwhile (Restoring). what names the charter in that report.
-func (s *Server) charterIn(ctx context.Context, eng *trigger.Engine, what string) error {
-	wait := s.restoreWait
-	if wait <= 0 {
-		wait = restoreWait
-	}
-	select {
-	case <-eng.Restored():
-		return nil
-	case <-ctx.Done():
-		return nil
-	case <-time.After(wait):
-		return entity.Unread(fmt.Errorf("%s is being read from its records: %s", what, eng.FollowState()))
-	}
-}
-
-// restoreScopeCharter waits for the scope's own charter to be read from its records, for the
-// reason Start waits for baseline's: a scope's engine is made on demand, by a request that then
-// reads or writes its charter. A charter not in by then is logged, as Start's are, and arrives
-// when the store answers: the engine follows its records whether or not anybody waited.
-func (s *Server) restoreScopeCharter(ctx context.Context, eng *trigger.Engine, scope string) bool {
-	if err := s.charterIn(ctx, eng, "the charter of scope "+scope); err != nil {
-		fmt.Fprintf(os.Stderr, "viff: charter (scope %s): %v\n", scope, err)
-		return false
-	}
-	return ctx.Err() == nil
-}
-
 // SeedError is what the permission seed refused with, nil when it landed. A server holding one
 // has no autonomy and must not serve; `viff up` says so and stops.
 func (s *Server) SeedError() error { return s.seedErr }
 
 // StartServing is Start for a server that is about to serve: it takes the lifetime context
-// synchronously — scoped engines need it, and a request may arrive immediately — and runs the
+// synchronously — a request may arrive immediately — and runs the
 // restore behind it.
 //
 // It exists because `viff up` served nothing until Start returned. The restore is several
@@ -193,9 +158,7 @@ func (s *Server) SeedError() error { return s.seedErr }
 // while an operator (and the probe) gets an answer instead of a refused connection.
 func (s *Server) StartServing(ctx context.Context) {
 	s.ctx = ctx
-	s.susp.Unload()        // before the first request can be served, which Start's goroutine is not
-	s.resuming.Store(true) // likewise: an engine a request makes waits for its tasks
-	s.Eng.AwaitTasks()     // and the root package's is shut before a request can hand it one
+	s.susp.Unload() // before the first request can be served, which Start's goroutine is not
 	go s.Start(ctx)
 }
 
@@ -204,7 +167,7 @@ func (s *Server) StartServing(ctx context.Context) {
 // task:instance entities a previous run left running — since this is the monolith
 // (the task runtime restarts with the engine, so those tasks are gone).
 func (s *Server) Start(ctx context.Context) {
-	s.ctx = ctx // scoped engines (created later, per scope) start under this
+	s.ctx = ctx
 	// Nothing is suspended that the records do not say, and nothing runs until they have been
 	// read: the table holds everything from here until phaseSuspensions loads it.
 	if s.susp.Loaded() {
@@ -218,77 +181,31 @@ func (s *Server) Start(ctx context.Context) {
 	// The perms mirror, loaded and watched, so the check every write and read makes costs no
 	// round trip: on a busy store the per-write read hit its deadline and refused the write.
 	phase(phasePerms, func() error { return entity.Track(ctx, s.Store) })
-	// The root package's engine is shut until the tasks the last viff left are handed to it
-	// (reconcileTasks), however long that takes: no rule of it arms ahead of them.
-	s.Eng.AwaitTasks()
-	s.resuming.Store(true)
 	// THE TASKS THE LAST VIFF LEFT ARE SUBSCRIBED TO FIRST. Each one's lease has been running
 	// since the last viff stopped asking for its events, and a subscribe is what renews it, so
-	// nothing that can wait goes ahead of this. It is the subscribing alone: no engine has the
-	// tasks yet.
+	// nothing that can wait goes ahead of this.
 	phase(phaseResume, s.resumeLeft)
 	// The suspensions before anything they could hold is handed to an engine or restored:
 	// until they have loaded they hold everything, and a store that cannot serve them holds
 	// every rule and task, since a suspension that failed open on a restart would resume what
 	// somebody stopped.
 	phase(phaseSuspensions, s.restoreSuspensions)
-	phase(phaseTasks, s.reconcileTasks) // the re-attached tasks, each to its engine
-	// Per-trigger subtree observation — no root watch. The baseline engine watches
-	// exactly the (system[,kind]) subtree each trigger matches, the same docd-aligned
-	// model the scoped engines use; a mount under viff no longer collides with (and
-	// force-ends) a whole-viff root watch. The old root-watch dispatch loop (Start)
-	// and its cursor/steering control plane remain in the engine, dormant, for
-	// reintroduction when engine-wide steering is wired.
-	s.Eng.ObserveScoped(ctx)
-
-	// The durable charter: the engine follows its records from the moment it observes
-	// (internal/trigger/follow.go), so the program a restart comes back to is the one it went down with,
-	// and this phase is the wait for the records to be in. Each rule opens its own watch as it
-	// arms and REPLAYS what already matches it — which is why this follows reconcile: a restored
-	// trigger should see a task entity that tells the truth about the restart rather than the
-	// `running` a dead runtime left behind.
-	//
-	// And why it follows ObserveScoped, which is what binds ctx to the engine: anything
-	// restored before that runs under a context nothing cancels, so it would outlive the
-	// shutdown that was supposed to stop it.
-	//
-	// A record that could not be placed is reported and left standing, so one bad entity does
-	// not cost the rest of the charter. The levels and the rules arrive in one picture, in no
-	// order: a rule placed before its level is held for it, and armed when the level is in.
-	//
-	// This is BASELINE's charter. A scope's own is restored when its engine is built, which
-	// happens on demand — the first scoped request, i.e. the dev reconnecting (see
-	// scopeEngine). It cannot happen here, because a restart cannot enumerate the scopes that
-	// have one: a scope's layer is invisible from baseline and nothing registers a scope's
-	// existence. So a scope nobody has come back to sits inert, its tasks and claims with it
-	// (resumeScope).
-	phase(phaseCharter, func() error {
-		if err := s.awaiting(phaseSuspensions); err != nil {
-			return err
+	phase(phaseTasks, s.reconcileTasks)
+	// The queue's and the reconciler's places, and their loop: charter requests are processed
+	// and the firings walked from here on.
+	phase(phaseFirings, func() error {
+		if err := s.firings.start(ctx, time.Second); err != nil {
+			return entity.Unread(err)
 		}
-		return s.charterIn(ctx, s.Eng, "the charter")
+		return nil
 	})
-	// The charter PACKAGES, each into an engine of its own: a package is a stamp on records
-	// anyone can list, so unlike a scope a restart can bring every one of them back rather than
-	// waiting for somebody to reconnect. It follows the baseline load because the two split the
-	// same listing between them — baseline takes the unstamped records, a package its own.
-	phase(phasePackages, func() error {
-		err := s.restorePackages()
-		s.packagesRestored.Store(err == nil)
-		return err
-	})
-	// What the last viff left to a package that is not there is stopped, and that package's
-	// claims removed: which packages there are is the restore above's to say. Every other task
-	// and claim is its own engine's, handed over and settled as the engine opens.
-	phase(phaseSettle, s.settleTasks)
 	// And the charter the deployment itself stands behind, as the system. After the restore,
 	// so that it is installed over what stood rather than under it, and every time, since an
 	// install of what already stands is a no-op with a revision attached and the file is the
 	// truth about what the system's charter is.
 	phase(phaseSystem, func() error {
-		// Over what stood, so it waits for the restore to have answered; a restore still
-		// being asked again is a charter this must not install under.
-		if err := s.awaiting(phaseCharter, phasePackages); err != nil {
+		// A request on the queue, so it waits for the queue's places to stand.
+		if err := s.awaiting(phaseFirings); err != nil {
 			return err
 		}
 		s.installSystemCharter()

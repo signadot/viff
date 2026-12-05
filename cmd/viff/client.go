@@ -24,7 +24,7 @@ import (
 // ── HTTP helpers (all client commands connect to g.Addr) ─────────────────────
 
 // apiClient is the operator API as the flags and the config stand when a request is made: the
-// address, the scope, and the formats. It is built per request because the formats are per
+// address and the formats. It is built per request because the formats are per
 // command (-i, -o); the transport, and with it the version and the principal, is `viff`'s.
 //
 // THE WIRE IS NEVER THE OPERATOR'S OUTPUT PREFERENCE. The format parameter governs how the server
@@ -43,11 +43,10 @@ func apiClient() *client.Client {
 	if err != nil {
 		out = codec.Tony
 	}
-	return &client.Client{Addr: g.Addr, Scope: g.Scope, Wire: wireFmt(), Accept: out, HTTP: viff}
+	return &client.Client{Addr: g.Addr, Wire: wireFmt(), Accept: out, HTTP: viff}
 }
 
-// urlFor builds a request URL, folding in the global --scope so every client command operates in
-// the selected scope (baseline by default). See client.Client.URL for why it is built rather than
+// urlFor builds a request URL. See client.Client.URL for why it is built rather than
 // concatenated.
 func urlFor(path string, q url.Values) string { return apiClient().URL(path, q) }
 
@@ -957,7 +956,7 @@ func (cfg *stateConfig) run(cc *cli.Context, args []string) error {
 	//
 	// What is left here is the read, whose positional is an ADDRESS rather than a verb, so
 	// nothing after it belongs to anyone else. Parsing the tail is the whole fix, and it runs
-	// up the command tree exactly as the first pass did — `viff data lineage --scope m` picks
+	// up the command tree exactly as the first pass did — `viff data lineage --addr m` picks
 	// up a root option as readily as one of ours.
 	// EVERY positional is a STEP of the address (`data demo pr 1`). The flags are parsed off
 	// first — the tail parse below is what lets them sit on either side of it — and what is

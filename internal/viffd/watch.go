@@ -15,7 +15,7 @@ import (
 // watch streams store changes as SSE, catching up from ?since=<rev> first, then
 // live — the cursor model surfaced at the wire. What it delivers is queryPattern's selector.
 func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	q := r.URL.Query()
 	// Before NewSSE, which commits the response: a malformed predicate has to reach the
 	// client as a 400 it can report, not as a header'd stream that then says nothing.

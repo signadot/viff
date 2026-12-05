@@ -208,9 +208,7 @@ func TestATasksDataActsAreCarriedToViff(t *testing.T) {
 	saw = nil
 	for _, req := range []Request{{Op: OpViffDataPut}, {Op: OpViffDataRm}, {Op: OpViffDataGet, Fields: map[string]string{"query": "%zz"}},
 		{Op: OpViffCharterCheck, Body: "at: repos.r.hello"}, {Op: OpViffCharterCheck, Fields: map[string]string{"query": "at=repos.r"}},
-		{Op: OpViffCharterInstall, Fields: map[string]string{"query": "at=repos.r"}}, {Op: OpViffCharterRemove},
-		{Op: OpViffDataPut, Body: "{at: acme.notes.n1}", Fields: map[string]string{"query": "scope=elsewhere"}},
-		{Op: OpViffCharterInstall, Body: "at: repos.r.hello\n", Fields: map[string]string{"query": "scope=elsewhere"}}} {
+		{Op: OpViffCharterInstall, Fields: map[string]string{"query": "at=repos.r"}}, {Op: OpViffCharterRemove}} {
 		if rep := s.answer(tk, frame(t, req)); rep.Refused == "" {
 			t.Errorf("%+v: %+v, want it refused", req, rep)
 		}

@@ -123,8 +123,8 @@ place of the docket's default. Each answerer has one ballot. `need` says how man
 - `need: 1` is a race;
 - `need` equal to the number of answerers is all of them.
 
-The owner of the charter co-owns what its rule asked, so the owner may answer without being
-named.
+The question's record is `under` the rule's revision, so whoever installed the rule co-owns
+what it asked, and may answer without being named.
 
 Viff refuses at install a gate that nobody could settle:
 
@@ -352,9 +352,6 @@ One question, and one task, however many paths reach it. A question posed again 
 stands on it delivers that answer ([the answer is written first](#the-answer-is-written-first)),
 and the firing hears it.
 
-**A scope is not covered.** Its questions are in the scope's own store, and nothing lists them
-at startup. Charters and claims in a scope have the same gap.
-
 **If viff stops between settling a question and starting the work, the spawn is lost.** The
 record is answered, so nothing poses it again. The same gap exists between `patch` and `spawn`
 inside one action. An action is not atomic: a crash in the middle leaves the half that landed.
@@ -420,8 +417,9 @@ that address, and checks each token's signature for itself.
 subject is refused at the spawn. A runner admits only the token viff signs as itself, `sub:
 viff`, so a credential would not open its door.
 
-**`sub` is what the outside system matches on.** It is the rule's address, then how the gate was
-passed:
+**`sub` is what the outside system matches on.** It is the rule's name, in the form
+`mirror.trigger.rule.<name>`, then how the gate was passed. The name is the same for every
+revision of the rule, so an edit to the rule does not change it:
 
 | `sub` | the gate was passed |
 |---|---|
@@ -476,7 +474,7 @@ system only what that is safe for.
 | `task` | the task's id |
 | `rule`, `charter` | the rule's address, and its package's where it is in one |
 | `subject` | the address the firing was about |
-| `principal` | who the task acts as |
+| `principal` | who the task acts as: the rule's revision (`via:` the place of its content), or the pair with whom the task acts for |
 | `gates` | for each gate of the rule: `gate` (its name) and `passed` (`ballots`, `deadline` or `auto`). A gate that asked also has `question` (the question's address) and `answerers`. |
 
 Each of `answerers` is `{principal, authenticated}`: who cast a ballot for the option the gate

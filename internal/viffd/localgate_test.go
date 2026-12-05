@@ -41,7 +41,7 @@ func askingBuilder(t *testing.T) runnerd.Builder {
 // waitQuestion waits for a pending question raised by taskID and returns its id.
 func waitQuestion(t *testing.T, srv *Server, taskID string) string {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		for _, ent := range entity.Below(srv.Store, mirror.IsQuestion, 1, entity.ViffRoot, mirror.AskSystem) {
 			if mirror.TaskFrom(ent.Payload) == taskID && entity.Str(ent.Payload, "status") == mirror.QuestionPending {
@@ -86,7 +86,7 @@ func TestTaskResolveAnswersALocalGate(t *testing.T) {
 
 	// And it actually released the task, rather than merely being accepted. A 204 from a
 	// route that answered nothing is the failure this test exists to catch.
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		e, _, _ := srv.Store.Get(mirror.QuestionRef(qid))
 		if entity.ToObj(e.Payload)["status"] == mirror.QuestionAnswered {
@@ -173,7 +173,7 @@ func TestAHostedTasksControlIsRecordedAsItsRequester(t *testing.T) {
 			t.Errorf("%s as the requester: %s, want %d", name, resp.Status, want)
 		}
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.Ref("local-2")); ok && entity.Str(e.Payload, "autonomyBy") != "" {
 			if got := entity.Str(e.Payload, "autonomyBy"); got != "user:"+tester {

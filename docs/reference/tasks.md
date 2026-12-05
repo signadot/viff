@@ -568,8 +568,8 @@ docket beside every other ask. The task points at it (`pending: mirror.ask.<id>`
 
 ```tony
 payload:
-  id:      review@demo.pr.1~d3
-  from:    {task: review@demo.pr.1}
+  id:      review@demo.pr.1@12.4480~d3
+  from:    {task: review@demo.pr.1@12.4480}
   gate:    write-guard
   status:  pending
   subject: demo.pr.1
@@ -619,6 +619,12 @@ task. A task you run by hand is a flow too: the flow of its spawn's `subject`, o
 it names none. The verbs, their flags, and how a hold differs from a suspension are in
 [control](../control.md). This section says what they do to a task.
 
+A task a rule started is named by its chain and its subject, `review@demo.pr.2`. Its whole id
+ends in its firing, `review@demo.pr.2@12.4480`, which you do not type. The name names the live
+task, or the task of the latest firing where none is live. Where several are live the command
+is refused and lists them, and the whole id names one. Every `viff task` and `viff flow`
+command takes either.
+
 ```sh
 viff flow                                     # live tasks and suspensions
 viff flow show demo.pr.2                      # the tree: what ran, what is running, what comes next
@@ -648,10 +654,6 @@ viff flow resume -subject demo.pr.2
 ```
 
 Every verb here needs `control` of each task it reaches ([who may](../control.md#who-may)).
-With `-scope`, a verb reaches only the tasks that the scope started
-([what a scope owns](scopes.md#what-a-scope-owns)). So
-`viff flow cancel -scope me -task review@demo.pr.2` never stops baseline's review of that pull
-request by accident. Drop the flag to address baseline.
 
 ## Where a task runs is a seam
 

@@ -170,7 +170,7 @@ func TestASlowStoreDoesNotHoldUpTheNextSubscribe(t *testing.T) {
 	q := newFrames()
 	ch, unsub := subscribe(h, true, 0, 400*time.Millisecond)
 	go follow(h, q, ch, unsub, 400*time.Millisecond, nil)
-	go record(store, "p", entity.Obj{"status": string(task.Running)}, Meta{Runner: "http://runner.invalid"}, h, q)
+	go record(store, "p", "t0", entity.Obj{"status": string(task.Running), "startedAt": "t0"}, Meta{Runner: "http://runner.invalid"}, h, q, func() {})
 
 	waitFor(t, "three subscribes while the store takes no write", func() bool { return len(h.subscribes()) >= 3 })
 }
@@ -238,7 +238,7 @@ func TestFramesQueuedTogetherAreOneWrite(t *testing.T) {
 	}
 	q.put(item{ev: task.Event{Kind: task.EventStatus, Text: string(task.Done), Cursor: 51}})
 	q.close()
-	record(store, "p", entity.Obj{"status": string(task.Running)}, Meta{Runner: "http://runner.invalid"}, &leasedHandle{}, q)
+	record(store, "p", "t0", entity.Obj{"status": string(task.Running), "startedAt": "t0"}, Meta{Runner: "http://runner.invalid"}, &leasedHandle{}, q, func() {})
 	if got := entity.Str(mustGet(t, store, "p"), "status"); got != string(task.Done) {
 		t.Fatalf("status = %q, want the end on the record", got)
 	}

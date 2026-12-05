@@ -71,8 +71,7 @@ func (s *Server) describe(r *http.Request, e viffio.Entity) (viffio.Reach, viffi
 // else already writes the slice it claims.
 func (s *Server) addIO(w http.ResponseWriter, r *http.Request) {
 	// Read as a DOCUMENT first, so a field the decoder would drop can be named. It matters more
-	// here than for a runner: a dropped `owns` installs a source that claims nothing, and a
-	// dropped `scope` reflects into baseline where everybody sees it.
+	// here than for a runner: a dropped `owns` installs a source that claims nothing.
 	node, err := codec.ReadNode(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -91,20 +90,7 @@ func (s *Server) addIO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// The scope is the REQUEST's, as it is on every other route, and the field is made to
-	// agree. A registration must live in the scope it reflects into — that is what makes its
-	// lifetime free, since DeleteScope then drops the overlay and takes the registration and
-	// everything it wrote — so the two disagreeing is a registration in one place writing into
-	// another, which nothing would ever clean up.
-	scope := r.URL.Query().Get("scope")
-	if e.Scope != "" && e.Scope != scope {
-		http.Error(w, fmt.Sprintf("source %q: `scope: %s` but the request is against %s — a "+
-			"registration lives in the scope it reflects into, so name it once, in ?scope=",
-			e.Name, e.Scope, scopeName(scope)), http.StatusBadRequest)
-		return
-	}
-	e.Scope = scope
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	var reach viffio.Reach
 	var probed bool
 	var why, warning string
@@ -192,7 +178,7 @@ func (s *Server) addIO(w http.ResponseWriter, r *http.Request) {
 
 	body := entity.Obj{"name": e.Name, "root": e.Root}
 	for k, v := range map[string]string{
-		"url": e.URL, "dir": e.Dir, "scope": e.Scope,
+		"url": e.URL, "dir": e.Dir,
 	} {
 		if v != "" {
 			body[k] = v
@@ -298,7 +284,7 @@ func (s *Server) addIO(w http.ResponseWriter, r *http.Request) {
 func (s *Server) passIO(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	ref := viffio.Ref(name)
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	_, ok, err := viffio.FindErr(entity.As(store, entity.SystemDefault), entity.JoinSegs([]string{name}))
 	if !installed(w, r, fmt.Sprintf("io %q", name), ok, err) {
 		return
@@ -421,21 +407,10 @@ func seedOut(store entity.Store, installer string, e viffio.Entity) string {
 // has to carry both claims, because the operator is the one who can tell whether they really
 // are apart. `--allow-overlap` is the way past, and it is not free: two writers on one slice
 // each tombstone what the other reflected.
-//
-// Scoped, which is load-bearing: a scoped source shadowing a baseline one is the feature, not a
-// collision, and the store this reads is already the scope's.
 func overlaps(r entity.Reader, e viffio.Entity) string {
 	for _, other := range viffio.List(r) {
 		if other.Name == e.Name {
 			continue // a re-install of the same registration replaces it
-		}
-		// IN THE SAME SCOPE, which is load-bearing rather than a detail. A scoped store reads
-		// baseline layered underneath, so this listing carries baseline's registrations too —
-		// and a scoped source claiming what a baseline source also claims is not a collision at
-		// all. It is the overlay doing its job: "in here, the repo looks like this" is the
-		// question a sandbox exists to answer, and refusing it would refuse the motivating case.
-		if other.Scope != e.Scope {
-			continue
 		}
 		// An UNDECLARED ownership is not an empty one, and the difference is the whole of this
 		// check. viffio.Disjoint answers true for an empty list, and is right to: nothing
@@ -491,7 +466,7 @@ func claims(owns []viffio.Own) string {
 }
 
 func (s *Server) listIOs(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	probe, ok := probeParam(w, r, false)
 	if !ok {
 		return
@@ -573,7 +548,7 @@ func (s *Server) ioRow(r *http.Request, store entity.Store, e viffio.Entity, pro
 
 func (s *Server) getIO(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ent, ok, err := s.scopedStore(r).Get(viffio.Ref(name))
+	ent, ok, err := s.storeFor(r).Get(viffio.Ref(name))
 	if !installed(w, r, fmt.Sprintf("io %q", name), ok, err) {
 		return
 	}
@@ -589,7 +564,7 @@ func (s *Server) getIO(w http.ResponseWriter, r *http.Request) {
 // an operator reads before deciding whether `--allow-overlap` is honest.
 func (s *Server) checkIO(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	e, ok, err := viffio.FindErr(s.scopedStore(r), entity.JoinSegs([]string{name}))
+	e, ok, err := viffio.FindErr(s.storeFor(r), entity.JoinSegs([]string{name}))
 	if !installed(w, r, fmt.Sprintf("io %q", name), ok, err) {
 		return
 	}
@@ -622,7 +597,7 @@ func (s *Server) checkIO(w http.ResponseWriter, r *http.Request) {
 // the removal itself is never refused — `--keep` always succeeds — because a refusal with no
 // way to satisfy it would be a trap.
 func (s *Server) removeIO(w http.ResponseWriter, r *http.Request) {
-	store := s.scopedStore(r)
+	store := s.storeFor(r)
 	name := r.PathValue("name")
 	ref := viffio.Ref(name)
 	e, ok, err := viffio.FindErr(store, entity.JoinSegs([]string{name}))
@@ -812,7 +787,6 @@ const ResyncEvery = time.Minute
 // costs. What IS written is in recordPass.
 type sourceRun struct {
 	rf     *viffio.Reflector
-	scope  string
 	cancel context.CancelFunc
 	// done closes when Run returns, which is what lets a stop WAIT rather than merely signal.
 	// Nil on a run nobody started (a test builds one to drive recordPass directly), and stop
@@ -832,17 +806,15 @@ type sourceRun struct {
 // a quarter of an hour. Without the fence this number would have to be the pass length, which
 // is why draining alone was never the answer.
 //
-// On expiry the stop proceeds anyway. A wedged source must not be able to hold a scope delete
+// On expiry the stop proceeds anyway. A wedged source must not be able to hold a removal
 // open, and the fence means the worst it can still do is land the one write it had in flight.
 const stopDrain = 2 * time.Second
 
 // stop ends this reflector and waits for its loop to be off the store.
 //
-// Cancelling alone is not enough for a caller that is about to drop the data underneath it. A
-// scope delete is not a write, so no compare-and-swap can be ordered against it: a pass that
-// passed its precondition before the delete lands after it and re-creates the overlay it was
-// writing into. Waiting until Run has returned is what makes "the sources are stopped" true at
-// the moment the delete is issued rather than merely requested.
+// Cancelling alone is not enough for a caller that is about to remove what the source writes
+// to. Waiting until Run has returned is what makes "the source is stopped" true at the moment
+// the removal is issued rather than merely requested.
 func (r *sourceRun) stop() {
 	r.cancel()
 	if r.done == nil {
@@ -872,17 +844,11 @@ func (s *Server) startSource(e viffio.Entity) error {
 		return err
 	}
 	ref := viffio.Ref(e.Name)
-	store := s.Store
-	if e.Scope != "" {
-		// A scoped source writes through the scope's overlay, so its reflections fire that
-		// scope's triggers and nobody else's.
-		store = s.Store.Scope(e.Scope)
-	}
-	// AND AS THE SOURCE. A source has no identity of its own: it is a node with an owner, and it
+	// AS THE SOURCE. A source has no identity of its own: it is a node with an owner, and it
 	// acts as that owner, so what it reflects is written via its record's address and owned by
 	// whoever installed it. Written as the system, every reflected entity would read as the
 	// viff's own, and the installer answerable for a slice would own nothing in it.
-	store = entity.As(store, entity.Via(ref))
+	store := entity.As(s.Store, entity.Via(ref))
 	rf := viffio.NewReflector(src, store, ResyncEvery)
 	// SEEDED FROM THE REGISTRATION, not from empty. run.lastErr is the comparison recordPass
 	// makes to decide whether anything changed, and it is a belief about what the STORE holds.
@@ -894,11 +860,11 @@ func (s *Server) startSource(e viffio.Entity) error {
 	if e.LastError != nil {
 		lastErr = e.LastError.Error
 	}
-	run := &sourceRun{rf: rf, scope: e.Scope, lastErr: lastErr}
+	run := &sourceRun{rf: rf, lastErr: lastErr}
 
 	// The context is built BEFORE the pass sink, so the sink can be fenced by it: a status
-	// write is a write like any other, and one landing after its scope was dropped re-creates
-	// the registration as a stub (see stillInstalled). Ordering it here rather than storing the
+	// write is a write like any other, and one landing after its registration was removed re-creates
+	// it as a stub (see stillInstalled). Ordering it here rather than storing the
 	// context on the run keeps it a closure over a lifetime instead of a field to remember.
 	ctx, cancel := context.WithCancel(s.ctx)
 	run.cancel = cancel
@@ -933,34 +899,6 @@ func (s *Server) stopSource(ref entity.Ref) {
 	if ok {
 		run.stop()
 	}
-}
-
-// stopScopeSources ends every reflector reflecting INTO a scope, which is what a scope going
-// away means for the sources in it. Called before the overlay is dropped, so nothing is left
-// writing into a scope that no longer exists.
-func (s *Server) stopScopeSources(scope string) {
-	s.srcMu.Lock()
-	var doomed []*sourceRun
-	for ref, run := range s.ioRuns {
-		if run.scope == scope {
-			doomed = append(doomed, run)
-			delete(s.ioRuns, ref)
-		}
-	}
-	s.srcMu.Unlock()
-	// Waited out, not just signalled: this is the call deleteScope makes immediately before it
-	// drops the overlay, so "stopped" has to mean off the store rather than told to go.
-	for _, run := range doomed {
-		run.stop()
-	}
-}
-
-// scopeName spells a scope for a message, since the empty one has a name people use.
-func scopeName(scope string) string {
-	if scope == "" {
-		return "baseline"
-	}
-	return scope
 }
 
 // stopAllIOs ends every reflector this server is running.
@@ -1002,15 +940,8 @@ func (s *Server) recordPass(ctx context.Context, store entity.Store, ref entity.
 		return
 	}
 	// And a pass that SUCCEEDED just before the stop is the case the line above cannot catch,
-	// because nothing about it is an error: p.Err is nil, p.Wrote is positive, and the write
-	// below is the one that lands in a scope that has since been deleted. stillInstalled is
-	// the precondition meant to stop it and cannot, because it is a compare-and-swap and a
-	// scope delete is not a write to be ordered against — so the CAS reads `name` present,
-	// the overlay is dropped, and the patch re-creates the registration as a stub carrying
-	// nothing but a timestamp. That was reproducible in roughly one run in five.
-	//
-	// The context is the fence the CAS cannot be: it is the reflector's own lifetime, and once
-	// it is done this run has no business writing anything anywhere.
+	// because nothing about it is an error. The context is the fence: it is the reflector's
+	// own lifetime, and once it is done this run has no business writing anything anywhere.
 	if err := ctx.Err(); err != nil {
 		return
 	}
@@ -1108,19 +1039,12 @@ func stillInstalled(ref entity.Ref) entity.Require {
 // viff that has not got them back yet — and a level-triggered pass does not repeat itself, so
 // what those rules missed they would miss for good.
 //
-// SCOPED REGISTRATIONS ARE NOT RESTORED, and cannot be with what the store offers: there is no
-// way to enumerate scopes (entity.Store has Scope and DeleteScope and nothing that lists), and
-// a scoped store reads baseline layered underneath, so nothing here can find them. It is
-// exactly the gap scoped charters have, and it is survivable for the same reason: a scope is
-// created on demand by whatever owns it — a session's client, a sandbox for its own
-// lifetime — so the thing that made the scope is the thing that can install into it again.
-//
 // A failed read is not "no sources installed", and taking it as one brought a viff instance back
 // reflecting NOTHING with no sign of it but `running: false` on each registration. Reported as
 // the read it is (entity.IsUnread), so the phase asks again until the listing happens and the
 // sources start — a restart is not what it should take.
 func (s *Server) restoreSources() error {
-	if err := s.awaiting(phaseCharter, phasePackages); err != nil {
+	if err := s.awaiting(phaseFirings); err != nil {
 		return err
 	}
 	installed, err := viffio.ListErr(s.Store)
@@ -1129,9 +1053,6 @@ func (s *Server) restoreSources() error {
 			"registrations are still there: %w", err))
 	}
 	for _, e := range installed {
-		if e.Scope != "" {
-			continue
-		}
 		if err := s.startSource(e); err != nil {
 			// Reported and skipped, so one bad registration does not cost the rest — the same
 			// rule the charter's restore follows for a record that will not place.
@@ -1157,10 +1078,10 @@ func (s *Server) restoreSources() error {
 func (s *Server) hintIO(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	ref := viffio.Ref(name)
-	// Looked up as the system, in the request's scope. A hint names nobody — it is a hook's
+	// Looked up as the system. A hint names nobody — it is a hook's
 	// nudge, and what is reflected is reflected as the source — so looked up as its sender, a
 	// registration in a viff instance that holds out no read was not found by the hook it installed.
-	_, ok, err := viffio.FindErr(entity.As(s.scopedStore(r), entity.SystemDefault), entity.JoinSegs([]string{name}))
+	_, ok, err := viffio.FindErr(entity.As(s.storeFor(r), entity.SystemDefault), entity.JoinSegs([]string{name}))
 	if !installed(w, r, fmt.Sprintf("io %q", name), ok, err) {
 		return
 	}

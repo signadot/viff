@@ -232,13 +232,12 @@ func (rf *Reflector) converge(ctx context.Context, rn Reflection) (int, error) {
 		//
 		// Cancelling used to end the pass only where Run selects on ctx.Done, which is between
 		// passes — so a stop signalled mid-pass let every remaining write land, and against a
-		// scope being deleted that is a slice re-created one entity at a time in an overlay
-		// nobody asked for. A 700-entity first pass makes the window a quarter of an hour.
+		// source being removed that is a slice written one entity at a time after the stop. A 700-entity first pass makes the window a quarter of an hour.
 		//
 		// It is a ctx check rather than a precondition because a precondition is what converge
 		// deliberately gave up: the note below measures conditional writes at 3–24/second
 		// against ~1500 unconditional, and paying that back per entity to defend against a
-		// deleted scope would be the same trade the ownership rule already refused. An atomic
+		// stop would be the same trade the ownership rule already refused. An atomic
 		// load costs nothing and answers the same question.
 		//
 		// It cannot be airtight — a cancel landing between this check and the write still gets
@@ -249,6 +248,12 @@ func (rf *Reflector) converge(ctx context.Context, rn Reflection) (int, error) {
 			return wrote, err
 		}
 		cur, exists := current[e.Ref]
+		// NOT WHAT STANDS UNDER `@sys`. A source is the single writer of what it reflects, and
+		// that key is the one part of an entity that is not its author's
+		// (entity.ReservedRoot): a rule keeps its bookkeeping about a subject there. Compared
+		// with it, a subject carrying any never equalled the source's answer, so every pass
+		// wrote it again; and the write, being a replace of what was read, removed it.
+		cur = withoutReserved(cur)
 		// Where this answer is authoritative: the node, once, for each cover that reaches it. An
 		// entity no cover matches at all is written and never tombstoned — git's commits.
 		at := places(rn.Covers, e.Ref, e.Payload)
@@ -290,8 +295,7 @@ func (rf *Reflector) converge(ctx context.Context, rn Reflection) (int, error) {
 		if desired[p.at.String()] {
 			continue
 		}
-		// Fenced as the writes above are, and for the sharper reason: a tombstone written into
-		// a scope that has just gone away re-creates the overlay in order to record an absence.
+		// Fenced as the writes above are.
 		if err := ctx.Err(); err != nil {
 			return wrote, err
 		}
@@ -443,6 +447,22 @@ func (rf *Reflector) current(rn Reflection) (map[entity.Ref]entity.Payload, erro
 		}
 	}
 	return out, nil
+}
+
+// withoutReserved is p without its `@sys` field: what of an entity is its author's.
+func withoutReserved(p entity.Payload) entity.Payload {
+	if p == nil || p.Type != ir.ObjectType || entity.Get(p, entity.ReservedRoot) == nil {
+		return p
+	}
+	out := *p
+	out.Fields, out.Values = nil, nil
+	for i, f := range p.Fields {
+		if f.String != entity.ReservedRoot {
+			out.Fields = append(out.Fields, f)
+			out.Values = append(out.Values, p.Values[i])
+		}
+	}
+	return &out
 }
 
 // place is one read converge makes: the literal segments to read under, and how deep the

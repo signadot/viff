@@ -10,7 +10,6 @@ the docs, see [the docs index](../README.md).
 |---|---|
 | [tasks.md](tasks.md) | the task surface: the work, the agent, the environment, the autonomy, attaching, the mirror, and steering |
 | [mcp.md](mcp.md) | `viff mcp`: viff to an agent's host, as you, the tools it serves and how they wait |
-| [scopes.md](scopes.md) | scopes: a private copy of the store, what runs in it, and what it owns |
 | [entities.md](entities.md) | addresses, payloads, merging writes, conditional writes, selection, and watching |
 | [perms.md](perms.md) | permissions in detail: the grammar, the fields of a record, what viff checks on a write and a read, installed things, questions, the seed, and `viff perms`. The model itself is in [../perms.md](../perms.md). |
 | [representation.md](representation.md) | tony, JSON and YAML: what viff reads, what it writes, and why the two differ |
@@ -67,7 +66,7 @@ Comments need no flag: viff reads and writes them everywhere.
 
 | Command | What it does |
 |---|---|
-| `status` | the engine and the store, now. `restoring:` names the parts of a start that are still waiting on the store; `arming:` under a charter names armed rules whose watch the store is still opening, with what it is doing for each — in line, opening it, opening it again after a drop, or refused and asking again — and `pending:` the rules held for something else — a stratum, a runner — with what each waits for. All are absent on a viff instance that is up. |
+| `status` | the engine and the store, now. `restoring:` names the parts of a start that are still waiting on the store. It is absent on a viff instance that is up. Under `charter`, the count of rules is the rules that stand: no rule is installed and left waiting. |
 | `schema [<name>]` | the whole schema: the root, by top-level path, then every shape it names. A name prints that one definition. |
 
 ### data (d)
@@ -151,17 +150,15 @@ them, installs at the path. A directory of charter files is several packages
 
 | Form | What it does |
 |---|---|
-| `charter [<path>]` | the charter at a path, printed as the file that installs it (`at:` and all). stderr names the charters under it, marks rules that are held, suspended, in trouble or installed by a task, and says when a ttl ends. Bare: baseline's. |
+| `charter [<path>]` | the charter at a path, printed as the file that installs it (`at:` and all). stderr names the charters under it, marks rules that are suspended, in trouble or installed by a task, and says when a ttl ends. Bare: baseline's. |
 | `charter [<path>] -d <dir>` | every charter at or under the path, one file each: `<dir>/<address as directories>/charter.tony` |
 | `-depth <n>` | how far under it to go: `0` is that address alone, `-1` (the default) everything |
-| `-scope <name>` | a scope's own charter instead |
 | `-paths` · `-kpaths` | one line per rule and level, instead of the document. `-paths` answers in steps, so `c -paths \| xargs -L1 viff c` round-trips; `-kpaths` in one kinded path per line. A package that holds nothing yet prints itself. |
 | `charter <address> rules\|strata\|schedules [<name>]` | into the node there: its rules, its levels, one by name, and on into that one (`c repos.viff.drift rules claim action`). `c rules claim` is baseline's. A name that is elsewhere is named in the refusal, with the path that reaches it. |
-| `charter -a [<address>] -f <file>\|-` | **install** one charter from one file, as one step. Applying an edited file again is how a charter changes. |
+| `charter -a [<address>] -f <file>\|-` | **install** one charter from one file, as one request: applied whole or not at all. Applying an edited file again is how a charter changes. |
 | `charter -a -d <dir>` | every charter file under the directory, each at its own `at:`, all or none |
-| `charter -a <address> -d <dir> -prune` | the same, and **remove** what the directory leaves out at and under the address: a package with no file is uninstalled first, as `-R` does, then `-a -d` |
+| `charter -a <address> -d <dir> -prune` | the same, and **remove** what the directory leaves out at and under the address: a package with no file is taken down, as `-R` takes it down, in the same step |
 | `charter -check <address> -d <dir>` · `-check <address> -f <file>` | whether the charters would install as `-a <address> -d <dir> -prune` installs them, and what would change, installing nothing. `-f` is a directory holding that one file. A refusal is the answer, so the command succeeds either way ([the charter](charter.md)). |
-| `charter -a -scope <name>` | into a scope's own charter |
 | `charter -r <path>` | **remove** what the path names: a package, or one rule or level in it (`c -r repos.viff.drift rules claim`) |
 | `charter -R <address>` | the charter there and every charter under it. (`-R` is not `rm -r`: `-r` is the removal.) |
 | `charter <address> -- rules\|strata\|schedules` | where the address ends, for a package whose own address ends in `rules` or `strata` |
@@ -226,7 +223,6 @@ nothing.
 | Flag | What it does |
 |---|---|
 | `-addr <host:port>` | the viff instance to talk to |
-| `-scope <name>` | work in a copy-on-write scope |
 | `-ofmt`, `-o <tony\|yaml>` | output format (default tony; viff renders no JSON) |
 | `-ifmt`, `-i <tony\|json\|yaml>` | input format for stdin and files with no extension |
 | `-color auto\|always\|never` | color (auto: only on a terminal) |
@@ -285,7 +281,7 @@ are for reading as much as for running: each is a worked example of the surface 
 | `./scripts/charter-shapes.sh` | the coarse shapes that a rule comes in, one command each. It also runs `suspend`/`resume` on one rule, so you can watch the rule hold and then act on the world as it stands ([charters, continued](../tutorial/charters-2.md#stopping-a-rule)) |
 | `./scripts/lineage.sh` | a commit becomes a PR, and the PR becomes a release. It shows how ids from three systems correlate without a fourth id, and the two limits of that design. |
 
-All four take `--scope <name>`, and each one removes what it wrote (`--clean`, or `clean`).
+Each one removes what it wrote (`--clean`, or `clean`).
 
 ## Use viff
 
@@ -295,7 +291,6 @@ All four take `--scope <name>`, and each one removes what it wrote (`--clean`, o
   yes run on your authority.
 - [Permissions, walked](../perms-guide.md): your own data, a task and its gates, a charter
   and what it owns, a gate with nobody behind it, a gate with a resolver.
-- [Scopes](scopes.md): a private copy of the store for your own work and flows.
 
 ## Charters
 

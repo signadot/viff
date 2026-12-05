@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/task"
 )
 
@@ -40,7 +41,7 @@ func TestURLForPassesAGateIDThrough(t *testing.T) {
 // what punishes a concatenated URL. It starts a FRAGMENT rather than landing in the path, so
 // the request goes somewhere real but wrong — `/tasks/run-x#d1/events` fetches
 // `/tasks/run-x` — and, because the "?" is appended after the "#", it goes there with no
-// scope and no format either. A 200 from the wrong route is the worst answer available, so
+// format either. A 200 from the wrong route is the worst answer available, so
 // this pins the escaping rather than the symptom.
 func TestURLForEscapesThePath(t *testing.T) {
 	defer func(addr string) { g.Addr = addr }(g.Addr)
@@ -63,17 +64,16 @@ func TestURLForEscapesThePath(t *testing.T) {
 	}
 }
 
-// The query string has to survive an id like that too: it carries --scope and the output
-// format, and losing them silently is how a scoped command answers from baseline.
+// The query string has to survive an id like that too: it carries the wire format.
 func TestURLForKeepsTheQueryAfterAnEscapedID(t *testing.T) {
-	defer func(addr, scope string) { g.Addr, g.Scope = addr, scope }(g.Addr, g.Scope)
-	g.Addr, g.Scope = "localhost:9797", "me"
+	defer func(addr string) { g.Addr = addr }(g.Addr)
+	g.Addr = "localhost:9797"
 
 	u, err := url.Parse(urlFor("/tasks/run-x#d1/events", nil))
 	if err != nil {
 		t.Fatalf("unparseable: %v", err)
 	}
-	if got := u.Query().Get("scope"); got != "me" {
-		t.Errorf("scope = %q, want %q — the query was swallowed by the fragment", got, "me")
+	if got := u.Query().Get(codec.FormatParam); got == "" {
+		t.Errorf("the query was swallowed by the fragment: %q", u.RawQuery)
 	}
 }

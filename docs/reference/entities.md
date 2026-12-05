@@ -261,7 +261,7 @@ chooses.
 ```
 demo.pr.1                          what the world is about
 mirror.task.instance.run-a1b2       viff's own
-mirror.trigger.rule.review
+mirror.trigger.head."repos.viff.drift"
 ```
 
 These are under `mirror`:
@@ -274,9 +274,13 @@ These are under `mirror`:
 | `ask.*` | the docket: every ask, whoever raised it — a person, a rule's gate, a task's question |
 | `resolvers.*` | who answers the gates ([resolvers.md](resolvers.md)) |
 | `for.<principal>` | whom a person lets answer for them: the `answer` grants of their resolvers ([resolvers.md](resolvers.md#whom-it-answers-for)) |
-| `trigger.rule.*` | the installed charter. A rule installed at an address is `trigger.rule.<package>:<name>`. |
-| `trigger.strata.*` | the declared levels of the charter |
-| `trigger.package.*` | what each package declares it reads |
+| `trigger.queue`, `trigger.request.*` | the queue of charter requests: each request as it was asked, the rules it carried, and its answer ([the charter](charter.md#the-charter-is-durable)) |
+| `trigger.head.*` | each charter as it stands: the revision of each rule, its levels and its declaration |
+| `trigger.cancel.*` | the marks of the rule revisions that are cancelled |
+| `trigger.firing.*` | the [firing obligation](../glossary.md#firing-obligation) records: where each firing is |
+| `trigger.hold.*` | the hold of each rule on each subject it is at work on |
+| `trigger.cursor` | how far the engine has looked for matches |
+| `trigger.taskhold.*` | an operator's hold on one task |
 | `trigger.suspension.*` | the [suspensions](../glossary.md#suspension) that stop work ([control](../control.md#a-suspension)) |
 | `runners.*` | where work can run |
 | `iods.*` | the installed [iods](../glossary.md#iod): each writes an external system into the store and carries writes back out to it |
@@ -314,7 +318,7 @@ Only viffd writes the mirror, and only the system reads it. Who owns a node, and
 or a read is checked against, is in [perms.md](../perms.md).
 
 You read what is under `mirror` like anything else. Only the verbs that own it write it.
-`viff data mirror trigger rule review` reads a rule. Viff refuses `viff data -put` at any
+`viff data mirror trigger suspension` reads the suspensions. Viff refuses `viff data -put` at any
 address under `mirror`, and says which verb to use instead: `viff c -a`, `viff resolver add`,
 `viff runner add`, `viff iod add`, `viff question approve`.
 

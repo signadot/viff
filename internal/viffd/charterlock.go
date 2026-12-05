@@ -10,15 +10,15 @@ import (
 
 // ONE CHARTER OPERATION AT A TIME.
 //
-// Nothing serialized charter mutation. scopeMu guards the MAP of engines, not what is done to
+// Nothing serialized charter mutation. paceMu guards the MAP of engines, not what is done to
 // one, so two `charter add`s at an address both took the engine and mutated it — and each
 // installs into a charterTx, which is an undo list rather than a store transaction (see
 // charter.go). Two undo lists over one engine interleave: a refusal in one puts back what the
 // other installed, and both print "nothing was installed", and one of them is lying. Uninstall
 // is in the same position, and it now sweeps the store as well as the engine.
 //
-// So: one lock, over every charter mutation — install and uninstall, every address, every
-// scope, and the restore that reinstalls the durable charter at startup. NOT per address,
+// So: one lock, over every charter mutation — install and uninstall, every address,
+// and the restore that reinstalls the durable charter at startup. NOT per address,
 // because a recursive removal spans addresses (and a recursive install will), so a per-address
 // lock would need a canonical acquisition order to stay deadlock-free, and would buy
 // concurrency between operations that people take seconds apart.
@@ -32,8 +32,8 @@ import (
 //
 // TWO RULES, both silent when broken:
 //
-//   - THIS IS THE OUTER LOCK. packageEngine takes scopeMu; this is taken before it and never
-//     from inside it. restorePackages already releases scopeMu before loading charters, for its
+//   - THIS IS THE OUTER LOCK. packageEngine takes paceMu; this is taken before it and never
+//     from inside it. restorePackages already releases paceMu before loading charters, for its
 //     own reason (holding it across per-rule watch establishment stalls every lookup behind
 //     it), so the ordering here is the tree's existing habit rather than a new constraint.
 //   - READS DO NOT TAKE IT. `GET /charter` sees whatever is installed when it asks,
@@ -126,7 +126,22 @@ func charterError(w http.ResponseWriter, msg string, code int) {
 	http.Error(w, msg, code)
 }
 
-// charterRefused is charterError for an error, with the code it is answered with (charterCode).
-func charterRefused(w http.ResponseWriter, err error) {
-	charterError(w, err.Error(), charterCode(err))
+// charterReleaseKey is where a handler's request carries the release of the charter lock it
+// holds.
+type charterReleaseKey struct{}
+
+// holding is r, carrying the release of the charter lock its handler holds.
+func holding(r *http.Request, release func()) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), charterReleaseKey{}, release))
+}
+
+// queued releases the charter lock r's handler holds, if it holds it. It is called once a
+// request stands on the queue and before its answer is waited for: the queue is what orders
+// requests from there, and the wait is the engine's pace, not an operation. Held through the
+// wait, the lock refused every request behind this one after charterLockWait, which under
+// load is every one of them.
+func queued(r *http.Request) {
+	if release, ok := r.Context().Value(charterReleaseKey{}).(func()); ok {
+		release()
+	}
 }

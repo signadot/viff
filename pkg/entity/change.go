@@ -142,6 +142,36 @@ func mergeInto(delta *ir.Node) (*ir.Node, deltaKind) {
 	return d, merged
 }
 
+// seenBeneath reports whether the reader may see any place an object of a delta holds, at any
+// depth: asked only where they may not see the place itself.
+func (c Commit) seenBeneath(segs []string, obj *ir.Node) bool {
+	if c.hidden == nil || obj == nil {
+		return false
+	}
+	for i, f := range obj.Fields {
+		at := append(append(make([]string, 0, len(segs)+1), segs...), fieldName(f))
+		if !c.hidden(RefAt(at...)) {
+			return true
+		}
+		if c.seenBeneath(at, replacedWith(obj.Values[i])) {
+			return true
+		}
+	}
+	return false
+}
+
+// replacedWith is the object a replacement puts in place, nil where it puts anything else.
+func replacedWith(delta *ir.Node) *ir.Node {
+	d := ir.Uncomment(delta)
+	if v, ok := commentOperand(d); ok {
+		d = ir.Uncomment(v)
+	}
+	if d == nil || d.Type != ir.ObjectType {
+		return nil
+	}
+	return d
+}
+
 func fieldNames(n *ir.Node) []string {
 	n = ir.Uncomment(n)
 	if n == nil || n.Type != ir.ObjectType {
@@ -190,6 +220,45 @@ func (c Commit) Touches(pattern *kpath.KPath) bool {
 	return c.touches(pattern, nil, c.delta)
 }
 
+// Without is the commit with what it wrote within `within` left out, for asking Touches of
+// the rest: whether it changed anything besides. within is asked of each place the delta merges
+// through, by its path from the root, and a place it admits is dropped with everything beneath
+// it. It is answered from the delta; ok is false for a commit that carries none (a subtree
+// watch's opening picture or resync), whose Changes say what it changed and are not divided.
+func (c Commit) Without(within func(segs []string) bool) (rest Commit, ok bool) {
+	if c.delta == nil {
+		return c, false
+	}
+	rest = c
+	if rest.delta = without(nil, c.delta, within); rest.delta == nil {
+		rest.delta = &ir.Node{Type: ir.ObjectType} // a merge of nothing: it touches no pattern
+	}
+	return rest, true
+}
+
+// without is delta less what it holds within, nil where nothing is left.
+func without(segs []string, delta *ir.Node, within func([]string) bool) *ir.Node {
+	if within(segs) {
+		return nil
+	}
+	merge, how := mergeInto(delta)
+	if how != merged || len(merge.Fields) == 0 {
+		return delta // written here whole, or nothing beneath to divide
+	}
+	out := &ir.Node{Type: ir.ObjectType}
+	for i, f := range merge.Fields {
+		at := append(append(make([]string, 0, len(segs)+1), segs...), fieldName(f))
+		if v := without(at, merge.Values[i], within); v != nil {
+			out.Fields = append(out.Fields, f)
+			out.Values = append(out.Values, v)
+		}
+	}
+	if len(out.Fields) == 0 {
+		return nil
+	}
+	return out
+}
+
 // Changed reports whether this commit touched the node at ref: Touches, asked of one path.
 func (c Commit) Changed(ref Ref) bool {
 	segs := ref.Segs()
@@ -212,12 +281,22 @@ func (c Commit) touches(kp *kpath.KPath, segs []string, delta *ir.Node) bool {
 	case untouched:
 		return false
 	case replacement:
-		return visible() // it took what stood here, and everything beneath it with it
+		if visible() {
+			return true // it took what stood here, and everything beneath it with it
+		}
+		// The reader may not see this place whole, and may still see some of what the
+		// replacement put beneath it: the first record made under a place they hold only
+		// parts of. Where it put an object, that is looked into as a merge is.
+		if merge = replacedWith(delta); merge == nil {
+			return false
+		}
 	case statement:
 		return kp == nil && visible() // its comments, and nothing beneath
 	}
 	if kp == nil {
-		return visible()
+		// The pattern ends here, and reaches everything beneath: touched where the reader
+		// sees this place, or any place the delta holds under it.
+		return visible() || c.seenBeneath(segs, merge)
 	}
 	if kp.Descend {
 		if kp.Next == nil {
@@ -247,4 +326,51 @@ func (c Commit) touches(kp *kpath.KPath, segs []string, delta *ir.Node) bool {
 		}
 	}
 	return false
+}
+
+// ChangedAt is the nodes at a depth that this commit changed, itself or anything beneath: what a
+// consumer reads again one node at a time, where otherwise it would read every node a pattern
+// reaches to learn which few changed. place is where the consumer's pattern is anchored (its
+// literal prefix), and only nodes under it are looked for.
+//
+// ok is false where the commit cannot say node by node: it carries no delta (a subtree
+// watch's opening picture or resync), or it replaced or removed a place above that depth on
+// the way to place or under it, which changes every node beneath without naming one. What the
+// reader may not see is left out, as Only leaves it out of Changes.
+func (c Commit) ChangedAt(depth int, place []string) (refs []Ref, ok bool) {
+	if c.delta == nil || c.resync || depth <= 0 || len(place) > depth {
+		return nil, false
+	}
+	ok = c.changedAt(depth, place, nil, c.delta, &refs)
+	return refs, ok
+}
+
+func (c Commit) changedAt(depth int, place, segs []string, delta *ir.Node, out *[]Ref) bool {
+	merge, how := mergeInto(delta)
+	if how == untouched {
+		return true
+	}
+	if len(segs) == depth {
+		if ref := RefAt(segs...); c.hidden == nil || !c.hidden(ref) {
+			*out = append(*out, ref)
+		}
+		return true
+	}
+	switch how {
+	case replacement:
+		return false // above the depth asked: every node beneath changed, and none is named
+	case statement:
+		return true // its comments, and nothing beneath
+	}
+	for i, f := range merge.Fields {
+		name := fieldName(f)
+		if len(segs) < len(place) && place[len(segs)] != name {
+			continue // not on the way to where the pattern is anchored
+		}
+		at := append(append(make([]string, 0, len(segs)+1), segs...), name)
+		if !c.changedAt(depth, place, at, merge.Values[i], out) {
+			return false
+		}
+	}
+	return true
 }

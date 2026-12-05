@@ -46,7 +46,6 @@ wipe. The store is then
 You need to know nothing about docd to try viff, because `up` starts it for you. docd gives
 viff its deeper properties:
 
-- copy-on-write [scopes](../glossary.md#scope);
 - conditional and coordinated writes;
 - watches that report every edge;
 - compactions.
@@ -243,7 +242,6 @@ A missing file is a layer that is absent. An example `~/.config/viff.tony`:
 
 ```tony
 addr:  "localhost:9797"
-scope: "me"
 user:  "you@example.com"
 llm: {
   model:      "gpt-4o"
@@ -254,7 +252,7 @@ llm: {
 
 The table below lists every key. The paragraphs that follow say what the table does not.
 
-**`addr` and `scope`** say which viff to talk to, so every command reads them.
+**`addr`** says which viff to talk to, so every command reads it.
 
 **`user`** is sent with each request, as `Viff-Principal`. The server writes it on every write
 that the request makes. It checks each write and each read against what the
@@ -451,7 +449,6 @@ Every key, and the variable that sets it:
 | Key | Variable | Read by | What it is |
 |---|---|---|---|
 | `addr` | `VIFF_ADDR` | every command | the viff instance to talk to |
-| `scope` | `VIFF_SCOPE` | every command | the scope to act in |
 | `user` | `VIFF_USER` | every command | who the CLI acts as |
 | `agent` | `VIFF_AGENT` | every command | the operator agent the CLI acts as, in place of `user` |
 | `format: {default, output, wire}` | `VIFF_FORMAT`, `VIFF_OUTPUT_FORMAT`, `VIFF_WIRE_FORMAT` | every command | the format to write in: `tony` or `yaml` ([representation](representation.md)) |

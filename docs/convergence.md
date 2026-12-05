@@ -25,7 +25,7 @@ over what an action writes and what it may read.
 
 ## The cost of asking: a read per commit
 
-`Engine.evaluate` takes a snapshot at each commit, and a snapshot is a read of the store.
+The engine looks at each commit in order, and reads the store as it stood there. That read is a snapshot.
 **The cost of a snapshot depends on how much of the store it names.** This is the largest cost
 in the engine.
 
@@ -40,9 +40,9 @@ store's own read budget.
 
 So every read the engine makes names its places:
 
-- `evaluate` narrows to the subtrees that the rule reads.
+- The evaluation of a rule narrows to the subtrees that the rule reads.
 - The snapshot of a firing narrows to those subtrees and to the literal prefix of every
-  [path read](glossary.md#path-read) in the rule (`firingWithin`).
+  [path read](glossary.md#path-read) in the rule.
 
 An expression in a read's address stands in its last segment, since every segment above the
 last is a literal or `*`: `!get-path {at: [git, repo, .[subject.value.head]]}`. So the place a
@@ -110,8 +110,9 @@ prevents lost updates. It does not prevent repeated work.
 **A [latch](glossary.md#latch) takes the subject out of the selection.** Write a value the
 subject's predicate refuses, and the next evaluation does not select the subject. This is the
 usual shape, and for a spawn it is the only one. A spawn is not a store write, and repeating it
-is never harmless. The engine removes duplicates only while the task is live; once the task is
-reaped, the next commit spawns again. So viff **refuses at install a spawning action whose
+is never harmless. A rule's hold on its subject stops a second firing only while the first is
+at work; once that firing is over, the next commit that selects the subject fires again, and
+spawns a new task. So viff **refuses at install a spawning action whose
 subject can still match after it runs.** The message names the paths it could latch on.
 
 The check decides whether the predicate and the state after the action can both hold. It needs
@@ -132,25 +133,26 @@ come out *undecided*, and undecided passes. The check refuses only what it can s
 
 A write of the same value latches a store write. It never latches a spawn.
 
-**A sequence limits itself.** `startSeq` refuses to run a sequence again when it has already
-reached a conclusion for a subject at a shape: `done` if the sequence finished, or `ended` if an
-off-ramp stopped it. That is a fact in the store, not a check of live tasks, so unlike a bare
-spawn it lasts after the reap. The latch check therefore does not apply to a `seq`. It does not
-apply to the spawn of a completion hook either, which the completion above it limits.
+**The latch check looks at the rule's own spawn.** It does not apply to a `seq`, or to the
+spawn of a completion hook, which the completion above it limits. Nothing in the store stops a
+sequence from running again once its firing is over. A sequence whose subject still matches
+then runs again at the next commit that selects the subject. So give a sequence a latch too:
+have an element patch the subject out of the selection.
 
-**In-flight guards cover the time before the latch lands.** Until the latch is written, every
-commit selects the subject again. So viff holds a firing for as long as its work lasts, with two
-guards:
+**The hold covers the time before the latch lands.** Until the latch is written, every commit
+selects the subject again. So a firing takes a *hold* on its rule and its subject when it is
+taken. The hold is a record in the store. While it stands, the rule does not fire about that
+subject again: a match is turned away, and the hold records that one is owed.
 
-| Guard | What it covers |
+| The firing is | The hold |
 |---|---|
-| `claimFlight` | the firing itself: its gates being answered and its action applied |
-| `working` | what the firing started: a spawned task that still runs |
+| at its gate, its questions being answered | stands |
+| at work on the rule's own action, its task running | stands |
+| past the write of its first hook, or over | given up |
 
-Neither guard changes what runs, because `spawnHooked` already refuses a second task under a live
-id. Together they stop a firing for work already under way from asking a question or using
-budget before viff refuses it. Both guards key on (rule, subject), as the spawn id, the gate's
-question and the motion channel do.
+When the hold is given up with a match owed, the engine takes that firing. It goes on only if
+the rule still selects the subject, so a rule that latched does nothing more
+([a rule holds its subject](reference/action.md#a-rule-holds-its-subject)).
 
 ## A narrow `on` samples; a vacuous `on` reconciles
 
@@ -182,7 +184,7 @@ That is what an edge means. But these are two different sentences:
 - *"ship everything reviewed at the moment CI went green"*
 - *"ship everything reviewed while CI is green"*
 
-This charter says only the first. So the engine **warns at install** when `on` does not cover a
+This charter says only the first. So viff **warns at install** when `on` does not cover a
 subtree the rule also reads. The warning says which of the two sentences the charter says, and
 how to say the other: drop the `on`, and write the condition as a `when`.
 

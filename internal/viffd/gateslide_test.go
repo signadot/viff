@@ -79,7 +79,7 @@ func TestASlidGateIsAskedWithItsDefaultAndLabels(t *testing.T) {
 	}
 	// The question can be posed before the slide reaches the record, which is the mirror's to
 	// write as the task's events arrive.
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if e, ok, _ := srv.Store.Get(mirror.Ref("slid")); ok && entity.Str(e.Payload, "autonomyBy") != "" {
 			break
 		}
@@ -106,7 +106,7 @@ func TestASlideOfGatesAloneIsTheRequestersOnARelayedTask(t *testing.T) {
 	postTony(t, ts.URL+"/runners", map[string]any{"name": "gpu", "url": face.URL, "subject": face.Subject}).Body.Close()
 	id := spawnOK(t, ts, map[string]any{"id": "far", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t", "environment": stepEnv, "autonomy": []map[string]any{{"match": map[string]any{"system": "commands", "verb": "run"}, "then": "ask"}, {"then": "ask"}}}})
 	slideGates(t, ts.URL, id, `{autonomy: [{name: g, match: {system: commands, verb: run}, then: ask}, {then: ask}]}`)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.Ref(id)); ok && entity.Str(e.Payload, "autonomyBy") != "" {
 			if got := entity.Str(e.Payload, "autonomyBy"); got != "user:"+tester {
@@ -142,7 +142,7 @@ func TestAPolicyReplacedByNoneIsTheDefault(t *testing.T) {
 	}
 	resp.Body.Close()
 	slideGates(t, ts.URL, "none", `{autonomy: []}`)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for {
 		e, _, _ := srv.Store.Get(mirror.Ref("none"))
 		p := mirror.AutonomyOf(e.Payload)

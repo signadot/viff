@@ -227,8 +227,8 @@ has.
 An `on` is the exception, for the same reason that it does not fire again: a predicate that
 already holds has no rising edge.
 
-The latch also stops an action from running again when the engine restarts over a store that
-is still in the matching state. See
+The latch also stops an action from running again when the rule is installed again as a new
+revision, over a store that is still in the matching state. See
 [change events](../change-events.md#the-seed-is-replayed-a-subtree-watch-is-level-triggered-at-the-open).
 
 **Neither `on` nor `when` composes over time.** See

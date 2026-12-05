@@ -16,7 +16,7 @@ import (
 // waitTerminal blocks until the record says the run is over — an id is reusable only then.
 func waitTerminal(t *testing.T, store entity.Store, id string) {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := store.Get(mirror.Ref(id)); ok {
 			if s, _ := entity.ToObj(e.Payload)["status"].(string); task.Status(s).Terminal() {
@@ -66,7 +66,7 @@ func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "1"),
 		entity.Obj{"stage": "open"}.Payload())
 
-	spawnScoped(t, ts, "run-1", "")
+	spawnTask(t, ts, "run-1")
 	first := occurrenceOf(t, store, "run-1")
 	waitTerminal(t, store, "run-1")
 	if first == 0 {
@@ -78,7 +78,7 @@ func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 	// apart.
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "2"),
 		entity.Obj{"stage": "open"}.Payload())
-	spawnScoped(t, ts, "run-1", "")
+	spawnTask(t, ts, "run-1")
 
 	second := occurrenceOf(t, store, "run-1")
 	if second <= first {
@@ -91,7 +91,7 @@ func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 // writes on the task's own goroutine and a spawn returns before the record lands.
 func occurrenceOf(t *testing.T, store entity.Store, id string) int64 {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := store.Get(mirror.Ref(id)); ok {
 			if v, isInt := entity.ToObj(e.Payload)["occurrence"].(int64); isInt {

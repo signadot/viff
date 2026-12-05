@@ -102,7 +102,7 @@ func TestALiveRunIsLaunchedAgainWhereItRuns(t *testing.T) {
 	spawnOK(t, ts, spawn) // by load, b: a carries the run
 	// The record is the mirror's to rewrite, after the launch answers: watched for a while, it
 	// must not move to b.
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if got := instanceOf(t, srv, "dup")["runnerName"]; got != "mirror.runners.a" {
 			t.Fatalf("the second launch of the live id went to %v, want mirror.runners.a, where it runs", got)
 		}

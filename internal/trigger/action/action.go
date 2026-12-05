@@ -567,20 +567,6 @@ type Action struct {
 	OnCancelled *Action `tony:"field=onCancelled,omitzero"` // status cancelled
 }
 
-// hookFor returns the completion hook for a terminal status (nil if none). The three terminal
-// statuses map to the three onX fields; non-terminal statuses have no hook.
-func (a *Action) HookFor(s task.Status) *Action {
-	switch s {
-	case task.Done:
-		return a.OnDone
-	case task.Failed:
-		return a.OnFailed
-	case task.Cancelled:
-		return a.OnCancelled
-	}
-	return nil
-}
-
 // hookField is hookFor's other half: the NAME of the field a terminal status fires, which
 // is the segment a chain kpath descends by. `review` + status done → `review.onDone`, which
 // is the address of that hook inside the trigger — so a chain reads back as a lookup into
@@ -1045,7 +1031,8 @@ func checkLiteralDerive(payload entity.Payload, where string) error {
 	return nil
 }
 
-// deriveMayRead is whether a derive may read r: a name in allowed, and never subject.commit.
+// deriveMayRead is whether a derive may read r: a name in allowed, and never subject.commit or
+// subject.task, which is new at every firing as the commit is.
 func deriveMayRead(r exprs.Path, env bool, allowed []string) bool {
 	if r[0] == exprs.Env {
 		return env
@@ -1053,5 +1040,5 @@ func deriveMayRead(r exprs.Path, env bool, allowed []string) bool {
 	if !slices.Contains(allowed, r[0]) {
 		return false
 	}
-	return r[0] != refs.RefSubject || len(r) < 2 || r[1] != refs.SubjPartCommit
+	return r[0] != refs.RefSubject || len(r) < 2 || (r[1] != refs.SubjPartCommit && r[1] != refs.SubjPartTask)
 }

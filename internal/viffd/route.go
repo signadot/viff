@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -170,8 +170,8 @@ func nowhere(l *runner.Launch, offered bool, refused, passed []string) error {
 	}
 	if !offered && len(refused) == 0 {
 		// Marked, for an install: a doer no runner offers is one a runner may offer later, and
-		// the rule is held for it rather than refused (trigger.vet).
-		return fmt.Errorf("%w: %s", trigger.ErrNoOffer, b.String())
+		// the rule is held for it rather than refused (package vet).
+		return fmt.Errorf("%w: %s", vet.ErrNoOffer, b.String())
 	}
 	return errors.New(b.String())
 }
@@ -277,13 +277,9 @@ func (s *Server) taskRunner(id string) (string, error) {
 }
 
 // liveOn is the runner a run of id that has not ended is on, by its record (nil where there is
-// none, or it has ended): in the scope viff launched it in, else baseline.
+// none, or it has ended).
 func (s *Server) liveOn(id string) *string {
-	store := s.Store
-	if sc, ok := s.hostedScope(id); ok {
-		store = s.storeForScope(sc)
-	}
-	e, ok, err := store.Get(mirror.Ref(id))
+	e, ok, err := s.Store.Get(mirror.Ref(id))
 	if err != nil || !ok {
 		return nil
 	}

@@ -54,22 +54,15 @@ cannot hold a buffer on the far side of a network.
 |---|---|
 | The task runtime | A [boundary](glossary.md#boundary) serves control before the next action. Cancel beats pause, and pause beats say. The read plane sends and does not wait, so it can never block control. |
 | Gate resolution | Viff *observes* a pending gate through the store, because `mirror` projects it. Viff *answers* the gate out of band, through the [resolver](glossary.md#resolver). Firing runs off the observe goroutine, so a gate that waits for a person does not stall observation. |
-| The engine | The engine drains a control channel at the top of every loop iteration, before any dispatch. While paused, the loop serves only control and consumes no observations. So an operator can halt a runaway flow, however far behind the change stream is. Control closures run on the loop goroutine, so they run in order with dispatch and do not race it. `TestControlOutranksObservation` checks this. |
+| The engine | A suspension and a cancel are records in the store. The engine reads them each time it looks at a firing, before it takes the firing's next step: cancelled first, then suspended, then the step. Every step is a commit that is conditional on the suspensions and the cancel mark as the engine read them. So a suspension that lands between the read and the commit stops the step, and an operator can halt a runaway flow however much the engine has to do. |
 
-At the surface, control is per [scope](glossary.md#scope). A live thing runs in one engine.
-The engine of a scope holds only what that scope created. So a steer with `-scope` reaches the
-scope's own work and nothing inherited. When it cannot reach the work, it says which scope holds
-the work. It does not steer baseline from a scope, or a scope from baseline. What a scope owns
-is in [scopes](reference/scopes.md#what-a-scope-owns). That page also says why a control
-write cannot be copy-on-write, as a write to the world is.
+A [suspension](glossary.md#suspension) has a durable record, and so has an operator's hold on
+one task. Neither takes effect by being observed on the stream of changes:
 
-A [suspension](glossary.md#suspension) is the one intervention with a durable record. Even so,
-it does not take effect by being observed:
-
-- The suspensions of each scope are one table in memory.
-- Only the route that writes their records writes the table. It writes both under one lock and
-  in the same order.
-- No watch races the route. So a suspension holds without waiting for an answer from the store.
+- Every suspension is a record under one place in the store.
+- Each step the engine takes for a firing is a commit that requires that place to be exactly
+  what the engine read.
+- So no step lands for a firing after a suspension that covers it has landed.
 - Viff refuses, at install, a rule that writes a suspension record, because no table would see
   that write.
 - The table loads in the first phase of a restart. That is before viff attaches tasks again or
@@ -93,5 +86,4 @@ The pieces can be split into separate services behind the interfaces that they u
 
 So a split is a change of deployment, not a new design.
 
-Next: [the reference](reference/README.md#commands) for the commands of this design, and
-[scopes](reference/scopes.md) for how a developer works beside a running viff instance without touching it.
+Next: [the reference](reference/README.md#commands) for the commands of this design.

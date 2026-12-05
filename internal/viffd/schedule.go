@@ -47,7 +47,7 @@ func (s *Server) zone() *time.Location {
 // A listing that did not answer armed nothing, and says so (entity.IsUnread) so the phase asks
 // again: a clock that is never set is a schedule that never ticks.
 func (s *Server) armSchedules() error {
-	if err := s.awaiting(phaseCharter, phasePackages); err != nil {
+	if err := s.awaiting(phaseFirings); err != nil {
 		return err
 	}
 	ents, err := entity.BelowErr(s.Store, schedule.IsRecord, 1, entity.ViffRoot, schedule.System)

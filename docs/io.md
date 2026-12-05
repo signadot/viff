@@ -271,8 +271,8 @@ external source may not.
 - **The root in the descriptor must be the root that the operator named.** Suppose a `github`
   registration points at a git source. The source would write every reflection into the wrong
   address, and it would think it is right. Nothing can recover from that later.
-- **Every claim must be provably disjoint from every registration that stands in the same
-  scope.** Otherwise viff refuses the install, and the message shows both claims. Viff could
+- **Every claim must be provably disjoint from every registration that stands.**
+  Otherwise viff refuses the install, and the message shows both claims. Viff could
   not prove them apart, so the operator must decide.
   - Two sources that write different addresses inside one thing each claim a deeper
     address. Viff then proves the claims apart like any others.
@@ -358,39 +358,6 @@ A clean shutdown is not a failure, and viff does not record it as one. Cancellin
 fails the pass in flight. If viff wrote that failure down, every source would come back from a
 clean stop carrying it. A listing after a restart would then show every source as broken, when
 all are fine.
-
-## Scoped iods
-
-An iod registers into a [scope](glossary.md#scope). The iod writes its reflection into that
-scope.
-
-This is the sandbox. **The branches of my checkout shadow the view that baseline has
-of the same repository, for my rules, and do not touch anyone else's.**
-
-The ownership check is per scope:
-
-- Two sources in one scope must be provably disjoint.
-- A scoped source may claim what a baseline source also claims. That is the overlay working
-  as designed.
-
-**The registration lives in the scope it reflects into.** So `DeleteScope` drops the overlay,
-and takes the registration, everything reflected and the reflector with it. A scoped source has
-no removal step to forget. It cannot outlive the sandbox it was for.
-
-**A scope can hide what it does not own.** A scoped converge tombstones what the external truth
-does not hold. Inside a scope, most of what it finds is inherited from baseline. The tombstone
-hides the inherited data from the reads and watches of the scope. Baseline still holds the
-data. Viff drops the tombstone with the overlay.
-
-**Hiding works at every depth.** A scope hides an inherited node deeper inside the data in the same
-way. So a sandbox can say "that team does not own this project in here". Neither direction
-leaks:
-
-- The scoped write does not reach the value in baseline.
-- The scoped hide does not remove the key in baseline.
-
-Baseline stays the default. Most deployments want one shared reflection that everything reads,
-and an empty `scope` gives that.
 
 ## Five of them, and what the ones after git cost
 
@@ -681,17 +648,6 @@ T". It cannot be said. A cover is an `entity.Pattern`, and its predicate is a to
 **There is no ordering operator.** `{state: open}` can be said, and `{updatedAt: after T}`
 cannot. So the split must be on a state that the payload carries. A source can take this shape
 only when the external system has such a state.
-
-### Why a scope has its own reflections
-
-One could argue that a reflection is a fact about the outside world, so every scope should read
-the same one. That argument is wrong. A viff instance whose reflections
-are all shared cannot say "in here, the repository looks like this". A sandbox exists to answer
-that question. Shadowing is the feature, and for this reason the ownership check is per scope.
-
-If a scoped delete could remove only data local to the scope, a scoped source could not say
-"that branch does not exist in this sandbox". Every scope would then have the set of baseline as
-a floor.
 
 ### Why iod is a separate process
 

@@ -54,8 +54,7 @@ go on uses `question-ask`. One that looks again later reads the ask back with `v
 which says whether it was answered.
 
 A task reads and writes with the data tools as the person: what they cannot see, the task cannot
-either, and what they may not write is refused in viff's words. What a task does on viff is done in
-baseline, whatever scope the task runs in, and the runner refuses a request that names a scope.
+either, and what they may not write is refused in viff's words.
 
 A row decides these steps by what they carry. `viff.ask-create` carries the ask's `to`,
 `labels` and `on` as the ask has them. Each data step carries its address as `path`, and

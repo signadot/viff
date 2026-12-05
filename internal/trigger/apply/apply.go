@@ -290,100 +290,6 @@ func (ap *Applier) FinishSeq(chain string, carrier action.Action, oc firing.Occa
 	}
 }
 
-// stopSeq ends the run an OFF-RAMP element belonged to: a sequence element that reached any
-// terminal status but `done`. It is a no-op for a chain that addresses no sequence element,
-// which is every ordinary completion hook.
-//
-// The run's conclusion is what stops it running again (seqConcluded), and not its claim: a
-// claim left standing would hold the subject, and a repeat policy that turns on whether
-// anybody restarted the server is not a policy.
-//
-// The record goes down BEFORE the claim comes back, for the reason startSeq takes the claim
-// before reading `done`: between the two there is a window, and whatever is not yet written in
-// it is a decision the next firing gets to make wrong. Ordered this way there is no state in
-// which the claim is free and the run's conclusion is unrecorded.
-//
-// `step` is not touched: advanceSeq advances it only when an element COMPLETES, so it already
-// names the last one that did, and the element that failed is `step`+1.
-func (ap *Applier) StopSeq(chain string, subj entity.Ref, status task.Status) {
-	carrier, idx, ok := ids.SeqIndexOf(chain)
-	if !ok {
-		return
-	}
-	// Only while `step` has not passed the element, as an advance is (resumeSeq): an end run a
-	// second time is not the run's to stop.
-	if step, ok := ap.seqStep(carrier, subj); ok && step > idx {
-		return
-	}
-	// No causing commit — an off-ramp is downstream of a task finishing, which is where a
-	// causal chain ends (causal.go), the same parent resumeSeq publishes progress under.
-	ap.PublishSeq(carrier, 0, subj, entity.Obj{SeqEnded: string(status)})
-	ap.Claims.Release(carrier, subj)
-}
-
-// resumeSeq continues the sequence a just-completed element belonged to. Returns false if the
-// chain does not address a sequence element, in which case the ordinary hook path applies.
-func (ap *Applier) ResumeSeq(chain string, subj entity.Ref, oc firing.Occasion) bool {
-	// oc is the completion's occasion, built by applyHook: the finished task's event for its
-	// references, and the head for reads at a revision — the viff instance as it is now that the task
-	// has ended, so an element sees what the elements before it wrote. A resumed element begins
-	// a fresh causal chain (oc.parent is 0).
-	carrierChain, idx, ok := ids.SeqIndexOf(chain)
-	if !ok {
-		return false
-	}
-	// The run's next steps are work that may launch, counted until they have run: a close waits
-	// for them, and a run whose element ends once its charter is being taken down ends here,
-	// cancelled, and starts nothing.
-	if !ap.Flow.Begin() {
-		ap.StopSeq(chain, subj, task.Cancelled)
-		return true
-	}
-	defer ap.Flow.Begun()
-	oc.Begun = true
-	t, ok := ap.Rule(mirror.TriggerOf(chain))
-	if !ok {
-		ap.Trace("seq %s: trigger gone; sequence cannot continue", chain)
-		ap.Claims.Release(carrierChain, subj)
-		return true // it WAS a sequence element; there is just nothing left to advance into
-	}
-	carrier, ok := rules.Navigate(t, carrierChain)
-	if !ok {
-		ap.Trace("seq %s: carrier %s no longer resolves; sequence stops", chain, carrierChain)
-		ap.Claims.Release(carrierChain, subj)
-		return true
-	}
-	// The charter may have moved under a running sequence — an inserted element shifts every
-	// index below it, so the successor at seq[idx+1] would be a DIFFERENT action than the one
-	// this sequence started under. The shape hash is what notices.
-	if want := ap.ShapeOf(carrierChain); !ap.shapeMatches(carrierChain, subj, want) {
-		ap.Trace("seq %s: the trigger's sequence changed while it was running; stopping rather "+
-			"than running whatever now sits at element %d", carrierChain, idx+1)
-		ap.Claims.Release(carrierChain, subj)
-		return true
-	}
-	// AN ELEMENT'S END ADVANCES THE RUN ONLY WHILE `step` HAS NOT PASSED THAT ELEMENT. An end can
-	// be run a second time: viff ended after the run had advanced and before the element's own
-	// claim was released, and the claim found at the next start is settled by ending its task
-	// again (settleClaim). Advancing again would run the next element beside its own live task.
-	// So the second end does nothing here, and the element's claim is released by the caller.
-	// A `step` that was not written (publishSeq) leaves the run to advance as it would have.
-	if step, ok := ap.seqStep(carrierChain, subj); ok && step > idx {
-		return true
-	}
-	ap.PublishSeq(carrierChain, oc.Parent, subj, entity.Obj{SeqStep: idx + 1})
-	// A resumed sequence is downstream of the task that just completed, so its elements
-	// read that task's facts — result and the rest — exactly as a hook does.
-	ap.advanceSeq(carrierChain, *carrier, idx+1, oc, subj, refs.FromCause, true)
-	return true
-}
-
-// seqStep is how many elements of the run at chain have completed about subj, as the subject
-// says it; ok is false where the subject says nothing.
-func (ap *Applier) seqStep(chain string, subj entity.Ref) (int, bool) {
-	return StepIn(ap.SeqFacts(chain, subj))
-}
-
 // seqConcluded reports whether this sequence has ALREADY RUN TO A CONCLUSION for this subject
 // at this shape. It is a repeat policy and nothing else: overlap is the claim's job (claimRun),
 // and separating the two is what let each shrink to something defensible.
@@ -439,17 +345,6 @@ func (ap *Applier) ReadSeqFacts(chain string, subj entity.Ref) (entity.Payload, 
 	return entity.Get(entity.Get(entity.Get(ent.Payload, ViffRoot), CharterKey), mirror.TriggerOf(chain)), nil
 }
 
-// shapeMatches reports whether the sequence a subject is partway through is still the one the
-// charter declares.
-func (ap *Applier) shapeMatches(chain string, subj entity.Ref, want string) bool {
-	p := ap.SeqFacts(chain, subj)
-	if p == nil {
-		return true // nothing recorded: nothing to contradict
-	}
-	got := entity.Str(p, SeqShape)
-	return got == "" || got == want
-}
-
 // publishSeq patches progress under the reserved root. It goes through the same patch path an
 // action's own write does, which is exactly why `patch` had to replace `set`: a shallow
 // overlay here would replace the whole `@sys` key and erase a sibling trigger's progress.
@@ -465,39 +360,6 @@ func (ap *Applier) PublishSeq(chain string, parent int64, subj entity.Ref, field
 	if err := ap.Writer.Patch(chain, parent, subj, patch); err != nil {
 		ap.Trace("seq %s: publishing progress on %s failed: %v", chain, subj, err)
 	}
-}
-
-// recordShapes fingerprints every sequence in a trigger, ONCE, at install — keyed by the
-// chain of the action carrying it.
-//
-// Computed here rather than on each completion for two reasons. The shape is a constant of the
-// charter, so recomputing it per step is work for nothing; and — the reason it is not merely
-// tidy — the generated ToTonyIR runs the action's nodes through ir.FromMap, which RE-PARENTS
-// them. Hashing an installed trigger from the completion path therefore mutates nodes another
-// goroutine may be reading, which the race detector duly caught. At install the trigger is not
-// yet live and nothing else holds it.
-func (ap *Applier) RecordShapes(t rules.Trigger) {
-	shapes := map[string]string{}
-	collectShapes(t.Name, &t.Action, shapes)
-	if len(shapes) == 0 {
-		return
-	}
-	ap.shapeMu.Lock()
-	for k, v := range shapes {
-		ap.Shapes[k] = v
-	}
-	ap.shapeMu.Unlock()
-}
-
-// forgetShapes drops a removed trigger's fingerprints.
-func (ap *Applier) ForgetShapes(name string) {
-	ap.shapeMu.Lock()
-	for k := range ap.Shapes {
-		if mirror.TriggerOf(k) == name {
-			delete(ap.Shapes, k)
-		}
-	}
-	ap.shapeMu.Unlock()
 }
 
 // shapeOf returns the fingerprint recorded for a sequence carrier, or "" if it holds none.
@@ -685,11 +547,14 @@ func (ap *Applier) ApplyOne(a action.Action, chain string, oc firing.Occasion, s
 	return h, err
 }
 
-// applyClaimed is applyOne past the claim: the write, then the spawn.
-func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+// Resolve works out an action's writes about one subject and makes none of them: root, what its
+// expressions read by name; its patch to the subject, expanded, nil where it has none; and every
+// entity it derives, in the order the action declares them. It reads the store (Store, or the
+// occasion's reader) and asks nothing else of the applier but Trace.
+func (ap *Applier) Resolve(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (root, patch entity.Payload, derived []Derived, err error) {
 	// What expressions read by name: the cause's payload for a hook, the subject's own otherwise.
 	// Resolved once, so a patch and a spawn in one action cannot disagree about what `x` means.
-	root := firing.RefPayload(ap.Store, oc.Event, subj, src)
+	root = firing.RefPayload(ap.Store, oc.Event, subj, src)
 
 	// EVERYTHING IS RESOLVED BEFORE ANYTHING IS WRITTEN. The patch is what takes the subject
 	// out of the rule's selection, so a patch that lands ahead of a derive that then fails is
@@ -702,7 +567,6 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 	// The writes themselves are still one commit each, with no transaction between them: a
 	// store that fails partway leaves what landed. Resolving first is what makes that the
 	// store's failure and not the charter's.
-	var patch entity.Payload
 	if a.Patch != nil {
 		// Evaluate expressions against the payload that fired this action, so a patch can
 		// write a value it read (a completed task's `.[result]`, a nested
@@ -714,15 +578,24 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 		sn, err := firing.SubjectFor(ap.Store, oc, subj, refs.WantsOf(a.Patch))
 		if err != nil {
 			ap.Trace("trigger %s: %v; not spawning", chain, err)
-			return nil, err
+			return nil, nil, nil, err
 		}
 		patch, err = refs.ExpandPatch(a.Patch, oc.BindDenied(refs.RefEnv(root, sn, src)), firing.ReaderFor(ap.Store, oc))
 		if err != nil {
 			ap.Trace("trigger %s: patch on %s could not be resolved (%v); not spawning", chain, subj, err)
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
-	derived, err := ap.resolveDerives(a, chain, oc, subj, root, src)
+	derived, err = ap.resolveDerives(a, chain, oc, subj, root, src)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return root, patch, derived, nil
+}
+
+// applyClaimed is applyOne past the claim: the write, then the spawn.
+func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, src refs.RefSource) (task.Handle, error) {
+	root, patch, derived, err := ap.Resolve(a, chain, oc, subj, src)
 	if err != nil {
 		return nil, err
 	}
@@ -750,14 +623,25 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 		// level. Losing it would not loosen the throttle's bound — a chain never returns to a
 		// stratum it has left, so a per-segment count still trips — but it would truncate the
 		// report, which names the rules that looped by walking back parents (causal.go).
-		if err := ap.Writer.PatchSubject(chain, oc.Parent, subj, d.ref, d.payload); err != nil {
-			ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.ref, err)
+		if err := ap.Writer.PatchSubject(chain, oc.Parent, subj, d.Ref, d.Payload); err != nil {
+			ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, d.Ref, err)
 			return nil, err
 		}
 	}
 	if a.Spawn == nil {
 		return nil, nil
 	}
+	b, err := ap.SpawnBinding(chain, oc, subj, root, src)
+	if err != nil {
+		return nil, err
+	}
+	return ap.launchSpawn(a, chain, subj, b, oc.Commit.Rev, oc.Passed, oc.Within)
+}
+
+// SpawnBinding is what a spawn's expressions read: root by name, the subject, and for a hook the
+// facts of the task that ended. It reads the store and asks nothing else of the applier but
+// Trace.
+func (ap *Applier) SpawnBinding(chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) (launch.Binding, error) {
 	value, err := ap.spawnSubjectValue(chain, oc, subj, root, src)
 	if err != nil {
 		ap.Trace("trigger %s: %v; not spawning", chain, err)
@@ -767,7 +651,7 @@ func (ap *Applier) applyClaimed(a action.Action, chain string, oc firing.Occasio
 	if src == refs.FromCause {
 		refs.TaskFacts(b)
 	}
-	return ap.launchSpawn(a, chain, subj, b, oc.Commit.Rev, oc.Passed, oc.Within)
+	return b, nil
 }
 
 // spawnSubjectValue is what `subject.value` is in a spawn's expressions: the subject's payload,
@@ -803,8 +687,8 @@ func (ap *Applier) spawnSubjectValue(chain string, oc firing.Occasion, subj enti
 // resolved against a root holding nothing else. What the engine adds beyond that is the
 // linkage — which subject this derivation is about — on the precedent the spawn sets for its
 // own subject.
-func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]derivedWrite, error) {
-	var out []derivedWrite
+func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occasion, subj entity.Ref, root entity.Payload, src refs.RefSource) ([]Derived, error) {
+	var out []Derived
 	for _, d := range a.Derives() {
 		// A FAN-OUT: one derived entity per element of `over`, addressed by `key`.
 		//
@@ -849,7 +733,7 @@ func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occas
 					ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
 					return nil, err
 				}
-				out = append(out, derivedWrite{ref: ref, payload: payload})
+				out = append(out, Derived{Ref: ref, Payload: payload})
 			}
 			continue
 		}
@@ -891,7 +775,7 @@ func (ap *Applier) resolveDerives(a action.Action, chain string, oc firing.Occas
 			ap.Trace("trigger %s: derive into %s failed (%v); not spawning", chain, ref, err)
 			return nil, err
 		}
-		out = append(out, derivedWrite{ref: ref, payload: payload})
+		out = append(out, Derived{Ref: ref, Payload: payload})
 	}
 	return out, nil
 }
@@ -916,11 +800,15 @@ func (ap *Applier) launchSpawn(a action.Action, chain string, subj entity.Ref, b
 	return ap.Launch(a, chain, subj, b, occurrence, passed, within)
 }
 
-// launch is launchSpawn past the suspension: what a parked launch re-enters when it is released.
-// within is the firing's narrowing (occasion.within), which the task's hooks read by.
-func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b launch.Binding,
-	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
-	spec, refused := a.Spawn.Bind(b)
+// Spec is what an action's spawn starts about a subject, bound and not started: the launch the
+// rule wrote with its expressions read from b, about the subject, for whoever it acts for, at
+// its chain and occurrence, carrying the gates it passed. refused is why the binding was
+// refused, where it was: the task fails without starting. An error is a spawn `as: subject`
+// whose subject's owner could not be found. It reads the store and asks nothing else of the
+// applier.
+func (ap *Applier) Spec(a action.Action, chain string, subj entity.Ref, b launch.Binding,
+	occurrence int64, passed []launch.Passed) (spec launch.Spec, refused error, err error) {
+	spec, refused = a.Spawn.Bind(b)
 	// What the firing's gates settled, the engine's to say and nobody else's: it is what a
 	// credential vouches for, so a value a charter wrote there does not survive to it.
 	spec.Passed = append([]launch.Passed(nil), passed...)
@@ -938,10 +826,10 @@ func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b laun
 		// record saying who made it has landed (entity.SettledOwnerOf).
 		owner, err := entity.SettledOwnerOf(ap.Store, subj, ownerSettle)
 		if err != nil {
-			return nil, fmt.Errorf("spawn as the owner of %s: whose it is could not be read: %w", subj, err)
+			return spec, nil, fmt.Errorf("spawn as the owner of %s: whose it is could not be read: %w", subj, err)
 		}
 		if owner == "" {
-			return nil, fmt.Errorf("spawn as the owner of %s: no owner is on record for it", subj)
+			return spec, nil, fmt.Errorf("spawn as the owner of %s: no owner is on record for it", subj)
 		}
 		spec.ActsFor = owner
 	}
@@ -963,6 +851,17 @@ func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b laun
 	// carries its own completion hooks (onX): they ride the spawned task's flowTask and
 	// fire when it reaches a terminal status. chain is this action's kpath, so a hook's own
 	// spawn — or a sequence's next element — gets a distinct, deterministic id.
+	return spec, refused, nil
+}
+
+// launch is launchSpawn past the suspension: what a parked launch re-enters when it is released.
+// within is the firing's narrowing (occasion.within), which the task's hooks read by.
+func (ap *Applier) Launch(a action.Action, chain string, subj entity.Ref, b launch.Binding,
+	occurrence int64, passed []launch.Passed, within [][]string) (task.Handle, error) {
+	spec, refused, err := ap.Spec(a, chain, subj, b, occurrence, passed)
+	if err != nil {
+		return nil, err
+	}
 	hooks := a
 	id := ids.SpawnID(ap.Owner(), ids.ChainID(chain), subj)
 	// AN EXPRESSION THAT WILL NOT EXPAND REFUSES THE LAUNCH, as an absent reference refuses a
@@ -1146,10 +1045,10 @@ var errParked = errors.New("a suspension holds the launch until it lifts")
 // otherwise take a nil handle for.
 var errHeld = errors.New("a task of this action holds the subject until its hook has run")
 
-// derivedWrite is one entity an action derives, resolved: where it goes and what it holds.
-type derivedWrite struct {
-	ref     entity.Ref
-	payload entity.Payload
+// Derived is one entity an action derives, resolved: where it goes and what it holds.
+type Derived struct {
+	Ref     entity.Ref
+	Payload entity.Payload
 }
 
 // ownerSettle is how long a firing spawning `as: subject` waits for the subject's owner record to

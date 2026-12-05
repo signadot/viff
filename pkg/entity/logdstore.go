@@ -101,7 +101,7 @@ type LogdStore struct {
 	logger *slog.Logger
 	gate   *watchGate // the line a watch waits in to open on sess
 
-	cfg LogdConfig // retained so Scope() can clone it for a scoped child
+	cfg LogdConfig
 
 	mu          sync.Mutex
 	rev         int64 // highest logd commit observed (by the lazy root watch, when running)
@@ -127,11 +127,10 @@ type LogdStore struct {
 	// store cannot be read" instead of "there is nothing here".
 	readErr error
 
-	scopesMu sync.Mutex
-	scopes   map[string]*LogdStore // lazily-created scoped children, keyed by scope name
+	past pastReads // the answers of reads at commits already made (matchAt)
 
 	// pumps are the watches this store holds on prefixes, one per prefix path, shared by every
-	// subscriber to that prefix (pump). A scoped child has its own, on its own session.
+	// subscriber to that prefix (pump).
 	pumpsMu sync.Mutex
 	pumps   map[string]*pump
 }
@@ -160,10 +159,6 @@ type LogdConfig struct {
 	Addr     string // logd address, e.g. "localhost:9091"
 	ClientID string // identifies this client to logd
 	Root     string // top-level path segment; defaults to DefaultRoot ("viff")
-	// Scope selects a copy-on-write scope: reads see the scope overlaid on baseline
-	// and writes land in the scope, isolated from baseline. Empty means baseline
-	// (the only kind that may DeleteScope). Usually set via Scope(), not directly.
-	Scope string
 	// ConnectTimeout bounds the initial session connect; 0 uses the default. A caller that
 	// retries (waiting for logd/docd to come up) sets this short so each attempt fails fast.
 	ConnectTimeout time.Duration
@@ -186,7 +181,7 @@ func OpenLogdStore(cfg LogdConfig) (*LogdStore, error) {
 	if root == "" {
 		root = DefaultRoot
 	}
-	cfg.Root = root // retain the resolved root so scoped children inherit it
+	cfg.Root = root
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -200,7 +195,6 @@ func OpenLogdStore(cfg LogdConfig) (*LogdStore, error) {
 		sess := libctl.NewLogdSession(&libctl.LogdSessionConfig{
 			Addr:     cfg.Addr,
 			ClientID: cfg.ClientID + suffix,
-			Scope:    cfg.Scope, // "" = baseline; non-empty = COW scope for every op
 			// One budget for every interaction with the store, including the ones
 			// libctl bounds by its own number rather than the caller's. Since go-tony
 			// v0.0.128 the handshake takes min(wireTimeout, the caller's deadline), so
@@ -559,6 +553,25 @@ func (s *LogdStore) Write(w Write) (bool, int64, error) {
 	if err != nil {
 		return false, 0, fmt.Errorf("write %s: %w", w.At, err)
 	}
+	// A REMOVAL IS OF WHAT STANDS. It is a patch at the address like any write, and a patch
+	// builds the path to its leaf before it applies it: removing a field of a row that never
+	// stood left the row standing as an empty object, and the write answered that it had
+	// committed. So a removal carries the precondition that something is at its own place, and
+	// where nothing is it writes nothing.
+	//
+	// IT STILL ANSWERS THAT IT COMMITTED, with no commit to name: a write says what should stand
+	// at a path, and "nothing" is what stands there. Removing what is not there is not an error
+	// and not a refusal (TestRemoveAndMissing). Only where the caller gave conditions of its own
+	// is a failure left as theirs, since it cannot be told from this one.
+	//
+	// An element whose address cannot be written in a tag argument goes unguarded: the guard
+	// could not be spelled (see below), and a removal refused for its spelling is worse than
+	// the path it might build.
+	absentIsDone := false
+	if isRemoval(node) && (w.At.Access == "" || ir.TagArgOK(w.At.Access)) {
+		absentIsDone = len(w.When) == 0
+		w.When = append(append([]Require(nil), w.When...), Updated())
+	}
 	if len(w.When) == 0 && !descends {
 		// THE WRITER RIDES THE WRITE: logd records w.Principal as the commit's author and every
 		// delta event carries it back (WatchEvent.Author), so a reader of the log learns who
@@ -605,12 +618,20 @@ func (s *LogdStore) Write(w Write) (bool, int64, error) {
 				return false, 0, err
 			}
 		}
+		if absentIsDone {
+			return true, 0, nil // nothing stood there to remove
+		}
 		return false, 0, nil // a precondition did not hold — a revoke, or already committed
 	}
 	if err != nil {
 		return false, 0, fmt.Errorf("write %s: %w", w.At, err)
 	}
 	return true, res.Commit, nil
+}
+
+// isRemoval is whether a write's whole value is the removal of its place.
+func isRemoval(node *ir.Node) bool {
+	return node != nil && node.Type == ir.NullType && node.Tag == deleteTag
 }
 
 // descendsThrough is the place a write DESCENDS THROUGH — its address minus the last step —
@@ -1523,17 +1544,16 @@ func (s *LogdStore) ListAtErrCommit(at []string, depth int, pred func(Ref) bool)
 
 // WatchSubtree observes one (system,kind) slice — the kinded subtree
 // <root>.<system>.<kind> — or, when kind is "", a whole system (<root>.<system>, all
-// its kinds), streaming a change Event per entity and carrying this store's scope. This
+// its kinds), streaming a change Event per entity. This
 // is the per-trigger observation an engine uses: it watches precisely the subtree its
 // trigger matches, rather than the whole viff instance (docd routes a subtree watch at/below
-// its path; a root watch is out of scope by design). A system-level watch is the
+// its path; a root watch is left out by design). A system-level watch is the
 // broadest a trigger may take — a truly global (system-less) watch is disallowed.
 //
 // It maintains the subtree as a document by APPLYING each watch event — a State
 // replaces it, a Patch is applied via tony.Patch — and emits the diff of the
 // reconstructed entity set vs the last snapshot. It never interprets the patch's
-// structure: logd owns the delta encoding and is free to change it — a scoped watch does
-// not even deliver the patch that was committed — so viff can't and shouldn't decode it
+// structure: logd owns the delta encoding and is free to change it, so viff can't and shouldn't decode it
 // by hand, and decoding it is how the first appearance came to be silently dropped. A
 // burst of events is applied then diffed once. unsub (or closing the store) stops it.
 //
@@ -1639,69 +1659,6 @@ func nodesAt(node *ir.Node, depth int, fn func(segs []string, v *ir.Node)) {
 		rec(node, nil)
 	}
 }
-
-// Scope returns a copy-on-write view isolated to the named scope: writes land in
-// the scope, and reads/observe/Since see the scope overlaid on baseline. The child
-// is a full LogdStore whose sessions carry the scope; it is created lazily and
-// cached, since callers ask for a scope per request and each child holds live
-// sessions and a watch. An empty name (or this store's own scope) returns self.
-//
-// On a failure to establish the scoped sessions, this degrades to the baseline
-// view rather than failing the request path (the Store interface has no error
-// channel here); such a write would land in baseline, visible via Get.
-func (s *LogdStore) Scope(name string) Store {
-	if name == "" || name == s.cfg.Scope {
-		return s
-	}
-	s.scopesMu.Lock()
-	defer s.scopesMu.Unlock()
-	if s.scopes == nil {
-		s.scopes = map[string]*LogdStore{}
-	}
-	if child, ok := s.scopes[name]; ok {
-		return child
-	}
-	childCfg := s.cfg
-	childCfg.Scope = name
-	childCfg.ClientID = s.cfg.ClientID + "-scope-" + name
-	child, err := OpenLogdStore(childCfg)
-	if err != nil {
-		return s // degrade to baseline; cannot isolate right now
-	}
-	s.scopes[name] = child
-	return child
-}
-
-// DeleteScope drops a scope and all of its copy-on-write data, and tears down any
-// cached child for it. It must be called on a baseline store (empty Scope); logd
-// rejects the request from a scoped session.
-func (s *LogdStore) DeleteScope(name string) error {
-	if s.cfg.Scope != "" {
-		return errBaselineOnly
-	}
-	s.scopesMu.Lock()
-	child := s.scopes[name]
-	delete(s.scopes, name)
-	s.scopesMu.Unlock()
-	if child != nil {
-		child.Close() // stop the child's watch + sessions before the data goes away
-	}
-	ctx, cancel := s.reqCtx()
-	defer cancel()
-	// Its scratch too, which logd's delete knows nothing of: scratch has no scopes, and the
-	// scope's stands under a root of its own (scratchPath). Cleared first, so a scope whose
-	// scratch could not be cleared still stands to be deleted again.
-	if _, err := s.sess.ScratchWrite(ctx, scopeScratchRoot(s.root, name), deleteOp()); err != nil {
-		return fmt.Errorf("clearing scope %s's scratch: %w", name, err)
-	}
-	return s.sess.DeleteScope(ctx, name)
-}
-
-var errBaselineOnly = errString("DeleteScope must be called on a baseline (unscoped) store")
-
-type errString string
-
-func (e errString) Error() string { return string(e) }
 
 // --- Store: observation ---
 
@@ -1911,7 +1868,14 @@ func (s *LogdStore) Since(from int64, patterns ...*kpath.KPath) ([]Commit, error
 	//
 	// A FAILED REPLAY IS STILL LEVELLED, because the commits it did carry happened: a
 	// cursor-keeping caller advances over them and asks again from where they end.
-	doc := s.docAt(ctx, start, at...)
+	// The state the replay starts from is read, and each delta applied to it in turn, only
+	// to say what changed at the patterns asked about. Asked with none, a commit is its
+	// revision, its author and its delta, and the state is not read: it is the whole viff,
+	// and reading it was most of what this cost whoever follows every commit.
+	var doc *ir.Node
+	if len(patterns) > 0 {
+		doc = s.docAt(ctx, start, at...)
+	}
 	if n := len(replayed); n > 0 {
 		s.mu.Lock()
 		if replayed[n-1].commit > s.rev {
@@ -1925,10 +1889,10 @@ func (s *LogdStore) Since(from int64, patterns ...*kpath.KPath) ([]Commit, error
 		// addressed from the store root. They are nested back to it once, and everything
 		// below reads them from there.
 		patch := nestAt(d.patch, at)
-		before := doc
-		doc = s.applyDelta(doc, nestAt(patch, []string{s.root}))
 		var changes []Event
 		if len(patterns) > 0 {
+			before := doc
+			doc = s.applyDelta(doc, nestAt(patch, []string{s.root}))
 			changes = changesAt(patterns, childByKey(before, s.root), childByKey(doc, s.root), patch, d.commit)
 		}
 		out = append(out, Commit{Rev: d.commit, Author: d.author, Changes: changes}.WithDelta(patch))
@@ -2016,6 +1980,110 @@ func (s *LogdStore) AsOf(rev int64, within ...[]string) (Snapshot, error) {
 // "Nothing there" is answered the same way, carrying the commit it was found absent at, and
 // absent later is not absent at rev. An older logd echoes rev, so against one this changes nothing.
 func (s *LogdStore) matchAt(ctx context.Context, path string, rev int64) (*ir.Node, error) {
+	// What stood at a path at a commit that has been made does not change, so the answer is
+	// kept and given again: whoever follows every commit asks about the same few places at
+	// the same commit once for each rule that reads them, and each asking was a round trip.
+	// A commit not yet known to be made is asked about each time.
+	made := rev <= s.sess.KnownCommit()
+	key := atCommit{path, rev}
+	if made {
+		if node, ok := s.past.get(key); ok {
+			return node, nil
+		}
+	}
+	node, err := s.matchAtStore(ctx, path, rev)
+	if err == nil && made {
+		s.past.put(key, node)
+	}
+	return node, err
+}
+
+// atCommit names a read of one path at one commit.
+type atCommit struct {
+	path string
+	rev  int64
+}
+
+// pastReads keeps the answers of the last reads at commits already made. An answer is given
+// as a copy, and kept as one: a node read is grafted into a document of its reader's own.
+type pastReads struct {
+	mu   sync.Mutex
+	at   map[atCommit]*ir.Node
+	keys []atCommit // in the order kept, the oldest first
+	size map[atCommit]int
+	held int // the weight of every answer kept
+}
+
+// pastReadsKept is how many answers are kept: a few commits' worth of what the rules of a
+// charter read.
+const pastReadsKept = 512
+
+// pastReadsWeight is how much of them is kept, by weight (nodeWeight): about sixty-four
+// megabytes. The count alone let the answers kept grow with what a rule reads: a rule over a
+// tree of megabytes had 512 copies of it kept, which was gigabytes.
+const pastReadsWeight = 64 << 20
+
+// nodeWeight is about how many bytes a node and all beneath it hold.
+func nodeWeight(n *ir.Node) int {
+	if n == nil {
+		return 0
+	}
+	w := 128 + len(n.String) + len(n.Tag)
+	for _, f := range n.Fields {
+		w += nodeWeight(f)
+	}
+	for _, v := range n.Values {
+		w += nodeWeight(v)
+	}
+	return w
+}
+
+func (p *pastReads) get(k atCommit) (*ir.Node, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n, ok := p.at[k]
+	if !ok || n == nil {
+		return nil, ok
+	}
+	return n.Clone(), true
+}
+
+func (p *pastReads) put(k atCommit, n *ir.Node) {
+	if n != nil {
+		n = n.Clone()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.at == nil {
+		p.at, p.size = map[atCommit]*ir.Node{}, map[atCommit]int{}
+	}
+	if _, ok := p.at[k]; !ok {
+		p.keys = append(p.keys, k)
+	}
+	w := nodeWeight(n)
+	p.held += w - p.size[k]
+	p.at[k], p.size[k] = n, w
+	// The oldest go first, and the one just kept stays whatever it weighs.
+	for len(p.keys) > 1 && (len(p.keys) > pastReadsKept || p.held > pastReadsWeight) {
+		old := p.keys[0]
+		p.held -= p.size[old]
+		delete(p.at, old)
+		delete(p.size, old)
+		p.keys = p.keys[1:]
+	}
+}
+
+// ForgetPastReads drops the answers kept of reads at past commits. A store whose history was
+// erased under it refuses those reads from then on, and an answer kept from before would hide
+// that: whoever erases the history says so here.
+func (s *LogdStore) ForgetPastReads() {
+	s.past.mu.Lock()
+	defer s.past.mu.Unlock()
+	s.past.at, s.past.keys, s.past.size, s.past.held = nil, nil, nil, 0
+}
+
+// matchAtStore is matchAt asked of the store.
+func (s *LogdStore) matchAtStore(ctx context.Context, path string, rev int64) (*ir.Node, error) {
 	node, at, err := s.sess.MatchAtCommit(ctx, path, rev)
 	if err != nil {
 		if !isNotFound(err) {
@@ -2197,7 +2265,7 @@ func (s *LogdStore) applyDelta(doc, patch *ir.Node) *ir.Node {
 	if err != nil {
 		s.logger.Warn("a watch delta did not apply; the watched document is behind, and the "+
 			"level payload of every event it answers is stale until the watch reseeds",
-			"root", s.root, "scope", s.cfg.Scope, "err", err)
+			"root", s.root, "err", err)
 		return doc
 	}
 	return nd
@@ -2254,14 +2322,6 @@ func (s *LogdStore) Close() error {
 	subs := s.subs
 	s.subs = map[int]*observer{}
 	s.mu.Unlock()
-
-	s.scopesMu.Lock()
-	children := s.scopes
-	s.scopes = nil
-	s.scopesMu.Unlock()
-	for _, child := range children {
-		child.Close()
-	}
 
 	for _, o := range subs {
 		close(o.ch)

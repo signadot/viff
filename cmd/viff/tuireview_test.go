@@ -162,8 +162,8 @@ func TestTheTUIScrollStopsAtTheEnd(t *testing.T) {
 	}
 }
 
-// AN ADDRESS IS ITS SEGMENTS: a task names `x.pr."123"` as `x.pr.123`, a dotted key is one
-// segment, and a scope's task id reads as its rule and subject.
+// AN ADDRESS IS ITS SEGMENTS: a task names `x.pr."123"` as `x.pr.123`, and a dotted key is one
+// segment.
 func TestTheTUIReadsAddressesAsSegments(t *testing.T) {
 	if !tokenUnder("x.pr.123", `x.pr."123"`) || !tokenUnder("x.pr.123.review", `x.pr."123"`) || tokenUnder("x.pr.1234", `x.pr."123"`) {
 		t.Error("a task's subject token against a quoted address")
@@ -184,7 +184,6 @@ func TestTheTUIReadsAddressesAsSegments(t *testing.T) {
 		t.Error("under compares segments")
 	}
 	for id, want := range map[string]string{
-		"me::pkg:review@x.pr.123":      "review@123",
 		"repos.viff.merge:train@x.git": "train@git",
 		"review@x.a_b+849a941b":        "review@a_b",
 		"run-3f2a":                     "run-3f2a",

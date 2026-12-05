@@ -154,35 +154,3 @@ func TestSnapshotReadsBackPastAChange(t *testing.T) {
 		t.Fatalf("at rev %d stage = %v, want reviewed", after, got)
 	}
 }
-
-// A scoped store snapshots its own view: the scope's writes overlaid on the baseline, and
-// never the other way round. A snapshot is a view fixed in time, not a different viff.
-func TestSnapshotOfAScopeSeesTheOverlay(t *testing.T) {
-	s := openStore(t)
-	base := RefAt("demo", "pr", "base")
-	set(t, s, base, Obj{"stage": "open"}.Payload())
-
-	sc := s.Scope("iso")
-	only := RefAt("demo", "pr", "scoped")
-	set(t, sc, only, Obj{"stage": "scoped"}.Payload())
-
-	snap, err := sc.AsOf(sc.Rev())
-	if err != nil {
-		t.Fatalf("scoped AsOf: %v", err)
-	}
-	if _, ok, _ := snap.Get(only); !ok {
-		t.Fatalf("the scope's snapshot cannot see the scope's own write %s", only)
-	}
-	if _, ok, _ := snap.Get(base); !ok {
-		t.Fatalf("the scope's snapshot cannot read through to the baseline %s", base)
-	}
-
-	// ...and the baseline's snapshot does not see the scope.
-	bsnap, err := s.AsOf(s.Rev())
-	if err != nil {
-		t.Fatalf("baseline AsOf: %v", err)
-	}
-	if _, ok, _ := bsnap.Get(only); ok {
-		t.Fatalf("a scoped write leaked into the baseline snapshot: %s", only)
-	}
-}

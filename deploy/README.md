@@ -275,7 +275,7 @@ an unexposed Service looks exactly like an exposed one until you go looking on t
 | tailnet name | what | port |
 |---|---|---|
 | `viff` | the viffd API — `viff -addr http://viff:9797 …` | 9797 |
-| `viff-docd` | docd's client face: the store, read/write, including scoped writes | 7071 |
+| `viff-docd` | docd's client face: the store, read/write | 7071 |
 
 The device names track `namespace`, so a second viff instance on the same tailnet is a second name
 rather than the `-1` suffix the operator would otherwise pick. `-e tailscaleTags=tag:viff`

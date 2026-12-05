@@ -26,9 +26,6 @@ import (
 type Client struct {
 	// Addr is the viff instance's host:port, the spelling VIFF_ADDR and `-addr` take.
 	Addr string
-	// Scope, when set, is folded into every request: a copy-on-write overlay isolated
-	// from baseline.
-	Scope string
 	// Wire is the format request bodies are RENDERED in, and what the format parameter tells the
 	// server to read and answer in. The zero value is tony, the one format that carries a tagged
 	// document through unflattened; a format viff cannot render (json) falls back to it.
@@ -113,7 +110,7 @@ func (c *Client) wire() codec.Format {
 	return codec.Tony
 }
 
-// URL builds a request URL for path, with the scope and the wire format folded into q.
+// URL builds a request URL for path, with the wire format folded into q.
 //
 // The format is said explicitly on every request because the parameter governs how the server
 // READS a body as well as how it writes a response, so it must be the format the body is written
@@ -122,15 +119,12 @@ func (c *Client) wire() codec.Format {
 // The URL is built rather than concatenated, so the path gets ESCAPED. Ids reach here from wherever
 // a caller got them, so they may contain anything. A "#" is the one that punishes concatenation: it
 // starts a fragment, which silently truncates the path and takes the query string with it, and the
-// request then succeeds against the WRONG route, with no scope and no format. Escaped, it is %23
+// request then succeeds against the WRONG route, with no format. Escaped, it is %23
 // and the server 404s, which is what a bad id should do. It is also why query parameters come in
 // q and never in path: a "?" in the path arrives as %3F.
 func (c *Client) URL(path string, q url.Values) string {
 	if q == nil {
 		q = url.Values{}
-	}
-	if c.Scope != "" {
-		q.Set("scope", c.Scope)
 	}
 	q.Set(codec.FormatParam, c.wire().String())
 	u := url.URL{Scheme: "http", Host: c.Addr, Path: path}

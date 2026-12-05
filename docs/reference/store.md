@@ -10,7 +10,6 @@ document store, over logd. docd gives viff four things:
 
 | Property | What it means |
 |---|---|
-| **Copy-on-write scopes** | A [scope](../glossary.md#scope) is an overlay. Its writes do not touch [baseline](../glossary.md#baseline), and one operation drops it ([scopes.md](scopes.md#scopes)). |
 | **Conditional and coordinated writes** | A write is an atomic compare-and-swap (CAS). Two writers that advance one record cannot lose each other's fields ([data](entities.md#conditional-writes)). |
 | **Edge-faithful watches** | The change stream *is* the patch that each writer applied. No reader rebuilds, reorders or drops an edit. |
 | **Compactions** | A compaction keeps the log bounded and keeps the current state. |

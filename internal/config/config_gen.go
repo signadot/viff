@@ -31,11 +31,6 @@ func (s *Config) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["addr"] = ir.FromString(string(s.Addr))
 	}
 
-	// Field: Scope
-	if s.Scope != "" {
-		irMap["scope"] = ir.FromString(string(s.Scope))
-	}
-
 	// Field: User
 	if s.User != "" {
 		irMap["user"] = ir.FromString(string(s.User))
@@ -177,12 +172,6 @@ func (s *Config) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected string, got %v", "addr", fieldNodeUnwrapped.Type)
 			}
 			s.Addr = string(fieldNodeUnwrapped.String)
-		case "scope":
-			// Field: Scope
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "scope", fieldNodeUnwrapped.Type)
-			}
-			s.Scope = string(fieldNodeUnwrapped.String)
 		case "user":
 			// Field: User
 			if fieldNodeUnwrapped.Type != ir.StringType {

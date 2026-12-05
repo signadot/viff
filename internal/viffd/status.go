@@ -3,11 +3,9 @@ package viffd
 import (
 	"net/http"
 	"sort"
-	"strings"
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
-	"go.viff.dev/viff/internal/trigger"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
@@ -74,16 +72,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		// its mark from every answer that carries a commit — reads, writes, watch events, and
 		// the heartbeat. So an idle viff tracks the head from a request it was making anyway,
 		// and this handler stops opening a root watch per call to find out.
-		StoreRev: s.Store.Head(),
-		Flows:    s.flowCount(r.URL.Query().Get("scope")),
-		Gates:    len(pendingQuestions(s.scopedStore(r))),
-		// In force in the scope asked about; a scope nobody has opened holds none.
-		Suspensions: s.suspensionCount(r.URL.Query().Get("scope")),
-		Tasks:       taskCount(s.scopedStore(r)),
+		StoreRev:    s.Store.Head(),
+		Flows:       s.flowCount(),
+		Gates:       len(pendingQuestions(s.storeFor(r))),
+		Suspensions: s.suspensionCount(),
+		Tasks:       taskCount(s.storeFor(r)),
 		Fired:       s.firedTotal(),
 		Firings:     s.firingsStatus(),
-		Runners:     runnerRefs(s.scopedStore(r)),
-		IOs:         ioRefs(s.scopedStore(r)),
+		Runners:     runnerRefs(s.storeFor(r)),
+		IOs:         ioRefs(s.storeFor(r)),
 		Charter:     s.charterTop(),
 		Runner:      s.localRunnerStatus(), // the local runner, asked now
 		LLM:         s.LLM,                 // secrets-safe: are agent creds configured on THIS server
@@ -133,18 +130,15 @@ func (s *Server) permsStatus() *api.Perms {
 // increments, and nothing persists it, so a restart is the one thing that takes it back to 0.
 // Read it as "has this viff instance ever acted", not as a gauge of what is in flight — `flows` is the
 // live one.
-//
-// Scopes are left out for the reason the census leaves them out: a scope is one party's
-// overlay, and status answers for this viff.
+
 // firingsStatus counts what has gone wrong at the rules' firings, over baseline and every
 // package, and is nil when nothing has: a status with no `firings` is one with none in trouble.
 func (s *Server) firingsStatus() *api.Firings {
 	var out api.Firings
-	for _, eng := range append([]*trigger.Engine{s.Eng}, s.packageEngines()...) {
-		failed, unread := eng.TroubleCounts()
-		out.Failed += failed
-		out.Unread += unread
-	}
+	// What the reconciler said went wrong, under the revisions that stand; and the commits at
+	// which a rule's condition read a place where nothing stands. A commit the store does not
+	// answer for is not skipped: it is asked about again.
+	out.Failed, out.Unread, _ = s.firings.troubleCount()
 	if out == (api.Firings{}) {
 		return nil
 	}
@@ -152,11 +146,7 @@ func (s *Server) firingsStatus() *api.Firings {
 }
 
 func (s *Server) firedTotal() int {
-	n := s.Eng.Fired()
-	for _, eng := range s.packageEngines() {
-		n += eng.Fired()
-	}
-	return n
+	return s.firings.engine.Fired()
 }
 
 // charterTop is the charter as a CENSUS: how much is installed, and where.
@@ -178,21 +168,30 @@ func (s *Server) firedTotal() int {
 // appears exactly where a charter holds none, which is a state worth seeing (a package whose
 // levels installed and whose rules were refused).
 //
-// The counts come from the ENGINES, which hold the installed charter in memory, so this costs
-// no read beyond the one packagesSeen already makes. An address with records but no engine
-// counts zero rather than creating one: a status must not install anything to describe it.
+// The counts come off the charters' heads (the queue's record of what stands at each address).
+// The root is a charter whether or not anything is installed at it. No rule is pending or
+// arming: a request is applied whole or rejected whole.
 func (s *Server) charterTop() *ir.Node {
-	root := &charterCensus{}
-	root.count(s.Eng)
-	for _, at := range s.packagesSeen() {
-		node := root
-		for _, sg := range strings.Split(at, ".") {
+	root := &charterCensus{here: true}
+	queued, err := s.queuedCharters()
+	if err != nil {
+		return nil
+	}
+	for _, at := range sortedKeys(queued) {
+		q, node := queued[at], root
+		segs, _ := entity.PathSegs(at)
+		for _, sg := range segs {
 			node = node.child(sg)
 		}
-		node.count(s.packageEngineIfRunning(at))
-	}
-	if root.empty() {
-		return nil
+		node.here, node.rules, node.strata = true, len(q.rules), len(q.levels)
+		for _, t := range q.rules {
+			for _, sus := range s.susp.List() {
+				if sus.EverySubject() && sus.Lists(at, t.Name) {
+					node.suspended = append(node.suspended, t.Name)
+					break
+				}
+			}
+		}
 	}
 	return root.node()
 }
@@ -201,9 +200,7 @@ func (s *Server) charterTop() *ir.Node {
 type charterCensus struct {
 	here          bool // a charter is installed AT this address
 	rules, strata int
-	pending       []trigger.Pending // rules of the charter not armed, each with why (not in rules)
-	arming        []trigger.Pending // armed rules whose watch the store is still opening, each with what it is doing (in rules)
-	suspended     []string          // rules counted above that a suspension holds about every subject
+	suspended     []string // rules counted above that a suspension holds about every subject
 	kids          map[string]*charterCensus
 	order         []string
 }
@@ -221,28 +218,6 @@ func (c *charterCensus) child(seg string) *charterCensus {
 	return k
 }
 
-// count records what an engine holds. A nil engine is a charter whose records are in the store
-// and whose engine is not — it is installed, and it holds nothing this viff instance is running.
-func (c *charterCensus) count(eng *trigger.Engine) {
-	c.here = true
-	if eng == nil {
-		return
-	}
-	trigs := eng.Triggers()
-	c.pending, c.arming = eng.Pendings(), eng.Arming()
-	c.rules, c.strata = len(trigs), len(eng.Strata())
-	for _, t := range trigs {
-		if len(eng.SuspendedWhole(t.Name)) > 0 {
-			c.suspended = append(c.suspended, t.Name)
-		}
-	}
-}
-
-// empty reports whether this node has children.
-func (c *charterCensus) empty() bool {
-	return !c.here && len(c.order) == 0
-}
-
 func (c *charterCensus) node() *ir.Node {
 	var fields, values []*ir.Node
 	add := func(key string, v *ir.Node) {
@@ -255,26 +230,6 @@ func (c *charterCensus) node() *ir.Node {
 	if c.here {
 		add("rules", ir.FromInt(int64(c.rules)))
 		add("strata", ir.FromInt(int64(c.strata)))
-		// Named with why: a rule that is in the charter and fires on nothing is one somebody
-		// may be waiting on. `arming` is the armed ones whose watch the store is still
-		// opening, each with what it is doing — counted in `rules`, as an install counts
-		// them, so the count does not turn on the store's pace; `pending` is the held ones,
-		// not counted, each with what it waits for.
-		var af, av, pf, pv []*ir.Node
-		for _, p := range c.arming {
-			af = append(af, ir.FromString(p.Rule))
-			av = append(av, ir.FromString(p.Cause))
-		}
-		for _, p := range c.pending {
-			pf = append(pf, ir.FromString(p.Rule))
-			pv = append(pv, ir.FromString(p.Cause))
-		}
-		if len(af) > 0 {
-			add("arming", &ir.Node{Type: ir.ObjectType, Fields: af, Values: av})
-		}
-		if len(pf) > 0 {
-			add("pending", &ir.Node{Type: ir.ObjectType, Fields: pf, Values: pv})
-		}
 		// And the ones a suspension holds whole: installed, counted, and firing on nothing until
 		// somebody resumes them.
 		if len(c.suspended) > 0 {

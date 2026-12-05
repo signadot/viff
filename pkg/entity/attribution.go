@@ -91,16 +91,8 @@ var ErrBadGrants = errors.New("grants refused")
 
 // Attribution is what an attributed store shares across the views derived from it: the perms
 // records this process has read, which nodes it has settled the owner of, what each place
-// acting resolves to, and what it has refused. One per underlying store AND PER SCOPE; As
-// derives a per-principal view over it, and Scope a child over the scope's overlay.
-//
-// A SCOPE'S MIRROR IS ITS OWN, layered as the store is. A grant is a record, and a scoped
-// write of one lands in the overlay like any world write; a scope's checks read baseline's
-// grants through the overlay and its own on top, and baseline's checks never see the overlay
-// (docs/perms.md#scopes). One mirror for all of them was wrong both ways: a scoped grant read
-// back into it governed baseline's writes in this process, and a restart, loading from
-// baseline, forgot every owner a scope's creations had. The child is loaded from and watched
-// on the scoped store, which answers overlaid, so it needs no fallback to its parent.
+// acting resolves to, and what it has refused. One per underlying store; As
+// derives a per-principal view over it.
 //
 // The cache is an optimisation and not the truth. The owner record is written under an
 // absence precondition, so a process that has forgotten (a restart, a second replica) costs
@@ -170,115 +162,14 @@ type Attribution struct {
 	// apart again, since it is neither a refusal nor the store; said names what has been logged.
 	unparsed int
 	said     map[string]bool
-	// parent is baseline's attribution for a scope's, nil for baseline's own: what a scope
-	// refuses, could not read or hid is counted there too, so /status reads the viff.
-	parent *Attribution
-	// children is one attribution per scope opened through this one, by name, for as long as
-	// the scope stands (DropScope).
-	children map[string]*Attribution
 }
 
-// scope is the attribution for a scope opened through this one, made on first use with this
-// one's root default, and the same one thereafter.
-func (a *Attribution) scope(name string) *Attribution {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if c, ok := a.children[name]; ok {
-		return c
-	}
-	if a.children == nil {
-		a.children = map[string]*Attribution{}
-	}
-	c := &Attribution{rootChildGrants: a.rootChildGrants, parent: a}
-	a.children[name] = c
-	return c
-}
-
-// dropGroups forgets who is in every group, in baseline's attribution and every scope's. A
-// group written in baseline is read through every scope's overlay, and each scope memoises what
-// it read: dropped only where the write went, somebody taken out of `admin` kept an admin's
-// authority in every open scope for the life of the process. All of them rather than the one
-// written, since a write beneath a group — its members alone — names the group no less.
+// dropGroups forgets who is in every group: a write beneath a group — its members alone — names
+// the group no less.
 func (a *Attribution) dropGroups() {
-	top := a
-	for top.parent != nil {
-		top = top.parent
-	}
-	var drop func(*Attribution)
-	drop = func(at *Attribution) {
-		at.mu.Lock()
-		at.groups = nil
-		kids := make([]*Attribution, 0, len(at.children))
-		for _, c := range at.children {
-			kids = append(kids, c)
-		}
-		at.mu.Unlock()
-		for _, c := range kids {
-			drop(c)
-		}
-	}
-	drop(top)
-}
-
-// dropInScopes brings every scope opened through this attribution up to date about a node whose
-// record has just moved HERE, in the store s this attribution is over. A scope reads baseline's
-// records through its overlay and memoises them — an absence included — so without this a read
-// withdrawn in baseline is still honoured under `?scope=<anything>`, and a place just taken in
-// baseline is still anybody's there.
-//
-// A scope that is not loaded forgets the key and reads it again when next asked. A LOADED one
-// (Track) cannot forget it, since a key missing from a loaded mirror reads as absent, and it
-// cannot wait for its own watch to deliver the write either: that arrives when it arrives, and
-// until then the scope checks against the record as it was. So the record is read through the
-// scope's store now — which answers overlaid, the scope's own record over baseline's — and put
-// where the watch will put the same thing later. A read that fails leaves what was there for the
-// watch to correct.
-func (a *Attribution) dropInScopes(s Store, key string) {
 	a.mu.Lock()
-	kids := make(map[string]*Attribution, len(a.children))
-	for name, c := range a.children {
-		kids[name] = c
-	}
+	a.groups = nil
 	a.mu.Unlock()
-	for name, c := range kids {
-		scoped := s.Scope(name)
-		c.mu.Lock()
-		loaded := c.loaded
-		if !loaded {
-			delete(c.records, key)
-		}
-		c.dropTaken()
-		c.owners = nil
-		if ref, err := ParseAddr(key); err == nil {
-			delete(c.decided, ref)
-		}
-		rootDefault := c.rootChildGrants
-		c.mu.Unlock()
-		if loaded {
-			if e, ok, err := scoped.Get(permsRecordAt(key)); err == nil {
-				c.mu.Lock()
-				if c.records == nil {
-					c.records = map[string]*permsRecord{}
-				}
-				if ok {
-					c.records[key] = parseRecord(key, e.Payload, rootDefault)
-				} else {
-					delete(c.records, key)
-				}
-				c.dropTaken()
-				c.mu.Unlock()
-			}
-		}
-		c.dropInScopes(scoped, key)
-	}
-}
-
-// DropScope forgets a scope's attribution: what the scope's overlay held is going with the
-// scope (LogdStore.DeleteScope), and a mirror of it would be a mirror of nothing.
-func (a *Attribution) DropScope(name string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.children, name)
 }
 
 // permsRecord is one perms record as the check reads it.
@@ -290,6 +181,8 @@ type permsRecord struct {
 	// (hasChildGrants); a record that says nothing inherits.
 	childGrants    Levels
 	hasChildGrants bool
+	// sealed says only the system changes or removes the node (sealed.go).
+	sealed bool
 }
 
 // UnderField is the field of a perms record naming the node this node is ALSO under, for
@@ -335,15 +228,8 @@ func PolicyOf(s Store) *Attribution {
 // is nothing: a viff instance where what anybody creates is theirs and their grantees' alone.
 func (a *Attribution) SetRootChildGrants(l Levels) {
 	a.mu.Lock()
-	children := make([]*Attribution, 0, len(a.children))
-	for _, c := range a.children {
-		children = append(children, c)
-	}
 	a.rootChildGrants = l
 	a.mu.Unlock()
-	for _, c := range children { // a scope's is baseline's: the root has no record anywhere
-		c.SetRootChildGrants(l)
-	}
 }
 
 // RootChildGrants reports what a node created with no default above it holds out.
@@ -375,7 +261,7 @@ func (a *Attribution) Hidden() int {
 	return a.hidden
 }
 
-// attributed is the store a principal writes through. Everything but Write and Scope
+// attributed is the store a principal writes through. Everything but Write
 // delegates, so it is a stamp and not a second store, the same shape as the engine's causal
 // store — and for the same reason: Modify takes a Store, so the compare-and-swap path is
 // covered without knowing this exists.
@@ -435,6 +321,10 @@ func (a *attributed) Write(w Write) (bool, int64, error) {
 		if err := grantsOnCreate(w, ref); err != nil {
 			return false, 0, err
 		}
+	}
+	// AND NOT A SEALED NODE, whoever owns it or the nodes above it (sealed.go).
+	if err := a.unsealed(w.Principal, w.At, w.Value); err != nil {
+		return false, 0, err
 	}
 	return a.write(w, ref, need, act, !wholeDelete, 0)
 }
@@ -658,10 +548,14 @@ func withRecord(w Write, ref Ref, rec *permsRecord) Write {
 	segs := ref.Segs()
 	value := graft{}
 	value.put(segs, clone(w.Value))
-	value.put(PermsRef(ref).Segs(), Obj{
+	record := Obj{
 		OwnerField:  rec.owner,
 		GrantsField: GrantsPayload(SegsOf(ref), rec.grants),
-	}.Payload())
+	}
+	if rec.sealed {
+		record[SealedField] = true
+	}
+	value.put(PermsRef(ref).Segs(), record.Payload())
 	when := make([]Require, 0, len(w.When)+len(segs)+1)
 	for _, r := range w.When {
 		if r.atOwnPlace() {
@@ -706,7 +600,7 @@ func (g graft) node() Payload {
 	return ir.FromMap(m)
 }
 
-// enter puts a record in this view of the mirror, and in every scope's opened through it, ahead
+// enter puts a record in this view of the mirror, ahead
 // of the write that will make it true (write): the one entry into the view that is not read from
 // the mirror, so whoever enters one takes it out again if the write does not land (invalidate).
 func (a *Attribution) enter(key string, rec *permsRecord) {
@@ -716,14 +610,7 @@ func (a *Attribution) enter(key string, rec *permsRecord) {
 	}
 	a.records[key] = rec
 	a.dropTaken()
-	kids := make([]*Attribution, 0, len(a.children))
-	for _, c := range a.children {
-		kids = append(kids, c)
-	}
 	a.mu.Unlock()
-	for _, c := range kids {
-		c.enter(key, rec)
-	}
 }
 
 // notCreated is why a write carrying grants did not land. The node standing, or a record
@@ -767,18 +654,6 @@ func (a *attributed) notCreated(w Write, ref Ref, need Level, act string, asked 
 		break
 	}
 	return false, 0, nil
-}
-
-// Scope re-wraps rather than delegating, so a scoped write off an attributed store keeps its
-// principal; the embedded Store's Scope would hand back the inner store and lose it. The view
-// carries the SCOPE's attribution (Attribution.scope): its checks read the scope's mirror,
-// which holds baseline's grants and the scope's own, and its writes repair that mirror and
-// nobody else's. The empty scope is this store.
-func (a *attributed) Scope(name string) Store {
-	if name == "" {
-		return a
-	}
-	return &attributed{Store: a.Store.Scope(name), attr: a.attr.scope(name), principal: a.principal}
 }
 
 // Check is the decision the store makes ahead of a write, asked ahead of something else: does
@@ -1269,11 +1144,6 @@ func (a *Attribution) noteUnparsed(at, name string, err error) {
 	if first {
 		slog.Warn("perms: a grantee the grammar does not read admits nobody", "record", at, "grantee", name, "err", err)
 	}
-	if a.parent != nil { // counted at baseline too, said once here
-		a.parent.mu.Lock()
-		a.parent.unparsed++
-		a.parent.mu.Unlock()
-	}
 }
 
 // noteHidden counts an entity a listing withheld.
@@ -1281,9 +1151,6 @@ func (a *Attribution) noteHidden() {
 	a.mu.Lock()
 	a.hidden++
 	a.mu.Unlock()
-	if a.parent != nil {
-		a.parent.noteHidden()
-	}
 }
 
 func (a *attributed) keepAll(ents []Entity) ([]Entity, error) {
@@ -1808,6 +1675,7 @@ func (a *attributed) readable(node *ir.Node, at []string) (*ir.Node, bool, error
 type placeTrie struct {
 	children map[string]*placeTrie
 	below    bool // a grant here covers what is beneath the node and not the node
+	sealed   bool // the node's record says it is sealed (sealed.go)
 }
 
 func (t *placeTrie) add(segs []string, below bool) {
@@ -1846,6 +1714,9 @@ func (a *attributed) places() (*placeTrie, error) {
 		}
 		if ref, err := ParseAddr(key); err == nil {
 			t.add(ref.Segs(), false)
+			if rec.sealed {
+				t.at(ref.Segs()).sealed = true
+			}
 		}
 		for _, g := range rec.grants {
 			t.add(g.At, g.Below)
@@ -2402,9 +2273,6 @@ func (a *Attribution) noteRefusal(need Level) {
 	}
 	a.refused[need]++
 	a.mu.Unlock()
-	if a.parent != nil {
-		a.parent.noteRefusal(need)
-	}
 }
 
 // noteUnreadable counts a check the mirror could not answer.
@@ -2412,9 +2280,6 @@ func (a *Attribution) noteUnreadable() {
 	a.mu.Lock()
 	a.unreadable++
 	a.mu.Unlock()
-	if a.parent != nil {
-		a.parent.noteUnreadable()
-	}
 }
 
 // record settles the owner of ref, once: the principal that held `owner` there when it was
@@ -2589,9 +2454,6 @@ func (a *attributed) decide(ref Ref, rec *permsRecord) {
 		a.attr.owners[ViaKind+":"+key] = rec.owner // what the node confers when it acts (resolve)
 	}
 	a.attr.mu.Unlock()
-	if rec != nil {
-		a.attr.dropInScopes(a.Store, key)
-	}
 }
 
 // ownerAbove is the owner on record nearest above ref: its longest prefix with a record,
@@ -2679,7 +2541,6 @@ func (a *attributed) invalidate(key string) {
 	}
 	loaded := a.attr.loaded
 	a.attr.mu.Unlock()
-	a.attr.dropInScopes(a.Store, key)
 	if loaded {
 		_, _ = a.recordAt(key, true)
 	}
@@ -2818,7 +2679,7 @@ func (a *Attribution) Tracked() bool {
 
 // applyLocked is one change to the mirror, as a watch delivered it, at the node whose record
 // moved (mirrorKey: a child's name, or the empty path for the root's own). Called with the lock
-// held; the caller brings the scopes up to date once it is released (dropInScopes).
+// held.
 func (a *Attribution) applyLocked(key string, ev Event) {
 	if a.records == nil {
 		a.records = map[string]*permsRecord{}
@@ -2847,12 +2708,14 @@ func parseRecord(key string, payload Payload, root Levels) *permsRecord {
 	grants, err := readGrants(node, payload)
 	if err != nil {
 		// A field the grammar refuses holds out NOTHING, which is the safe way for it to be
-		// wrong and a silent one: a record written in a spelling this process no longer reads —
-		// in a scope that outlived an upgrade, which the startup migration cannot reach, since
-		// nothing enumerates scopes — closes its place with no sign of why. So it is said.
+		// wrong and a silent one: a record written in a spelling this process no longer reads
+		// closes its place with no sign of why. So it is said.
 		slog.Warn("perms: a record's grants do not parse, so it holds out nothing", "record", key, "err", err)
 	}
 	rec := &permsRecord{owner: Str(payload, OwnerField), under: Str(payload, UnderField), grants: grants}
+	if n := ir.Uncomment(Get(payload, SealedField)); n != nil && n.Type == ir.BoolType && n.Bool {
+		rec.sealed = true
+	}
 	rec.childGrants, rec.hasChildGrants, _ = readLevels(payload, ChildGrantsField)
 	if rec.owner != "" && Get(payload, GrantsField) == nil && len(root) > 0 {
 		if ref, err := ParseAddr(key); err == nil {
@@ -2900,6 +2763,22 @@ func (a *attributed) resolve(principal string) (string, error) {
 	rec, err := a.recordAt(ref.String(), false)
 	if err != nil {
 		return "", err
+	}
+	if rec == nil {
+		// A PLACE BENEATH A SEALED NODE ACTS AS THAT NODE'S OWNER. The nearest record above is
+		// refused in general, for the reason above: it is a way to act as whoever owns the
+		// place by having no record. A sealed node's record is not that: it was written with
+		// the node, names who the node was made for, and neither can be changed. A rule
+		// revision is such a place, inside the request that carried it.
+		segs := ref.Segs()
+		for i := len(segs) - 1; i >= 1 && rec == nil; i-- {
+			if rec, err = a.recordAt(RefAt(segs[:i]...).String(), false); err != nil {
+				return "", err
+			}
+		}
+		if rec != nil && !rec.sealed {
+			rec = nil
+		}
 	}
 	if rec == nil || rec.owner == "" {
 		return principal, nil
@@ -3068,6 +2947,10 @@ func CheckTake(s Store, principal string, ref Ref, act string) error {
 // in between is then its maker's by the record their write leaves, which the claim's own
 // absence condition loses to.
 func (a *attributed) mayTake(principal string, ref Ref, act string) (access, error) {
+	// A SEALED NODE'S RECORD IS NOT EDITED, by its owner or anybody above (sealed.go).
+	if err := a.sealedAt(principal, ref); err != nil {
+		return access{}, err
+	}
 	acc, err := a.checkFor(principal, OwnerLevel, ref, act, true)
 	if err != nil || !acc.byGrant {
 		return acc, err
@@ -3167,28 +3050,7 @@ func Revoke(s Store, ref Ref, levels Levels) error {
 			return nil // nothing held out here to take back
 		}
 		grants, _ := readGrants(SegsOf(ref), cur.Payload)
-		kept := make([]Grant, 0, len(grants))
-		for _, g := range grants {
-			to := map[Level][]string{}
-			for level, names := range g.To {
-				gone := map[string]bool{}
-				for _, n := range levels[level] {
-					gone[n] = true
-				}
-				var rest []string
-				for _, n := range names {
-					if !gone[n] {
-						rest = append(rest, n)
-					}
-				}
-				if len(rest) > 0 {
-					to[level] = rest
-				}
-			}
-			if len(to) > 0 {
-				kept = append(kept, Grant{At: g.At, Below: g.Below, To: to})
-			}
-		}
+		kept := withoutGrantees(grants, levels)
 		// Written OVER what stands (GrantsOver): a line that lost its last grantee leaves, the
 		// ones beneath it move up, and a level taken off a line is gone from it — none of which
 		// a plain array write does, since it merges by position.
@@ -3300,47 +3162,6 @@ type RecordSnapshot struct {
 	payload Payload // nil where no record stood
 }
 
-// SnapshotRecord reads ref's own perms record, as the system.
-func SnapshotRecord(s Store, ref Ref) (RecordSnapshot, error) {
-	a, ok := s.(*attributed)
-	if !ok {
-		return RecordSnapshot{ref: ref}, nil
-	}
-	e, ok, err := a.Store.Get(PermsRef(ref))
-	if err != nil {
-		return RecordSnapshot{}, fmt.Errorf("reading the record of %s: %w", ref, err)
-	}
-	snap := RecordSnapshot{ref: ref}
-	if ok {
-		snap.payload = clone(e.Payload)
-	}
-	return snap, nil
-}
-
-// RestoreRecord puts a node's perms record back as the snapshot has it — the record that stood,
-// or none. It is the other half of putting a node back: content restored under somebody else's
-// record is that party's node with the old content in it.
-func RestoreRecord(s Store, snap RecordSnapshot) error {
-	a, ok := s.(*attributed)
-	if !ok {
-		return nil
-	}
-	rec := PermsRef(snap.ref)
-	defer a.invalidate(snap.ref.String())
-	// ONE WRITE, whichever it is. A record taken away and then written passes through having
-	// none — and a place with no record acts as nobody, in this process and, as the mirror's
-	// watch replays the two writes, a moment later again. A raw value replaces what stands
-	// whole, the grants list included, which a plain write would merge by position.
-	w := Write{At: rec.At(), Principal: SystemPerms}
-	if snap.payload != nil {
-		w.Value = Raw(AsData(snap.payload))
-	}
-	if _, _, err := a.Store.Write(w); err != nil {
-		return fmt.Errorf("restoring the record of %s: %w", snap.ref, err)
-	}
-	return nil
-}
-
 // ActsAs is who the place at ref acts as when it fires, reflects, answers or ticks — the owner
 // on its OWN record (resolve) — and "" where it has none, which is nobody: such a place holds
 // nothing anywhere. It is what a verb that makes an acting place asks once it has made it,
@@ -3450,35 +3271,6 @@ func (a *attributed) ownerOf(ref Ref) (string, error) {
 		return "", err
 	}
 	return a.ownerAbove(ref)
-}
-
-// ClaimForSystem is Claim for a node the SYSTEM makes under a name it decides — a rule of the
-// base charter — where a record already standing is not left as it is. Claim leaves one,
-// whoever's, because a place is taken by whoever may and never from its owner; but these names
-// are the system's to decide, the seed holds `owner` beneath them out to everyone, and a record
-// somebody put there first would make what the system installed theirs: written by the system,
-// firing as them, and suspendable by nobody. Theirs is removed and the system's written, which
-// is ownership changing the one way it does — delete and create — and displaced says whose went.
-func ClaimForSystem(s Store, ref Ref, system string) (displaced string, err error) {
-	a, ok := s.(*attributed)
-	if !ok {
-		return "", nil
-	}
-	if !IsSystem(system) {
-		return "", fmt.Errorf("claiming %s for the system: %q is not the system", ref, system)
-	}
-	rec, err := a.recordAt(ref.String(), true)
-	if err != nil {
-		return "", fmt.Errorf("claiming %s: %w", ref, err)
-	}
-	if rec != nil && !IsSystem(rec.owner) {
-		displaced = rec.owner
-		if _, _, err := a.Store.Write(Write{At: PermsRef(ref).At(), Principal: SystemPerms}); err != nil {
-			return "", fmt.Errorf("claiming %s: removing %s's record: %w", ref, displaced, err)
-		}
-		a.invalidate(ref.String())
-	}
-	return displaced, Claim(s, ref, system)
 }
 
 // Reestablish is Establish for a node that is made again under the address it had: the record is
@@ -3812,6 +3604,13 @@ func (a *attributed) Close() error {
 		return h.Close()
 	}
 	return nil
+}
+
+// ForgetPastReads is the store's beneath, where it keeps the answers of reads at past commits.
+func (a *attributed) ForgetPastReads() {
+	if h, ok := a.Store.(interface{ ForgetPastReads() }); ok {
+		h.ForgetPastReads()
+	}
 }
 
 // takenTrie is where somebody's places stand, by path: what the fence asks about. Only records

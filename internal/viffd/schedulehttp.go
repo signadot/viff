@@ -16,7 +16,7 @@ import (
 
 // listSchedules answers GET /schedules.
 func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.scheduleRows(s.scopedStore(r), func(api.ScheduleRow) bool { return true })
+	rows, err := s.scheduleRows(s.storeFor(r), func(api.ScheduleRow) bool { return true })
 	if unreadable(w, r, err) {
 		return
 	}
@@ -84,7 +84,7 @@ func (s *Server) tickSchedule(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no schedule "+id, http.StatusNotFound)
 		return
 	}
-	if err := entity.Check(s.Store, entity.PrincipalOf(s.scopedStore(r)), entity.ReadWrite, ref,
+	if err := entity.Check(s.Store, entity.PrincipalOf(s.storeFor(r)), entity.ReadWrite, ref,
 		"backfilling a tick of it"); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return

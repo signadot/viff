@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -53,6 +54,13 @@ func withSlackIO(t *testing.T, srv *Server) {
 
 func installCharter(t *testing.T, ts *httptest.Server, at, doc string) {
 	t.Helper()
+	installCharterAs(t, ts, at, doc, tester)
+}
+
+// installCharterAs installs as who: a charter that brings a level to an address is its owner's
+// to install, and the root's owner is the admin.
+func installCharterAs(t *testing.T, ts *httptest.Server, at, doc, who string) {
+	t.Helper()
 	url := ts.URL + "/charter"
 	if at != "" {
 		url += "?at=" + at
@@ -62,6 +70,7 @@ func installCharter(t *testing.T, ts *httptest.Server, at, doc string) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "text/tony")
+	req.Header.Set(api.PrincipalHeader, who)
 	resp, err := sendAsTester(req)
 	if err != nil {
 		t.Fatalf("installing the charter: %v", err)
@@ -79,7 +88,7 @@ func TestTheGateCharterAsksEachPersonAQuestionWaitsOn(t *testing.T) {
 	srv.Start(t.Context()) // the engine, which is what runs the rule
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	installCharter(t, ts, "", gateCharter(t))
+	installCharterAs(t, ts, "", gateCharter(t), AdminPrincipal)
 
 	const id = "mirror.trigger.review.review~1"
 	go func() {
@@ -93,7 +102,7 @@ func TestTheGateCharterAsksEachPersonAQuestionWaitsOn(t *testing.T) {
 	}()
 
 	var asked map[string]entity.Obj
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		asked = asksIn(t, srv)
 		if len(asked) >= 2 {
@@ -140,7 +149,7 @@ func TestTheGateCharterAsksWhomAPersonsAskNames(t *testing.T) {
 	id := askID(t, ask(t, "user:victor@example.com", ts.URL,
 		`{name: land, question: "Merge viff/ask?", to: [ana@example.com]}`))
 	var asked map[string]entity.Obj
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for len(asked) == 0 {
 		select {
 		case <-deadline:
@@ -174,7 +183,7 @@ func TestTheGateCharterLeavesSettledQuestionsAlone(t *testing.T) {
 	srv.Start(t.Context()) // the engine, which is what runs the rule
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	installCharter(t, ts, "", gateCharter(t))
+	installCharterAs(t, ts, "", gateCharter(t), AdminPrincipal)
 
 	const id = "mirror.trigger.review.review~2"
 	go func() {
@@ -188,7 +197,7 @@ func TestTheGateCharterLeavesSettledQuestionsAlone(t *testing.T) {
 	waitPending(t, srv, id)
 
 	var before int
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for before == 0 {
 		select {
 		case <-deadline:
@@ -260,7 +269,7 @@ func TestTheGateCharterPutsALabelledAskToItsChannel(t *testing.T) {
 
 	want := map[string]bool{"mirror.trigger.train-run.merge~1": true, "mirror.trigger.train-run.merge~2": true}
 	var got []entity.Obj
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for len(got) < 2 {
 		select {
 		case <-deadline:
@@ -298,7 +307,7 @@ func TestAPersonsAskLabelledForAChannelIsStillDMd(t *testing.T) {
 	id := askID(t, ask(t, "user:victor@example.com", ts.URL,
 		`{name: land, question: "Merge?", to: [ana@example.com], labels: {slack: C123}}`))
 	var got []entity.Obj
-	for deadline := time.Now().Add(10 * time.Second); len(got) == 0; got = messagesTo(t, srv) {
+	for deadline := time.Now().Add(waitLong); len(got) == 0; got = messagesTo(t, srv) {
 		if time.Now().After(deadline) {
 			t.Fatal("the charter said nothing about victor's ask")
 		}
@@ -368,7 +377,7 @@ func TestTheGateCharterLeavesDocketQuestionsToTheDocket(t *testing.T) {
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	installCharter(t, ts, "", gateCharter(t))
+	installCharterAs(t, ts, "", gateCharter(t), AdminPrincipal)
 
 	const id = "mirror.trigger.review.review~3"
 	go func() {
@@ -404,7 +413,7 @@ func systemGated(t *testing.T) (*Server, *httptest.Server) {
 // at least one.
 func messagesAbout(t *testing.T, srv *Server, id string) []entity.Obj {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		var out []entity.Obj
 		if e, ok, err := srv.Store.Get(entity.RefAt("demo", "out")); err == nil && ok {

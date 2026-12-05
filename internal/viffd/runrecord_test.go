@@ -49,7 +49,7 @@ func TestEachRunLeavesItsOwnRecord(t *testing.T) {
 	// asserting about one run wearing two names.
 	srv := serverWith(t, drive, store)
 	ts := httptest.NewServer(srv.Handler())
-	spawnScoped(t, ts, "run-1", "")
+	spawnTask(t, ts, "run-1")
 	waitTerminal(t, store, "run-1")
 	first := occurrenceOf(t, store, "run-1")
 	ts.Close()
@@ -60,7 +60,7 @@ func TestEachRunLeavesItsOwnRecord(t *testing.T) {
 	srv2 := serverWith(t, drive, store)
 	ts2 := httptest.NewServer(srv2.Handler())
 	defer ts2.Close()
-	spawnScoped(t, ts2, "run-1", "")
+	spawnTask(t, ts2, "run-1")
 	// Not waitTerminal: the instance ALREADY says terminal, from the run before. What tells
 	// the second run apart is its occurrence, which is the point of the whole change.
 	second := waitRunAfter(t, store, "run-1", first)
@@ -125,7 +125,7 @@ func (d *failingDriver) Next(context.Context, task.StepResult) (task.ToolUse, bo
 // answers its occurrence.
 func waitRunAfter(t *testing.T, store entity.Store, id string, prev int64) int64 {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := store.Get(mirror.Ref(id)); ok {
 			p := entity.ToObj(e.Payload)
@@ -161,7 +161,7 @@ func TestAClearedFieldIsAbsent(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	spawnScoped(t, ts, "run-1", "")
+	spawnTask(t, ts, "run-1")
 	waitTerminal(t, store, "run-1")
 
 	rec := entity.ToObj(mustGet(t, store, mirror.Ref("run-1")))

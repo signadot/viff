@@ -67,7 +67,7 @@ func TestAQuestionAboutAPlaceWaitsOnWhoMayWriteIt(t *testing.T) {
 	}
 	// Posed, and then held out to whoever may write the pr: what waitingOn copies lands a moment
 	// after the question does.
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(list("dan@example.com", "?waiting=me"), qid); {
+	for deadline := time.Now().Add(waitLong); !strings.Contains(list("dan@example.com", "?waiting=me"), qid); {
 		if time.Now().After(deadline) {
 			t.Fatalf("dan, who may write the pr, never finds the question among his")
 		}
