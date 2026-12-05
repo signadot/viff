@@ -95,9 +95,12 @@ export const tabs: Tab[] = [
 
 import { getCollection } from 'astro:content';
 
-function articleLabel(id: string): string {
+function articleLabel(id: string, body?: string): string {
   const segment = id.split('/').pop() ?? id;
   if (segment.toLowerCase() === 'readme') return 'Overview';
+  // an article's own title, where it has one: the file name is a slug, not a headline
+  const h1 = body?.match(/^#\s+(.+)$/m)?.[1]?.trim();
+  if (h1) return h1;
   const words = segment.replace(/-/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -116,7 +119,7 @@ export async function getTabs(): Promise<Tab[]> {
       if (ar !== br) return ar ? -1 : 1; // the section index first
       return a.id.localeCompare(b.id);
     })
-    .map((e) => ({ label: articleLabel(e.id), slug: e.id.replace(/\/readme$/i, ''), icon: 'file' }));
+    .map((e) => ({ label: articleLabel(e.id, e.body), slug: e.id.replace(/\/readme$/i, ''), icon: 'file' }));
 
   if (articles.length === 0) return tabs;
   return [...tabs, { id: 'articles', label: 'Articles', icon: 'book', sections: [{ title: 'Articles', items: articles }] }];

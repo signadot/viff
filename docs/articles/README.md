@@ -8,5 +8,9 @@ An article is not documentation. It argues for a reader who has not installed vi
 true as of when it was written rather than kept true as the tree moves. What viff does is in
 [the docs index](../README.md).
 
-- [Making viff work with external tools and secrets](external-tools-and-secrets.md) — the
-  `secret`, `mcp` and `pkg` systems as one design, written as they landed (November 2026).
+Three articles on what a task lacks, and how the runner gives it (November 2026):
+
+- [The agent never holds the key](secret-system.md) — the `secret` system, and the secret store
+  under all three.
+- [Every MCP call is a decision](mcp-system.md) — the `mcp` system.
+- [A new tool shouldn't need a new image](pkg-system.md) — the `pkg` system.
