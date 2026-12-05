@@ -87,6 +87,12 @@ const (
 	// expression names it, `subject.commit`: the record whole is `{ref, name, value}`, so writing
 	// it does not stamp the subject anew on every firing.
 	SubjPartCommit = "commit"
+	// task is the id of the task this firing starts where it is read: the one its position's
+	// spawn starts. A task's id includes its firing, so a charter cannot spell it; a patch
+	// beside a spawn reads it here, and writes it where whoever needs the task or a question it
+	// asks (the task's id, `~`, and the number of the call) can find it. Like commit it is in
+	// the record only where an expression names it, and a derive may not read it.
+	SubjPartTask = "task"
 )
 
 // subjectRecord assembles the record `subject` is bound to. value and commit are omitted when
@@ -110,14 +116,14 @@ func SubjectRecord(subj entity.Ref, value entity.Payload, commit int64) map[stri
 // the path is already in hand — while `value` may cost a read at a revision, which the store
 // answers by replaying its log to that commit (pkg/entity/logdstore.go). So it is asked for rather
 // than always supplied.
-type SubjectWants struct{ Value, Commit bool }
+type SubjectWants struct{ Value, Commit, Task bool }
 
 // or merges two sets of wants: what either half of a construct reaches for. A fan-out has
 // three documents — what to walk, how to address an element, what to write — and they are
 // resolved against environments built at different moments, so their wants are asked
 // separately and combined rather than computed once over a node nobody wrote.
 func (w SubjectWants) Or(o SubjectWants) SubjectWants {
-	return SubjectWants{Value: w.Value || o.Value, Commit: w.Commit || o.Commit}
+	return SubjectWants{Value: w.Value || o.Value, Commit: w.Commit || o.Commit, Task: w.Task || o.Task}
 }
 
 // wantsOf reports which costly parts of `subject` a document's expressions read (exprs.Reads):
@@ -140,6 +146,8 @@ func WantsOf(p entity.Payload) SubjectWants {
 				w.Value = true
 			case r[1] == SubjPartCommit:
 				w.Commit = true
+			case r[1] == SubjPartTask:
+				w.Task = true
 			case r[1] != subjPartRef && r[1] != subjPartName:
 				w.Value = true
 			}

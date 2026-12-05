@@ -91,6 +91,7 @@ func CompactingStore(t testing.TB) (s *entity.LogdStore, compact func()) {
 		if logd.ReplayFloor() <= before {
 			t.Fatalf("compaction left the replay floor at %d: nothing was erased", logd.ReplayFloor())
 		}
+		s.ForgetPastReads() // what it read at those revisions before is not an answer now
 	}
 }
 

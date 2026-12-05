@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -166,7 +167,7 @@ func (s *Server) checkThenSpawn(asker string, n entity.Payload, within *taskBoun
 	if err := mirror.CheckPrincipal(spec.Autonomy, mirror.ActsFor(asker)); err != nil {
 		return http.StatusBadRequest, fmt.Errorf("spawn.autonomy: %w", err)
 	}
-	if err := s.engineOf("").CheckAutonomyAnswerers(spec.Autonomy); err != nil {
+	if err := vet.AutonomyAnswerers(s.Store, spec.Autonomy); err != nil {
 		return http.StatusBadRequest, fmt.Errorf("spawn.autonomy: %w", err)
 	}
 	store := entity.As(s.Store, asker)

@@ -117,23 +117,6 @@ func (tk *Tracker) reapEnded(fp Task) {
 	}
 }
 
-// AdoptChain is Adopt for a task that came from the charter: chain is the kpath of the
-// action that spawned it, read back off its task entity. It is what the task's end is looked up
-// by: when the record ends, the engine navigates the chain to its action and runs what the status
-// calls for, so a resumed task finishes the way it would have — its onDone fires, and a sequence
-// it belongs to advances (applyHook).
-//
-// The lookup is made when the task ends and not here, because a task is re-attached at start
-// ahead of the charter that holds its rule.
-//
-// It answers whether the engine took the task: an engine that was stopped takes none (Stop).
-func (tk *Tracker) AdoptChain(subject, id, chain string, h task.Handle) bool {
-	if h == nil || subject == "" {
-		return false
-	}
-	return tk.Track(Task{ID: id, Subject: subject, Handle: h, Chain: chain})
-}
-
 // neverStarted is the event a completion hook reads for work that never started (track): the
 // facts the engine holds itself, over whatever record stands at the task's id. A refused launch
 // may have no record, or one its mirror has not written yet, and a hook must bind `status`,
@@ -226,50 +209,6 @@ func (tk *Tracker) HoldTask(id string, hold bool) (LiveTask, bool) {
 	}
 	tk.RecordHold(fp)
 	return fp.Listing(), true
-}
-
-// reap retires a task when its reflected entity reaches a terminal status, so
-// Flows()/matchFlow see only in-flight work — no lingering completed handles. The same
-// task:instance change a completion trigger reacts to also releases the handle. Keyed by task
-// id, so this is one delete, with no scan of subjects.
-func (tk *Tracker) Reap(ev entity.Event) {
-	if !mirror.IsTaskish(ev.Ref) {
-		return
-	}
-	status := entity.Str(ev.To, "status")
-	if !task.TerminalStatus(status) {
-		return
-	}
-	if !tk.IsOpen() {
-		return // taken once the engine is open (reapEnded)
-	}
-	// Retired here, in the order the records ended; the hook runs beside the loop, since a hook
-	// can launch a task and one task's launch should not hold up another task's end.
-	if fp, ok := tk.Flow.Retire(ev.Ref.Name(), mirror.OccurrenceOf(ev.To)); ok {
-		go tk.Pay(fp, task.Status(status), ev)
-	}
-}
-
-// reapLoop is the completion path: it watches the task records and, on each terminal status,
-// retires the task and fires its completion hook. A task ends when its record says so and only
-// then, so a task whose event stream drops stays live until its mirror has written how it
-// ended. Replayed old terminals are harmless: retire finds no live entry for a task this engine
-// never tracked, and leaves the entry of a later run that took the id (retire's occurrence).
-func (tk *Tracker) ReapLoop(ctx context.Context, ch <-chan entity.Commit, unsub func()) {
-	defer unsub()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case c, ok := <-ch:
-			if !ok {
-				return
-			}
-			for _, ev := range c.Changes {
-				tk.Reap(ev)
-			}
-		}
-	}
 }
 
 // subjectOf is a live task's subject as an address; zero for a task about none.

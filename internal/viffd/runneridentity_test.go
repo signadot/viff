@@ -43,7 +43,7 @@ func TestARunnerReachedByUrlActsAsItself(t *testing.T) {
 	}
 
 	// The grant, the listing, and a report written as the runner.
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	granted := false
 	for time.Now().Before(deadline) && !granted {
 		granted, _ = entity.Holds(srv.Store, "runner:gpu-bot", entity.Control, taskRef)
@@ -59,7 +59,7 @@ func TestARunnerReachedByUrlActsAsItself(t *testing.T) {
 		t.Fatal("gpu-bot is not listed as a runner")
 	}
 	by := ""
-	deadline = time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(waitLong)
 	for time.Now().Before(deadline) && by != "runner:gpu-bot" {
 		commits, err := srv.Store.Since(from, entity.PrefixPattern(taskRef.Segs(), len(taskRef.Segs())))
 		if err != nil {

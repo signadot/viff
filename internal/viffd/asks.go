@@ -668,17 +668,14 @@ func (s *Server) runThen(id string, ref entity.Ref, asker string, spec launch.Sp
 	if actsFor != "" {
 		answerers = []string{task.PrincipalAnswerer}
 	}
-	serial := s.host(id, hostedTask{subject: ref.String(), principal: asker, answerers: answerers, autonomy: l.Autonomy, launched: &launched{spec.Environment, place.name, named}})
 	l.Provenance.Subject = ref.String()
-	h := place.launcher.Launch(l)
-	eng := s.engineOf("")
-	s.reflect(store, id, serial, h, mirror.Meta{
-		Runner: place.launcher.Ref(), RunnerName: place.name, RunnerSubject: place.subject, Subject: ref.String(), Prompt: l.Prompt,
+	h := s.launch(store, id, hostedTask{subject: ref.String(), principal: asker, answerers: answerers, autonomy: l.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, mirror.Meta{
+		Subject: ref.String(), Prompt: l.Prompt,
 		Agent: recordAgent(l.Agent), Script: l.Script != "", Autonomy: l.Autonomy, ActsFor: actsFor, Answerers: answerers,
 		Environment: &spec.Environment, VirtualKey: named, Lease: l.Lease,
-		HeldBy: func() []string { return eng.HeldBy(id) },
+		HeldBy: func() []string { return s.bareTaskHeldBy(id) },
 	})
-	eng.Adopt(ref.String(), id, h)
+	s.startBare(id, h) // a task no rule started (bare.go)
 	return nil
 }
 

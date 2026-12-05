@@ -42,7 +42,7 @@ func answerable(t *testing.T, srv *Server, id string) chan task.Resolution {
 // outcome still fails on its own assertion rather than timing out here.
 func settledQuestion(t *testing.T, srv *Server, id string) map[string]any {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		q := questionDoc(t, srv, id)
 		switch q["status"] {

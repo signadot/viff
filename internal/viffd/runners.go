@@ -217,7 +217,7 @@ func (s *Server) addRunner(w http.ResponseWriter, r *http.Request) {
 	out.Reach, out.Why, out.Warning = reach, why, warning
 	// A rule pending for a runner that offers what its spawn asks may have been waiting for
 	// this one, and so may a system charter refused at start (offersChanged).
-	s.offersChanged()
+	go s.installWaitingSystemCharters()
 	writeOut(w, r, http.StatusCreated, out)
 }
 
@@ -364,7 +364,7 @@ func (s *Server) recordOffers(e api.Runner, desc runner.Description) {
 		fmt.Fprintf(os.Stderr, "viff: runner %s: keeping what it offers: %v\n", runnerEntityRef(e.Name), err)
 		return
 	}
-	s.offersChanged()
+	go s.installWaitingSystemCharters()
 }
 
 // sameDescription is whether two descriptions say the same, as they are written.
@@ -484,7 +484,6 @@ func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.forgetRegistrations()
-	s.kickEngines() // a rule held for a runner is told, by the next pass, what offers remain
 	writeOut(w, r, http.StatusOK, out)
 }
 

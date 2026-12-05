@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger/charter"
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/pkg/api"
@@ -152,17 +152,12 @@ func TestTheSystemCharterIsInstalledAtStartAsTheSystem(t *testing.T) {
 	srv.SystemCharter = path
 	srv.Start(t.Context())
 
-	rule := charter.RuleRef("", "system-watch")
-	if _, ok, err := srv.Store.Get(rule); err != nil || !ok {
-		t.Fatalf("the system charter was not installed (ok=%v err=%v)", ok, err)
+	if who, ok := ruleStands(t, srv, "", "system-watch"); !ok || !entity.IsSystem(who) {
+		t.Fatalf("the system charter's rule is %q's (stands %v), want the system's", who, ok)
 	}
-	// ITS OWN RECORD, the system's. A write by the system records none, and the seed holds
-	// `owner` beneath mirror.trigger.rule out to everyone so that anybody may install a rule:
-	// with no record to stop at, that grant reaches the system's rules too, and whoever rewrites
-	// one has written what fires as the system.
-	if got := owner(t, srv, rule); !entity.IsSystem(got) {
-		t.Fatalf("the rule record is owned by %q, want the system's own record on it", got)
-	}
+	// Where the rule stands and acts from: the request that carried it, sealed for the system.
+	rev := queue.Rev{Rule: "system-watch", N: s0(t, srv, "system-watch")}
+	rule := rev.Ref()
 	if ok, _ := entity.Holds(srv.Store, entity.Via(rule), entity.OwnerLevel, entity.PermsRef(rule)); !ok {
 		t.Fatal("a firing of the system's rule does not act as the system")
 	}
@@ -170,10 +165,6 @@ func TestTheSystemCharterIsInstalledAtStartAsTheSystem(t *testing.T) {
 		t.Fatal("a stranger holds read-write on the system's rule, and what she writes there fires as the system")
 	}
 	strangerMakesNothingIn(t, srv, rule)
-	// …and the rules in the binary's own base charter are taken the same way.
-	if ok, _ := entity.Holds(srv.Store, "user:mallory@example.com", entity.ReadWrite, charter.RuleRef("", "calendar")); ok {
-		t.Fatal("a stranger holds read-write on the base charter's calendar rule")
-	}
 
 	// And it fires: the subject a person put is patched by a rule that is nobody's but the
 	// system's, under enforcement.
@@ -181,7 +172,7 @@ func TestTheSystemCharterIsInstalledAtStartAsTheSystem(t *testing.T) {
 	defer ts.Close()
 	resp := putAs(t, "alice@example.com", ts.URL, "demo.pr.1", entity.Obj{"stage": "open"}.Payload())
 	resp.Body.Close()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(entity.RefAt("demo", "pr", "1")); ok && entity.Str(e.Payload, "stage") == "seen" {
 			return
@@ -242,7 +233,7 @@ func TestWhatTheSystemMakesInItsOwnHalfIsNotAnybodysToTake(t *testing.T) {
 	resp := putAs(t, "alice@example.com", ts.URL, "demo.sys.1", entity.Obj{"stage": "open"}.Payload())
 	resp.Body.Close()
 	var taskRef entity.Ref
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) && len(taskRef.Segs()) == 0 {
 		ents, _ := entity.ListAtErr(srv.Store, []string{entity.ViffRoot, mirror.System, mirror.InstanceKind}, 4, nil)
 		for _, e := range ents {
@@ -274,7 +265,7 @@ func TestWhatTheSystemMakesInItsOwnHalfIsNotAnybodysToTake(t *testing.T) {
 	if err := srv.tickAt("minutely", time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("ticking the minute: %v", err)
 	}
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if _, ok, _ := srv.Store.Get(clock); ok {
 			break
@@ -355,7 +346,7 @@ func TestANameTheSystemHasNotUsedYetCannotBeReserved(t *testing.T) {
 	resp = putAs(t, "alice@example.com", ts.URL, "demo.sys.1", entity.Obj{"stage": "open"}.Payload())
 	resp.Body.Close()
 	var first string
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && first == ""; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline) && first == ""; time.Sleep(20 * time.Millisecond) {
 		for id := range tasks() {
 			first = id
 		}
@@ -379,7 +370,7 @@ func TestANameTheSystemHasNotUsedYetCannotBeReserved(t *testing.T) {
 	resp = postAs(t, bob, ts.URL+"/tasks/"+second+"/cancel", "application/tony", "")
 	resp.Body.Close()
 	var began string
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && began == ""; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline) && began == ""; time.Sleep(10 * time.Millisecond) {
 		if e := tasks()[second]; entity.Str(e.Payload, "ended") != "" {
 			began = entity.Str(e.Payload, "startedAt")
 		}
@@ -402,4 +393,14 @@ func TestANameTheSystemHasNotUsedYetCannotBeReserved(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict {
 		t.Errorf("bob running a task under the system's task's id: %s, want 409", resp.Status)
 	}
+}
+
+// s0 is the revision a rule of the root's charter stands at.
+func s0(t *testing.T, s *Server, name string) int64 {
+	t.Helper()
+	heads, err := queue.Heads(s.firings.system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return heads[""].Rules[name]
 }

@@ -88,7 +88,7 @@ read it:
 |---|---|
 | `mirror.ask.<id>` | a [question](questions.md), its answers and what it settled on |
 | `mirror.task.instance.<id>` | a [task](tasks.md): its status, its prompt and its answer |
-| `mirror.trigger.rule.<charter>:<name>` | a rule of a [charter](charters.md), as it was installed |
+| `mirror.trigger.head.<charter>` | a [charter](charters.md): the names of its rules and its levels |
 
 So a rule can react to an answered question or to a finished task as it reacts to any data.
 Nothing in viff is hidden from `viff data` and `viff watch`. Next, [questions](questions.md).

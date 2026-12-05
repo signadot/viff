@@ -6,9 +6,6 @@ import (
 	"net/http"
 	"sort"
 
-	"go.viff.dev/viff/internal/trigger"
-	"go.viff.dev/viff/internal/trigger/flow"
-	"go.viff.dev/viff/internal/trigger/ids"
 	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
@@ -64,7 +61,7 @@ func selectionQuery(r *http.Request) api.FlowSelect {
 
 // readSelection reads an act's body, refusing a task named beside anything else; false means
 // refused, having written the response.
-func readSelection(w http.ResponseWriter, r *http.Request) (api.FlowSelect, bool) {
+func (s *Server) readSelection(w http.ResponseWriter, r *http.Request) (api.FlowSelect, bool) {
 	var b api.FlowSelect
 	if err := codec.Read(r, &b); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -73,6 +70,13 @@ func readSelection(w http.ResponseWriter, r *http.Request) (api.FlowSelect, bool
 	if b.Task != "" && (b.Charter != "" || b.Subject != "" || b.Recursive) {
 		http.Error(w, usageTask, http.StatusBadRequest)
 		return b, false
+	}
+	if b.Task != "" {
+		id, ok := s.taskOfRequest(w, r, b.Task)
+		if !ok {
+			return b, false
+		}
+		b.Task = id
 	}
 	return b, true
 }
@@ -83,20 +87,26 @@ func readSelection(w http.ResponseWriter, r *http.Request) (api.FlowSelect, bool
 // live tasks a suspension in those words would hold, and the one suspension a resume in them
 // would lift, the record whose id the flags spell.
 func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
+	if s.scopeRefused(w, r) {
+		return
+	}
 	sel := selectionQuery(r)
-	scope := r.URL.Query().Get("scope")
 	rows := []api.FlowRow{}
 	if sel.Task != "" {
 		if sel.Charter != "" || sel.Subject != "" || sel.Recursive {
 			http.Error(w, usageTask, http.StatusBadRequest)
 			return
 		}
-		for _, eng := range s.flowEngines(scope) {
-			if lt, ok := eng.Live(sel.Task); ok {
-				rows = append(rows, taskRow(eng, lt))
-			}
+		id, ok := s.taskOfRequest(w, r, sel.Task)
+		if !ok {
+			return
 		}
-		writeOut(w, r, http.StatusOK, rows)
+		more, err := s.recordFlows(suspend.Suspension{}, id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		writeOut(w, r, http.StatusOK, append(rows, more...))
 		return
 	}
 	narrow, err := selectionOf(sel)
@@ -104,13 +114,14 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	for _, eng := range s.flowEngines(scope) {
-		for _, lt := range eng.SelectFlow(narrow) {
-			rows = append(rows, taskRow(eng, lt))
-		}
+	more, err := s.recordFlows(narrow, "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
 	}
+	rows = append(rows, more...)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Task < rows[j].Task })
-	if tbl := s.suspensionsOf(scope); tbl != nil {
+	if tbl := s.susp; tbl != nil {
 		// A listing that left the suspensions out while they restore would say nothing is held
 		// while everything is.
 		if !tbl.Loaded() {
@@ -131,26 +142,17 @@ func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 	writeOut(w, r, http.StatusOK, rows)
 }
 
-// taskRow is a live task as a row: named by its id, and by the charter and rule that spawned it.
-func taskRow(eng *trigger.Engine, lt flow.LiveTask) api.FlowRow {
-	row := api.FlowRow{Kind: api.FlowRowTask, Task: lt.ID, Subject: lt.Subject, HeldBy: lt.HeldBy}
-	if lt.Rule != "" {
-		row.Charter = eng.At() + ids.AtSep + lt.Rule
-	}
-	return row
-}
-
 // flowCount is how much work is live in a scope: its tasks, and the distinct subjects they are
 // about, across every engine the scope may see (flowEngines) — a package's charter runs in an
 // engine of its own, so baseline's registry alone is blind to the work a packaged rule started.
 func (s *Server) flowCount(scope string) api.FlowCount {
 	var out api.FlowCount
 	subjects := map[string]bool{}
-	for _, eng := range s.flowEngines(scope) {
-		for _, lt := range eng.SelectFlow(everything) {
-			out.Tasks++
-			subjects[lt.Subject] = true
-		}
+	// The tasks the firings have in hand, and those no rule started.
+	rows, _ := s.recordFlows(everything, "")
+	for _, row := range rows {
+		out.Tasks++
+		subjects[row.Subject] = true
 	}
 	out.Subjects = len(subjects)
 	return out
@@ -162,7 +164,7 @@ var everything, _ = suspend.New(suspend.Every, suspend.Every, suspend.Every, fal
 // flowSuspend is `POST /flow/suspend`: a run held at its next boundary until `flow resume
 // --task`, or the durable suspension a charter and a subject name.
 func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}
@@ -170,6 +172,9 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 		if row, ok := s.holdTask(w, r, b.Task, true); ok {
 			writeOut(w, r, http.StatusOK, row)
 		}
+		return
+	}
+	if s.scopeRefused(w, r) {
 		return
 	}
 	sus, ok := holdSelection(w, b)
@@ -186,18 +191,37 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 			"name a charter, a subject, or both", http.StatusBadRequest)
 		return
 	}
-	if !s.suspensionOwnHere(w, r, sus) || !s.maySuspend(w, r, sus, "suspending it") {
+	if !s.maySuspend(w, r, sus, "suspending it") {
 		return
 	}
-	scope := r.URL.Query().Get("scope")
 	by := principalOf(r)
 	if by == "" { // refused at the door already; never the system's hold for want of a name
 		http.Error(w, "a suspension is held by somebody: "+api.PrincipalHeader+" is required", http.StatusBadRequest)
 		return
 	}
-	held, err := s.hold(scope, sus, by, b.Why)
+	// The hold is on the rules the suspension names that stand now and that its holder may
+	// suspend now. It is worked out once, here.
+	rules, err := s.rulesHeld(sus, by)
+	if err != nil {
+		codec.HTTPError(w, r, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	// One of every rule of every charter names the work no rule started too, now or later.
+	named := sus.EveryCharter() && sus.Rule == suspend.Every
+	if len(rules) == 0 && !named {
+		http.Error(w, fmt.Sprintf("%s names no rule that stands and that %s may suspend: a suspension holds the "+
+			"rules standing when it is placed, and not one installed later. Nothing was suspended", sus.ID(), by),
+			http.StatusBadRequest)
+		return
+	}
+	held, err := s.hold(sus, by, b.Why, rules)
 	if err != nil {
 		suspensionError(w, r, err)
+		return
+	}
+	// The tasks no rule started that it covers are held on their runners now.
+	if err := s.settleBareTasks(); err != nil {
+		codec.HTTPError(w, r, http.StatusServiceUnavailable, "the suspension is placed, and the tasks no rule started that it covers could not be held: "+err.Error())
 		return
 	}
 	writeOut(w, r, http.StatusOK, s.suspensionRow(held))
@@ -206,7 +230,7 @@ func (s *Server) flowSuspend(w http.ResponseWriter, r *http.Request) {
 // flowResume is `POST /flow/resume`: the operator's hold on a run lifted, or the suspension a
 // charter and a subject name lifted, whoever holds it.
 func (s *Server) flowResume(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}
@@ -216,20 +240,14 @@ func (s *Server) flowResume(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if s.scopeRefused(w, r) {
+		return
+	}
 	sus, ok := holdSelection(w, b)
 	if !ok {
 		return
 	}
-	scope := r.URL.Query().Get("scope")
-	if tbl := s.suspensionsOf(scope); tbl != nil && tbl.Loaded() {
-		if _, standing := tbl.Get(sus.ID()); !standing {
-			if holders := s.suspensionHolders(scope, sus.ID()); len(holders) > 0 {
-				inherited(w, r, "the suspension "+sus.ID(), scope, holders)
-				return
-			}
-		}
-	}
-	if !s.suspensionOwnHere(w, r, sus) || !s.maySuspend(w, r, sus, "resuming it") {
+	if !s.maySuspend(w, r, sus, "resuming it") {
 		return
 	}
 	by := principalOf(r)
@@ -237,15 +255,20 @@ func (s *Server) flowResume(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a suspension is released by somebody: "+api.PrincipalHeader+" is required", http.StatusBadRequest)
 		return
 	}
-	rest, _, err := s.release(scope, sus.ID(), by)
+	rest, _, err := s.release(sus.ID(), by)
 	if err != nil {
 		suspensionError(w, r, err)
+		return
+	}
+	// The tasks no rule started that nothing holds any longer go on.
+	if err := s.settleBareTasks(); err != nil {
+		codec.HTTPError(w, r, http.StatusServiceUnavailable, "the suspension is lifted, and the tasks no rule started that it held could not be asked to go on: "+err.Error())
 		return
 	}
 	out := s.suspensionRow(rest)
 	// SUSPENSIONS ONLY ADD UP: lifting a pair a wider suspension also covers leaves the pair held,
 	// and the answer says by what rather than letting the reader believe it runs.
-	for _, other := range s.suspensionsOf(scope).List() {
+	for _, other := range s.susp.List() {
 		if other.ID() != sus.ID() && sus.Within(other) {
 			out.Still = append(out.Still, other.ID())
 		}
@@ -274,27 +297,23 @@ func holdSelection(w http.ResponseWriter, b api.FlowSelect) (suspend.Suspension,
 // and control over it is held, asked in that order as every control verb asks; a resume of a run
 // a suspension holds is refused naming it, since it would run what the suspension covers. The
 // engine tracking the run marks the hold the operator's, so a suspension's lift leaves it; a run
-// no engine tracks is held through its handle. False means refused, having written the response.
+// no engine tracks is held through its handle. A firing's task, where rules run as records, is
+// held by a mark the reconciler reads (holdFiringTask). False means refused, having written the response.
 func (s *Server) holdTask(w http.ResponseWriter, r *http.Request, id string, hold bool) (api.FlowRow, bool) {
 	holder, ok := s.controlledTask(w, r, id)
 	if !ok {
 		return api.FlowRow{}, false
 	}
-	engines := s.flowEngines(holder)
-	if !hold {
-		for _, eng := range engines {
-			if by := eng.TaskSuspended(id); len(by) > 0 {
-				heldBySuspension(w, r, "task "+id, by)
-				return api.FlowRow{}, false
-			}
+	if holder == "" {
+		if row, mine, ok := s.holdFiringTask(w, r, id, hold); mine {
+			return row, ok
+		}
+		if row, mine, ok := s.holdBareTask(w, r, id, hold); mine {
+			return row, ok
 		}
 	}
-	for _, eng := range engines {
-		if lt, ok := eng.HoldTask(id, hold); ok {
-			return taskRow(eng, lt), true
-		}
-	}
-	h := s.taskHandle(holder, id)
+	// A task in a scope, or one whose record is not live: held through its handle.
+	h := s.attach(id)
 	if h == nil {
 		noSuchTask(w, r, id)
 		return api.FlowRow{}, false
@@ -321,17 +340,6 @@ func (s *Server) controlledTask(w http.ResponseWriter, r *http.Request, id strin
 	return holder, true
 }
 
-// taskHandle is the handle a task is controlled through, wherever it runs: the one the engine of
-// the scope holding it tracks it by, else the runner hosting it.
-func (s *Server) taskHandle(holder, id string) task.Handle {
-	for _, eng := range s.flowEngines(holder) {
-		if h, ok := eng.Handle(id); ok {
-			return h
-		}
-	}
-	return s.attach(id)
-}
-
 // flowSay is `POST /flow/say`: an instruction said to every live task the selection names — one
 // run, or what a charter and a subject select.
 //
@@ -344,7 +352,7 @@ func (s *Server) taskHandle(holder, id string) task.Handle {
 // CONTROL IS HELD over every task it reaches, asked of each before any is said to: one refused
 // refuses the whole of it, naming that task.
 func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}
@@ -362,11 +370,10 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 	}
 	out := api.Steered{Task: b.Task, Charter: b.Charter, Subject: b.Subject, Verb: "say"}
 	if b.Task != "" {
-		holder, ok := s.controlledTask(w, r, b.Task)
-		if !ok {
+		if _, ok := s.controlledTask(w, r, b.Task); !ok {
 			return
 		}
-		h := s.taskHandle(holder, b.Task)
+		h := s.attach(b.Task)
 		if h == nil {
 			noSuchTask(w, r, b.Task)
 			return
@@ -382,38 +389,31 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 		writeOut(w, r, http.StatusOK, out)
 		return
 	}
+	if s.scopeRefused(w, r) {
+		return
+	}
 	sel, err := selectionOf(b)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	scope := r.URL.Query().Get("scope")
-	type reached struct {
-		eng *trigger.Engine
-		id  string
-	}
-	var tasks []reached
-	for _, eng := range s.flowEngines(scope) {
-		for _, lt := range eng.SelectFlow(sel) {
-			tasks = append(tasks, reached{eng, lt.ID})
-		}
-	}
-	if len(tasks) == 0 {
-		if holders := s.flowHolders(scope, sel); len(holders) > 0 {
-			inherited(w, r, "the live work "+sel.ID()+" names", scope, holders)
-			return
-		}
+	// The tasks the firings the selection covers have in hand and those no rule started that
+	// it names, each reached on its runner.
+	tasks, err := s.recordFlows(sel, "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
 	}
 	store := s.scopedStore(r)
 	for _, t := range tasks {
-		if refused(w, entity.Check(store, principalOf(r), entity.Control, mirror.Ref(t.id), "steering it")) {
+		if refused(w, entity.Check(store, principalOf(r), entity.Control, mirror.Ref(t.Task), "steering it")) {
 			return
 		}
 	}
 	for _, t := range tasks {
 		// Words to each task the flow reaches, each an ask to that task (9ce3bva0, stage 6).
-		if h, ok := t.eng.Handle(t.id); ok {
-			if _, err := s.sayTo(r, t.id, h, b.Text, sayer(r, b.By)); err == nil {
+		if h := s.attach(t.Task); h != nil {
+			if _, err := s.sayTo(r, t.Task, h, b.Text, sayer(r, b.By)); err == nil {
 				out.Affected++
 			}
 		}
@@ -424,7 +424,7 @@ func (s *Server) flowSay(w http.ResponseWriter, r *http.Request) {
 // flowCancel is `POST /flow/cancel`: one run cancelled. Cancelling everything a charter or a
 // subject selects has no spelling; a suspension, then a cancel per run, is that.
 func (s *Server) flowCancel(w http.ResponseWriter, r *http.Request) {
-	b, ok := readSelection(w, r)
+	b, ok := s.readSelection(w, r)
 	if !ok {
 		return
 	}
@@ -432,11 +432,10 @@ func (s *Server) flowCancel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, usageCancel, http.StatusBadRequest)
 		return
 	}
-	holder, ok := s.controlledTask(w, r, b.Task)
-	if !ok {
+	if _, ok := s.controlledTask(w, r, b.Task); !ok {
 		return
 	}
-	h := s.taskHandle(holder, b.Task)
+	h := s.attach(b.Task)
 	if h == nil {
 		noSuchTask(w, r, b.Task)
 		return

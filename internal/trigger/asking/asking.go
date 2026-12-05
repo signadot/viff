@@ -240,6 +240,61 @@ func DateAt(v entity.Payload, path string) (time.Time, error) {
 	return at, nil
 }
 
+// Question is the question a rule's gate asks about subj at this firing, under id: its words,
+// who it is held out to and the clock it stands under, each settled from the subject as the
+// occasion reads it. spawns names the task a yes starts, "" where it starts none.
+//
+// The error is a question nobody could settle as its asker meant: a name the subject gives
+// that does not parse, a group that is not there, fewer people than the threshold, or a date
+// no clock reads. Nothing is asked then.
+func (ak *Asker) Question(t rules.Trigger, g gate.Gate, id, spawns string, oc firing.Occasion, subj entity.Ref) (task.GateQuestion, error) {
+	gname := g.NameIn(t.Name)
+	who, err := ak.answerersOf(g, oc, subj)
+	if err != nil {
+		return task.GateQuestion{}, fmt.Errorf("who it asks could not be settled: %w", err)
+	}
+	clock, err := ak.deadlineOf(g, firing.RefPayload(ak.Store, oc.Event, subj, refs.FromSubject))
+	if err != nil {
+		return task.GateQuestion{}, fmt.Errorf("its deadline could not be settled: %w", err)
+	}
+	return task.GateQuestion{
+		ID: id, Origin: t.Name, Gate: gname,
+		Reason: fmt.Sprintf("trigger %s gate %s on %s", t.Name, gname, subj),
+		// And the same thing in words, when the gate wrote any. `reason` says which rule
+		// asked; `pose` says what is being decided, which is the half a person needs.
+		Pose: ak.pose(t.Name, g, oc, subj),
+		// What the approver is deciding about, and what saying yes starts. One subject,
+		// named exactly: the question is about this entity and no other.
+		Subject: subj.String(),
+		Spawns:  spawns,
+		// The named layer for a FIRING's gates, which a spawn has had all along and a
+		// rule did not. Empty leaves the question to the standing layer, and then to
+		// the docket a person reads.
+		// And WHICH scope is asking, for the same reason a spawn carries it: the
+		// question is about this engine's subject, which outside this scope is an entity
+		// that does not exist.
+		Scope: ak.Scope(),
+		// And which CHARTER's rule is asking. Origin above is the rule's NAME, which is
+		// unique in a charter and not across them, so a docket that printed it alone
+		// left the reader to guess which `review` this was.
+		At: ak.At(),
+		// How the question settles: the gate's own options and threshold, and the clock
+		// it stands under. Empty is the question every gate has always asked, yes or no
+		// from one person; the tally and the clock are whoever answers' to keep.
+		Options:  g.AllOptions(),
+		Deadline: clock,
+		// And who it is held out to, when the gate says: its own names, and the
+		// subject's where it reads them from there (answerersOf, above).
+		Answerers: who,
+		Labels:    g.Labels,
+	}, nil
+}
+
+// PassedBy is a gate that asked and was passed, as its resolution says it was.
+func PassedBy(gate, question string, res task.Resolution) launch.Passed {
+	return passedBy(gate, question, res)
+}
+
 // askGates puts the rule's gates to their answerers about subj and waits for all of them. An auto
 // gate passes without asking. fl is the firing's flight, under which a standing question is
 // withdrawn (ask).
@@ -265,40 +320,26 @@ func (ak *Asker) Ask(ctx context.Context, fl *firing.Flight, t rules.Trigger, oc
 	// before anybody is asked, and says why. Not a refusal: nobody said no, so no onDenied runs.
 	// And the clock each stands under, for the same reason: a date the record does not hold is
 	// a question that would never settle as its asker meant.
-	answerers := map[int][]string{}
-	deadlines := map[int]*task.Deadline{}
 	// And the id each is asked under, which is the docket's to say: the one standing open, or a
 	// new one where the last was answered (askingID).
-	qids := map[int]string{}
+	asked := map[int]task.GateQuestion{}
 	for i, g := range t.AllGates() {
 		if m, _ := g.ModeOf(); !m.Blocks() {
 			continue
 		}
-		gname := g.Name
-		if gname == "" {
-			gname = t.Name
-		}
+		gname := g.NameIn(t.Name)
 		id, err := ak.ID(ids.GateID(ak.Owner(), t.Name, gname, subjects))
 		if err != nil {
 			ak.Trace("%s: gate %s on %s: the docket could not be read, so nothing is asked: %v",
 				t.Name, gname, subj, err)
 			return firing.Verdict{}
 		}
-		qids[i] = id
-		who, err := ak.answerersOf(g, oc, subj)
+		q, err := ak.Question(t, g, id, ak.SpawnLabel(t, subjects), oc, subj)
 		if err != nil {
-			ak.Trace("%s: gate %s on %s: who it asks could not be settled, so nothing is asked: %v",
-				t.Name, g.Name, subj, err)
+			ak.Trace("%s: gate %s on %s: %v, so nothing is asked", t.Name, g.Name, subj, err)
 			return firing.Verdict{}
 		}
-		answerers[i] = who
-		clock, err := ak.deadlineOf(g, firing.RefPayload(ak.Store, oc.Event, subj, refs.FromSubject))
-		if err != nil {
-			ak.Trace("%s: gate %s on %s: its deadline could not be settled, so nothing is asked: %v",
-				t.Name, g.Name, subj, err)
-			return firing.Verdict{}
-		}
-		deadlines[i] = clock
+		asked[i] = q
 	}
 
 	for gi, g := range t.AllGates() {
@@ -313,37 +354,7 @@ func (ak *Asker) Ask(ctx context.Context, fl *firing.Flight, t rules.Trigger, oc
 			mu.Unlock()
 			continue
 		}
-		d := task.GateQuestion{
-			ID: qids[gi], Origin: t.Name, Gate: gname,
-			Reason: fmt.Sprintf("trigger %s gate %s on %s", t.Name, gname, subj),
-			// And the same thing in words, when the gate wrote any. `reason` says which rule
-			// asked; `pose` says what is being decided, which is the half a person needs.
-			Pose: ak.pose(t.Name, g, oc, subj),
-			// What the approver is deciding about, and what saying yes starts. One subject,
-			// named exactly: the question is about this entity and no other.
-			Subject: subj.String(),
-			Spawns:  ak.SpawnLabel(t, subjects),
-			// The named layer for a FIRING's gates, which a spawn has had all along and a
-			// rule did not. Empty leaves the question to the standing layer, and then to
-			// the docket a person reads.
-			// And WHICH scope is asking, for the same reason a spawn carries it: the
-			// question is about this engine's subject, which outside this scope is an entity
-			// that does not exist.
-			Scope: ak.Scope(),
-			// And which CHARTER's rule is asking. Origin above is the rule's NAME, which is
-			// unique in a charter and not across them, so a docket that printed it alone
-			// left the reader to guess which `review` this was.
-			At: ak.At(),
-			// How the question settles: the gate's own options and threshold, and the clock
-			// it stands under. Empty is the question every gate has always asked, yes or no
-			// from one person; the tally and the clock are whoever answers' to keep.
-			Options:  g.AllOptions(),
-			Deadline: deadlines[gi],
-			// And who it is held out to, when the gate says: its own names, and the
-			// subject's where it reads them from there (answerersOf, above).
-			Answerers: answerers[gi],
-			Labels:    g.Labels,
-		}
+		d := asked[gi]
 		wg.Add(1)
 		go func(gi int, g gate.Gate, d task.GateQuestion, gname string) {
 			defer wg.Done()
@@ -557,16 +568,6 @@ func (ak *Asker) liftSignal() <-chan struct{} {
 	return ak.lifted
 }
 
-// signalLift wakes everything waiting on a lift.
-func (ak *Asker) SignalLift() {
-	ak.liftMu.Lock()
-	defer ak.liftMu.Unlock()
-	if ak.lifted != nil {
-		close(ak.lifted)
-	}
-	ak.lifted = make(chan struct{})
-}
-
 // resumeClock gives a withdrawn question the time it had left, from now.
 func (ak *Asker) resumeClock(id string) {
 	if err := mirror.ResumeDeadline(ak.Store, id, time.Now()); err != nil {
@@ -588,4 +589,54 @@ func readField(v entity.Payload, path string) entity.Payload {
 		v = entity.Get(v, seg)
 	}
 	return v
+}
+
+// CheckAnswerers refuses answerers that cannot carry a gate: a name that does not parse, a
+// group or a place nothing stands at, or fewer people than the highest threshold.
+func CheckAnswerers(store entity.Reader, answerers []string, need int, options []task.Option) error {
+	if len(answerers) == 0 {
+		return nil
+	}
+	bounded := true
+	for _, a := range answerers {
+		if a == task.PrincipalAnswerer {
+			continue // one person, whom the task acts for: refused where it acts for nobody (validate)
+		}
+		g, err := entity.ParseGrantee(a)
+		if err != nil {
+			return fmt.Errorf("answerer %w", err)
+		}
+		var stands entity.Ref
+		switch {
+		case g.Kind == entity.Everyone, g.ID == entity.Everyone:
+			bounded = false
+		case g.Kind == entity.GroupKind:
+			stands, bounded = entity.GroupRef(g.ID), false // a group may stand for any number
+		case g.Kind == entity.ViaKind && g.Path[len(g.Path)-1] == entity.Everyone:
+			bounded = false
+		case g.Kind == entity.ViaKind:
+			stands = entity.RefAt(g.Path...)
+		}
+		// A person, an agent or a runner is taken at their word; a group or a place is a record
+		// somebody installed, and one that is not there is a question nobody is held out to.
+		if len(stands.Segs()) > 0 {
+			if _, ok, gerr := store.Get(stands); gerr != nil || !ok {
+				return fmt.Errorf("answerer %q: nothing stands at %s", a, stands)
+			}
+		}
+	}
+	if !bounded {
+		return nil
+	}
+	most := need
+	for _, o := range options {
+		if o.Need > most {
+			most = o.Need
+		}
+	}
+	if most > len(answerers) {
+		return fmt.Errorf("a threshold of %d over %d answerer(s) is a question nobody can settle: "+
+			"each answerer casts one ballot", most, len(answerers))
+	}
+	return nil
 }

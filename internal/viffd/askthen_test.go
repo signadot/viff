@@ -54,7 +54,7 @@ func strAt(p entity.Payload, path string) string {
 
 func askField(t *testing.T, srv *Server, id, field string) entity.Payload {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok {
 			f := atPath(e.Payload, field)

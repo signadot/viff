@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 
 	"go.viff.dev/viff/pkg/api"
@@ -119,7 +118,7 @@ func TestACharterReadsAsItsOwner(t *testing.T) {
 	}
 
 	pr := entity.RefAt("demo", "pr", "1")
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(pr); ok && entity.Get(entity.Get(e.Payload, "seenBy"), "alice") != nil {
 			break
@@ -137,7 +136,7 @@ func TestACharterReadsAsItsOwner(t *testing.T) {
 	if entity.Get(entity.Get(e.Payload, "seenBy"), "bob") != nil {
 		t.Fatalf("bob's rule fired on alice's pr: %v", e.Payload)
 	}
-	if got := owner(t, srv, charter.RuleRef("", "bobs-rule")); got != "user:bob@example.com" {
+	if got, _ := ruleStands(t, srv, "", "bobs-rule"); got != "user:bob@example.com" {
 		t.Fatalf("bob's rule is owned by %q", got)
 	}
 

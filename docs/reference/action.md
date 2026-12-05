@@ -47,10 +47,13 @@ whose answer nothing reads.
 3. write each derived record;
 4. `spawn`.
 
-A reference that does not resolve fails the firing before anything is written. So does a read
-of an address where nothing stands. The subject stays where it was, so the rule fires again on the
-next commit that touches it. The failure is kept on the rule
-([when a rule does nothing](../trigger-model.md#when-a-rule-does-nothing)). The same holds for a
+A reference that does not resolve is trouble for that action. So is a read of an address
+where nothing stands. The action's patch and its derives are skipped: none of them is written.
+The trouble is kept on the rule
+([when a rule does nothing](../trigger-model.md#when-a-rule-does-nothing)) and on the subject
+([what a firing writes on its subject](#what-a-firing-writes-on-its-subject)). The firing then
+goes on to what is next: the action's spawn, or its next position. The subject stays where it
+was, so the rule fires again at the next commit that changes it. The same holds for a
 completion hook.
 
 The writes are separate commits. If the store fails between two of them, what landed stays.
@@ -456,6 +459,7 @@ firing, as any absent path does.
 | `subject.name` | its last segment: the key that the subject stands at |
 | `subject.value` | the payload of the subject **at the commit that caused the firing**, and not at the moment the action runs. The two differ by however long a gate took to be answered. In a completion hook, the subject **as it is when the task ends**. |
 | `subject.commit` | the revision of that commit, and in a hook the revision the hook reads at. A patch has it where it names `subject.commit` itself; a derive refuses it ([strata](../strata.md)), and a spawn has no counterpart, because a spawn is not where provenance belongs. |
+| `subject.task` | the id of the task this firing starts, in the patch beside a `spawn`. The id of a task includes its firing, so a charter cannot spell it; a rule that needs it later, or needs the id of a question the task asks (the task's id, `~`, and the number of the call), writes it onto the subject here. A patch has it where it names `subject.task` itself. A hook's patch, and a patch with no spawn beside it, start nothing: reading it there is the firing's `trouble`. A derive refuses it, as it refuses `subject.commit`. |
 
 `.[subject]` whole is the record, an object. The address alone is `.[subject.ref]`.
 
@@ -550,7 +554,7 @@ call, so an absent key is null rather than a refusal; give it a default,
 
 An expression is more than a path. `$[data.summary ?? "no summary"]` is a default, and
 `$[status == "done" ? "landed" : "stopped"]` a choice. The clock is not callable (`now()`,
-`date()`): a firing, or a launch that is parked, released or retried, says the same thing each
+`date()`): a firing whose step is held, released or taken again says the same thing each
 time.
 
 Values are expanded in one pass, over what the charter wrote. Text that an expression brings in
@@ -812,21 +816,29 @@ A task that ended because viff and its runner lost each other is `failed`, and i
 Each hook is itself a full `Action` (`patch` + `spawn` + its own hooks). So a chain
 (`review → merge → approve`) nests `onDone`s, and reads from top to bottom in one rule.
 
-When the `spawn` of the action reaches a terminal status, the engine fires the matching hook
-about the *same subject*, for exactly that task. The engine finds the hook through the registry
-of live tasks, keyed by task id. So a hook needs no `flow` match and no separate rule.
+When the `spawn` of the action reaches a terminal status, the firing moves to the matching hook
+about the *same subject*, for exactly that task. The firing's record names the task it waits
+on, and the hook is read from the rule revision the firing started under. So a hook needs no
+`flow` match and no separate rule.
 
-**A hooked spawn holds its subject.** An action whose `spawn` carries a hook takes a claim on
-the rule and the subject when it fires, before it writes anything, and the rule does not fire
-about that subject again until the hook has run. The hook reads the subject as it is when the
-task ends ([Bindings](#bindings)), so what the firing wrote beside its spawn is what the hook
-finds, and no firing in between has written over it. The claim is a record in the store, as a
-sequence's run claim is, so a restart finds it. It comes off once the hook has written, whether
-the hook ran cleanly or failed, and whether or not the action still carries the hook. A
-firing about the subject that the hold refused is not lost: once the hook has run, the rule is
-evaluated about the subject again, at the head, if it still selects it. So a change made while
-the subject was held is seen then, and so is the hook's own write. A hold that refused nothing
-owes nothing, so a hook that writes nothing does not fire its rule again by itself.
+<a id="a-rule-holds-its-subject"></a>
+**A rule holds its subject.** Each [firing](../glossary.md#firing) has one record in the store,
+its [firing obligation](../glossary.md#firing-obligation) record, from the moment the firing is
+taken to the end of its last hook. A firing also takes a *hold* on the rule and the subject
+when it is taken, before it writes anything. While the hold stands, the rule does not fire
+about that subject again.
+
+- The hold is given up when the firing's first hook has written, or when the firing is over,
+  whichever comes first. It does not stand while the hook's own task runs.
+- The hook reads the subject as it is when the hook's write is made ([Bindings](#bindings)). So
+  what the firing wrote beside its spawn is what the hook finds, and no firing of the rule in
+  between has written over it.
+- The hold is a record in the store, so a restart finds it.
+- The hold is by the rule's name. A new revision of the rule does not fire about a subject
+  while a firing of the old revision holds it.
+- A match that the hold turned away is not lost. The hold records that one is owed. When the
+  hold is given up, the engine takes that firing, and it goes on if the rule still selects the
+  subject. A hold that turned nothing away owes nothing.
 
 ```tony
 action:
@@ -853,29 +865,28 @@ The three hooks are named fields. So an unknown status cannot be written: no fie
 it in. Viff refuses a misspelled `onDoen` at install, as it refuses any field an action does not
 have.
 
-Hooks survive a restart. A task's hook is looked up by the chain on its record when the task
-ends, so `done`, `failed` and `cancelled` still fire for a task that was running while viff was
-down.
+Hooks survive a restart. Where a firing is, and the task it waits on, are on the firing's
+record. After a restart the engine reads the record and takes its next step, so `done`,
+`failed` and `cancelled` still run their hooks for a task that ended while viff was down.
 
-A claim is what viff owes: the hook of a task, or the rest of a sequence. A claim found at a
-restart with no task running behind it is paid then, from the task's record, before any rule of
-its charter package fires. A record that says
-`done` runs `onDone`. A record that says another end runs that end's hook. A record that says no
-end, or no record of that run, is `failed`, `orphaned: true`, and runs `onFailed`. A sequence
-carries on from the element its `step` names, or stops there. An element that spawns nothing is
-not run again: the run ends `error` and says that viff restarted.
+**Each step is made once.** A hook's patch to the subject is written together with a mark on
+the subject that says it was made. The write is conditional on the mark being absent, so a
+restart between the write and the next step does not make the patch again. A `derive` is
+written after the patch, from what the mark carries, and may be written again: it writes the
+same value at the same address. A task's id includes its firing, so a task is started once.
 
-So a hook can run twice: viff ended after the hook ran and before its claim came off. Write a
-hook so that running it again is harmless. A sequence's element can run twice in one case: the
-write of `step` that follows the element before it did not land, and viff then restarted.
+Anybody who may write the subject can remove the mark. The patch of that one position is then
+made a second time.
 
-A task whose rule's charter package is gone when viff comes back is cancelled, and no hook
-runs: no rule is there to say what its end owes. The package's claims come off once the task's
-record says it ended, and a cancel that does not reach the task is asked again until then.
-Where viff could not read which packages there are, the task and its claim are left as they
-stand. A package [removed](charter.md#a-charter-can-be-installed-at-an-address) while viff is
-up is different: its rules are still there, so its tasks' hooks run, except a hook that would
-start work, which the package's removal refuses whole.
+A firing reads its own rule revision for its whole life. So a hook runs as the rule said when
+the firing started, whether the rule has since been edited or removed
+([the charter](charter.md#an-install-is-a-request)).
+
+A package [removed](charter.md#removing-a-package) is different: its rule revisions are
+cancelled. A firing of a cancelled revision has its task asked to cancel. Then its
+`onCancelled` writes are made, where the position has one, and the firing is over. Nothing
+else is written, and nothing is started. So an `onCancelled` only writes: viff refuses at
+install one that spawns, carries a sequence, or carries hooks of its own.
 
 A task on a runner is attached again at a restart, and what its runner says of it ends it. A
 runner that has no such task ends it `failed`, `orphaned: true`, and its `onFailed` runs. So does
@@ -941,71 +952,69 @@ A [seq](../glossary.md#seq) follows these rules.
 
 ### Chains and ids
 
-Viff identifies a spawned task by `<chain>@<subject>`. The
+Viff identifies a task that a rule spawns by its chain, its subject and its firing:
+`<chain>@<subject>@<revision>.<commit>`. The
 [chain](../glossary.md#chain-of-an-action) is the
 [kpath](https://pkg.go.dev/github.com/signadot/tony-format/go-tony/ir/kpath) of the action inside
 its rule: dotted field names, and brackets for positions in a list. Hooks descend by field name,
-and elements of a sequence by index:
+and elements of a sequence by index. `<revision>` is the number of the rule's revision, and
+`<commit>` is the commit the firing matched at. The table shows a firing of `review@12` that
+matched at commit 4480:
 
 | the action | chain | id for `demo.pr.1` |
 |---|---|---|
-| the trigger's own | `review` | `review@demo.pr.1` |
-| its done-hook | `review.onDone` | `review.onDone@demo.pr.1` |
-| a nested done-hook | `review.onDone.onDone` | `review.onDone.onDone@demo.pr.1` |
-| the third sequence step | `review.seq[2]` | `review.seq.2@demo.pr.1` |
-| that step's failure branch | `review.seq[2].onFailed` | `review.seq.2.onFailed@demo.pr.1` |
+| the trigger's own | `review` | `review@demo.pr.1@12.4480` |
+| its done-hook | `review.onDone` | `review.onDone@demo.pr.1@12.4480` |
+| a nested done-hook | `review.onDone.onDone` | `review.onDone.onDone@demo.pr.1@12.4480` |
+| the third sequence step | `review.seq[2]` | `review.seq.2@demo.pr.1@12.4480` |
+| that step's failure branch | `review.seq[2].onFailed` | `review.seq.2.onFailed@demo.pr.1@12.4480` |
+
+A command takes a task by its id without the firing, `review.onDone@demo.pr.1`: that names
+the live task, or the task of the latest firing where none is live.
 
 The chain addresses the action, and does not name it privately. So the chain is deterministic.
 
 | Use | What the deterministic chain gives |
 |---|---|
-| a re-fire | is idempotent, because a spawn dedups by id |
-| a lookup back into the charter | is how resume restores the hooks of a task, and how a sequence finds its next step |
+| a step taken twice | starts one task, because a spawn dedups by id |
+| two firings in the same hook | have two tasks, because the id includes the firing |
+| a lookup back into the rule | is how a firing finds its hook, and how a sequence finds its next step |
 | the task's record | publishes it as `chain`, with its root as `trigger`. So "every task of this rule" is a predicate on the payload, and not a glob over ids. |
 
 The id drops the brackets, and joins with `@`. The dotted form is lossless, because the field set
 of `Action` is closed. A segment after `seq` is an element, and a segment that matches a hook
 name is a field.
 
-A rule is identified by its scope, the address of its charter, and its name. Names are unique only
+A rule is identified by the address of its charter and its name. Names are unique only
 within one charter. Every charter in a store shares one task runtime and one docket. So every id
-that a firing makes begins with the charter that made it:
-
-- the address of a package, and `:`;
-- the name of a scope, and `::`;
-- nothing, for the charter of baseline.
-
-The task and its gate questions carry it:
+that a firing makes begins with the charter that made it: the address of a package, or nothing
+for the charter of baseline.
 
 | the charter | task id | gate question id |
 |---|---|---|
-| baseline's | `review@demo.pr.1` | `mirror.trigger.review.ok~…` |
-| the package at `repos.viff.drift` | `repos.viff.drift:review@demo.pr.1` | `repos.viff.drift:mirror.trigger.review.ok~…` |
-| scope `me`'s | `me::review@demo.pr.1` | `me::mirror.trigger.review.ok~…` |
+| baseline's | `review@demo.pr.1@12.4480` | `mirror.trigger.review.ok~…` |
+| the package at `repos.viff.drift` | `repos.viff.drift.review@demo.pr.1@12.4480` | `repos.viff.drift:mirror.trigger.review.ok~…` |
 
-For this reason the name of a rule may not contain `:`, as it may not contain `@`.
+The name of a rule may not contain `:` or `@`.
 
-### Progress facts
+### What a firing writes on its subject
 
-A parallel branch is woken by a condition, and a condition matches facts. So a sequence publishes
-its position. Without it, the breadth axis could not observe the depth axis at all. The engine
-writes the position on the subject, under one reserved `@sys` root, as each element completes:
+Where a firing is, a sequence's position included, is on the firing's own record, which is the
+system's. On the subject the engine writes two things, under one reserved `@sys` root:
 
 ```tony
 @sys:
   charter:             # what the engine records about rules acting on this record
-    review:            # keyed by trigger
-      step:  2         # how many elements have completed
-      steps: 3         # len(seq), known at install
-      shape: "a3f1…"   # hash of the declared shape, known at install
-      done:  true      # latched when step reaches steps
-      ended: failed    # …or the terminal status an off-ramp stopped it at, or `error`
-      reason: "…"      # with `ended: error`, why the element could not run
-      hook:            # the last completion hook of this rule that failed about this record
-        chain: review.onDone
-        task: review@demo.pr.1
-        occurrence: 4480
-        err: 'error evaluating "data.severity": no "severity" in data'
+    review:            # keyed by rule: the charter's address, then the rule's name
+      made:            # the marks: which writes of which firing were made
+        "12.4480":     # the firing: the rule's revision, and the commit it matched at
+          ".": {}                  # the rule's own action
+          ".onDone":               # its done-hook
+            derives: [ … ]         # what the position derives, as worked out with its patch
+      trouble:         # the rule's last trouble about this record, while it stands
+        at: ".onDone"
+        why: 'error evaluating "data.severity": no "severity" in data'
+        firing: "…"
   meta:                # what viff records about the record itself
     vanishing: "2026-07-29T13:04:05Z"   # the intent to remove it — see Lifecycle
 ```
@@ -1013,37 +1022,30 @@ writes the position on the subject, under one reserved `@sys` root, as each elem
 `meta.vanishing` is described in
 [Lifecycle](../trigger-model.md#lifecycle-how-data-leaves).
 
-`hook` is written when a completion hook of the rule fails about this record: a reference that
-did not resolve, a write that was refused. The hook wrote nothing, so the record stays where the
-rule left it. `hook` says why. The fields the author owns, such as `stage`, are not touched. The
-task keeps its own status: a `done` task is not turned `failed`, and its `onFailed` does not run.
-The next hook of the same rule about this record that runs cleanly removes `hook`.
+**A mark says that a position's writes were made.** It is written with the position's patch, in
+one write, and that is what makes the patch happen once
+([completion hooks](#completion-hooks-one-trigger-chaining-visible)). Where a position patches
+nothing, because it only derives or only spawns, the mark is written alone, as the system. So
+a rule that only derives or spawns needs only `read` on its subject.
 
-A sequence element that runs after a task of the sequence finishes is written the same way when
-it fails, with the element's chain (`fix.seq[1]`) and the task that finished. That element reads
-the finished task's facts, which do not change, and no commit wakes a run that waits on a
-completion, so a failure there does not go away by waiting. So the run also ends: the sequence's
-facts get `ended: error`, and `reason` holds the error. The sequence then does not run again
-until its declared shape changes, as after an off-ramp. A clean hook or element of the rule later
-removes `hook`. An element that fails while the rule fires, before any task of the sequence has
-run, is not recorded. That run stops, and the next firing tries again.
+**`trouble` is written when a position's patch cannot be worked out**: a reference that did not
+resolve, for example. The position wrote nothing else, so the record stays where the rule left
+it, and the fields the author owns, such as `stage`, are not touched. The firing goes on to its
+next position. The task keeps its own status: a `done` task is not turned `failed`, and its
+`onFailed` does not run. The next write the rule makes about this record removes `trouble`.
+`viff charter` shows it on the rule
+([when a rule does nothing](../trigger-model.md#when-a-rule-does-nothing)).
 
-What the engine writes under `@sys.charter.<rule>` does not wake that rule. A commit whose only
-change to what the rule reads is under its own `@sys.charter.<rule>` (its sequence's position,
-its `hook` record) does not fire it. So a rule whose spawn has no patch beside it, and whose
-subject still matches when its hook fails, is not fired again by the record of that failure. It
-runs again when something else about the subject changes. Other rules are woken by the record as
-by any change. A subject at any depth works the same way, `demo..pr` included.
+**A mark wakes no rule.** A commit whose only change to what a rule reads is under
+`@sys.charter.<any rule>.made` on a subject fires nothing. Without this, two rules whose
+conditions still held after they acted would wake each other through their marks for ever.
 
-The check costs one read of what the rule reads at the commit before. It is paid only on a
-commit that writes under the rule's own `@sys.charter.<rule>` on a subject. A subject is written
-whole, so that is every write of a subject the rule has a record on: every write of a subject
-partway through the rule's sequence, and every write of a subject with a failed `hook` standing,
-until a clean hook removes it. A write of a subject where the rule has written nothing costs
-nothing more, whether viffd watches the whole viff instance or each rule's subtrees.
+**A rule is not woken by its own `trouble`.** So a rule whose subject still matches when its
+hook has trouble is not fired again by the record of that trouble. It runs again when something
+else about the subject changes. Other rules are woken by the `trouble` as by any change. A
+subject at any depth works the same way, `demo..pr` included.
 
-A charter can match on `hook`, for example
-to ask a person when `fix`'s hook was lost:
+A charter can match on `trouble`, for example to ask a person when `fix`'s hook was lost:
 
 ```tony
 subject:
@@ -1051,36 +1053,13 @@ subject:
   value:
     @sys:
       charter:
-        fix: { hook: { chain: fix.onDone } }
-```
-
-A join reads the position at whatever depth it needs:
-
-```tony
-subject:
-  path: "demo.pr.*"
-  value:
-    @sys:
-      charter:
-        review: { done: true }
+        fix: { trouble: { at: ".onDone" } }
 ```
 
 `value` matches structurally, so it matches a payload that carries any amount of other content.
 
-| Field | What it says |
-|---|---|
-| `done` | the engine latches it when `step` has reached `steps` and the sequence's `onDone` has run |
-| `ended` | the terminal status other than `done` at which an element stopped the sequence. Its own `onFailed`/`onCancelled` runs, and the sequence stops there. `error` when an element after a finished task could not run. |
-| `reason` | with `ended: error`, the error of the element that could not run |
-| `shape` | a hash of the declared sequence. Viff compares it at each advance. |
-
-A join that asks for `done` does not match a run that gave up. A sequence that concluded either
-way does not run again at this shape. Editing the sequence changes the shape, and only that frees
-it.
-
-When `shape` does not match, the charter changed under the sequence. The sequence fails with a
-reason. It does not run whatever now stands at `seq[k+1]`. The error says that the shape changed
-and names the rule. It cannot say what changed.
+**A sequence does not publish its position on the subject.** For a parallel rule to see how far
+a sequence has got, have each element `patch` a field of the subject, and match on that field.
 
 ## Why it is this way
 

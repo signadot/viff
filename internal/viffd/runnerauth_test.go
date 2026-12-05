@@ -437,6 +437,7 @@ func TestTheDescribeIsTheHandshake(t *testing.T) {
 // without a subject has nothing to announce, and a token no registration names is refused at
 // the door.
 func TestTheHelloIsTheCheckAskedByTheRunner(t *testing.T) {
+	serial(t) // it changes how long a hello is retried, which every server reads
 	helloRetryWait = 10 * time.Millisecond
 	_, ts, cluster := runnerServer(t)
 	dir := t.TempDir()
@@ -490,6 +491,7 @@ func TestTheHelloIsTheCheckAskedByTheRunner(t *testing.T) {
 // could not say which of the two it means, so the registration stays undescribed and the runner
 // is told why.
 func TestAHelloOfferingADoerTwiceDescribesNothing(t *testing.T) {
+	serial(t) // it changes how long a hello is retried, which every server reads
 	helloRetryWait = 10 * time.Millisecond
 	_, ts, cluster := runnerServer(t)
 	own := cluster.Token(iodAudience, runnerSub, nil)

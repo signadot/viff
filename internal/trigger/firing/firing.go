@@ -102,6 +102,9 @@ type Occasion struct {
 	// change costs a read at a revision.
 	Commit entity.Commit
 	Parent int64
+	// Task is the id of the task the firing starts at the position being worked out, which
+	// `subject.task` reads; "" where nothing is started there.
+	Task string
 	// snap is the firing's snapshot of the viff instance at that commit, taken at most once and shared
 	// by everything in the action that needs one. A pointer, because an occasion is copied
 	// down the action tree and the whole point is that the copies agree.
@@ -268,13 +271,6 @@ func (fb *Flights) Release(name string, subj entity.Ref) *Occasion {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.again
-}
-
-// withdrawnBy is the suspensions the flight's questions stand withdrawn for, empty when they stand.
-func (f *Flight) WithdrawnBy() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.withdrawn...)
 }
 
 // deferred says whether a later occasion is kept for when the flight ends.

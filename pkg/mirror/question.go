@@ -1390,3 +1390,25 @@ func ownerOnRecord(store entity.Store, ref entity.Ref) (string, error) {
 	}
 	return entity.Str(rec.Payload, entity.OwnerField), nil
 }
+
+// FiringField is, on a rule's ask, the firing obligation record that poses it: the ask of a
+// firing no process waits on, whose answer the record is read for.
+const FiringField = "firing"
+
+// SettleFiringAsk settles an ask that a firing obligation record poses, in one conditional
+// write: the resolution as its claim (`followed`) and the account of it (`status: answered`,
+// the verdict, who and when) together, if the ask is pending and no claim stands. Nothing
+// waits on such an ask in memory, so there is no delivery to make after the claim: whoever
+// walks the firing reads the claim. It reports whether the write landed; where it did not, the
+// ask was withdrawn, or another answer settled it.
+func SettleFiringAsk(store entity.Store, id string, res task.Resolution, now time.Time) (bool, error) {
+	ref := QuestionRef(id)
+	open := entity.Val("followed").WithTag("!not.has-path")
+	rec := answerRecord(res)
+	rec["followed"] = ClaimRecord(res, now)
+	landed, _, err := store.Write(entity.Write{
+		At: ref.At(), Value: rec.Payload(),
+		When: []entity.Require{{Pattern: entity.Obj{"status": QuestionPending}.Payload()}, {Pattern: open}},
+	})
+	return landed, err
+}

@@ -167,9 +167,11 @@ These two steps continue [the walk](../perms-guide.md) on a deployed viff.
 The commands in this step read a deployed viff, where you@example.com installed the charter
 `repos.viff.merge`.
 
-A rule has no identity of its own. It acts **via the address of its record**,
-`via:mirror.trigger.rule.<package>:<name>`. The check resolves that principal to the record's
-owner: the person who installed the charter. Everything follows from that one resolution:
+A rule has no identity of its own. A rule revision acts **via the place of its content**,
+inside the request that carried it:
+`via:mirror.trigger.request.<n>.charters.<address>.rules.<name>`. A request's record is sealed
+for whoever asked, and the check resolves that principal to them: the person who installed the
+charter. Everything follows from that one resolution:
 
 - **Its writes are the installer's.** A `patch` or `derive` that a firing makes is written as
   the rule. Viff admits or refuses it as it would the installer. Install a charter that patches
@@ -181,13 +183,18 @@ owner: the person who installed the charter. Everything follows from that one re
   may read. A change that the rule may not see does not wake the rule, and the rule does not
   latch on it. Two people with different grants who install the same rule get two rules. The
   two rules fire on different views of the store.
-- **It co-owns every question its rules pose.** A gate's question carries `under`, the rule's
-  address, and the check follows that link for ownership. The installer answers what their own
+- **It co-owns every question its rules pose.** A gate's question carries `under`, the place of
+  the rule's revision, and the check follows that link for ownership. The installer answers what their own
   charter asked, without being named on any line.
 
-Installing is open in the seed: `mirror.trigger.rule` says `child-owner: ["*"]`. So anybody may
-install. A rule's record holds out `read: ["*"]` by the root's default. So anybody may read what
-is installed.
+Anybody may ask for an install. The system adds the request to the queue for the caller, and
+seals its record for them. Who may change what stands is checked when the request is processed:
+
+- a rule that stands is replaced or removed by its owner, who is whoever its revision is sealed
+  for;
+- a level or a declaration that stands is changed or removed by the owner of the charter's
+  address;
+- what a request adds needs neither.
 
 **A package takes its address.** Installing at `repos.viff.git-issue` writes an owner record there
 for the installer. So every row that the package's rules derive beneath that address is owned
@@ -202,18 +209,6 @@ the deployment's config, or from the charters viff ships that the config names
 
 A package's `reads:` declaration is a separate question. It says what the package's rules may
 reference *outside their own address*. Viff checks it at install, beside all of this.
-
-The installer of `repos.viff.merge` owns its rule:
-
-```sh
-viff perms mirror trigger rule 'repos.viff.merge:train-run'
-```
-
-```tony
-owner: user:you@example.com
-grants:
-- read: ["*"]
-```
 
 Every train the rule cuts, every task it runs, and every `merge-to-main` question it poses is
 yours to control and to answer. It is nobody else's unless a line says so.

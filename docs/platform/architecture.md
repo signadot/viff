@@ -18,7 +18,7 @@ flowchart TB
   end
 
   store["entity.Store<br/>(logd/docd)<br/>Write(conditional) · Get · watch"]
-  trig["trigger.Engine<br/>reactive, per-subtree watches<br/>gate registry"]
+  trig["trigger<br/>charter queue · reconciler of firings<br/>gate registry"]
 
   subgraph run["task control — how a task RUNS"]
     direction TB
@@ -49,10 +49,30 @@ Every event carries the entity as it was at its commit. logd and docd give the s
 durability and copy-on-write scopes. See
 [change events](../change-events.md).
 
-**`trigger`** is the engine that reacts. It watches the store, matches the installed rules,
-resolves gates through a shared registry, and fires actions. Each rule watches only the
-subtree its match names. No watch covers the whole store. A spawn goes through the engine's
-`Spawner`, which hosts the task through task control and mirrors it back into the store.
+**`trigger`** is the engine that reacts. It has two parts, and each is a loop over records in
+the store.
+
+- **The queue** (`internal/trigger/queue`) takes the requests that change a charter one at a
+  time, in the order they arrived. It checks each against the charters as they stand, and
+  applies it or rejects it in one commit. A rule that is applied never changes: an edit makes a
+  new revision of it.
+- **The reconciler** (`internal/trigger/obligation`) looks at the store's commits in order,
+  from a cursor it keeps in the store. Where a rule that stands matches a subject, it takes a
+  firing: one record, the firing obligation record, which says where the firing is and what it
+  waits on. Then it looks at each record and at the world, and takes the record's next step.
+  Every step is one conditional commit.
+
+The engine keeps nothing in memory that decides anything. A crash changes nothing, and a
+restart has no path of its own: the engine reads the records and goes on. A spawn is hosted
+through task control and mirrored back into the store.
+
+[How rules run](engine.md) is the design: the queue and the revisions, the firing
+obligation record, and a task's record. Each design has a model, in `internal/trigger/design/firing` and
+`internal/trigger/design/revisions`, written with `internal/lp` and searched whole. A test in
+each package, `TestTheCodeDoesWhatTheModelDoes`, walks the real code against the real store
+along the model's runs. By default it walks a sample; `VIFF_MODEL_EVERY_RUN=1` walks every
+run. The long story of the repo-charters charter, twenty steps over a dozen candidates, takes
+nine minutes and runs with `VIFF_LONG_SCENARIOS=1`.
 
 **`task`** is the task runtime. A `Task` runs a *driver*: the viff agent's loop, a script, or
 one you write. A `Supervisor` governs it: a step outside the task's `Environment` is refused,
@@ -70,13 +90,15 @@ status, a preview of what the task said, the last tool output, the final `result
 `cursor` to resume from, and the `runner`. It writes one way only.
 It is an index, and it does not keep the transcript.
 
-An id names the work, not the run. A rule that fires again uses the same id, and the instance
-holds the latest run. Each run also writes `mirror.task.run.<id>@<occurrence>`
+A task that a rule starts has its firing in its id, so a rule that fires again starts a task
+with a new id. A task run by hand again under one id is a new run, and the instance holds the
+latest run. Each run also writes `mirror.task.run.<id>@<occurrence>`
 ([tasks](../reference/tasks.md)). Ask the instance what the work is doing now. Ask the runs what
 happened before.
 
-**`viffd`** assembles the parts and serves HTTP. It owns *scopes*: each scope has engines of
-its own, over a copy-on-write view of the store. At
+**`viffd`** assembles the parts and serves HTTP. It owns *scopes*: each scope is a
+copy-on-write view of the store. One engine runs the rules of every charter, on the root store;
+no charter runs in a scope. At
 start it reconciles the tasks a previous run left: it resumes some and orphans the others.
 
 **`runner`** is how a task runs outside the viff process. It is described below.
@@ -149,15 +171,15 @@ write lands in the scope only. Your own work and your flows in progress live in 
 private scope. The scope is isolated from baseline and from other developers, and one
 `DeleteScope` removes it.
 
-A scope holds a copy of the world. It does not hold a copy of the program: the rules, tasks,
-gates and flows are referenced. So a scope steers, answers and removes what it created, and
-viff refuses the rest. A grant made in a scope governs that scope alone
+A scope holds a copy of the world. It does not hold a copy of the program: tasks and gates
+are referenced, and no charter runs in a scope. So a scope steers and answers the tasks it
+started, and viff refuses the rest. A grant made in a scope governs that scope alone
 ([what a scope owns](../reference/scopes.md#what-a-scope-owns)).
 
-**The charter is durable.** An installed rule is an entity, `mirror.trigger.rule.<name>`, and
-it carries the definition it was installed from. At a restart viff installs the stored rules
-before anything observes. Restoring replays, as installing does, so viff acts on a change
-that arrived while it was down. See
+**The charter is durable.** A charter is records: each request that changed it, with the rules
+it carried, and a head that names the rule revisions that stand. Nothing is installed again at
+a restart. The engine goes on from its cursor, so viff acts on a change that arrived while it
+was down. See
 [the charter](../reference/charter.md#the-charter-is-durable).
 
 **Resume, not orphan.** At a restart, `viffd.reconcileTasks` looks at each task that had not

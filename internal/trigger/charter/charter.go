@@ -47,7 +47,6 @@ const Depth = 4
 // lists the charter: whether an address is a rule's, a stratum's or a package declaration's.
 func IsRule(r entity.Ref) bool    { return r.ChildOf(entity.ViffRoot, System, RuleKind) }
 func IsStratum(r entity.Ref) bool { return r.ChildOf(entity.ViffRoot, System, StratumKind) }
-func IsPackage(r entity.Ref) bool { return r.ChildOf(entity.ViffRoot, System, PackageKind) }
 
 // RuleRef names the record holding one rule of the charter installed at an address, and
 // StratumRef one stratum; at is "" for baseline.
@@ -63,17 +62,6 @@ func IsPackage(r entity.Ref) bool { return r.ChildOf(entity.ViffRoot, System, Pa
 // which is the order somebody reading `viff data mirror.trigger.rule` wants. The id may hold
 // colons (ParseRef splits the first two and the rest is the id), so nothing else has to change.
 func RuleRef(at, name string) entity.Ref { return entity.ViffRef(System, RuleKind, ID(at, name)) }
-
-func StratumRef(at, name string) entity.Ref {
-	return entity.ViffRef(System, StratumKind, ID(at, name))
-}
-
-// PackageRef names the record holding one package's declaration: what it reads and where it
-// sends. A record of its own, rather than a field stamped on each rule, because the
-// declaration is a property of the PACKAGE and not of any rule in it: two installs into one
-// address would otherwise each carry their own answer, and the reads graph would depend on
-// which rule you read. The id is the address, so a package has exactly one.
-func PackageRef(at string) entity.Ref { return entity.ViffRef(System, PackageKind, at) }
 
 // ID is the id a rule's or a stratum's record takes: the name for baseline, `<address>:<name>`
 // for a package. One function, so a rule and a stratum cannot drift on the spelling, and the
@@ -123,6 +111,11 @@ const (
 	TaskEnvironmentField = "taskEnvironment"
 	ReadsField           = "reads"
 )
+
+// MadeKey is the field of a rule's bookkeeping on a subject, @sys.charter.<rule>.made, under
+// which its firings mark the writes they made (docs/platform/engine.md, "Who writes what"). No rule is
+// woken by a change there (edge.Look.At).
+const MadeKey = "made"
 
 // Payload builds a declaration's record: the spec, plus the scope when the charter acts in one
 // and the address it was installed at. One builder, so a rule and a stratum cannot drift on

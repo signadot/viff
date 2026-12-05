@@ -290,6 +290,8 @@ type permsRecord struct {
 	// (hasChildGrants); a record that says nothing inherits.
 	childGrants    Levels
 	hasChildGrants bool
+	// sealed says only the system changes or removes the node (sealed.go).
+	sealed bool
 }
 
 // UnderField is the field of a perms record naming the node this node is ALSO under, for
@@ -435,6 +437,10 @@ func (a *attributed) Write(w Write) (bool, int64, error) {
 		if err := grantsOnCreate(w, ref); err != nil {
 			return false, 0, err
 		}
+	}
+	// AND NOT A SEALED NODE, whoever owns it or the nodes above it (sealed.go).
+	if err := a.unsealed(w.Principal, w.At, w.Value); err != nil {
+		return false, 0, err
 	}
 	return a.write(w, ref, need, act, !wholeDelete, 0)
 }
@@ -658,10 +664,14 @@ func withRecord(w Write, ref Ref, rec *permsRecord) Write {
 	segs := ref.Segs()
 	value := graft{}
 	value.put(segs, clone(w.Value))
-	value.put(PermsRef(ref).Segs(), Obj{
+	record := Obj{
 		OwnerField:  rec.owner,
 		GrantsField: GrantsPayload(SegsOf(ref), rec.grants),
-	}.Payload())
+	}
+	if rec.sealed {
+		record[SealedField] = true
+	}
+	value.put(PermsRef(ref).Segs(), record.Payload())
 	when := make([]Require, 0, len(w.When)+len(segs)+1)
 	for _, r := range w.When {
 		if r.atOwnPlace() {
@@ -1808,6 +1818,7 @@ func (a *attributed) readable(node *ir.Node, at []string) (*ir.Node, bool, error
 type placeTrie struct {
 	children map[string]*placeTrie
 	below    bool // a grant here covers what is beneath the node and not the node
+	sealed   bool // the node's record says it is sealed (sealed.go)
 }
 
 func (t *placeTrie) add(segs []string, below bool) {
@@ -1846,6 +1857,9 @@ func (a *attributed) places() (*placeTrie, error) {
 		}
 		if ref, err := ParseAddr(key); err == nil {
 			t.add(ref.Segs(), false)
+			if rec.sealed {
+				t.at(ref.Segs()).sealed = true
+			}
 		}
 		for _, g := range rec.grants {
 			t.add(g.At, g.Below)
@@ -2853,6 +2867,9 @@ func parseRecord(key string, payload Payload, root Levels) *permsRecord {
 		slog.Warn("perms: a record's grants do not parse, so it holds out nothing", "record", key, "err", err)
 	}
 	rec := &permsRecord{owner: Str(payload, OwnerField), under: Str(payload, UnderField), grants: grants}
+	if n := ir.Uncomment(Get(payload, SealedField)); n != nil && n.Type == ir.BoolType && n.Bool {
+		rec.sealed = true
+	}
 	rec.childGrants, rec.hasChildGrants, _ = readLevels(payload, ChildGrantsField)
 	if rec.owner != "" && Get(payload, GrantsField) == nil && len(root) > 0 {
 		if ref, err := ParseAddr(key); err == nil {
@@ -2900,6 +2917,22 @@ func (a *attributed) resolve(principal string) (string, error) {
 	rec, err := a.recordAt(ref.String(), false)
 	if err != nil {
 		return "", err
+	}
+	if rec == nil {
+		// A PLACE BENEATH A SEALED NODE ACTS AS THAT NODE'S OWNER. The nearest record above is
+		// refused in general, for the reason above: it is a way to act as whoever owns the
+		// place by having no record. A sealed node's record is not that: it was written with
+		// the node, names who the node was made for, and neither can be changed. A rule
+		// revision is such a place, inside the request that carried it.
+		segs := ref.Segs()
+		for i := len(segs) - 1; i >= 1 && rec == nil; i-- {
+			if rec, err = a.recordAt(RefAt(segs[:i]...).String(), false); err != nil {
+				return "", err
+			}
+		}
+		if rec != nil && !rec.sealed {
+			rec = nil
+		}
 	}
 	if rec == nil || rec.owner == "" {
 		return principal, nil
@@ -3068,6 +3101,10 @@ func CheckTake(s Store, principal string, ref Ref, act string) error {
 // in between is then its maker's by the record their write leaves, which the claim's own
 // absence condition loses to.
 func (a *attributed) mayTake(principal string, ref Ref, act string) (access, error) {
+	// A SEALED NODE'S RECORD IS NOT EDITED, by its owner or anybody above (sealed.go).
+	if err := a.sealedAt(principal, ref); err != nil {
+		return access{}, err
+	}
 	acc, err := a.checkFor(principal, OwnerLevel, ref, act, true)
 	if err != nil || !acc.byGrant {
 		return acc, err
@@ -3167,28 +3204,7 @@ func Revoke(s Store, ref Ref, levels Levels) error {
 			return nil // nothing held out here to take back
 		}
 		grants, _ := readGrants(SegsOf(ref), cur.Payload)
-		kept := make([]Grant, 0, len(grants))
-		for _, g := range grants {
-			to := map[Level][]string{}
-			for level, names := range g.To {
-				gone := map[string]bool{}
-				for _, n := range levels[level] {
-					gone[n] = true
-				}
-				var rest []string
-				for _, n := range names {
-					if !gone[n] {
-						rest = append(rest, n)
-					}
-				}
-				if len(rest) > 0 {
-					to[level] = rest
-				}
-			}
-			if len(to) > 0 {
-				kept = append(kept, Grant{At: g.At, Below: g.Below, To: to})
-			}
-		}
+		kept := withoutGrantees(grants, levels)
 		// Written OVER what stands (GrantsOver): a line that lost its last grantee leaves, the
 		// ones beneath it move up, and a level taken off a line is gone from it — none of which
 		// a plain array write does, since it merges by position.
@@ -3300,47 +3316,6 @@ type RecordSnapshot struct {
 	payload Payload // nil where no record stood
 }
 
-// SnapshotRecord reads ref's own perms record, as the system.
-func SnapshotRecord(s Store, ref Ref) (RecordSnapshot, error) {
-	a, ok := s.(*attributed)
-	if !ok {
-		return RecordSnapshot{ref: ref}, nil
-	}
-	e, ok, err := a.Store.Get(PermsRef(ref))
-	if err != nil {
-		return RecordSnapshot{}, fmt.Errorf("reading the record of %s: %w", ref, err)
-	}
-	snap := RecordSnapshot{ref: ref}
-	if ok {
-		snap.payload = clone(e.Payload)
-	}
-	return snap, nil
-}
-
-// RestoreRecord puts a node's perms record back as the snapshot has it — the record that stood,
-// or none. It is the other half of putting a node back: content restored under somebody else's
-// record is that party's node with the old content in it.
-func RestoreRecord(s Store, snap RecordSnapshot) error {
-	a, ok := s.(*attributed)
-	if !ok {
-		return nil
-	}
-	rec := PermsRef(snap.ref)
-	defer a.invalidate(snap.ref.String())
-	// ONE WRITE, whichever it is. A record taken away and then written passes through having
-	// none — and a place with no record acts as nobody, in this process and, as the mirror's
-	// watch replays the two writes, a moment later again. A raw value replaces what stands
-	// whole, the grants list included, which a plain write would merge by position.
-	w := Write{At: rec.At(), Principal: SystemPerms}
-	if snap.payload != nil {
-		w.Value = Raw(AsData(snap.payload))
-	}
-	if _, _, err := a.Store.Write(w); err != nil {
-		return fmt.Errorf("restoring the record of %s: %w", snap.ref, err)
-	}
-	return nil
-}
-
 // ActsAs is who the place at ref acts as when it fires, reflects, answers or ticks — the owner
 // on its OWN record (resolve) — and "" where it has none, which is nobody: such a place holds
 // nothing anywhere. It is what a verb that makes an acting place asks once it has made it,
@@ -3450,35 +3425,6 @@ func (a *attributed) ownerOf(ref Ref) (string, error) {
 		return "", err
 	}
 	return a.ownerAbove(ref)
-}
-
-// ClaimForSystem is Claim for a node the SYSTEM makes under a name it decides — a rule of the
-// base charter — where a record already standing is not left as it is. Claim leaves one,
-// whoever's, because a place is taken by whoever may and never from its owner; but these names
-// are the system's to decide, the seed holds `owner` beneath them out to everyone, and a record
-// somebody put there first would make what the system installed theirs: written by the system,
-// firing as them, and suspendable by nobody. Theirs is removed and the system's written, which
-// is ownership changing the one way it does — delete and create — and displaced says whose went.
-func ClaimForSystem(s Store, ref Ref, system string) (displaced string, err error) {
-	a, ok := s.(*attributed)
-	if !ok {
-		return "", nil
-	}
-	if !IsSystem(system) {
-		return "", fmt.Errorf("claiming %s for the system: %q is not the system", ref, system)
-	}
-	rec, err := a.recordAt(ref.String(), true)
-	if err != nil {
-		return "", fmt.Errorf("claiming %s: %w", ref, err)
-	}
-	if rec != nil && !IsSystem(rec.owner) {
-		displaced = rec.owner
-		if _, _, err := a.Store.Write(Write{At: PermsRef(ref).At(), Principal: SystemPerms}); err != nil {
-			return "", fmt.Errorf("claiming %s: removing %s's record: %w", ref, displaced, err)
-		}
-		a.invalidate(ref.String())
-	}
-	return displaced, Claim(s, ref, system)
 }
 
 // Reestablish is Establish for a node that is made again under the address it had: the record is
@@ -3812,6 +3758,13 @@ func (a *attributed) Close() error {
 		return h.Close()
 	}
 	return nil
+}
+
+// ForgetPastReads is the store's beneath, where it keeps the answers of reads at past commits.
+func (a *attributed) ForgetPastReads() {
+	if h, ok := a.Store.(interface{ ForgetPastReads() }); ok {
+		h.ForgetPastReads()
+	}
 }
 
 // takenTrie is where somebody's places stand, by path: what the fence asks about. Only records

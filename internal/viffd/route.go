@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"go.viff.dev/viff/internal/trigger"
+	"go.viff.dev/viff/internal/trigger/vet"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
@@ -170,8 +170,8 @@ func nowhere(l *runner.Launch, offered bool, refused, passed []string) error {
 	}
 	if !offered && len(refused) == 0 {
 		// Marked, for an install: a doer no runner offers is one a runner may offer later, and
-		// the rule is held for it rather than refused (trigger.vet).
-		return fmt.Errorf("%w: %s", trigger.ErrNoOffer, b.String())
+		// the rule is held for it rather than refused (package vet).
+		return fmt.Errorf("%w: %s", vet.ErrNoOffer, b.String())
 	}
 	return errors.New(b.String())
 }

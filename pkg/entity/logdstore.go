@@ -127,6 +127,8 @@ type LogdStore struct {
 	// store cannot be read" instead of "there is nothing here".
 	readErr error
 
+	past pastReads // the answers of reads at commits already made (matchAt)
+
 	scopesMu sync.Mutex
 	scopes   map[string]*LogdStore // lazily-created scoped children, keyed by scope name
 
@@ -1911,7 +1913,14 @@ func (s *LogdStore) Since(from int64, patterns ...*kpath.KPath) ([]Commit, error
 	//
 	// A FAILED REPLAY IS STILL LEVELLED, because the commits it did carry happened: a
 	// cursor-keeping caller advances over them and asks again from where they end.
-	doc := s.docAt(ctx, start, at...)
+	// The state the replay starts from is read, and each delta applied to it in turn, only
+	// to say what changed at the patterns asked about. Asked with none, a commit is its
+	// revision, its author and its delta, and the state is not read: it is the whole viff,
+	// and reading it was most of what this cost whoever follows every commit.
+	var doc *ir.Node
+	if len(patterns) > 0 {
+		doc = s.docAt(ctx, start, at...)
+	}
 	if n := len(replayed); n > 0 {
 		s.mu.Lock()
 		if replayed[n-1].commit > s.rev {
@@ -1925,10 +1934,10 @@ func (s *LogdStore) Since(from int64, patterns ...*kpath.KPath) ([]Commit, error
 		// addressed from the store root. They are nested back to it once, and everything
 		// below reads them from there.
 		patch := nestAt(d.patch, at)
-		before := doc
-		doc = s.applyDelta(doc, nestAt(patch, []string{s.root}))
 		var changes []Event
 		if len(patterns) > 0 {
+			before := doc
+			doc = s.applyDelta(doc, nestAt(patch, []string{s.root}))
 			changes = changesAt(patterns, childByKey(before, s.root), childByKey(doc, s.root), patch, d.commit)
 		}
 		out = append(out, Commit{Rev: d.commit, Author: d.author, Changes: changes}.WithDelta(patch))
@@ -2016,6 +2025,110 @@ func (s *LogdStore) AsOf(rev int64, within ...[]string) (Snapshot, error) {
 // "Nothing there" is answered the same way, carrying the commit it was found absent at, and
 // absent later is not absent at rev. An older logd echoes rev, so against one this changes nothing.
 func (s *LogdStore) matchAt(ctx context.Context, path string, rev int64) (*ir.Node, error) {
+	// What stood at a path at a commit that has been made does not change, so the answer is
+	// kept and given again: whoever follows every commit asks about the same few places at
+	// the same commit once for each rule that reads them, and each asking was a round trip.
+	// A commit not yet known to be made is asked about each time.
+	made := rev <= s.sess.KnownCommit()
+	key := atCommit{path, rev}
+	if made {
+		if node, ok := s.past.get(key); ok {
+			return node, nil
+		}
+	}
+	node, err := s.matchAtStore(ctx, path, rev)
+	if err == nil && made {
+		s.past.put(key, node)
+	}
+	return node, err
+}
+
+// atCommit names a read of one path at one commit.
+type atCommit struct {
+	path string
+	rev  int64
+}
+
+// pastReads keeps the answers of the last reads at commits already made. An answer is given
+// as a copy, and kept as one: a node read is grafted into a document of its reader's own.
+type pastReads struct {
+	mu   sync.Mutex
+	at   map[atCommit]*ir.Node
+	keys []atCommit // in the order kept, the oldest first
+	size map[atCommit]int
+	held int // the weight of every answer kept
+}
+
+// pastReadsKept is how many answers are kept: a few commits' worth of what the rules of a
+// charter read.
+const pastReadsKept = 512
+
+// pastReadsWeight is how much of them is kept, by weight (nodeWeight): about sixty-four
+// megabytes. The count alone let the answers kept grow with what a rule reads: a rule over a
+// tree of megabytes had 512 copies of it kept, which was gigabytes.
+const pastReadsWeight = 64 << 20
+
+// nodeWeight is about how many bytes a node and all beneath it hold.
+func nodeWeight(n *ir.Node) int {
+	if n == nil {
+		return 0
+	}
+	w := 128 + len(n.String) + len(n.Tag)
+	for _, f := range n.Fields {
+		w += nodeWeight(f)
+	}
+	for _, v := range n.Values {
+		w += nodeWeight(v)
+	}
+	return w
+}
+
+func (p *pastReads) get(k atCommit) (*ir.Node, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n, ok := p.at[k]
+	if !ok || n == nil {
+		return nil, ok
+	}
+	return n.Clone(), true
+}
+
+func (p *pastReads) put(k atCommit, n *ir.Node) {
+	if n != nil {
+		n = n.Clone()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.at == nil {
+		p.at, p.size = map[atCommit]*ir.Node{}, map[atCommit]int{}
+	}
+	if _, ok := p.at[k]; !ok {
+		p.keys = append(p.keys, k)
+	}
+	w := nodeWeight(n)
+	p.held += w - p.size[k]
+	p.at[k], p.size[k] = n, w
+	// The oldest go first, and the one just kept stays whatever it weighs.
+	for len(p.keys) > 1 && (len(p.keys) > pastReadsKept || p.held > pastReadsWeight) {
+		old := p.keys[0]
+		p.held -= p.size[old]
+		delete(p.at, old)
+		delete(p.size, old)
+		p.keys = p.keys[1:]
+	}
+}
+
+// ForgetPastReads drops the answers kept of reads at past commits. A store whose history was
+// erased under it refuses those reads from then on, and an answer kept from before would hide
+// that: whoever erases the history says so here.
+func (s *LogdStore) ForgetPastReads() {
+	s.past.mu.Lock()
+	defer s.past.mu.Unlock()
+	s.past.at, s.past.keys, s.past.size, s.past.held = nil, nil, nil, 0
+}
+
+// matchAtStore is matchAt asked of the store.
+func (s *LogdStore) matchAtStore(ctx context.Context, path string, rev int64) (*ir.Node, error) {
 	node, at, err := s.sess.MatchAtCommit(ctx, path, rev)
 	if err != nil {
 		if !isNotFound(err) {

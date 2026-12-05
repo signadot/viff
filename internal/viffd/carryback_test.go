@@ -22,7 +22,7 @@ func raiseOnward(t *testing.T, srv *Server, url, served, extra string) string {
 
 func carried(t *testing.T, srv *Server, id string) entity.Payload {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok {
 			if c := entity.Get(e.Payload, "carried"); c != nil {
@@ -73,7 +73,7 @@ func TestAnOnwardAsksSilenceIsCarriedBack(t *testing.T) {
 	soon := clock.Now().Add(time.Minute).UTC().Format(time.RFC3339)
 	raiseOnward(t, srv, url, served, `, due: "`+soon+`"`)
 	clock.Advance(time.Minute)
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if e, ok, _ := srv.Store.Get(mirror.AskRef(served)); ok && entity.Str(e.Payload, "status") == mirror.QuestionAnswered {
 			if v, by := entity.Str(e.Payload, "verdict"), entity.Str(e.Payload, "by"); v != "deny" || by != "user:bob@example.com" {

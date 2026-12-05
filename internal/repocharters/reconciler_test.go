@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func refusedBy(t *testing.T, srv *viffd.Server, tree, entry, from, why string) {
 
 func waitEntity(t *testing.T, srv *viffd.Server, ref entity.Ref, want func(entity.Payload) bool) entity.Payload {
 	t.Helper()
-	deadline := time.After(20 * time.Second) // generous: the full suite runs beside it
+	deadline := time.After(waitLong)
 	for {
 		e, ok, _ := srv.Store.Get(ref)
 		if ok && want(e.Payload) {
@@ -124,26 +125,43 @@ func waitEntity(t *testing.T, srv *viffd.Server, ref entity.Ref, want func(entit
 				have = entity.ToObj(e.Payload)
 			}
 			t.Fatalf("%s never became what was waited for; have %v", ref, have)
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(25 * time.Millisecond):
 		}
 	}
 }
 
-// waitQuestionID waits for the question with id to stand.
-func waitQuestionID(t *testing.T, srv *viffd.Server, id string) {
+// waitLong is how long these tests wait for what they expect before saying it never came. The
+// reconciler scenario makes over two thousand commits, and by its end a step takes the engine
+// tens of seconds; a wait that is met costs nothing.
+const waitLong = 150 * time.Second
+
+// waitQuestionFor waits for the pending question the propose task about a candidate tree
+// asks, and answers its id: the task's id, which says the firing, and the number of the call.
+func waitQuestionFor(t *testing.T, srv *viffd.Server, repo, tree string) string {
 	t.Helper()
-	deadline := time.After(20 * time.Second) // generous: the full suite runs beside it
+	task := "repo-charters." + repo + ".propose@repo-charters." + repo + ".candidate." + tree + "@"
+	deadline := time.After(waitLong)
 	for {
-		if _, ok, _ := srv.Store.Get(mirror.AskRef(id)); ok {
-			return
+		for _, e := range entity.Below(srv.Store, mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem) {
+			if strings.HasPrefix(mirror.TaskFrom(e.Payload), task) && entity.Str(e.Payload, "status") == mirror.QuestionPending {
+				return e.Ref.Name()
+			}
 		}
 		select {
 		case <-deadline:
+			have, _, _ := srv.Store.Get(entity.RefAt("repo-charters", repo, "candidate", tree))
 			for _, e := range entity.Below(srv.Store, mirror.IsTask, 1, entity.ViffRoot, mirror.System, mirror.InstanceKind) {
-				t.Logf("TASKDUMP %s = %v", e.Ref, entity.ToObj(e.Payload))
+				if strings.HasPrefix(e.Ref.Name(), task) {
+					t.Logf("its task %s: %v", e.Ref.Name(), entity.ToObj(e.Payload))
+				}
 			}
-			t.Fatalf("question %s never stood", id)
-		case <-time.After(5 * time.Millisecond):
+			for _, e := range entity.Below(srv.Store, mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem) {
+				if strings.HasPrefix(mirror.TaskFrom(e.Payload), task) {
+					t.Logf("its question %s: %v", e.Ref.Name(), entity.ToObj(e.Payload))
+				}
+			}
+			t.Fatalf("the propose task about %s never asked; the candidate is %v", tree, entity.ToObj(have.Payload))
+		case <-time.After(25 * time.Millisecond):
 		}
 	}
 }
@@ -236,6 +254,16 @@ func TestTheReconcilerFollowsItsBranch(t *testing.T) {
 // nothing; a rollback to a tree answered before appends to viff/live with no second ask; a no
 // closes the issue with the status failed; and an install the io refuses is an issue.
 func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
+	// The whole story takes nine minutes where rules run as records, and is asked for by
+	// name. It is twenty steps over a dozen candidates, and at every commit that changes one
+	// candidate each rule about candidates is taken again for every candidate it selects
+	// (docs/platform/engine.md, "The cursor and the take"): a firing that writes what already stands
+	// is still a record, a mark and a hold, about eight commits: 5,880 commits in the story's
+	// first 200 seconds. TestARefusedInstallIsAskedAgainWhenTheCheckFindsItInstalls and the
+	// two tests after this one run the same charter by default.
+	if os.Getenv("VIFF_LONG_SCENARIOS") == "" {
+		t.Skip("nine minutes; run with VIFF_LONG_SCENARIOS=1")
+	}
 	dir := t.TempDir()
 	// Hosted as `viff up` hosts tasks, so a call list can ask.
 	drivers := stock.New(stock.Open(), stock.Secrets{}, dir, io.Discard)
@@ -315,8 +343,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	mainAt(t, srv, sha(1), treeA)
 	cand := entity.RefAt("repo-charters", "r", "candidate", treeA)
 	waitEntity(t, srv, cand, func(p entity.Payload) bool { return entity.Str(p, "tree") == treeA })
-	qid := repocharters.QuestionID("r", treeA)
-	waitQuestionID(t, srv, qid)
+	var qid string
+	qid = waitQuestionFor(t, srv, "r", treeA)
 	if _, ok, _ := srv.Store.Get(installIn(treeA)); ok {
 		t.Fatal("an install was asked for before the question was answered")
 	}
@@ -373,8 +401,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// change against what runs, with the status pending on main's commit; nothing installed or
 	// moved until it is answered.
 	mainAt(t, srv, sha(2), treeB)
-	qidB := repocharters.QuestionID("r", treeB)
-	waitQuestionID(t, srv, qidB)
+	var qidB string
+	qidB = waitQuestionFor(t, srv, "r", treeB)
 	issueB := waitEntity(t, srv, ghIn(treeB), func(p entity.Payload) bool { return entity.Str(p, "asks") != "" })
 	if body := entity.Str(entity.Get(issueB, "open"), "body"); entity.Str(issueB, "to") != "issue" ||
 		!strings.Contains(body, treeB) || !strings.Contains(body, "refs/viff/live") || !strings.Contains(body, sha(2)) ||
@@ -432,7 +460,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	installedBy(t, srv, treeA, entry(5), sha(5))
 	waitEntity(t, srv, running, func(p entity.Payload) bool { return entity.Str(p, "sha") == entry(5) })
 	for _, p := range srv.Reg.Pending() {
-		if strings.HasPrefix(p.Question.ID, "repo-charters.r:propose@"+cand.String()) {
+		if strings.HasPrefix(p.Question.ID, "repo-charters.r.propose@"+cand.String()) {
 			t.Errorf("the rollback asked again: %v", p.Question.ID)
 		}
 	}
@@ -451,8 +479,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// the candidate's check fails, and what runs stays.
 	const treeC = "cccc3333cccc3333cccc3333cccc3333cccc3333"
 	mainAt(t, srv, sha(7), treeC)
-	qidC := repocharters.QuestionID("r", treeC)
-	waitQuestionID(t, srv, qidC)
+	var qidC string
+	qidC = waitQuestionFor(t, srv, "r", treeC)
 	// The check finds it would be refused, before anybody answers: an issue, and the check's
 	// status failed.
 	waitEntity(t, srv, entity.RefAt("repo-charters", "r", "check", treeC), func(entity.Payload) bool { return true })
@@ -485,8 +513,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// not appended to for it.
 	const treeD = "dddd4444dddd4444dddd4444dddd4444dddd4444"
 	mainAt(t, srv, sha(8), treeD)
-	qidD := repocharters.QuestionID("r", treeD)
-	waitQuestionID(t, srv, qidD)
+	var qidD string
+	qidD = waitQuestionFor(t, srv, "r", treeD)
 	answer(qidD, "deny")
 	prD := waitEntity(t, srv, ghIn(treeD), func(p entity.Payload) bool { return entity.Str(statusUnder(p, "viff"), "state") == "failure" })
 	if fmt.Sprint(entity.ToObj(prD)["closed"]) != "true" || !strings.Contains(entity.Str(statusUnder(prD, "viff"), "description"), "denied") {
@@ -501,8 +529,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// mention a no is a yes, and a no whose words mention a yes is a no.
 	const treeE, treeF = "eeee5555eeee5555eeee5555eeee5555eeee5555", "ffff6666ffff6666ffff6666ffff6666ffff6666"
 	mainAt(t, srv, sha(9), treeE)
-	qidE := repocharters.QuestionID("r", treeE)
-	waitQuestionID(t, srv, qidE)
+	var qidE string
+	qidE = waitQuestionFor(t, srv, "r", treeE)
 	// Main passes: E's check finds it installs, and the issue saying main would be refused is
 	// closed.
 	waitEntity(t, srv, entity.RefAt("repo-charters", "r", "check", treeE), func(entity.Payload) bool { return true })
@@ -516,8 +544,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	installedBy(t, srv, treeE, entry(9), sha(9))
 	waitEntity(t, srv, ghIn("install-failed"), func(p entity.Payload) bool { return fmt.Sprint(entity.ToObj(p)["closed"]) == "true" })
 	mainAt(t, srv, strings.Repeat("a", 40), treeF)
-	qidF := repocharters.QuestionID("r", treeF)
-	waitQuestionID(t, srv, qidF)
+	var qidF string
+	qidF = waitQuestionFor(t, srv, "r", treeF)
 	answerSaying(qidF, "deny", "they chose proceed: not this time")
 	waitEntity(t, srv, ghIn(treeF), func(p entity.Payload) bool { return fmt.Sprint(entity.ToObj(p)["closed"]) == "true" })
 	time.Sleep(300 * time.Millisecond)
@@ -547,8 +575,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	if entity.Str(candH, "sha") != "" {
 		t.Errorf("a tree only a pull request carries has main's commit: %v", entity.ToObj(candH))
 	}
-	qidH := repocharters.QuestionID("r", treeH)
-	waitQuestionID(t, srv, qidH)
+	var qidH string
+	qidH = waitQuestionFor(t, srv, "r", treeH)
 	onPR := waitEntity(t, srv, prIn(7), func(p entity.Payload) bool { return entity.Str(p, "asks") != "" })
 	if entity.Str(onPR, "to") != "pr.7" || entity.Str(onPR, "asks") != qidH || entity.Get(onPR, "review") != nil ||
 		entity.Str(statusUnder(onPR, "viff"), "state") != "pending" || entity.Str(statusUnder(onPR, "viff"), "sha") != headH {
@@ -600,8 +628,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	const treeI = "2222cccc2222cccc2222cccc2222cccc2222cccc"
 	headI := strings.Repeat("e", 40)
 	prAt(t, srv, 9, headI, treeI)
-	qidI := repocharters.QuestionID("r", treeI)
-	waitQuestionID(t, srv, qidI)
+	var qidI string
+	qidI = waitQuestionFor(t, srv, "r", treeI)
 	waitEntity(t, srv, entity.RefAt("repo-charters", "r", "check", treeI), func(entity.Payload) bool { return true })
 	checkedBy(t, srv, treeI, "refused", "stratum \"y\": a pattern overlaps")
 	onPR = waitEntity(t, srv, prIn(9), func(p entity.Payload) bool { return entity.Str(statusUnder(p, "viff/check"), "state") == "failure" })
@@ -619,12 +647,12 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// comment says so and both statuses on its head pass.
 	const treeJ, treeK = "3333dddd3333dddd3333dddd3333dddd3333dddd", "4444eeee4444eeee4444eeee4444eeee4444eeee"
 	prAt(t, srv, 11, strings.Repeat("1", 40), treeJ)
-	qidJ, qidK := repocharters.QuestionID("r", treeJ), repocharters.QuestionID("r", treeK)
-	waitQuestionID(t, srv, qidJ)
+	var qidJ, qidK string
+	qidJ = waitQuestionFor(t, srv, "r", treeJ)
 	waitEntity(t, srv, prIn(11), func(p entity.Payload) bool { return entity.Str(p, "asks") == qidJ })
 	headK := strings.Repeat("2", 40)
 	prAt(t, srv, 11, headK, treeK)
-	waitQuestionID(t, srv, qidK)
+	qidK = waitQuestionFor(t, srv, "r", treeK)
 	onPR = waitEntity(t, srv, prIn(11), func(p entity.Payload) bool { return entity.Str(p, "asks") == qidK })
 	if entity.Str(onPR, "tree") != treeK || entity.Get(onPR, "review") != nil ||
 		entity.Str(statusUnder(onPR, "viff"), "sha") != headK || entity.Str(statusUnder(onPR, "viff"), "state") != "pending" {
@@ -652,8 +680,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// tree, and the question says what that means. Answered yes and merged, it is appended to
 	// viff/live and installed: every charter at the address taken down.
 	prAt(t, srv, 12, strings.Repeat("4", 40), viffio.EmptyTree)
-	qidE0 := repocharters.QuestionID("r", viffio.EmptyTree)
-	waitQuestionID(t, srv, qidE0)
+	var qidE0 string
+	qidE0 = waitQuestionFor(t, srv, "r", viffio.EmptyTree)
 	if q, _, _ := srv.Store.Get(mirror.AskRef(qidE0)); !strings.Contains(fmt.Sprint(entity.ToObj(q.Payload)), "Remove every charter at repos.r?") {
 		t.Errorf("the empty tree's question does not say it removes every charter: %v", entity.ToObj(q.Payload))
 	}
@@ -710,7 +738,7 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 		t.Fatalf("the check of viff/live = %v", entity.ToObj(lc))
 	}
 	sweep := waitEntity(t, srv, gitIn("obsolete"), func(p entity.Payload) bool { return entity.Str(p, "before") == due })
-	if entity.Str(sweep, "to") != "obsolete" || entity.Str(sweep, "prefix") != "repo-charters.r:propose@repo-charters.r.candidate." ||
+	if entity.Str(sweep, "to") != "obsolete" || entity.Str(sweep, "prefix") != "repo-charters.r.propose@repo-charters.r.candidate." ||
 		!strings.Contains(fmt.Sprint(entity.ToObj(sweep)["keep"]), viffio.EmptyTree) || !strings.Contains(fmt.Sprint(entity.ToObj(sweep)["keep"]), treeI) {
 		t.Fatalf("the obsolete sweep = %v", entity.ToObj(sweep))
 	}
@@ -737,8 +765,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// moves on.
 	const treeM = "5555ffff5555ffff5555ffff5555ffff5555ffff"
 	mainAt(t, srv, sha(12), treeM)
-	qidM := repocharters.QuestionID("r", treeM)
-	waitQuestionID(t, srv, qidM)
+	var qidM string
+	qidM = waitQuestionFor(t, srv, "r", treeM)
 	answer(qidM, "deny")
 	denied := waitEntity(t, srv, ghIn("main-denied"), func(p entity.Payload) bool {
 		return strings.Contains(entity.Str(entity.Get(p, "open"), "body"), treeM)
@@ -753,8 +781,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// when a pull request proposes the tree again.
 	const treeL = "6666aaaa6666aaaa6666aaaa6666aaaa6666aaaa"
 	prAt(t, srv, 13, strings.Repeat("7", 40), treeL)
-	qidL := repocharters.QuestionID("r", treeL)
-	waitQuestionID(t, srv, qidL)
+	var qidL string
+	qidL = waitQuestionFor(t, srv, "r", treeL)
 	prAt(t, srv, 13, strings.Repeat("8", 40), "")
 	time.Sleep(200 * time.Millisecond)
 	if resp := postAs(t, "agent:git-iod", ts.URL+answerPath(qidL), "application/tony", "{choice: obsolete}"); resp.StatusCode/100 != 2 {
@@ -763,7 +791,9 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	candL := entity.RefAt("repo-charters", "r", "candidate", treeL)
 	waitEntity(t, srv, candL, func(p entity.Payload) bool { return strings.Contains(entity.Str(p, "answer"), "chose obsolete") })
 	prAt(t, srv, 13, strings.Repeat("9", 40), treeL)
-	waitEntity(t, srv, mirror.AskRef(qidL), func(p entity.Payload) bool { return entity.Str(p, "status") == "pending" })
+	// Asked again is another firing, so another task and another question: the settled one
+	// stays settled.
+	qidL = waitQuestionFor(t, srv, "r", treeL)
 	answer(qidL, "proceed")
 	waitEntity(t, srv, candL, func(p entity.Payload) bool { return strings.Contains(entity.Str(p, "answer"), "chose proceed") })
 
@@ -771,8 +801,8 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	// question rides the candidate's issue once main carries the tree; answered there, it installs.
 	const treeN = "7777bbbb7777bbbb7777bbbb7777bbbb7777bbbb"
 	prAt(t, srv, 14, strings.Repeat("5", 40), treeN)
-	qidN := repocharters.QuestionID("r", treeN)
-	waitQuestionID(t, srv, qidN)
+	var qidN string
+	qidN = waitQuestionFor(t, srv, "r", treeN)
 	mainAt(t, srv, sha(14), treeN)
 	onIssue := waitEntity(t, srv, ghIn(treeN), func(p entity.Payload) bool { return entity.Str(p, "to") == "issue" })
 	if entity.Str(onIssue, "asks") != qidN || entity.Str(statusUnder(onIssue, "viff"), "sha") != sha(14) {

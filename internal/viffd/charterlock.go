@@ -126,7 +126,22 @@ func charterError(w http.ResponseWriter, msg string, code int) {
 	http.Error(w, msg, code)
 }
 
-// charterRefused is charterError for an error, with the code it is answered with (charterCode).
-func charterRefused(w http.ResponseWriter, err error) {
-	charterError(w, err.Error(), charterCode(err))
+// charterReleaseKey is where a handler's request carries the release of the charter lock it
+// holds.
+type charterReleaseKey struct{}
+
+// holding is r, carrying the release of the charter lock its handler holds.
+func holding(r *http.Request, release func()) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), charterReleaseKey{}, release))
+}
+
+// queued releases the charter lock r's handler holds, if it holds it. It is called once a
+// request stands on the queue and before its answer is waited for: the queue is what orders
+// requests from there, and the wait is the engine's pace, not an operation. Held through the
+// wait, the lock refused every request behind this one after charterLockWait, which under
+// load is every one of them.
+func queued(r *http.Request) {
+	if release, ok := r.Context().Value(charterReleaseKey{}).(func()); ok {
+		release()
+	}
 }

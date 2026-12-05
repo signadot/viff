@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -52,7 +53,7 @@ import (
 //   - IT CANNOT NAME `subject`. In an action the subject is settled and its fields are the useful
 //     thing to address by; in a condition the subject is what is being SELECTED, so there is no
 //     one entity to be about yet. Refused by name below rather than resolving to nothing.
-func (ev *Evaluator) conditionMatch(m match.Match, snap entity.Snapshot) (match.Match, error) {
+func conditionMatch(m match.Match, snap entity.Snapshot) (match.Match, error) {
 	pred := m.Predicate()
 	if pred == nil {
 		return m, nil
@@ -109,16 +110,6 @@ type Evaluator struct {
 	HoldingRule func(rule string) []string     // the suspensions holding the rule whole
 }
 
-// forgetFrom has a rule evaluated again at rev and after, and highest is the latest commit it
-// was evaluated at, 0 for none.
-func (ev *Evaluator) ForgetFrom(rule string, rev int64) {
-	ev.mu.Lock()
-	defer ev.mu.Unlock()
-	if s := ev.seen[rule]; s != nil {
-		s.forgetFrom(rev)
-	}
-}
-
 func (ev *Evaluator) Highest(rule string) int64 {
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
@@ -128,26 +119,30 @@ func (ev *Evaluator) Highest(rule string) int64 {
 	return 0
 }
 
-func (ev *Evaluator) Rises(t rules.Trigger, c entity.Commit) []entity.Ref {
-	if c.Rev <= 0 {
-		return nil // a synthesized commit with no revision cannot be asked "and as of when?"
-	}
-	// A RULE SUSPENDED WHOLE is skipped BEFORE firstSight records the commit, so the replay a
-	// lift opens at the head is admitted whether or not the lift wrote a commit. Placed after,
-	// the skip would burn the revision, and a re-arm whose seed lands at that same head — a
-	// scope's rules armed before its table loaded, a rule installed during a restore — would be
-	// refused and never evaluate its backlog. A suspension of some subjects is asked per subject below.
-	if held := ev.HoldingRule(t.Name); len(held) > 0 {
-		ev.Trace("%s: suspended (%s); not evaluated at rev %d", t.Name, strings.Join(held, ", "), c.Rev)
-		return nil
-	}
-	// One verdict per (trigger, commit). A trigger reading several subtrees is delivered the
-	// same commit once per subtree it watches, and the rule is a function of the commit — so
-	// without this it would reach the same verdict twice and fire twice for it.
-	first, late := ev.FirstSight(t.Name, c.Rev)
-	if !first {
-		return nil
-	}
+// Look is one rule's condition, asked of the store as the rule reads it. It keeps nothing: the
+// same question of the same commit has the same answer, whoever asks and when.
+type Look struct {
+	Rule rules.Trigger
+	// Book is the name the rule's bookkeeping stands under on a subject, @sys.charter.<Book>:
+	// a commit that changed nothing else the rule reads does not wake it.
+	Book string
+	// Store is the store as the rule reads it: what its owner may not read is not there.
+	Store entity.Store
+}
+
+// At is the subjects the rule's condition names at a commit: where its `on` rose there (it
+// holds at the commit and did not at the one before), its `when` holds there, those its subject
+// selects in the state at the commit and the commit is a cause for (woken). Every one of them
+// where its `on` rose there or the commit made the rule stand.
+//
+// whole says the commit is to be read as a change to everything the rule reads: the commit that
+// made the rule stand. Otherwise a commit that changed only the rule's own bookkeeping names
+// nobody. Whether the commit touches what the rule reads at all is the caller's to ask first
+// (rules.Trigger.Touches); At does not.
+//
+// An error is a commit that could not be read. It is not an answer of nobody.
+func (l Look) At(c entity.Commit, whole bool) ([]entity.Ref, error) {
+	t := l.Rule
 	// Scoped to what this rule reads. This bounds what crosses the wire and does NOT make the
 	// read cheaper: a read costs the log replay to that commit whatever path it names (see
 	// LogdStore.AsOf). The cost of evaluating per commit is the read itself.
@@ -155,22 +150,25 @@ func (ev *Evaluator) Rises(t rules.Trigger, c entity.Commit) []entity.Ref {
 	// AS THE RULE'S OWNER: the snapshot holds what the owner may read and nothing else, so a
 	// condition over what they may not read does not hold, and a subject they may not read is
 	// not selected.
-	store := ev.Reader(t.Name)
+	store := l.Store
+	if !whole && wroteOnlyBookkeeping(t, l.Book, c) {
+		return nil, nil // it wrote only bookkeeping, said by the commit itself: not a cause
+	}
+	if !whole && t.Condition.On == nil {
+		if subjects, ok, err := l.each(c); ok || err != nil {
+			return subjects, err
+		}
+	}
 	now, err := store.AsOf(c.Rev, match.Paths(reads)...)
 	if err != nil {
-		// NOT EVALUATED, AND NOT LOOKED AT AGAIN: the commit is marked seen above. It is
-		// kept on the rule so that its author, and whoever counts how often the store does
-		// not answer, can see a commit went by.
-		ev.Troubles.Unread(t.Name, c.Rev, err)
-		return nil
+		return nil, err
 	}
-	if ev.onlyOwnBookkeeping(t, c, store, match.Paths(reads), now) {
-		ev.Trace("%s: rev %d changed only its own bookkeeping; not a cause", t.Name, c.Rev)
-		return nil
+	if !whole && onlyOwnBookkeeping(t, l.Book, c, store, match.Paths(reads), now) {
+		return nil, nil // it changed only the rule's own bookkeeping: not a cause
 	}
 	if t.Condition.On != nil {
 		if ok, _ := t.Condition.On.Eval(now); !ok {
-			return nil // the cause does not hold here, so there is no edge to have risen
+			return nil, nil // the cause does not hold here, so there is no edge to have risen
 		}
 		// C-1 rather than "the value I last saw": logd revisions are monotonic but sparse, so
 		// this is the state as of the commit before C whether or not C-1 is itself a commit.
@@ -178,98 +176,155 @@ func (ev *Evaluator) Rises(t rules.Trigger, c entity.Commit) []entity.Ref {
 		// replayed commit (a catch-up, a restart) reach the same verdict as the live one.
 		before, err := store.AsOf(c.Rev-1, match.Paths(reads)...)
 		if err != nil {
-			ev.Troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading the commit before it, rev %d: %w", c.Rev-1, err))
-			return nil
+			return nil, fmt.Errorf("reading the commit before it, rev %d: %w", c.Rev-1, err)
 		}
 		if ok, _ := t.Condition.On.Eval(before); ok {
-			return nil // it already held: a level, not an edge
+			return nil, nil // it already held: a level, not an edge
 		}
 	}
 
 	if t.Condition.When != nil {
 		if ok, _ := t.Condition.When.Eval(now); !ok {
-			return nil // the condition does not hold at this commit
+			return nil, nil // the condition does not hold at this commit
 		}
 	}
 	// A condition that reads another entity is answered HERE, from the same snapshot the rest
 	// of the condition was evaluated against, so the selection and the guard are decisions about
 	// one world. Ordinary conditions carry no read and this costs a nil check. See condread.go.
-	subject, err := ev.conditionMatch(t.Condition.Subject, now)
+	subject, err := conditionMatch(t.Condition.Subject, now)
 	if err != nil {
-		ev.Troubles.Unread(t.Name, c.Rev, fmt.Errorf("reading what its condition reads: %w", err))
-		return nil
+		return nil, fmt.Errorf("reading what its condition reads: %w", err)
 	}
-	subjects := subject.Select(now)
-	if len(subjects) == 0 {
-		// SAID, NOT SKIPPED. "Selected nothing" is the ordinary answer at most commits and is
-		// also what a rule that never fires looks like from outside, and the two were
-		// indistinguishable: the trace showed a firing and every failure PAST selection, and
-		// went quiet exactly where a charter author's question is. Debug-level, so it costs a
-		// level check when nobody is listening.
-		ev.Trace("%s selected nothing at rev %d (subject %s)", t.Name, c.Rev,
-			match.SubjectAddr(t.Condition.Subject))
-		return nil
+	selected := subject.Select(now)
+	if whole || t.Condition.On != nil {
+		// The commit that made the rule stand, or an edge that rose: the cause is the rule's,
+		// and every subject it selects is named.
+		return selected, nil
 	}
-	if late {
-		// A LATE COMMIT IS ANSWERED AS OF NOW. It arrived after a newer one this rule was
-		// evaluated at, on another of its watches, so its snapshot is older than what the rule
-		// has already acted on: a latch written since stands in the store and not in it. Each
-		// subject it selects fires only if the rule still selects it, which is the check
-		// endFlight makes of a change deferred behind a firing, and for the same reason.
-		subjects = slices.DeleteFunc(subjects, func(subj entity.Ref) bool { return !ev.SelectsNow(t, subj) })
-		if len(subjects) == 0 {
-			ev.Trace("%s: late commit %d selects nothing now", t.Name, c.Rev)
-			return nil
-		}
-	}
-	ev.Trace("fire %s at rev %d (%d subject(s))", t.Name, c.Rev, len(subjects))
-	// The commit stands in for the change an older firing carried: it names WHERE this
-	// happened, which is what a gate's reason and a trace read. There is no cause entity to
-	// hand on — that is the point of the rule — so the action's references read the subject.
-	//
-	// The commit is also what the cycle throttle reads, per subject — see fireSubjects.
-	return subjects
+	return l.woken(c, selected, subject, match.Paths(reads)), nil
 }
 
-// firstSight reports whether this is the first time the trigger has been evaluated at rev, and
-// records it. A trigger reading several subtrees is delivered one commit once per subtree it
-// watches; the rule is a function of the commit, so the second delivery would reach the same
-// verdict and fire again for it.
-//
-// late says rev is below a commit the trigger has already been evaluated at. That is not a
-// replay. Each subtree a rule reads is its own watch, and the watches do not order their
-// deliveries against each other, so a commit to what the condition reads can arrive after the
-// rule's own write to its subject. That write, landing during the firing that made it, is
-// dropped (claimOrDefer); the earlier commit is then the only news the rule will get. The
-// caller answers a late commit against the store as it is now (see evaluate).
-//
-// What is remembered is bounded: the revisions within sightWindow of the newest. A delivery
-// older than that is taken for a replay.
-func (ev *Evaluator) FirstSight(name string, rev int64) (first, late bool) {
-	ev.mu.Lock()
-	defer ev.mu.Unlock()
-	if ev.seen == nil {
-		ev.seen = map[string]*sight{}
+// subjectAlone reports whether what the rule selects is decided by each subject's own state and
+// nothing else: no `when`, no read of another entity in its condition, and a subject that is a
+// pattern of names and wildcards, of one depth. Its pattern is answered with it. Such a rule is
+// asked about one subject by reading that subject.
+func subjectAlone(t rules.Trigger) (entity.Pattern, bool) {
+	m := t.Condition.Subject
+	if t.Condition.When != nil {
+		return entity.Pattern{}, false
 	}
-	s := ev.seen[name]
-	if s == nil {
-		s = &sight{at: map[int64]bool{}}
-		ev.seen[name] = s
+	if _, names := m.Names(); names {
+		return entity.Pattern{}, false
 	}
-	if s.at[rev] || rev <= s.high-sightWindow {
-		return false, false
-	}
-	s.at[rev] = true
-	if rev < s.high {
-		return true, true
-	}
-	s.high = rev
-	for r := range s.at {
-		if r <= s.high-sightWindow {
-			delete(s.at, r)
+	if pred := m.Predicate(); pred != nil {
+		if specs, err := refs.ReadTargets(pred); err != nil || len(specs) > 0 {
+			return entity.Pattern{}, false
 		}
 	}
-	return true, false
+	p, err := m.Pattern()
+	if err != nil || p.Depth() == 0 || len(p.Place()) == 0 {
+		return entity.Pattern{}, false
+	}
+	for _, seg := range p.Path {
+		if entity.PathIsDescend(seg) {
+			return entity.Pattern{}, false
+		}
+	}
+	return p, true
+}
+
+// selectsAlone reports whether a rule whose subject stands alone (subjectAlone) selects ref at
+// rev, by reading ref there and nothing else. The state read is answered with it.
+func (l Look) selectsAlone(rev int64, ref entity.Ref) (bool, entity.Snapshot, error) {
+	now, err := l.Store.AsOf(rev, ref.Segs())
+	if err != nil {
+		return false, nil, err
+	}
+	return slices.Contains(l.Rule.Condition.Subject.Select(now), ref), now, nil
+}
+
+// each is At for a rule with no `on` whose subject stands alone, at a commit that says which
+// subjects it changed: each of those is read, and named where the rule selects it there and
+// the commit changed more of it than the rule's own bookkeeping. A subject the commit did not
+// change reads what it read at the commit before, and is not asked about. So a commit that
+// changes one subject of a thousand costs a read of one, where it cost a read of them all.
+//
+// ok is false where it cannot be asked this way, and At asks as it does for every other rule.
+func (l Look) each(c entity.Commit) (subjects []entity.Ref, ok bool, err error) {
+	t := l.Rule
+	if c.Net() {
+		return nil, false, nil
+	}
+	p, alone := subjectAlone(t)
+	if !alone {
+		return nil, false, nil
+	}
+	changed, ok := c.ChangedAt(p.Depth(), p.Place())
+	if !ok {
+		return nil, false, nil
+	}
+	for _, ref := range changed {
+		if !p.MatchRef(ref) {
+			continue
+		}
+		selected, now, err := l.selectsAlone(c.Rev, ref)
+		if err != nil {
+			return nil, true, err
+		}
+		if !selected || onlyOwnBookkeeping(t, l.Book, c, l.Store, [][]string{ref.Segs()}, now) {
+			continue
+		}
+		subjects = append(subjects, ref)
+	}
+	sort.Slice(subjects, func(i, j int) bool { return subjects[i].String() < subjects[j].String() })
+	return subjects, true, nil
+}
+
+// woken is those of the subjects selected at a commit that the commit is a cause for: the
+// ones not selected at the commit before, and the ones the commit itself changed. A subject
+// selected before and after that the commit did not change reads what it read before, so its
+// firing would decide what the last one decided; it is not named.
+//
+// What a condition reads beside its subject is the same for every subject, since a condition
+// cannot name its subject (conditionMatch). Where what it read is the same at the commit and
+// the one before, all it does to one subject is select it or not, and that is compared here
+// subject by subject. Where it differs, every subject selected is named. Where the commit before cannot be read
+// or its condition answered, every subject selected is named, as before this was asked.
+func (l Look) woken(c entity.Commit, selected []entity.Ref, now match.Match, at [][]string) []entity.Ref {
+	if len(selected) == 0 {
+		return selected
+	}
+	t := l.Rule
+	before, err := l.Store.AsOf(c.Rev-1, at...)
+	if err != nil {
+		return selected
+	}
+	if t.Condition.When != nil {
+		if ok, _ := t.Condition.When.Eval(before); !ok {
+			return selected // its `when` came to hold at this commit, for every subject
+		}
+	}
+	subject, err := conditionMatch(t.Condition.Subject, before)
+	if err != nil {
+		return selected
+	}
+	if a, b := subject.Predicate(), now.Predicate(); (a == nil) != (b == nil) || (a != nil && !a.DeepEqual(b)) {
+		// What the condition reads of another entity changed at this commit. That is a
+		// change to what every subject is asked, and a firing may copy it: main moves again
+		// while a proposal stays stale, and the rule is to see the new tip.
+		return selected
+	}
+	was := map[string]bool{}
+	for _, ref := range subject.Select(before) {
+		was[strings.Join(ref.Segs(), "\x00")] = true
+	}
+	var out []entity.Ref
+	for _, ref := range selected {
+		if !was[strings.Join(ref.Segs(), "\x00")] || c.Changed(ref) {
+			out = append(out, ref)
+		}
+	}
+	return out
 }
 
 // sightWindow is how far below the newest commit a trigger has been evaluated at it still tells
@@ -285,73 +340,27 @@ type sight struct {
 	at   map[int64]bool
 }
 
-// forgetFrom unremembers every commit at or after rev, so a replay of them is evaluated again.
-func (s *sight) forgetFrom(rev int64) {
-	for r := range s.at {
-		if r >= rev {
-			delete(s.at, r)
-		}
+// Selects reports whether the rule's `when` holds and its subject selects this entity, in the
+// state at rev. It does not ask about `on`: that is an edge, and a subject does not stop being
+// selected because the edge that named it has passed.
+func (l Look) Selects(rev int64, subj entity.Ref) (bool, error) {
+	t := l.Rule
+	if p, alone := subjectAlone(t); alone && p.MatchRef(subj) {
+		selected, _, err := l.selectsAlone(rev, subj)
+		return selected, err
 	}
-	if s.high >= rev {
-		s.high = rev - 1
-	}
-}
-
-// stillSelects reports whether a trigger's subject predicate still picks this entity out of the
-// viff as it stands — the same question the dispatcher asks per commit, asked once at startup
-// against the current revision.
-//
-// It answers TRUE when it cannot tell (an unreadable store, a predicate whose read fails).
-// Leaving a question standing costs a stale docket entry; settling one wrongly takes a live
-// question away from the people it is in front of, and this is not the code that should be
-// deciding that on a guess.
-//
-// It asks about the SUBJECT alone, not the cause: a rule fired by an `on` edge may still select
-// its subject and never see that edge again. So a question this keeps is not a promise that
-// the rule will re-fire — only that nothing about the subject says it cannot.
-func (ev *Evaluator) StillSelects(t rules.Trigger, subj entity.Ref) bool {
-	// HEAD, not Rev, and this is the one call that makes a resume expensive. Rev SYNCS — it
-	// opens a watch on the root and is seeded with a read — and this runs once per question, so
-	// a viff instance coming back with a docket would pay that per question: the session budget, so a
-	// timeout rather than work.
-	//
-	// Head is the session's known commit (libctl's mark, raised by every answer that carries
-	// one), so it costs nothing and is the store's head rather than the last CHANGED commit —
-	// which is what "as of now" means here. It can lag an idle store by a heartbeat; a resume
-	// is not that, and this function already errs toward keeping a question when it cannot tell.
-	now, err := ev.Reader(t.Name).AsOf(ev.Store.Head(), match.Paths(t.Reads())...)
+	now, err := l.Store.AsOf(rev, match.Paths(t.Reads())...)
 	if err != nil {
-		return true
-	}
-	m, err := ev.conditionMatch(t.Condition.Subject, now)
-	if err != nil {
-		return true
-	}
-	for _, r := range m.Select(now) {
-		if r == subj {
-			return true
-		}
-	}
-	return false
-}
-
-// selectsNow is stillSelects for a firing about to happen: whether the rule's `when` holds and its
-// subject picks this entity out of the viff instance as it stands. It answers FALSE when it cannot tell,
-// where stillSelects answers true: here the cost of a wrong yes is an action applied, and the
-// next commit that touches what the rule reads asks again.
-func (ev *Evaluator) SelectsNow(t rules.Trigger, subj entity.Ref) bool {
-	now, err := ev.Reader(t.Name).AsOf(ev.Store.Head(), match.Paths(t.Reads())...)
-	if err != nil {
-		return false
+		return false, err
 	}
 	if t.Condition.When != nil {
 		if ok, _ := t.Condition.When.Eval(now); !ok {
-			return false
+			return false, nil
 		}
 	}
-	m, err := ev.conditionMatch(t.Condition.Subject, now)
+	m, err := conditionMatch(t.Condition.Subject, now)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return slices.Contains(m.Select(now), subj)
+	return slices.Contains(m.Select(now), subj), nil
 }

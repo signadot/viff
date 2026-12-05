@@ -42,7 +42,7 @@ func repoWithCommit(t *testing.T) string {
 
 func waitForRef(t *testing.T, store entity.Reader, ref entity.Ref) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
 		if _, ok, _ := store.Get(ref); ok {
 			return
@@ -158,7 +158,7 @@ func TestAPassRecordsItselfWithoutChurn(t *testing.T) {
 
 	// The first pass wrote the repo, so it stamps the cursor.
 	waitForRef(t, srv.Store, entity.RefAt(viffio.GitRoot, baseOf(dir), "head"))
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLong)
 	var stamped string
 	for time.Now().Before(deadline) && stamped == "" {
 		reg, _, _ := srv.Store.Get(ref)

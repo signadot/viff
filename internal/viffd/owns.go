@@ -3,11 +3,8 @@ package viffd
 import (
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 
-	"go.viff.dev/viff/internal/trigger"
-	"go.viff.dev/viff/internal/trigger/suspend"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
@@ -23,59 +20,6 @@ import (
 // write in a scope reaches the scope's own and is REFUSED at anything inherited, naming the
 // scope that holds it, rather than passed through to baseline's live thing or copied into a
 // record nothing waits on. Baseline is the unnamed scope, and the rule reads the same from it.
-
-// flowEngines is every engine whose live work a request in scope may see and steer: baseline's
-// and every package's for the unnamed scope, since a package's charter runs in an engine of its
-// own on baseline's behalf (restorePackages); a named scope's alone otherwise, since a scope is
-// an engine over its own overlay and holds only what it started. A scope nobody has opened has
-// no engine and yields none — a listing or a steer never brings one into being.
-//
-// One function under both the listing and the acts (flows.go), so that the tasks `viff flow`
-// prints are exactly the ones `viff flow say` and `viff flow suspend` can reach.
-func (s *Server) flowEngines(scope string) []*trigger.Engine {
-	if scope != "" {
-		if eng := s.engFor(scope); eng != nil {
-			return []*trigger.Engine{eng}
-		}
-		return nil
-	}
-	return append([]*trigger.Engine{s.Eng}, s.packageEngines()...)
-}
-
-// scopeEngines is every named scope's engine, by name — the scopes that are open, as
-// against the packages packageEngines lists from the same map.
-func (s *Server) scopeEngines() map[string]*trigger.Engine {
-	s.scopeMu.Lock()
-	defer s.scopeMu.Unlock()
-	out := map[string]*trigger.Engine{}
-	for key, se := range s.scopeEngs {
-		if !strings.HasPrefix(key, "at:") {
-			out[key] = se.eng
-		}
-	}
-	return out
-}
-
-// flowHolders is the scopes with live work the selection names, other than the one asked:
-// "" for baseline (its packages included), else the scope's name. What a refusal names.
-func (s *Server) flowHolders(asked string, sel suspend.Suspension) []string {
-	var out []string
-	if asked != "" {
-		for _, eng := range s.flowEngines("") {
-			if len(eng.SelectFlow(sel)) > 0 {
-				out = append(out, "")
-				break
-			}
-		}
-	}
-	for name, eng := range s.scopeEngines() {
-		if name != asked && len(eng.SelectFlow(sel)) > 0 {
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
 
 // scopeOf says which scope holds a program record — a task's, a question's: "" for baseline,
 // else the name of the scope whose overlay has it — and whether any does. Asked from a scope,
@@ -102,16 +46,6 @@ func (s *Server) scopeOf(ref entity.Ref, asked string) (holder string, found boo
 			return asked, true, nil
 		}
 	}
-	for name := range s.scopeEngines() {
-		if name == asked {
-			continue
-		}
-		if _, ok, err := s.Store.Scope(name).Get(ref); err != nil {
-			return "", false, err
-		} else if ok {
-			return name, true, nil
-		}
-	}
 	return "", false, nil
 }
 
@@ -125,16 +59,6 @@ func (s *Server) taskScope(id, asked string) (holder string, found bool, err err
 	}
 	if sc, ok := s.hostedScope(id); ok {
 		return sc, true, nil
-	}
-	for _, eng := range s.flowEngines("") {
-		if _, ok := eng.Live(id); ok {
-			return "", true, nil
-		}
-	}
-	for name, eng := range s.scopeEngines() {
-		if _, ok := eng.Live(id); ok {
-			return name, true, nil
-		}
 	}
 	return "", false, nil
 }
@@ -157,50 +81,6 @@ func (s *Server) questionScope(id, asked string) (holder string, found bool, err
 		}
 	}
 	return "", false, nil
-}
-
-// charterHolders is the scopes, other than the one asked, whose charter carries a rule or a
-// level by this name — "" for baseline, its packages included. A rule is held by the engine
-// that Knows it (installed or held for its stratum), which is the engine that would run it;
-// the store is not asked, since a scoped read sees baseline's records through the overlay.
-func (s *Server) charterHolders(asked, name string) []string {
-	holds := func(eng *trigger.Engine) bool {
-		if eng.Knows(name) {
-			return true
-		}
-		_, ok := eng.Stratum(name)
-		return ok
-	}
-	var out []string
-	if asked != "" {
-		for _, eng := range s.flowEngines("") {
-			if holds(eng) {
-				out = append(out, "")
-				break
-			}
-		}
-	}
-	for scope, eng := range s.scopeEngines() {
-		if scope != asked && holds(eng) {
-			out = append(out, scope)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// charterNotHere answers a removal that found nothing to remove in the asking scope's
-// charter: refused naming the scope whose charter holds the name, or not found when none
-// does. A scope's removal of an inherited rule is a write to baseline's charter made from a
-// scope, and baseline's removal of a scope's rule is the same the other way; neither is
-// "no such rule", which is true of the asking engine and false of the viff.
-func (s *Server) charterNotHere(w http.ResponseWriter, r *http.Request, name string, notFound func()) {
-	asked := r.URL.Query().Get("scope")
-	if holders := s.charterHolders(asked, name); len(holders) > 0 {
-		inherited(w, r, "the rule or level "+name, asked, holders)
-		return
-	}
-	notFound()
 }
 
 // ownHere is the check every control write makes first: that what it addresses is the

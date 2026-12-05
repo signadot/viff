@@ -19,7 +19,8 @@ import (
 // foreign and the ones that offer no such option alone, and a sweep for an instant already swept
 // asks nothing.
 func TestTheGitOutHalfSettlesQuestionsNothingProposes(t *testing.T) {
-	const prefix = "repo-charters:propose@repo-charters.r.candidate."
+	// The ids are a rule's task's: the firing follows the subject, and the key is read up to it.
+	const prefix = "repo-charters.r.propose@repo-charters.r.candidate."
 	var mu sync.Mutex
 	var answered []string
 	lists := 0
@@ -30,10 +31,10 @@ func TestTheGitOutHalfSettlesQuestionsNothingProposes(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/asks" && r.URL.Query().Get("waiting") == "me":
 			lists++
 			w.Header().Set("Content-Type", "application/tony")
-			io.WriteString(w, `- {id: "`+prefix+`kept~1", posedAt: "2026-10-04T20:00:00Z", options: [{id: proceed}, {id: deny}, {id: obsolete}]}
-- {id: "`+prefix+`gone~1", posedAt: "2026-10-04T20:00:00Z", options: [{id: proceed}, {id: deny}, {id: obsolete}]}
-- {id: "`+prefix+`late~1", posedAt: "2026-10-04T21:00:05Z", options: [{id: proceed}, {id: deny}, {id: obsolete}]}
-- {id: "`+prefix+`plain~1", posedAt: "2026-10-04T20:00:00Z", options: [{id: proceed}, {id: deny}]}
+			io.WriteString(w, `- {id: "`+prefix+`kept@2.17~1", posedAt: "2026-10-04T20:00:00Z", options: [{id: proceed}, {id: deny}, {id: obsolete}]}
+- {id: "`+prefix+`gone@2.17~1", posedAt: "2026-10-04T20:00:00Z", options: [{id: proceed}, {id: deny}, {id: obsolete}]}
+- {id: "`+prefix+`late@2.17~1", posedAt: "2026-10-04T21:00:05Z", options: [{id: proceed}, {id: deny}, {id: obsolete}]}
+- {id: "`+prefix+`plain@2.17~1", posedAt: "2026-10-04T20:00:00Z", options: [{id: proceed}, {id: deny}]}
 - {id: "other:ask@x~1", posedAt: "2026-10-04T20:00:00Z", options: [{id: obsolete}]}
 `)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/answer"):
@@ -65,8 +66,8 @@ func TestTheGitOutHalfSettlesQuestionsNothingProposes(t *testing.T) {
 	if len(answered) != 1 || !strings.Contains(answered[0], "gone") {
 		t.Fatalf("answered %v, want only the question about gone", answered)
 	}
-	if got := st["obsoleted"]; got == nil || !strings.Contains(strings.Join(got.([]string), ","), "gone~1") {
-		t.Errorf("status %v, want gone~1 obsoleted", st)
+	if got := st["obsoleted"]; got == nil || !strings.Contains(strings.Join(got.([]string), ","), "gone@2.17~1") {
+		t.Errorf("status %v, want the question about gone obsoleted", st)
 	}
 	in.Status = st.Payload()
 	if _, err := sink.Deliver(context.Background(), in); err != nil {

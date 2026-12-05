@@ -150,9 +150,8 @@ stops a task that nobody has asked about for that long, and ends it `failed`,
 `orphaned: true`. A viff instance that comes back later attaches again all the same, and what it
 reads is that end.
 
-The reconcile reads baseline's tasks. A task that a rule in a [scope](glossary.md#scope) started
-is resumed the same way when the scope's engine is made. A task run by hand in a scope is not:
-its record keeps the status it had.
+The reconcile reads baseline's tasks. A task run by hand in a [scope](glossary.md#scope) is
+not resumed: its record keeps the status it had.
 
 An open question follows the task that asks it.
 
@@ -283,7 +282,7 @@ Every event carries a timestamp and a cursor. The cursor is per task, gapless an
 is a plain sequence number that the runner assigns, and it need not be a global logd commit.
 
 ```json
-{ "cursor": 42, "task": "review@demo.pr.1", "at": "…",
+{ "cursor": 42, "task": "review@demo.pr.1@12.4480", "at": "…",
   "kind": "exec", "tool": "run_tests", "text": "2 failed" }
 ```
 

@@ -18,7 +18,7 @@ import (
 // waitValue waits for a field of a record to hold a value.
 func waitValue(t *testing.T, srv *Server, ref entity.Ref, field, want string) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(ref); ok && entity.Str(e.Payload, field) == want {
 			return

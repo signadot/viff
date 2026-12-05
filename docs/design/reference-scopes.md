@@ -2,13 +2,16 @@
 
 The reasons behind [Scopes](../reference/scopes.md). They are for somebody changing viff; the page itself says what viff does.
 
-## A scope does not run the rules of baseline
+## No charter runs in a scope
 
-Whether a scope should inherit the program of baseline is open. The reason is cost, and not
-taste. A scoped subtree watch starts with the entities that the scope inherits. So installing
-the charter of baseline into a scope would replay all of it over everything that the scope can
-see. It would do this privately, for each connected developer. Then it would fire again in
-every scope, on every change to baseline.
+One queue takes the requests that change a charter, and one reconciler carries the firings,
+both for the root store. What a scope would be to either is not designed. So a charter command
+about a scope is refused, and changes nothing. A refusal is better than a charter that
+installs and never runs.
+
+Running the rules of baseline in every scope has a cost of its own. Each rule would look at
+everything the scope can see, privately, for each connected developer. Then it would fire again
+in every scope, on every change to baseline.
 
 ## A write to an inherited object is refused
 

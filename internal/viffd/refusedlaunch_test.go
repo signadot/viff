@@ -44,7 +44,7 @@ func TestALaunchTheEngineRefusedIsAFailedTaskOnRecord(t *testing.T) {
 	entitytest.Set(t, srv.Store, subject, entity.Obj{"stage": "open", "changes": entity.Obj{"a": 1}}.Payload())
 
 	rec := taskFor(t, srv, "develop", subject.String())
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for entity.Str(rec.Payload, "status") != "failed" {
 		select {
 		case <-deadline:
@@ -67,7 +67,7 @@ func TestALaunchTheEngineRefusedIsAFailedTaskOnRecord(t *testing.T) {
 
 func waitSubjectField(t *testing.T, srv *Server, ref entity.Ref, field, want string) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		if e, ok, _ := srv.Store.Get(ref); ok && entity.Str(e.Payload, field) == want {
 			return

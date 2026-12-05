@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/signadot/tony-format/go-tony"
@@ -146,5 +148,126 @@ func TestAWriteOfTheSameValueIsNoChange(t *testing.T) {
 	if changes := changesOf(t, `demo: pr: "1": {stage: open}`,
 		`demo: pr: "1": stage: open`, `demo.pr.*`); len(changes) != 0 {
 		t.Fatalf("reported %v, want nothing — the node holds what it held", changes)
+	}
+}
+
+// A REPLACEMENT ABOVE WHAT A READER MAY SEE still touches what it put beneath that they may: the
+// first record under a place a reader holds only parts of is written as the whole place. A
+// reader who may see nothing it put there is not touched, and neither is one for whom the
+// replacement put a scalar.
+func TestAReplacementAboveIsTouchedWhereTheReaderSeesBeneathIt(t *testing.T) {
+	kp, err := kpath.Parse(`asks.*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	place, err := kpath.Parse(`asks`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := func(ref Ref) bool { return ref == RefAt("asks", "mine") }
+	nothing := func(Ref) bool { return false }
+	for _, c := range []struct {
+		what, delta string
+		keep        func(Ref) bool
+		want        bool
+	}{
+		{"the place replaced, holding one the reader sees", `asks: !replace {mine: {q: 1}, theirs: {q: 2}}`, mine, true},
+		{"the place replaced, holding none the reader sees", `asks: !replace {theirs: {q: 2}}`, mine, false},
+		{"the place replaced, and the reader sees nothing", `asks: !replace {mine: {q: 1}}`, nothing, false},
+		{"the place replaced by a scalar", `asks: 3`, mine, false},
+		{"the place removed", `asks: !delete null`, mine, false},
+		{"a merge, holding one the reader sees", `asks: {mine: {q: 1}}`, mine, true},
+		{"a merge, holding none the reader sees", `asks: {theirs: {q: 1}}`, mine, false},
+	} {
+		commit := Commit{Rev: 7, delta: doc(t, c.delta)}.Only(c.keep)
+		if got := commit.Touches(kp); got != c.want {
+			t.Errorf("%s: touches = %v, want %v", c.what, got, c.want)
+		}
+		// And for a pattern that ends at the place, reaching everything beneath it.
+		if got := commit.Touches(place); got != c.want {
+			t.Errorf("%s, asked of the place: touches = %v, want %v", c.what, got, c.want)
+		}
+	}
+}
+
+// A commit with part of what it wrote left out touches what the rest touches: a mark placed
+// beside other writes is told from those writes, and a place written whole is not divided.
+func TestACommitWithoutSomeOfWhatItWroteTouchesTheRest(t *testing.T) {
+	marks := func(segs []string) bool { return len(segs) > 1 && segs[len(segs)-1] == "made" }
+	pr, err := kpath.Parse(`demo.pr.*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, delta string
+		want        bool // whether the rest touches demo.pr.*
+	}{
+		{"a mark alone", `demo: {pr: {"1": {made: {a: {}}}}}`, false},
+		{"a mark removed", `demo: {pr: {"1": {made: !delete null}}}`, false},
+		{"a mark beside a record elsewhere", `{demo: {pr: {"1": {made: {a: {}}}}}, firing: {x: {at: 3}}}`, false},
+		{"a mark beside a field of the same subject", `demo: {pr: {"1": {made: {a: {}}, stage: seen}}}`, true},
+		{"a mark on one subject and a field on another", `demo: {pr: {"1": {made: {a: {}}}, "2": {stage: seen}}}`, true},
+		{"the subject written whole, marks and all", `demo: {pr: {"1": !replace {made: {a: {}}, stage: new}}}`, true},
+		{"the place above removed", `demo: !delete null`, true},
+		{"no mark at all", `demo: {pr: {"1": {stage: seen}}}`, true},
+	} {
+		commit := Commit{Rev: 7, delta: doc(t, c.delta)}
+		rest, ok := commit.Without(marks)
+		if !ok {
+			t.Fatalf("%s: a commit with a delta was not divided", c.what)
+		}
+		if got := rest.Touches(pr); got != c.want {
+			t.Errorf("%s: the rest touches demo.pr.* = %v, want %v", c.what, got, c.want)
+		}
+		if !commit.Touches(pr) && c.want {
+			t.Errorf("%s: the commit whole does not touch demo.pr.*", c.what)
+		}
+	}
+	if _, ok := (Commit{Rev: 7}).Without(marks); ok {
+		t.Error("a commit with no delta was divided")
+	}
+}
+
+// ChangedAt names the nodes at a depth that a commit changed, under where a pattern is
+// anchored, and says where it cannot: a place replaced or removed above that depth.
+func TestTheNodesACommitChangedAtADepth(t *testing.T) {
+	names := func(refs []Ref) string {
+		var out []string
+		for _, r := range refs {
+			out = append(out, r.String())
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+	for _, c := range []struct {
+		delta string
+		want  string
+		ok    bool
+	}{
+		// a field of one node, a node whole, and a place the pattern is not anchored at
+		{`{demo: {pr: {"1": {stage: new}, "2": !replace {stage: done}}, flag: {go: {up: true}}}, other: {pr: {"9": {a: 1}}}}`, `demo.pr."1" demo.pr."2"`, true},
+		// a node removed is a node changed
+		{`demo: pr: {"3": !delete null}`, `demo.pr."3"`, true},
+		// beneath the depth: the node above it changed
+		{`demo: pr: {"1": {"@sys": {charter: {x: {made: {y: 1}}}}}}`, `demo.pr."1"`, true},
+		// nothing under the place
+		{`other: thing: {"1": {a: 1}}`, ``, true},
+		// the place replaced, or removed, or what holds it: every node changed and none named
+		{`demo: pr: !replace {"1": {stage: new}}`, ``, false},
+		{`demo: !delete null`, ``, false},
+		{`demo: 3`, ``, false},
+	} {
+		got, ok := Commit{}.WithDelta(doc(t, c.delta)).ChangedAt(3, []string{"demo", "pr"})
+		if ok != c.ok || names(got) != c.want {
+			t.Errorf("%s: %q ok=%v, want %q ok=%v", c.delta, names(got), ok, c.want, c.ok)
+		}
+	}
+	// What the reader may not see is left out; a commit with no delta cannot say.
+	seen := Commit{}.WithDelta(doc(t, `demo: pr: {"1": {a: 1}, "2": {a: 1}}`)).Only(func(r Ref) bool { return r.String() != `demo.pr."2"` })
+	if got, ok := seen.ChangedAt(3, []string{"demo", "pr"}); !ok || names(got) != `demo.pr."1"` {
+		t.Errorf("with one hidden: %q ok=%v", names(got), ok)
+	}
+	if _, ok := (Commit{}).ChangedAt(3, []string{"demo", "pr"}); ok {
+		t.Error("a commit with no delta says which nodes it changed")
 	}
 }

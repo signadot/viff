@@ -93,7 +93,7 @@ func TestTheGateCharterAsksEachPersonAQuestionWaitsOn(t *testing.T) {
 	}()
 
 	var asked map[string]entity.Obj
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		asked = asksIn(t, srv)
 		if len(asked) >= 2 {
@@ -140,7 +140,7 @@ func TestTheGateCharterAsksWhomAPersonsAskNames(t *testing.T) {
 	id := askID(t, ask(t, "user:victor@example.com", ts.URL,
 		`{name: land, question: "Merge viff/ask?", to: [ana@example.com]}`))
 	var asked map[string]entity.Obj
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for len(asked) == 0 {
 		select {
 		case <-deadline:
@@ -188,7 +188,7 @@ func TestTheGateCharterLeavesSettledQuestionsAlone(t *testing.T) {
 	waitPending(t, srv, id)
 
 	var before int
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for before == 0 {
 		select {
 		case <-deadline:
@@ -260,7 +260,7 @@ func TestTheGateCharterPutsALabelledAskToItsChannel(t *testing.T) {
 
 	want := map[string]bool{"mirror.trigger.train-run.merge~1": true, "mirror.trigger.train-run.merge~2": true}
 	var got []entity.Obj
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for len(got) < 2 {
 		select {
 		case <-deadline:
@@ -298,7 +298,7 @@ func TestAPersonsAskLabelledForAChannelIsStillDMd(t *testing.T) {
 	id := askID(t, ask(t, "user:victor@example.com", ts.URL,
 		`{name: land, question: "Merge?", to: [ana@example.com], labels: {slack: C123}}`))
 	var got []entity.Obj
-	for deadline := time.Now().Add(10 * time.Second); len(got) == 0; got = messagesTo(t, srv) {
+	for deadline := time.Now().Add(waitLong); len(got) == 0; got = messagesTo(t, srv) {
 		if time.Now().After(deadline) {
 			t.Fatal("the charter said nothing about victor's ask")
 		}
@@ -404,7 +404,7 @@ func systemGated(t *testing.T) (*Server, *httptest.Server) {
 // at least one.
 func messagesAbout(t *testing.T, srv *Server, id string) []entity.Obj {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(waitLong)
 	for {
 		var out []entity.Obj
 		if e, ok, err := srv.Store.Get(entity.RefAt("demo", "out")); err == nil && ok {
