@@ -51,6 +51,12 @@ var Budget = 30 * time.Second
 // taking as one question, before each is asked alone.
 var TogetherBudget = 10 * time.Second
 
+// Seed seeds the random choices of each search the engine makes (reach's
+// iic.Options.Seed). Every question is searched from it afresh: how one is
+// searched, and so how long it takes, depends on its circuit and the seed
+// alone, not on what was asked before it.
+var Seed = iic.DefaultSeed
+
 // TraceBudget is how long the bounded checker has to find the way to what
 // IIC has said can be reached: no longer a question of whether, only of how.
 var TraceBudget = 5 * time.Minute
@@ -119,6 +125,7 @@ func (sys *System[S]) reach(claim string, bad z.Lit) Verdict[S] {
 	} else {
 		mc := iic.New(trans, tr(bad))
 		mc.Options().Duration = Budget
+		mc.Options().Seed = Seed
 		switch mc.Try() {
 		case -1:
 			v.Holds, v.Known = true, true
