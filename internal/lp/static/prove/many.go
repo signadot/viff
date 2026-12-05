@@ -166,6 +166,7 @@ func Many[S comparable](prog *load.Program, m lp.Model[S], n int) (latches int, 
 		began := time.Now()
 		mc := iic.New(s.Copy(), bad)
 		mc.Options().Duration = Budget
+		mc.Options().Seed = Seed
 		v := ManyVerdict{Claim: st.Name}
 		switch mc.Try() {
 		case -1:

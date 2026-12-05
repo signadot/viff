@@ -80,10 +80,10 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
 - **Unmodelled**: the chain bound's refusal at the gate (that removal is unmarked).
 - **Trusted**: the decoding in `view()`, the store, `Shape.Next`. A mark with no derives is
   read as "derives nothing" (`Bare`).
-- **Timing**: reach's `iic` draws on the global `math/rand`, which Go since 1.20 seeds per
-  process. The proof test fixes it (`//go:debug randautoseed=0`, `randseednop=0`, and
-  `rand.Seed` before each proof). An issue for go-air/reach is drafted, not filed: see
-  "Loose ends".
+- **Timing**: reach's `iic` drew on the global `math/rand`, so a question's search depended on
+  every question asked before it: an edit to the engine could turn a 3s question into one that
+  ran out 60s. Fixed in reach v0.1.6 (go-air/reach#7): each checker has its own source, seeded
+  from `prove.Seed`. `LP_SEED` sets it.
 
 ## Things that bite
 
@@ -126,8 +126,5 @@ Nothing is started. Marking `Ask`, and so the run-time walk check, waits on this
 - `make check-layers` has not been run (`pkg/entity` now imports `internal/lp`).
 - The model's wrong-design check takes 130s.
 - The prover's encoding alternates between two near-identical circuits for some questions.
-- gini's AIGER writer and reader did not round-trip these circuits, so there is no standalone
-  reproducer for the reach issue.
-- The reach issue draft is at `~/Dev/scratch/viff-overnight-logs/reach-issue.md`. The earlier
-  `PLAN.md` is in the session scratchpad, which a reboot can clear:
+- The earlier `PLAN.md` is in the session scratchpad, which a reboot can clear:
   `/private/tmp/claude-501/-Users-scott-Dev-scratch-proofex/73019f49-341d-40da-a552-b9effca1d8c0/scratchpad/`

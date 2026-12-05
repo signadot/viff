@@ -1,15 +1,7 @@
-// reach's search is random, from math/rand's global source. The lines below let that source be
-// seeded, and each proof seeds it before it starts (proved): so a proof takes the same time and
-// comes out the same from run to run, whichever proofs ran before it.
-//
-//go:debug randautoseed=0
-//go:debug randseednop=0
-
 // Package viffproof points the prover at viff's own marked code.
 package viffproof
 
 import (
-	"math/rand"
 	"os"
 	"strconv"
 	"strings"
@@ -37,11 +29,12 @@ func steps() string {
 }
 
 func proved(t *testing.T, fn string) {
-	seed := int64(1)
+	// reach searches each question from prove.Seed: a proof is searched the same way from run
+	// to run, whichever proofs ran before it. LP_SEED tries another.
 	if v := os.Getenv("LP_SEED"); v != "" {
-		seed, _ = strconv.ParseInt(v, 10, 64)
+		defer func(s int64) { prove.Seed = s }(prove.Seed)
+		prove.Seed, _ = strconv.ParseInt(v, 10, 64)
 	}
-	rand.Seed(seed) //nolint:staticcheck // the global source is the one reach draws on
 	began := time.Now()
 	prog, err := load.Load("../../../..", "proof", "./internal/trigger/design/kind/", "./internal/trigger/obligation/")
 	if err != nil {
