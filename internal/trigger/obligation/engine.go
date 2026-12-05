@@ -548,6 +548,11 @@ func (e *Engine) take(commit int64) (took, whole bool, err error) {
 			}
 		}
 		if wrote {
+			// The cursor as read, behind this commit. It is not written here, and with one
+			// engine nothing moves it meanwhile. With two, the other may have taken this
+			// commit, passed it, and seen a firing give up its hold with what it said was
+			// taken: the hold then reads as never taken, and only the cursor says otherwise.
+			t.require(entity.Require{At: cursorRef.At(), Pattern: entity.Obj{"at": cursor}.Payload()})
 			committed, _, err := t.commit(e.System)
 			if err != nil || !committed {
 				// A hold or a cancel mark changed under it: the commit is looked at again.

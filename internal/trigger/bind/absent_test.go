@@ -170,3 +170,32 @@ action:
 		t.Errorf("with a store that does not answer: %q, err %v, told %d times; want an error and nobody told", names(got), err, told)
 	}
 }
+
+// What a condition reads of another entity changes, and a subject is selected before and after:
+// the subject is named, since what it is asked changed and its firing may copy what was read.
+// A proposal behind main is behind it again when main moves again.
+func TestAChangeToWhatAConditionReadsNamesEverySubjectSelected(t *testing.T) {
+	w := newCharterWorld(t)
+	r := &Rules{System: w.system}
+	w.write(ana, "demo.head", "{sha: aaa}")
+	w.write(ana, "demo.pr.1", "{sha: zzz}")
+	w.write(ana, "demo.pr.2", "{sha: bbb}")
+	n, _ := w.apply(map[string]string{"behind": `condition:
+  subject:
+    path: "demo.pr.*"
+    value: !not {sha: !get-path {at: "demo.head", path: sha}}
+action:
+  patch: {seen: true}
+`})
+	rev := queue.Rev{At: "demo", Rule: "behind", N: n}
+	// main moves: one proposal is behind it still, and the other no longer is.
+	c := w.write(ana, "demo.head", "{sha: bbb}")
+	if got, err := r.Matched(rev, c); err != nil || names(got) != "demo.pr.1" {
+		t.Fatalf("when what the condition reads changed: %q, %v; want demo.pr.1", names(got), err)
+	}
+	// A commit to something of demo.head's that the condition does not read names nobody.
+	c = w.write(ana, "demo.head", "{sha: bbb, note: x}")
+	if got, err := r.Matched(rev, c); err != nil || names(got) != "" {
+		t.Fatalf("when what the condition reads is the same: %q, %v; want nobody", names(got), err)
+	}
+}
