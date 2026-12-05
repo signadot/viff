@@ -1857,44 +1857,89 @@ func (e *Engine) Repose(id string) (bool, error) {
 // asked to cancel, and where it has not ended within the cancel's time limit, or nothing can
 // work it any more, the system writes its end.
 func (e *Engine) EndCancelled(id string) (bool, error) {
+	did := false
+	for {
+		ended, err := e.endCancelled(id)
+		if err != nil || !ended {
+			return did, err
+		}
+		did = true
+	}
+}
+
+// endCancelled ends one outside record of a record under a cancelled revision, read now: its
+// first where that is open (the model's EndCancelled), else another of its gate's asks
+// (EndCancelledRest, or EndCancelledRestLast where no other of them is left open).
+func (e *Engine) endCancelled(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || !v.cancelled {
+	if err != nil {
 		return false, err
 	}
-	did := false
-	for i, st := range v.out {
-		if !st.Out.live() {
-			continue
+	if !v.stands(ok) || !v.isCancelled() {
+		return false, nil
+	}
+	if v.open() {
+		sp := kind.EndCancelled.Begin(v.k)
+		ended, err := e.endOutside(v, 0)
+		if err != nil || !ended {
+			sp.Cancel()
+			return false, err
 		}
-		out := v.r.Outside[i]
-		if v.r.At == Gate {
-			t := &tx{}
-			t.require(st.AsRead)
-			t.put(e.Asks.Withdraw(out, false))
-			if ok, err := e.commit(t); err != nil {
-				return did, err
-			} else if ok {
-				did = true
-			}
-			continue
+		kind.Outside.Set(v.k, kind.EndedCancelled)
+		sp.End()
+		return true, nil
+	}
+	if !v.restOpen() {
+		return false, nil
+	}
+	i, last := v.firstRest(Out.open)
+	if last {
+		sp := kind.EndCancelledRestLast.Begin(v.k)
+		ended, err := e.endOutside(v, i)
+		if err != nil || !ended {
+			sp.Cancel()
+			return false, err
 		}
-		if st.Out == InHand {
-			// A runner that cannot be told to cancel is no reason to wait on it for good:
-			// the time limit runs from the first asking, heard or not.
-			asked := e.Tasks.Cancel(out)
-			overdue, err := e.Tasks.Overdue(out)
-			if err != nil || !overdue {
-				return did, errors.Join(asked, err)
-			}
-		}
-		// Created and never taken, or overdue: the end is the system's to write.
-		if _, landed, err := mirror.WriteEnd(e.System, out, st.run, entity.Obj{"status": string(task.Cancelled), "err": "its rule revision was cancelled"}.Payload()); err != nil {
-			return did, err
-		} else if landed {
-			did = true
+		kind.ROpen.Set(v.k, false)
+		kind.RCanc.Set(v.k, true)
+		sp.End()
+		return true, nil
+	}
+	sp := kind.EndCancelledRest.Begin(v.k)
+	ended, err := e.endOutside(v, i)
+	if err != nil || !ended {
+		sp.Cancel()
+		return false, err
+	}
+	kind.RCanc.Set(v.k, true)
+	sp.End()
+	return true, nil
+}
+
+// endOutside is the system's end of the record's i'th outside record, which is open, under a
+// cancelled revision. An ask is withdrawn for good, on condition that it is as it was read. A
+// task in hand is asked to cancel, and is the system's to end only once it has not ended
+// within the cancel's time limit, or nothing can work it any more; one created and never
+// taken is the system's to end at once.
+func (e *Engine) endOutside(v *view, i int) (bool, error) {
+	st, out := v.out[i], v.r.Outside[i]
+	if v.r.At == Gate {
+		t := &tx{}
+		t.require(st.AsRead)
+		t.put(e.Asks.Withdraw(out, false))
+		return e.commit(t)
+	}
+	if st.Out == InHand {
+		// A runner that cannot be told to cancel is no reason to wait on it for good:
+		// the time limit runs from the first asking, heard or not.
+		asked := e.Tasks.Cancel(out)
+		overdue, err := e.Tasks.Overdue(out)
+		if err != nil || !overdue {
+			return false, errors.Join(asked, err)
 		}
 	}
-	return did, nil
+	_, landed, err := mirror.WriteEnd(e.System, out, st.run, entity.Obj{"status": string(task.Cancelled), "err": "its rule revision was cancelled"}.Payload())
+	return landed, err
 }
 
 // FinishCancel is the rest of what is done under a cancelled revision, once the record waits
