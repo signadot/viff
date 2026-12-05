@@ -4,8 +4,9 @@ Viff has four parts: data, questions, tasks and charters. This tutorial has one 
 and a second page of charters. The pages go from the simplest part to the one that uses the
 other three.
 
-Each part is data to the next. A question is data, and so is a task. A charter is rules over
-data, and the rules ask questions and start tasks. Once you know the four, you can write
+Each part provides a basis for the next. Viff keeps each question and each task as a record in
+the data, so you read and watch them as you do any other data. A charter is rules over the
+data, and its rules ask questions and start tasks. Once you know the four, you can write
 charters for your own work.
 
 A real deployment adds more data, agents and runners. [Iods](../io.md) connect viff to a

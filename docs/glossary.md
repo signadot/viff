@@ -658,11 +658,15 @@ See [Tasks](reference/tasks.md#the-doer).
 
 ### system
 
-A system is something outside viff that viff reads or acts on: a repository (`git`), its
-issue tracker (`git-issue`), a forge (`github`), Linear (`linear-issue`), Slack (`slack`). An
-iod writes the system's state into the store, and carries a rule's writes back out to it. A
-task calls the system's verbs through a runner. Viff keeps one document per system at
+A system is a set of verbs that a runner performs for a task. Most stand for something
+outside viff: a repository (`git`), its issue tracker (`git-issue`), a forge (`github`), Linear
+(`linear-issue`), Slack (`slack`). Others are the runner's own, such as `secret`, `mcp` and
+`pkg`. A task calls the system's verbs through a runner. Viff keeps one document per system at
 `mirror.systems.<name>`, naming its verbs and their params.
+
+Some outside systems also have an [iod](#iod), which writes the system's state into the store
+and carries a rule's writes back out to it. An iod is not part of what makes something a
+system.
 
 See [Systems](systems/README.md).
 

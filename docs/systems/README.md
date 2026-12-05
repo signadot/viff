@@ -1,15 +1,21 @@
 # Systems
 
-A system is something outside viff that viff reads or acts on: a repository, its issue
-tracker, a forge, Linear, Slack. The [viff system](viff.md) is viff itself, acted on by a task
-as the person it runs for would. Viff meets each system in two places
-([basic concepts](../concepts.md#what-viff-is-made-of)):
+A system is a set of verbs that a runner performs for a task: push to a repository, comment
+on an issue, post to Slack, run a command with a secret. The task calls a verb, and the runner
+makes the call, with its own credential where the verb needs one. The task's environment, its
+autonomy and the runner's ceiling decide each call.
 
-- An [iod](../glossary.md#iod) connects the system to the store. It writes what the system
-  holds into the store, where a charter reads it. It also carries what a charter writes back
-  out to the system: a comment, a tag, a message.
-- A runner performs the system's verbs for a task. The task calls a verb, and the runner makes
-  the call with its own credential.
+Most systems stand for something outside viff: a repository, its issue tracker, a forge,
+Linear, Slack. Some are what a task does inside its own run ([files, commands and
+agent](inside.md)), and the [viff system](viff.md) is viff itself, acted on by a task as the
+person it runs for would.
+
+Some outside systems are also connected to the store, by an [iod](../glossary.md#iod). The iod
+writes what the system holds into the store, where a charter reads it, and carries what a
+charter writes back out to the system: a comment, a tag, a message. So a charter and a task
+meet such a system in two places ([basic concepts](../concepts.md#what-viff-is-made-of)). An
+iod is not part of what makes something a system, and most systems have none. The list under
+the table below says which have one.
 
 Viff keeps one document for each system, at `mirror.systems.<name>`. The document names the
 system's verbs and the params of each verb:

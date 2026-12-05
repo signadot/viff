@@ -119,9 +119,9 @@ answer records who made it. Each place in the data has one owner, and anybody el
 a grant the owner writes. A charter acts as the person who installed it, and reads only what they
 may read ([permissions](perms.md)).
 
-**An outside system has two faces.** A charter sees what an iod reflects into the data. A task
-calls the system's verbs, such as `git.push` or `github.create-pr`, through its runner
-([systems](systems/README.md)). Viff itself is one such system: a task can read the data, raise
+**A system is verbs a task calls.** A task calls a system's verbs, such as `git.push` or
+`github.create-pr`, through its runner ([systems](systems/README.md)). Where an iod also
+connects the system to the store, a charter sees it too, as the data the iod reflects. Viff itself is one such system: a task can read the data, raise
 asks and install charters as the person it runs for ([the viff system](systems/viff.md)).
 
 **What changes, and what is allowed, are kept apart.** The data says what the world last looked
