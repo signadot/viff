@@ -901,6 +901,8 @@ func AtGate(p Pos) bool   { return p == Gate }
 func HasEnded(o Out) bool { return o >= EndedOK }
 
 func IsNone(o Out) bool           { return o == None }
+func IsOpen(o Out) bool           { return o == Created || o == InHand }
+func IsHeld(o Out) bool           { return o == Held }
 func IsEndedOK(o Out) bool        { return o == EndedOK }
 func IsEndedBad(o Out) bool       { return o == EndedBad }
 func IsEndedCancelled(o Out) bool { return o == EndedCancelled }

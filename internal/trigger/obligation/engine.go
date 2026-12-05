@@ -399,6 +399,32 @@ func (v *view) restOK() bool {
 	return !v.restBad() && !kind.RCanc.Saw(v.k, v.rest(func(o Out) bool { return o == EndedCancelled }))
 }
 
+// open: the first outside record stands and has not ended. heldBySuspension: it is an ask a
+// suspension withdrew. restOpen, restHeld: so of some other of the gate's asks.
+func (v *view) open() bool {
+	return lp.SawAs(kind.Outside, v.k, kind.IsOpen, len(v.out) > 0 && v.out[0].Out.open())
+}
+func (v *view) heldBySuspension() bool {
+	return lp.SawAs(kind.Outside, v.k, kind.IsHeld, len(v.out) > 0 && v.out[0].Out == Held)
+}
+func (v *view) restOpen() bool { return kind.ROpen.Saw(v.k, v.rest(Out.open)) }
+func (v *view) restHeld() bool {
+	return kind.RHeld.Saw(v.k, v.rest(func(o Out) bool { return o == Held }))
+}
+
+// firstRest: the first outside record after the first that is so, and whether it is the only
+// one.
+func (v *view) firstRest(is func(Out) bool) (i int, last bool) {
+	n := 0
+	for j := len(v.out) - 1; j >= 1; j-- {
+		if is(v.out[j].Out) {
+			i = j
+			n++
+		}
+	}
+	return i, n == 1
+}
+
 // rest: some outside record after the first is so.
 func (v *view) rest(is func(Out) bool) bool {
 	for i := 1; i < len(v.out); i++ {
@@ -1696,38 +1722,121 @@ func (e *Engine) Ask(id string, i int) (bool, error) {
 // Hold is what a suspension does to a record at its gate: an ask that stands is withdrawn,
 // marked as the suspension's, in a commit of the system's conditional on the ask as read. It
 // keeps its ballots and what is left of its clock.
+//
+// The gate's first ask is the ask the model follows (its Hold); any other is one of the rest
+// (HoldRest, or HoldRestLast where no other of them is left open).
 func (e *Engine) Hold(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || v.r.At != Gate || !v.covered || v.cancelled {
+	if err != nil {
 		return false, err
 	}
-	for i, st := range v.out {
-		if st.Out.open() {
-			t := &tx{}
-			t.require(st.AsRead)
-			t.put(e.Asks.Withdraw(v.r.Outside[i], true))
-			return e.commit(t)
-		}
+	if !v.stands(ok) || !v.atGate() || !v.isCovered() || v.isCancelled() {
+		return false, nil
 	}
-	return false, nil
+	if v.open() {
+		sp := kind.Hold.Begin(v.k)
+		did, err := e.withdrawHeld(v, 0)
+		if err != nil || !did {
+			sp.Cancel()
+			return did, err
+		}
+		kind.Outside.Set(v.k, kind.Held)
+		sp.End()
+		return true, nil
+	}
+	if !v.restOpen() {
+		return false, nil
+	}
+	i, last := v.firstRest(Out.open)
+	if last {
+		sp := kind.HoldRestLast.Begin(v.k)
+		did, err := e.withdrawHeld(v, i)
+		if err != nil || !did {
+			sp.Cancel()
+			return did, err
+		}
+		kind.ROpen.Set(v.k, false)
+		kind.RHeld.Set(v.k, true)
+		sp.End()
+		return true, nil
+	}
+	sp := kind.HoldRest.Begin(v.k)
+	did, err := e.withdrawHeld(v, i)
+	if err != nil || !did {
+		sp.Cancel()
+		return did, err
+	}
+	kind.RHeld.Set(v.k, true)
+	sp.End()
+	return true, nil
+}
+
+// withdrawHeld withdraws the record's i'th ask as a suspension's, on condition that the ask is
+// as it was read.
+func (e *Engine) withdrawHeld(v *view, i int) (bool, error) {
+	t := &tx{}
+	t.require(v.out[i].AsRead)
+	t.put(e.Asks.Withdraw(v.r.Outside[i], true))
+	return e.commit(t)
 }
 
 // Repose puts again an ask a suspension withdrew, once no suspension covers the record and
 // the subject still matches, under the same id.
+//
+// As in Hold, the first ask is the model's Repose, and any other its ReposeRest, or
+// ReposeRestLast where no other of them is left held.
 func (e *Engine) Repose(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || v.r.At != Gate || v.covered || v.cancelled {
+	if err != nil {
 		return false, err
 	}
-	for i, st := range v.out {
-		if st.Out == Held {
-			if matches, err := e.Rules.Matches(v.r.Rev, v.r.Subject); err != nil || !matches {
-				return false, err
-			}
-			return e.Asks.Repose(e.as(v.r.Rev), v.r, v.r.Outside[i])
-		}
+	if !v.stands(ok) || !v.atGate() || v.isCovered() || v.isCancelled() {
+		return false, nil
 	}
-	return false, nil
+	first, rest := v.heldBySuspension(), v.restHeld()
+	if !first && !rest {
+		return false, nil
+	}
+	matches, err := e.Rules.Matches(v.r.Rev, v.r.Subject)
+	if err != nil {
+		return false, err
+	}
+	if !kind.Matches.Saw(v.k, matches) {
+		return false, nil
+	}
+	if first {
+		sp := kind.Repose.Begin(v.k)
+		did, err := e.Asks.Repose(e.as(v.r.Rev), v.r, v.r.Outside[0])
+		if err != nil || !did {
+			sp.Cancel()
+			return did, err
+		}
+		kind.Outside.Set(v.k, kind.Created)
+		sp.End()
+		return true, nil
+	}
+	i, last := v.firstRest(func(o Out) bool { return o == Held })
+	if last {
+		sp := kind.ReposeRestLast.Begin(v.k)
+		did, err := e.Asks.Repose(e.as(v.r.Rev), v.r, v.r.Outside[i])
+		if err != nil || !did {
+			sp.Cancel()
+			return did, err
+		}
+		kind.RHeld.Set(v.k, false)
+		kind.ROpen.Set(v.k, true)
+		sp.End()
+		return true, nil
+	}
+	sp := kind.ReposeRest.Begin(v.k)
+	did, err := e.Asks.Repose(e.as(v.r.Rev), v.r, v.r.Outside[i])
+	if err != nil || !did {
+		sp.Cancel()
+		return did, err
+	}
+	kind.ROpen.Set(v.k, true)
+	sp.End()
+	return true, nil
 }
 
 // EndCancelled is the first thing done for a record under a cancelled revision, suspended or
