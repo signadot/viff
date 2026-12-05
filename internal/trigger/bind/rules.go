@@ -149,8 +149,9 @@ func (r *Rules) madeStand(rev queue.Rev, c entity.Commit) (bool, error) {
 // Matched is the subjects the revision's condition names at a commit, as the old engine's
 // dispatch has it: nobody unless the commit changed something the rule reads, as its owner may
 // see it, beyond the rule's own bookkeeping; then, where its `on` rose at the commit and its
-// `when` holds there, every subject it selects in the state at the commit, changed by the
-// commit or not. The commit that made the revision stand is a change to everything it reads.
+// `when` holds there, those of the subjects it selects in the state at the commit that the
+// commit is a cause for (edge.Look.At): the ones it changed and the ones that came to be
+// selected there. The commit that made the revision stand is a change to everything it reads.
 //
 // It is asked only of a revision standing at the commit (obligation.Engine.Take).
 func (r *Rules) Matched(rev queue.Rev, commit int64) ([]entity.Ref, error) {

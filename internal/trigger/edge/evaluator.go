@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/signadot/tony-format/go-tony/ir"
@@ -130,7 +131,8 @@ type Look struct {
 
 // At is the subjects the rule's condition names at a commit: where its `on` rose there (it
 // holds at the commit and did not at the one before), its `when` holds there, those its subject
-// selects in the state at the commit. Every one of them, not only those the commit changed.
+// selects in the state at the commit and the commit is a cause for (woken). Every one of them
+// where its `on` rose there or the commit made the rule stand.
 //
 // whole says the commit is to be read as a change to everything the rule reads: the commit that
 // made the rule stand. Otherwise a commit that changed only the rule's own bookkeeping names
@@ -187,7 +189,53 @@ func (l Look) At(c entity.Commit, whole bool) ([]entity.Ref, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading what its condition reads: %w", err)
 	}
-	return subject.Select(now), nil
+	selected := subject.Select(now)
+	if whole || t.Condition.On != nil {
+		// The commit that made the rule stand, or an edge that rose: the cause is the rule's,
+		// and every subject it selects is named.
+		return selected, nil
+	}
+	return l.woken(c, selected, match.Paths(reads)), nil
+}
+
+// woken is those of the subjects selected at a commit that the commit is a cause for: the
+// ones not selected at the commit before, and the ones the commit itself changed. A subject
+// selected before and after that the commit did not change reads what it read before, so its
+// firing would decide what the last one decided; it is not named.
+//
+// What a condition reads beside its subject is the same for every subject, since a condition
+// cannot name its subject (conditionMatch), so all it does to one subject is select it or
+// not, and that is compared here subject by subject. Where the commit before cannot be read
+// or its condition answered, every subject selected is named, as before this was asked.
+func (l Look) woken(c entity.Commit, selected []entity.Ref, at [][]string) []entity.Ref {
+	if len(selected) == 0 {
+		return selected
+	}
+	t := l.Rule
+	before, err := l.Store.AsOf(c.Rev-1, at...)
+	if err != nil {
+		return selected
+	}
+	if t.Condition.When != nil {
+		if ok, _ := t.Condition.When.Eval(before); !ok {
+			return selected // its `when` came to hold at this commit, for every subject
+		}
+	}
+	subject, err := conditionMatch(t.Condition.Subject, before)
+	if err != nil {
+		return selected
+	}
+	was := map[string]bool{}
+	for _, ref := range subject.Select(before) {
+		was[strings.Join(ref.Segs(), "\x00")] = true
+	}
+	var out []entity.Ref
+	for _, ref := range selected {
+		if !was[strings.Join(ref.Segs(), "\x00")] || c.Changed(ref) {
+			out = append(out, ref)
+		}
+	}
+	return out
 }
 
 // sightWindow is how far below the newest commit a trigger has been evaluated at it still tells
