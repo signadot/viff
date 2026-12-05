@@ -200,7 +200,9 @@ func (r *Rules) Matched(rev queue.Rev, commit int64) ([]entity.Ref, error) {
 		who := entity.PrincipalOf(l.Store)
 		seen := c.Only(func(ref entity.Ref) bool {
 			ok, err := entity.Holds(l.Store, who, entity.Read, ref)
-			unread = errors.Join(unread, err)
+			if unread == nil {
+				unread = err
+			}
 			return err == nil && ok
 		})
 		touches := l.Rule.Touches(seen)

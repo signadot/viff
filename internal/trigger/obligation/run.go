@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/queue"
@@ -288,6 +287,11 @@ func (e *Engine) Once(limit int) (did int, err error) {
 			// stands. The others are stepped all the same, and it is asked again next round.
 			// Stopping here left every firing listed after it unstepped for as long as it
 			// went wrong, and the pace unsaid, which the queue of charter requests waits on.
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				// The store did not answer in time. That is no firing's own trouble, and
+				// the next would wait as long: the round ends here.
+				return did, fmt.Errorf("the firing %s: %w", r.ID(), err)
+			}
 			if wrong++; wrong <= saidOfARound {
 				failed = errors.Join(failed, fmt.Errorf("the firing %s: %w", r.ID(), err))
 			}
@@ -322,27 +326,4 @@ func (e *Engine) Pace() queue.Pace {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.pace
-}
-
-// Run runs rounds until the context ends: again at once while a round did something or had a
-// write refused as stale, else
-// after idle, the slow timer that is the backstop for anything it was not told of.
-func (e *Engine) Run(ctx context.Context, limit int, idle time.Duration) error {
-	for {
-		did, err := e.Once(limit)
-		if err != nil {
-			return err
-		}
-		if did > 0 || e.Stale() {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(idle):
-		}
-	}
 }

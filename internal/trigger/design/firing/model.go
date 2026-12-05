@@ -633,9 +633,10 @@ func (s *Firing) EndsOK() bool {
 }
 
 // EndsBad: it failed or was denied, or its runner was lost for good and the
-// system wrote the end.
+// system wrote the end; or its record was made and no runner would take it,
+// and its end was written with the reason.
 func (s *Firing) EndsBad() bool {
-	if s.Out != InHand {
+	if !open(s.Out) {
 		return false
 	}
 	s.Out = EndedBad

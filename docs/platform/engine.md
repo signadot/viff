@@ -307,8 +307,9 @@ cursor. There is no opening sequence.
 | after the take | a record at the gate, due | its asks are named, or it moves |
 | after a move, before the write | `pending`, no mark | write: the patch is worked out now |
 | after the write | `pending`, marked | the derives again, then start. The patch is not made again |
-| after a start, before the task's record | `outside` owed, not standing | create, whether or not a runner takes it now; place waits for one, and says why |
+| after a start, before the task's record | `outside` owed, not standing | create |
 | after the create, before a runner is named | the task is `created` and names no runner | place |
+| a task named, or `created`, that can no longer be started | `outside` owed, or `created` and naming no runner | its record is left ended failed, with the reason; the firing goes on from a task that failed |
 | after the place, before anything was asked | the task is `created` and names its runner | ask that runner |
 | task or ask in hand | `outside` not ended | the ask attaches; wait for the end |
 | ended, nobody noticed | `outside` ended | move |
@@ -366,7 +367,7 @@ The whole id names that task alone.
 
 Each of the two designs has a model, written with `internal/lp` and searched whole:
 `internal/trigger/design/revisions` (890 states) and `internal/trigger/design/firing`
-(12,496 states). A test in each package, `TestTheCodeDoesWhatTheModelDoes`, takes the
+(12,880 states). A test in each package, `TestTheCodeDoesWhatTheModelDoes`, takes the
 model's steps with the real code against the real store, and reads the store back after
 each. By default it walks a sample. `VIFF_MODEL_EVERY_RUN=1` walks every run.
 

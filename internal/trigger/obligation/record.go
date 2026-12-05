@@ -247,8 +247,8 @@ func Carried(r entity.Reader, rev queue.Rev) (bool, error) {
 // hold is what the engine keeps of a rule about a subject, in one record: the firing that has
 // the hold, or nobody; the match the hold turned away, which is owed one look when it is given
 // up; and the latest commit taken for the two, which is what keeps a commit from being taken
-// twice. A take is conditional on this record and on no other of the engine's: the cursor is
-// where the engine looks from, and is passed after the takes.
+// twice. A take is conditional on this record and on the cursor as read, which it does not
+// write: the cursor is where the engine looks from, and is passed after the takes.
 type hold struct {
 	Firing  string     // the id of the firing that has it; "" is nobody
 	Taken   int64      // the latest commit taken for this rule and subject; 0 once the cursor is past it

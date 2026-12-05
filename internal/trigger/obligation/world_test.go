@@ -280,13 +280,20 @@ func (f *fakeTasks) Spec(r Record) (mirror.Meta, string, error) {
 }
 
 func (f *fakeTasks) Refuse(r Record, id, why string) error {
-	_, _, err := f.system.Write(entity.Write{At: mirror.Ref(id).At(), Value: entity.Obj{"status": string(task.Failed), "err": why}.Payload(),
-		When: []entity.Require{{Absent: true}}})
+	end := entity.Obj{"status": string(task.Failed), "err": why}.Payload()
+	if _, _, err := f.system.Write(entity.Write{At: mirror.Ref(id).At(), Value: end, When: []entity.Require{{Absent: true}}}); err != nil {
+		return err
+	}
+	// A record that stands and has not ended is ended, as the server's Refuse ends it.
+	_, _, err := f.system.Write(entity.Write{At: mirror.Ref(id).At(), Value: end,
+		When: []entity.Require{{Pattern: entity.Obj{"status": string(task.Created)}.Payload()}}})
 	return err
 }
 
-func (f *fakeTasks) Runner(r Record, id string) (string, string, string, error) {
-	return theRunner, "r1", "", nil
+func (f *fakeTasks) Runner(r Record, id string) (string, string, string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return theRunner, "r1", "", f.refused, nil
 }
 
 func (f *fakeTasks) Work(r Record, id string) error {
