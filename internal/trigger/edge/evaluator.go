@@ -201,7 +201,7 @@ func (l Look) At(c entity.Commit, whole bool) ([]entity.Ref, error) {
 		// and every subject it selects is named.
 		return selected, nil
 	}
-	return l.woken(c, selected, match.Paths(reads)), nil
+	return l.woken(c, selected, subject, match.Paths(reads)), nil
 }
 
 // subjectAlone reports whether what the rule selects is decided by each subject's own state and
@@ -286,10 +286,11 @@ func (l Look) each(c entity.Commit) (subjects []entity.Ref, ok bool, err error) 
 // firing would decide what the last one decided; it is not named.
 //
 // What a condition reads beside its subject is the same for every subject, since a condition
-// cannot name its subject (conditionMatch), so all it does to one subject is select it or
-// not, and that is compared here subject by subject. Where the commit before cannot be read
+// cannot name its subject (conditionMatch). Where what it read is the same at the commit and
+// the one before, all it does to one subject is select it or not, and that is compared here
+// subject by subject. Where it differs, every subject selected is named. Where the commit before cannot be read
 // or its condition answered, every subject selected is named, as before this was asked.
-func (l Look) woken(c entity.Commit, selected []entity.Ref, at [][]string) []entity.Ref {
+func (l Look) woken(c entity.Commit, selected []entity.Ref, now match.Match, at [][]string) []entity.Ref {
 	if len(selected) == 0 {
 		return selected
 	}
@@ -305,6 +306,12 @@ func (l Look) woken(c entity.Commit, selected []entity.Ref, at [][]string) []ent
 	}
 	subject, err := conditionMatch(t.Condition.Subject, before)
 	if err != nil {
+		return selected
+	}
+	if a, b := subject.Predicate(), now.Predicate(); (a == nil) != (b == nil) || (a != nil && !a.DeepEqual(b)) {
+		// What the condition reads of another entity changed at this commit. That is a
+		// change to what every subject is asked, and a firing may copy it: main moves again
+		// while a proposal stays stale, and the rule is to see the new tip.
 		return selected
 	}
 	was := map[string]bool{}

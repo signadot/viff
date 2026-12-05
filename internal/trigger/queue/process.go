@@ -181,7 +181,9 @@ func (q *Queue) Step() (n int64, did bool, waiting string, err error) {
 	if committed && err == nil && req.Kind == Apply {
 		q.mu.Lock()
 		q.last = max(q.last, rev)
-		q.lastN = n
+		if c.answer.Outcome == Applied {
+			q.lastN = n // a request rejected made no revision stand, and set nothing off
+		}
 		q.mu.Unlock()
 	}
 	if committed && err == nil && c.beside != nil && c.beside.Landed != nil && c.answer.Outcome == Applied {
