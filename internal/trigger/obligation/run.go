@@ -151,6 +151,8 @@ func (e *Engine) Once(limit int) (did int, err error) {
 	// What the round says of itself for pacing: the firings it stepped, and those it did not
 	// reach (-1: it did not get as far as counting them).
 	stepped, unreached := 0, -1
+	of := map[int64]int{} // by the number of the firing's revision
+	var left []Record     // the firings the round did not reach
 	defer func() {
 		if err != nil {
 			return
@@ -161,9 +163,12 @@ func (e *Engine) Once(limit int) (did int, err error) {
 			if rerr != nil {
 				return
 			}
-			unreached = len(recs)
+			unreached, left = len(recs), recs
 		}
 		pace.Steppable += unreached
+		for _, r := range left {
+			of[r.Rev.N]++
+		}
 		g, ok, gerr := ReadGap(e.System)
 		cursor, cerr := Cursor(e.System)
 		if gerr != nil || cerr != nil {
@@ -171,7 +176,11 @@ func (e *Engine) Once(limit int) (did int, err error) {
 		}
 		if ok {
 			pace.Steppable += len(g.Rules)
+			for _, rev := range g.Rules {
+				of[rev.N]++
+			}
 		}
+		pace.Of = func(n int64) int { return of[n] }
 		e.mu.Lock()
 		pace.Looked = max(cursor, e.looked)
 		e.pace = pace
@@ -249,12 +258,13 @@ func (e *Engine) Once(limit int) (did int, err error) {
 	if err != nil {
 		return did, err
 	}
-	unreached = len(recs)
+	unreached, left = len(recs), recs
 	e.forget(recs)
 	for _, r := range recs {
 		if full() {
 			return did, nil
 		}
+		left = left[1:]
 		step, err := e.Reconcile(r.ID())
 		if err != nil {
 			return did, fmt.Errorf("the firing %s: %w", r.ID(), err)
@@ -263,6 +273,7 @@ func (e *Engine) Once(limit int) (did int, err error) {
 		if step != "" {
 			did++
 			stepped++
+			of[r.Rev.N]++
 		}
 	}
 	// A gap's rules look one at a time, each when the engine is no longer behind.

@@ -323,6 +323,7 @@ func (s *Server) addCharterQueued(w http.ResponseWriter, r *http.Request, docs [
 		charterError(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
+	queued(r)
 	answer, err := queue.Wait(r.Context(), s.firings.system, n, 10*time.Millisecond)
 	if err != nil {
 		charterError(w, fmt.Sprintf("request %d was added and is not answered yet: %v", n, err), http.StatusServiceUnavailable)
@@ -398,6 +399,7 @@ func (s *Server) ask(r *http.Request, req queue.Request) (queue.Answer, error) {
 	if err != nil {
 		return queue.Answer{}, err
 	}
+	queued(r)
 	a, err := queue.Wait(r.Context(), s.firings.system, n, 10*time.Millisecond)
 	if err != nil {
 		return a, fmt.Errorf("request %d was added and is not answered yet: %w", n, err)

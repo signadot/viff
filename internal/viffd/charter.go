@@ -356,6 +356,7 @@ func (s *Server) deleteCharterItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	r = holding(r, release)
 	// Rules run as records: a rule or a level is removed by a request on the queue. A name
 	// that is neither may be a schedule's, which is removed as it is today.
 	if s.removeQueued(w, r, r.URL.Query().Get("at"), "", r.PathValue("name")) {
@@ -393,15 +394,12 @@ func (s *Server) addCharter(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// RELEASED BEFORE THE WAIT: the lock is one charter operation at a time, and a `wait` is
-	// the store's pace, not an operation; held through it, an install waiting on a busy store
-	// would refuse every other install, removal and sweep for as long as it waited.
-	released := false
-	defer func() {
-		if !released {
-			release()
-		}
-	}()
+	// RELEASED BEFORE THE WAIT (queued): the lock is one charter operation at a time, and the
+	// wait for a request's answer is the engine's pace, not an operation; held through it, an
+	// install waiting would refuse every other install, removal and sweep for as long as it
+	// waited.
+	defer release()
+	r = holding(r, release)
 	docs, err := codec.ReadNodes(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -757,6 +755,7 @@ func (s *Server) deleteCharter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	r = holding(r, release)
 	at := r.URL.Query().Get("at")
 	// ONE PATH FOR REMOVING TOO, resolved the way a read resolves it (charterpath.go): the
 	// address, then what to take out of what stands there. A path that ends at an address takes
