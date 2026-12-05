@@ -50,6 +50,20 @@ func (s *LogdStore) ScratchWrite(ref Ref, v Payload) error {
 	if v == nil {
 		node = deleteOp()
 	}
+	// A REMOVAL IS OF WHAT STANDS, as it is in the document (LogdStore.Write): the patch
+	// builds the path to its leaf before it applies it, so removing the report of an io that
+	// never made one left its address standing in scratch as an empty object. Scratch has no
+	// preconditions, so it is a read first. Something written between the two is removed, as
+	// it would have been; something removed between them has its path built, as before.
+	if isRemoval(node) {
+		stands, err := s.ScratchRead(ref)
+		if err != nil {
+			return fmt.Errorf("scratch write %s: %w", ref, err)
+		}
+		if stands == nil {
+			return nil
+		}
+	}
 	ctx, cancel := s.writeCtx()
 	defer cancel()
 	if _, err := s.sess.ScratchWrite(ctx, s.refPath(ref), node); err != nil {

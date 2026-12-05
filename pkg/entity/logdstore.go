@@ -553,6 +553,25 @@ func (s *LogdStore) Write(w Write) (bool, int64, error) {
 	if err != nil {
 		return false, 0, fmt.Errorf("write %s: %w", w.At, err)
 	}
+	// A REMOVAL IS OF WHAT STANDS. It is a patch at the address like any write, and a patch
+	// builds the path to its leaf before it applies it: removing a field of a row that never
+	// stood left the row standing as an empty object, and the write answered that it had
+	// committed. So a removal carries the precondition that something is at its own place, and
+	// where nothing is it writes nothing.
+	//
+	// IT STILL ANSWERS THAT IT COMMITTED, with no commit to name: a write says what should stand
+	// at a path, and "nothing" is what stands there. Removing what is not there is not an error
+	// and not a refusal (TestRemoveAndMissing). Only where the caller gave conditions of its own
+	// is a failure left as theirs, since it cannot be told from this one.
+	//
+	// An element whose address cannot be written in a tag argument goes unguarded: the guard
+	// could not be spelled (see below), and a removal refused for its spelling is worse than
+	// the path it might build.
+	absentIsDone := false
+	if isRemoval(node) && (w.At.Access == "" || ir.TagArgOK(w.At.Access)) {
+		absentIsDone = len(w.When) == 0
+		w.When = append(append([]Require(nil), w.When...), Updated())
+	}
 	if len(w.When) == 0 && !descends {
 		// THE WRITER RIDES THE WRITE: logd records w.Principal as the commit's author and every
 		// delta event carries it back (WatchEvent.Author), so a reader of the log learns who
@@ -599,12 +618,20 @@ func (s *LogdStore) Write(w Write) (bool, int64, error) {
 				return false, 0, err
 			}
 		}
+		if absentIsDone {
+			return true, 0, nil // nothing stood there to remove
+		}
 		return false, 0, nil // a precondition did not hold — a revoke, or already committed
 	}
 	if err != nil {
 		return false, 0, fmt.Errorf("write %s: %w", w.At, err)
 	}
 	return true, res.Commit, nil
+}
+
+// isRemoval is whether a write's whole value is the removal of its place.
+func isRemoval(node *ir.Node) bool {
+	return node != nil && node.Type == ir.NullType && node.Tag == deleteTag
 }
 
 // descendsThrough is the place a write DESCENDS THROUGH — its address minus the last step —
