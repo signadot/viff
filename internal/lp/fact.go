@@ -221,6 +221,17 @@ func (f *Fact[S, K, T]) Set(key K, v T) {
 	}
 }
 
+// Found says the code read the fact, for the one named by key, and found it
+// v: what it is now, whoever made it so. Where that is not what the run last
+// said of it, somebody else changed it between two looks of the code, and a
+// run set beside a model has a change outside any step to explain: by what
+// the model supposes others do (Follow).
+func (f *Fact[S, K, T]) Found(key K, v T) {
+	if On {
+		emit(0, "set", f.name, fmt.Sprint(key), v)
+	}
+}
+
 // SetAt is Set for a write to the store, at the place taken before the write
 // was made (Place).
 func (f *Fact[S, K, T]) SetAt(place int, key K, v T) {

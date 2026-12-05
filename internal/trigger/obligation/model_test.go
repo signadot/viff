@@ -10,6 +10,7 @@ import (
 
 	"go.viff.dev/viff/internal/lp"
 	"go.viff.dev/viff/internal/trigger/design/firing"
+	"go.viff.dev/viff/internal/trigger/design/kind"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/task"
@@ -229,9 +230,15 @@ func (r *run) take(step string, to firing.Firing) bool {
 		return true
 	case "Crash(engine)":
 		r.e = nil
+		if rec, ok := r.primary(); ok {
+			kind.Engine.Gone(keyOf(rec)) // to whoever follows the run beside the model
+		}
 		return true
 	case "New(engine)":
 		r.e = w.engine()
+		if rec, ok := r.primary(); ok {
+			kind.Engine.New(keyOf(rec))
+		}
 		return true
 	}
 	t.Fatalf("the model has a step %q that the test does not know how to bring about", step)
