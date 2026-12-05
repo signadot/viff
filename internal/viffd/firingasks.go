@@ -132,7 +132,7 @@ func (fa *firingAsks) post(r obligation.Record, gate, id string) (q task.GateQue
 		}.Payload()})
 		return q, err
 	}
-	if !mirror.PostQuestion(docket, task.Pending{Question: q, Tool: "viff:trigger:" + r.Rev.Rule}, "") {
+	if !mirror.PostFiringQuestion(docket, task.Pending{Question: q, Tool: "viff:trigger:" + r.Rev.Rule}, r.ID()) {
 		return q, fmt.Errorf("ask %s could not be posed: who may answer it was not written", id)
 	}
 	// The ask is also under the rule's revision, which stands in the request that carried it

@@ -488,6 +488,18 @@ const (
 // knowing the shape of a Go struct, and the three lists are what a gate predicate already
 // speaks in (`GateMatch.Verbs`, `.Resources`, `.Paths`).
 func PostQuestion(store entity.Store, p task.Pending, taskID string) (posed bool) {
+	return postQuestion(store, p, taskID, "")
+}
+
+// PostFiringQuestion publishes the ask a firing obligation record poses, with the firing on it
+// (FiringField) in the write that poses it. Nothing waits on such an ask in memory, so the field
+// is what an answer finds it by: written after, an answer that arrives between the two writes
+// finds a pending question that nobody is waiting on, and is told there is none.
+func PostFiringQuestion(store entity.Store, p task.Pending, firing string) (posed bool) {
+	return postQuestion(store, p, "", firing)
+}
+
+func postQuestion(store entity.Store, p task.Pending, taskID, firing string) (posed bool) {
 	q := p.Question
 	rec := entity.Obj{
 		"id":      q.ID,
@@ -500,6 +512,9 @@ func PostQuestion(store entity.Store, p task.Pending, taskID string) (posed bool
 		rec[FromField] = FromTask(taskID)
 	case q.Origin != "":
 		rec[FromField] = FromRule(q.Origin, q.At)
+	}
+	if firing != "" {
+		rec[FiringField] = firing
 	}
 	// Which edit of a person's ask this is, where it is one: what an answer names (Tally).
 	if q.Edit != 0 {
