@@ -375,9 +375,15 @@ func (v *view) endedCancelled() bool {
 	return lp.SawAs(kind.Outside, v.k, kind.IsEndedCancelled, len(v.out) > 0 && v.out[0].Out == EndedCancelled)
 }
 
-// toCreate: the record names its i'th outside record, and that one's own record does not stand.
-func (v *view) toCreate(i int) bool {
-	return lp.SawAs(kind.Outside, v.k, kind.IsToCreate, i < len(v.out) && v.out[i].Out == Owed)
+// toCreate: the record names a first outside record, and that one's own record does not stand.
+func (v *view) toCreate() bool {
+	return lp.SawAs(kind.Outside, v.k, kind.IsToCreate, len(v.out) > 0 && v.out[0].Out == Owed)
+}
+
+// restNewAt: the i'th outside record, one after the first, is named and its own record does
+// not stand. It says more than that some other is so: a step taken on it is taken where one is.
+func (v *view) restNewAt(i int) bool {
+	return kind.RNew.Saw(v.k, i > 0 && i < len(v.out) && v.out[i].Out == Owed)
 }
 
 // ended: what the record waits on first has ended.
@@ -483,7 +489,47 @@ func (e *Engine) view(id string) (*view, bool, error) {
 	if v.out, err = e.outside(r); err != nil {
 		return nil, false, err
 	}
+	if lp.On {
+		v.found()
+	}
 	return v, true, nil
+}
+
+// found says what the outside records were read to be. The engine makes some of what happens
+// to them and the runners, the ask system and whoever votes make the rest, unseen until read:
+// a run set beside the model has those changes from here.
+func (v *view) found() {
+	first, runner := kind.None, false
+	if len(v.out) > 0 {
+		first, runner = outOf(v.out[0].Out), v.r.At != Gate && v.out[0].Runner
+	}
+	kind.Outside.Found(v.k, first)
+	kind.Runner.Found(v.k, runner)
+	kind.RNew.Found(v.k, v.rest(func(o Out) bool { return o == Owed }))
+	kind.ROpen.Found(v.k, v.rest(Out.open))
+	kind.RHeld.Found(v.k, v.rest(func(o Out) bool { return o == Held }))
+	kind.ROK.Found(v.k, v.rest(func(o Out) bool { return o == EndedDone }))
+	kind.RBad.Found(v.k, v.rest(func(o Out) bool { return o == EndedFailed }))
+	kind.RCanc.Found(v.k, v.rest(func(o Out) bool { return o == EndedCancelled }))
+}
+
+// outOf is an outside record's state as the model names it.
+func outOf(o Out) kind.Out {
+	switch o {
+	case Owed:
+		return kind.ToCreate
+	case Created:
+		return kind.Created
+	case InHand:
+		return kind.InHand
+	case Held:
+		return kind.Held
+	case EndedDone:
+		return kind.EndedOK
+	case EndedFailed:
+		return kind.EndedBad
+	}
+	return kind.EndedCancelled
 }
 
 // outside reads the outside records a record names, in order.
@@ -1630,12 +1676,39 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 	if !v.stands(ok) || v.isCovered() || v.isCancelled() {
 		return false, nil
 	}
-	// Any ask of a gate is the ask the model follows.
-	if !v.toCreate(i) {
+	if i > 0 {
+		// Another of a gate's asks: one of the rest (CreateRest, or CreateRestLast where no
+		// other of them is left to make).
+		if !v.restNewAt(i) {
+			return false, nil
+		}
+		if _, last := v.firstRest(func(o Out) bool { return o == Owed }); last {
+			sp := kind.CreateRestLast.Begin(v.k)
+			made, err := e.create(v, i)
+			if err != nil || !made {
+				sp.Cancel()
+				return made, err
+			}
+			kind.RNew.Set(v.k, false)
+			kind.ROpen.Set(v.k, true)
+			sp.End()
+			return true, nil
+		}
+		sp := kind.CreateRest.Begin(v.k)
+		made, err := e.create(v, i)
+		if err != nil || !made {
+			sp.Cancel()
+			return made, err
+		}
+		kind.ROpen.Set(v.k, true)
+		sp.End()
+		return true, nil
+	}
+	if !v.toCreate() {
 		return false, nil
 	}
 	sp := kind.Create.Begin(v.k)
-	made, err := e.create(v, i)
+	made, err := e.create(v, 0)
 	if err != nil || !made {
 		sp.Cancel()
 		return made, err
