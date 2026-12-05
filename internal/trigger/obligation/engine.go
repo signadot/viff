@@ -408,6 +408,12 @@ func (v *view) heldBySuspension() bool {
 	return lp.SawAs(kind.Outside, v.k, kind.IsHeld, len(v.out) > 0 && v.out[0].Out == Held)
 }
 func (v *view) restOpen() bool { return kind.ROpen.Saw(v.k, v.rest(Out.open)) }
+
+// restOpenAt: the i'th outside record, one after the first, is open. It says more than that
+// some other is: a step taken on it is taken where one is.
+func (v *view) restOpenAt(i int) bool {
+	return kind.ROpen.Saw(v.k, i > 0 && i < len(v.out) && v.out[i].Out.open())
+}
 func (v *view) restAllowed() bool {
 	return kind.ROK.Saw(v.k, v.rest(func(o Out) bool { return o == EndedDone }))
 }
@@ -1718,18 +1724,51 @@ func (e *Engine) Place(id string) (bool, error) {
 // Ask asks for the i'th outside record to be taken in hand: the runner a task's record names to
 // work it, or the ask to be put. It changes no record and is repeatable: a runner that has the
 // task is attached to. A task whose record names no runner is not asked for.
+//
+// The first outside record is the one the model follows (its Ask); any other is one of the
+// rest of a gate's asks (AskRest).
 func (e *Engine) Ask(id string, i int) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || i >= len(v.out) || !v.out[i].Out.open() || v.covered || v.cancelled {
+	if err != nil {
 		return false, err
 	}
-	if v.r.At == Gate {
-		return true, e.Asks.Put(v.r, v.r.Outside[i])
-	}
-	if !v.out[i].Runner {
+	if !v.stands(ok) || v.isCovered() || v.isCancelled() {
 		return false, nil
 	}
-	return true, e.Tasks.Work(v.r, v.r.Outside[i])
+	if i > 0 {
+		if !v.restOpenAt(i) { // only a gate has another
+			return false, nil
+		}
+		sp := kind.AskRest.Begin(v.k)
+		if err := e.Asks.Put(v.r, v.r.Outside[i]); err != nil {
+			sp.Cancel()
+			return true, err
+		}
+		sp.End()
+		return true, nil
+	}
+	if !v.open() {
+		return false, nil
+	}
+	if v.atGate() {
+		sp := kind.Ask.Begin(v.k)
+		if err := e.Asks.Put(v.r, v.r.Outside[0]); err != nil {
+			sp.Cancel()
+			return true, err
+		}
+		sp.End()
+		return true, nil
+	}
+	if !v.runnerNamed() {
+		return false, nil
+	}
+	sp := kind.Ask.Begin(v.k)
+	if err := e.Tasks.Work(v.r, v.r.Outside[0]); err != nil {
+		sp.Cancel()
+		return true, err
+	}
+	sp.End()
+	return true, nil
 }
 
 // Hold is what a suspension does to a record at its gate: an ask that stands is withdrawn,
