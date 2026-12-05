@@ -80,6 +80,14 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
 - **Prover changes** (`internal/lp/static/prove`): unsigned fields; everything asked of a taking
   is asked first as one question (`OneByOne` turns that off; `TogetherBudget` 10s); `LP_TIMES`
   prints a hash of each circuit.
+- **`obligation/view_test.go`**: a proof takes each read the code marks (`Saw`) to be the
+  model's fact, whatever expression is handed in. Here that is checked: every state of the
+  model a view can tell apart (1872) is written to a store as records, read by the engine's
+  own `view`, and each accessor must answer the model's fact; the same of the mark (18
+  states: acknowledged, skipped, derives carried, derives made). `view.firing()` is the one
+  place that says the store in the model's words. About 7s. Not checked this way, and still
+  read inline in the steps: the rule's shape (`Asks`, `HasDenied`, `Next`, `HasCanc`,
+  `Spawns`), `Matches` (the rules' own answer) and `Refused` (a commit's answer).
 - **`viffd/flowsmodel_test.go`**: the flows listing asked at every model state it can tell
   apart, records written by hand, no engine, 1.3s.
 - **`obligation/walks_proof_test.go`**: the engine's nineteen scenario tests followed beside
@@ -156,9 +164,11 @@ compiles each model step to a circuit. `lp`'s join of models may be the model-le
 
 Missing, in the order to do them:
 
-1. The abstraction as one stated function from store contents to model state, used by
-   `found()`, the replay, and a run-time check of every `Saw` (which today records that a fact
-   was read and not its value, so the proof trusts the expression). Lifted to sets of states it
+1. The abstraction as one stated function from store contents to model state. Begun:
+   `view.firing()` says fifteen facts, `found()` is said from it, and `view_test.go` checks
+   every accessor against it at every model state. Left: the mark's facts and the rule's shape
+   in it, the replay using it, and a run-time check of every `Saw` (which records that a fact
+   was read and not its value). Lifted to sets of states it
    and its inverse image are the Galois connection. Ghost facts depend on history, so for them
    it is a relation.
 2. Every exported path marked: `Take`, `TakeOwed`, the queue, the chain bound's refusal.
