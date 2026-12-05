@@ -268,6 +268,11 @@ func (s *Server) runSecret(ctx context.Context, tk Task, id int, e Exec, timeout
 		return Reply{Error: "the command did not start: " + err.Error()}
 	}
 	err = tk.stream(id, ioFar, errFar)
+	if err == nil {
+		// Not closed until the task holds them (streamTaken): closed while it takes them, its
+		// ends read end-of-file on macOS, and the run below is killed as let go.
+		err = streamTaken(errNear)
+	}
 	ioFar.Close()
 	errFar.Close()
 	if err != nil {
