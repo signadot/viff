@@ -359,6 +359,7 @@ func (v *view) created() bool {
 }
 
 func (v *view) pending() bool { return kind.Pending.Saw(v.k, v.r.Pending) }
+func (v *view) inHook() bool  { return kind.InHook.Saw(v.k, v.r.At.Hook()) }
 func (v *view) atCanc() bool  { return kind.Canc.Saw(v.k, v.r.At.Cancelling()) }
 
 // started: the record names an outside record. The rest are how that one ended.
@@ -495,33 +496,58 @@ func (e *Engine) view(id string) (*view, bool, error) {
 	return v, true, nil
 }
 
+// firing is the record as the model has it: every fact of the model's that a read of the record
+// and its outside records settles. It is the one place that says what the store means in the
+// model's words; what a step reads through the accessors above must agree with it
+// (TestWhatAViewSaysAtEveryStateOfTheModel).
+func (v *view) firing() kind.Firing {
+	s := kind.Firing{Rec: true, At: kind.Action, Susp: v.covered, Cancelled: v.cancelled,
+		InHook: v.r.At.Hook(), Canc: v.r.At.Cancelling(), Pending: v.r.Pending}
+	if v.r.At == Gate {
+		s.At = kind.Gate
+	}
+	if len(v.out) > 0 {
+		s.Out, s.Runner = outOf(v.out[0].Out), v.r.At != Gate && v.out[0].Runner
+	}
+	for _, o := range v.out[min(1, len(v.out)):] {
+		switch o.Out {
+		case Owed:
+			s.RNew = true
+		case Created, InHand:
+			s.ROpen = true
+		case Held:
+			s.RHeld = true
+		case EndedDone:
+			s.ROK = true
+		case EndedFailed:
+			s.RBad = true
+		default:
+			s.RCanc = true
+		}
+	}
+	return s
+}
+
 // found says what the record and its outside records were read to be. Of the record that is
 // what the engine's own steps said they left, said again from the store; of the outside
 // records the engine makes some of what happens and the runners, the ask system and whoever
 // votes make the rest, unseen until read. A run set beside the model has those changes from
 // here, and a step that said it left what the store does not hold is found at the next read.
 func (v *view) found() {
-	first, runner := kind.None, false
-	if len(v.out) > 0 {
-		first, runner = outOf(v.out[0].Out), v.r.At != Gate && v.out[0].Runner
-	}
-	at := kind.Action
-	if v.r.At == Gate {
-		at = kind.Gate
-	}
-	kind.Rec.Found(v.k, true)
-	kind.At.Found(v.k, at)
-	kind.InHook.Found(v.k, v.r.At.Hook())
-	kind.Canc.Found(v.k, v.r.At.Cancelling())
-	kind.Pending.Found(v.k, v.r.Pending)
-	kind.Outside.Found(v.k, first)
-	kind.Runner.Found(v.k, runner)
-	kind.RNew.Found(v.k, v.rest(func(o Out) bool { return o == Owed }))
-	kind.ROpen.Found(v.k, v.rest(Out.open))
-	kind.RHeld.Found(v.k, v.rest(func(o Out) bool { return o == Held }))
-	kind.ROK.Found(v.k, v.rest(func(o Out) bool { return o == EndedDone }))
-	kind.RBad.Found(v.k, v.rest(func(o Out) bool { return o == EndedFailed }))
-	kind.RCanc.Found(v.k, v.rest(func(o Out) bool { return o == EndedCancelled }))
+	s := v.firing()
+	kind.Rec.Found(v.k, s.Rec)
+	kind.At.Found(v.k, s.At)
+	kind.InHook.Found(v.k, s.InHook)
+	kind.Canc.Found(v.k, s.Canc)
+	kind.Pending.Found(v.k, s.Pending)
+	kind.Outside.Found(v.k, s.Out)
+	kind.Runner.Found(v.k, s.Runner)
+	kind.RNew.Found(v.k, s.RNew)
+	kind.ROpen.Found(v.k, s.ROpen)
+	kind.RHeld.Found(v.k, s.RHeld)
+	kind.ROK.Found(v.k, s.ROK)
+	kind.RBad.Found(v.k, s.RBad)
+	kind.RCanc.Found(v.k, s.RCanc)
 }
 
 // outOf is an outside record's state as the model names it.
@@ -1548,7 +1574,7 @@ func (e *Engine) Start(id string) (bool, error) {
 		return false, err
 	}
 	// The hold is given up by the commit that finds the first hook's patch marked made.
-	hook := kind.InHook.Saw(v.k, r.At.Hook())
+	hook := v.inHook()
 	if r.Holding && hook {
 		if err := e.giveUp(t, r); err != nil {
 			return false, err
