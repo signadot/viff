@@ -47,7 +47,9 @@ func (c Checks) Check(k queue.Checking) error {
 	}
 	sort.Strings(changed)
 	for _, at := range changed {
-		if before, stood := k.Heads[at]; stood {
+		// A head that holds nothing is no charter: a refused first install leaves one, to say
+		// what went wrong, and the address is still nobody's until an install takes it.
+		if before, stood := k.Heads[at]; stood && !emptyHead(before) {
 			if err := mayChange(k, at, before, k.After[at]); err != nil {
 				return err
 			}
@@ -66,9 +68,10 @@ func (c Checks) Check(k queue.Checking) error {
 
 // mayChange is whether whoever asked may make the request's changes to what stands at a
 // charter: a rule revision is replaced or removed by its owner, as a rule is today (owner
-// level on the revision, which is sealed for whoever installed it); a level that stands, and a
-// declaration that stands, are changed or removed by whoever owns the charter's address. What
-// a request adds needs neither. The system may change anything.
+// level on the revision, which is sealed for whoever installed it); a level and the declaration
+// are added, changed or removed by whoever owns the charter's address. They have no node of
+// their own as a rule revision has: they are part of the charter at its address, and an address
+// has one owner. A rule a request adds needs nothing. The system may change anything.
 func mayChange(k queue.Checking, at string, before, after queue.Head) error {
 	if k.By == "" || entity.IsSystem(k.By) {
 		return nil
@@ -90,20 +93,36 @@ func mayChange(k queue.Checking, at string, before, after queue.Head) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range sorted(before.Levels) {
-		if now, stands := after.Levels[name]; stands && samePayload(now, before.Levels[name]) {
+	for _, name := range levelNames(before, after) {
+		if samePayload(after.Levels[name], before.Levels[name]) {
 			continue
 		}
 		if err := entity.Check(k.Store, k.By, entity.OwnerLevel, place, "changing a level of the charter there"); err != nil {
 			return fmt.Errorf("level %s: %w", name, err)
 		}
 	}
-	if before.Declare != nil && !samePayload(before.Declare, after.Declare) {
+	if !samePayload(before.Declare, after.Declare) {
 		if err := entity.Check(k.Store, k.By, entity.OwnerLevel, place, "changing what the charter there declares"); err != nil {
 			return fmt.Errorf("the declaration: %w", err)
 		}
 	}
 	return nil
+}
+
+func emptyHead(h queue.Head) bool {
+	return len(h.Rules) == 0 && len(h.Levels) == 0 && h.Declare == nil
+}
+
+// levelNames is the names of the levels of either head, each once, in order.
+func levelNames(a, b queue.Head) []string {
+	names := sorted(a.Levels)
+	for _, name := range sorted(b.Levels) {
+		if _, stood := a.Levels[name]; !stood {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 func sameHead(a, b queue.Head) bool {

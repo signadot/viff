@@ -86,7 +86,8 @@ func TestTheQueueChecksACharterAsItIsCheckedToday(t *testing.T) {
 			apply(map[string]entity.Payload{"note": rule("note", "action:\n  patch: {noted: true}\n")}, nil),
 			"", []string{"note", "stage"}, ""},
 		// Who may change what stands: a rule revision is its installer's to replace or remove,
-		// a standing level the address's owner's; anybody adds; the system changes anything.
+		// a level and the declaration the address's owner's, to add as to change; anybody adds a
+		// rule; the system changes anything.
 		{"another's rule replaced",
 			apply(map[string]entity.Payload{"stage": rule("stage", "stratum: work\naction:\n  patch: {stage: taken}\n")}, nil),
 			"replacing or removing it needs owner", []string{"note", "stage"}, ben},
@@ -96,6 +97,12 @@ func TestTheQueueChecksACharterAsItIsCheckedToday(t *testing.T) {
 		{"the charter's level changed by one who does not own its address",
 			apply(nil, map[string]entity.Payload{"work": node(t, "name: work\nlevel: 20\nmatch:\n- path: \"demo\"\n")}),
 			"changing a level of the charter there needs owner", []string{"note", "stage"}, ben},
+		{"a level added by one who does not own the address",
+			apply(nil, map[string]entity.Payload{"later": node(t, "name: later\nlevel: 30\nmatch:\n- path: \"demo.later\"\n")}),
+			"changing a level of the charter there needs owner", []string{"note", "stage"}, ben},
+		{"a declaration, where none stood, by one who does not own the address",
+			queue.Request{Kind: queue.Apply, At: "demo", Charters: map[string]queue.Charter{"demo": {Declare: node(t, "reads: [demo]\n")}}},
+			"changing what the charter there declares needs owner", []string{"note", "stage"}, ben},
 		{"another's charter uninstalled",
 			queue.Request{Kind: queue.Uninstall, At: "demo"},
 			"replacing or removing it needs owner", []string{"note", "stage"}, ben},

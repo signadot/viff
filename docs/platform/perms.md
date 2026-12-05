@@ -192,9 +192,9 @@ seals its record for them. Who may change what stands is checked when the reques
 
 - a rule that stands is replaced or removed by its owner, who is whoever its revision is sealed
   for;
-- a level or a declaration that stands is changed or removed by the owner of the charter's
-  address;
-- what a request adds needs neither.
+- a level or a declaration is added, changed or removed by the owner of the charter's address.
+  They are part of the charter at that address, and an address has one owner;
+- a rule that a request adds needs neither.
 
 **A package takes its address.** Installing at `repos.viff.git-issue` writes an owner record there
 for the installer. So every row that the package's rules derive beneath that address is owned

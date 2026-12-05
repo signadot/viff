@@ -728,7 +728,14 @@ rules:
     patch:
       stage: awaiting-approval
 TONY
-v charter -a --file "$tmp/strata.tony" >/dev/null || die "mixed strata+rules charter did not install"
+# A LEVEL IS THE ADDRESS'S OWNER'S TO ADD, as it is to change or remove: it is part of the charter
+# at that address, which has one owner, and at the root that is the admin. So the file is refused
+# whole for somebody else, and installs for the owner.
+out=$(v charter -a --file "$tmp/strata.tony" 2>&1) && die "a level was added at the root by one who does not own it: $out"
+has "$out" "needs owner" || die "the refusal of a level added by a non-owner does not say what it needs: $out"
+has "$(v charter)" 'smoke-sdlc' && die "a refused charter left its ordering behind"
+ok "a level at the root is refused to one who does not own it, and nothing installs"
+VIFF_USER=user:admin@viff v charter -a --file "$tmp/strata.tony" >/dev/null || die "mixed strata+rules charter did not install"
 has "$(v charter)" 'smoke-sdlc' || die "the ordering did not install"
 ok "one file installs strata and rules, strata first"
 
@@ -783,7 +790,7 @@ v charter -a -f - >/dev/null 2>&1 <<'TONY' && die "a derive that does not climb 
         a: 1
 TONY
 ok "a derive landing at or below its own level is refused at install"
-v charter -r strata smoke-observe >/dev/null 2>&1 && die "removed a stratum still holding rules"
+VIFF_USER=user:admin@viff v charter -r strata smoke-observe >/dev/null 2>&1 && die "removed a stratum still holding rules"
 ok "removing a stratum with rules in it is refused"
 
 # ── restart: the charter is durable ──────────────────────────────────────────

@@ -210,6 +210,10 @@ if ! printf '%s\n' "$_viff_cmds" | grep -qE '^ *data '; then
      or point VIFF=<path> at a current one."
 fi
 v() { "$BIN" "$@"; }
+# own is v as the owner of the root. An ordering (strata) is part of the charter at an address,
+# and that is its owner's to add, change or remove; at the root that is the admin, which a
+# principal on a local instance may say it is. VIFF_OWNER names another.
+own() { VIFF_USER="${VIFF_OWNER:-user:admin@viff}" "$BIN" "$@"; }
 
 known() {
 	for s in "${SHAPES[@]}"; do [ "$s" = "$1" ] && return 0; done
@@ -227,16 +231,23 @@ up_or_die() {
 # remove_shape takes a shape out, whatever it declared. A shape is usually one rule; `derive`
 # also brings an ordering, and the ordering goes LAST because a stratum still holding rules
 # refuses to be removed.
+#
+# `derive` is installed and removed as the root's owner, because of that ordering: the file is one
+# request, so its rule is the owner's too.
 remove_shape() {
-	v charter -r rules "shape-$1" >/dev/null 2>&1 || true
 	if [ "$1" = derive ]; then
-		for st in "${DERIVE_STRATA[@]}"; do v charter -r strata "$st" >/dev/null 2>&1 || true; done
+		own charter -r rules "shape-$1" >/dev/null 2>&1 || true
+		for st in "${DERIVE_STRATA[@]}"; do own charter -r strata "$st" >/dev/null 2>&1 || true; done
+		return
 	fi
+	v charter -r rules "shape-$1" >/dev/null 2>&1 || true
 }
 
 install_shape() {
 	remove_shape "$1" # idempotent: add refuses a duplicate, of a rule or of a stratum
-	shape_tony "$1" | v charter -a -f - >/dev/null || die "installing shape-$1 failed"
+	local as=v
+	[ "$1" = derive ] && as=own
+	shape_tony "$1" | $as charter -a -f - >/dev/null || die "installing shape-$1 failed"
 	ok "installed shape-$1 — $(describe "$1")"
 }
 
@@ -364,7 +375,8 @@ clean)
 	# The derived entity is addressed by the ENGINE — the place, the rule, then the subject's own
 	# segments — so it is named here rather than guessed at: nothing else in the viff instance knows to
 	# clean it up.
-	v data derived feature shape-derive demo derive 1 --rm >/dev/null 2>&1 || true
+	# As the owner: a derived row is its rule's owner's, and the derive shape's rule is the owner's.
+	own data derived feature shape-derive demo derive 1 --rm >/dev/null 2>&1 || true
 	ok "every shape trigger and the entities they acted on are gone"
 	;;
 *)

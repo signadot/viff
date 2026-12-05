@@ -94,6 +94,10 @@ if ! printf '%s\n' "$_viff_cmds" | grep -qE '^ *data '; then
      or point VIFF=<path> at a current one."
 fi
 v() { "$BIN" "$@"; }
+# own is v as the owner of the root. An ordering (strata) is part of the charter at an address,
+# and that is its owner's to add, change or remove; at the root that is the admin, which a
+# principal on a local instance may say it is. VIFF_OWNER names another.
+own() { VIFF_USER="${VIFF_OWNER:-user:admin@viff}" "$BIN" "$@"; }
 
 v status >/dev/null 2>&1 ||
 	die "no viff answering at ${VIFF_ADDR:-its default address} — start one with \`$BIN up\` (or pass VIFF_ADDR=host:port)"
@@ -137,20 +141,30 @@ ENTITIES=(
 
 if $clean; then
 	step "clean"
-	for t in "${TRIGGERS[@]}"; do v charter -r rules "$t" >/dev/null 2>&1 || true; done
+	for t in "${TRIGGERS[@]}"; do own charter -r rules "$t" >/dev/null 2>&1 || true; done
 	ok "removed the rules"
 	# The derived entities are ADDRESSED by the engine — the target, the rule, then the subject's
 	# own segments — so they are removed by the address the engine chose, not by one this script
 	# invented.
 	# `--paths` answers in steps, one address per LINE — read a line at a time, and handed over
-	# UNQUOTED so the shell splits it into the steps it is. `--depth 7` is how far BENEATH the
-	# system a trace stands (one for the target's second segment, one for the rule, five for the
-	# pull request); without a bound the walk goes on into every field of every one.
-	for sys in lineage lintag; do
+	# UNQUOTED so the shell splits it into the steps it is. The depth is how far BENEATH the
+	# system a row stands: seven for a trace (one for the target's second segment, one for the
+	# rule, five for the pull request), two for a release.
+	#
+	# ONLY THE ROWS ARE REMOVED, which are the lines with exactly that many steps beneath the
+	# system. The walk also names every place above a row, and with a deeper bound every field
+	# inside one, and a removal at a field of a row already removed writes the row back as empty
+	# objects: a release was left standing as a husk of `{}` after every clean.
+	for spec in "lineage 7" "lintag 2"; do
+		sys=${spec% *} depth=${spec#* }
 		while IFS= read -r e; do
 			# shellcheck disable=SC2086
-			[ -n "$e" ] && v data $e --rm >/dev/null 2>&1 || true
-		done < <(v data --paths --depth 7 "$sys" 2>/dev/null)
+			set -- $e
+			[ $# -eq $((depth + 1)) ] || continue
+			# As the owner: a derived row is its rule's owner's, and the rules are the owner's.
+			# shellcheck disable=SC2086
+			own data $e --rm >/dev/null 2>&1 || true
+		done < <(own data --paths --depth "$depth" "$sys" 2>/dev/null)
 	done
 	# Unquoted: each entry IS the steps of one address, split back by the shell.
 	# shellcheck disable=SC2086
@@ -161,7 +175,7 @@ if $clean; then
 	# the ordering was gone while all three levels stood. The next run then failed to install,
 	# blaming whichever stratum already held level 0, which reads as a collision with somebody
 	# else's charter rather than as this script's own leftovers.
-	for s in "${STRATA[@]}"; do v charter -r strata "$s" >/dev/null 2>&1 || true; done
+	for s in "${STRATA[@]}"; do own charter -r strata "$s" >/dev/null 2>&1 || true; done
 	ok "removed the ordering"
 	printf '\nwhat this script wrote is gone. The tasks it started are left where they are —\nthey are the record that they ran, and removing one would not make the engine forget\nit anyway. The next run keys its release on the store revision, so it does not care.\n'
 	exit 0
@@ -204,9 +218,9 @@ fi
 # price of the shipped vocabulary, it is the same price a real deployment pays, and --clean
 # takes it back.
 step "the ordering, and the rules that cross it"
-for t in "${TRIGGERS[@]}"; do v charter -r rules "$t" >/dev/null 2>&1 || true; done
-for s in "${STRATA[@]}"; do v charter -r strata "$s" >/dev/null 2>&1 || true; done
-v charter -a -f - >/dev/null <<'TONY' || die "the charter did not install"
+for t in "${TRIGGERS[@]}"; do own charter -r rules "$t" >/dev/null 2>&1 || true; done
+for s in "${STRATA[@]}"; do own charter -r strata "$s" >/dev/null 2>&1 || true; done
+own charter -a -f - >/dev/null <<'TONY' || die "the charter did not install"
 strata:
 - name: lin-source
   level: 0

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -53,6 +54,13 @@ func withSlackIO(t *testing.T, srv *Server) {
 
 func installCharter(t *testing.T, ts *httptest.Server, at, doc string) {
 	t.Helper()
+	installCharterAs(t, ts, at, doc, tester)
+}
+
+// installCharterAs installs as who: a charter that brings a level to an address is its owner's
+// to install, and the root's owner is the admin.
+func installCharterAs(t *testing.T, ts *httptest.Server, at, doc, who string) {
+	t.Helper()
 	url := ts.URL + "/charter"
 	if at != "" {
 		url += "?at=" + at
@@ -62,6 +70,7 @@ func installCharter(t *testing.T, ts *httptest.Server, at, doc string) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "text/tony")
+	req.Header.Set(api.PrincipalHeader, who)
 	resp, err := sendAsTester(req)
 	if err != nil {
 		t.Fatalf("installing the charter: %v", err)
@@ -79,7 +88,7 @@ func TestTheGateCharterAsksEachPersonAQuestionWaitsOn(t *testing.T) {
 	srv.Start(t.Context()) // the engine, which is what runs the rule
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	installCharter(t, ts, "", gateCharter(t))
+	installCharterAs(t, ts, "", gateCharter(t), AdminPrincipal)
 
 	const id = "mirror.trigger.review.review~1"
 	go func() {
@@ -174,7 +183,7 @@ func TestTheGateCharterLeavesSettledQuestionsAlone(t *testing.T) {
 	srv.Start(t.Context()) // the engine, which is what runs the rule
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	installCharter(t, ts, "", gateCharter(t))
+	installCharterAs(t, ts, "", gateCharter(t), AdminPrincipal)
 
 	const id = "mirror.trigger.review.review~2"
 	go func() {
@@ -368,7 +377,7 @@ func TestTheGateCharterLeavesDocketQuestionsToTheDocket(t *testing.T) {
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	installCharter(t, ts, "", gateCharter(t))
+	installCharterAs(t, ts, "", gateCharter(t), AdminPrincipal)
 
 	const id = "mirror.trigger.review.review~3"
 	go func() {
