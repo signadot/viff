@@ -78,9 +78,9 @@ func TestTwoRulesThatFireEachOtherAreStoppedWhereOneMustHaveRepeated(t *testing.
 	if c.Tracker.TripCount() != 1 {
 		t.Errorf("%d trips, want 1", c.Tracker.TripCount())
 	}
-	// The chain's first write is the third commit after the one that began it: the take, the
-	// move from the gate, and then the write.
-	for _, part := range []string{`cycle="ping → pong → ping → pong"`, "subject=demo.pr.one", "depth=3", "cap=2", fmt.Sprintf("from=%d ", first+3), "complete=true"} {
+	// The chain's first write is the fourth commit after the one that began it: the take, the
+	// cursor's pass, the move from the gate, and then the write.
+	for _, part := range []string{`cycle="ping → pong → ping → pong"`, "subject=demo.pr.one", "depth=3", "cap=2", fmt.Sprintf("from=%d ", first+4), "complete=true"} {
 		if !strings.Contains(said.String(), part) {
 			t.Errorf("the report does not say %s:\n%s", part, said)
 		}

@@ -118,40 +118,40 @@ func TestWhatARuleMatchesAtEachCommit(t *testing.T) {
 	// rule with no `on`; nothing for one whose `on` did not rise there.
 	want["stage"][installed] = "demo.pr.1"
 
-	// Every subject selected is named, not only the one the commit changed.
-	want["stage"][w.write(ana, "demo.pr.3", "{stage: new}")] = "demo.pr.1 demo.pr.3"
+	// The subject the commit changed is named, and not the others selected beside it.
+	want["stage"][w.write(ana, "demo.pr.3", "{stage: new}")] = "demo.pr.3"
 	// A commit to what no rule reads.
 	w.write(ana, "other.thing.1", "{a: 1}")
 	// The flag goes up: an edge, and `stage` does not read the flag.
 	want["go"][w.write(ana, "demo.flag.go", "{up: true}")] = "demo.pr.1 demo.pr.2 demo.pr.3"
-	// The flag stays up: a level, not an edge.
-	want["stage"][w.write(ana, "demo.pr.2", "{stage: done, note: x}")] = "demo.pr.1 demo.pr.3"
-	// `when` comes to hold.
+	// The flag stays up: a level, not an edge. The subject changed is not one `stage` selects,
+	// and those it selects did not change: nobody.
+	w.write(ana, "demo.pr.2", "{stage: done, note: x}")
+	// `when` comes to hold: every subject selected, since none was the commit before.
 	want["open"][w.write(ana, "demo.flag.open", "{is: true}")] = "demo.pr.1 demo.pr.2 demo.pr.3"
 	// No rule is woken by a firing's marks, its own or another rule's.
 	w.writeAt(ana, entity.RefAt("demo", "pr", "1").At("@sys", "charter", obligation.Book(stage), charter.MadeKey), "{x: 1}")
 	// A rule is not woken by the rest of its own bookkeeping; another rule is, as by any change.
 	c := w.writeAt(ana, entity.RefAt("demo", "pr", "1").At("@sys", "charter", obligation.Book(stage), "trouble"), "{why: x}")
-	want["open"][c] = "demo.pr.1 demo.pr.2 demo.pr.3"
+	want["open"][c] = "demo.pr.1"
 	// A mark and another rule's other bookkeeping in one commit: the other rule is woken.
 	c = w.writeAt(ana, entity.RefAt("demo", "pr", "1").At("@sys", "charter", obligation.Book(stage)), "{made: {x: 2}, trouble: {why: y}}")
-	want["open"][c] = "demo.pr.1 demo.pr.2 demo.pr.3"
+	want["open"][c] = "demo.pr.1"
 	// A field of the subject's own that is called `made` is the subject's, and a change.
 	c = w.write(ana, "demo.pr.3", `{stage: new, made: 1, "@sys": {charter: {"`+obligation.Book(open)+`": {made: {y: 0}}}}}`)
-	want["stage"][c], want["open"][c] = "demo.pr.1 demo.pr.3", "demo.pr.1 demo.pr.2 demo.pr.3"
+	want["stage"][c], want["open"][c] = "demo.pr.3", "demo.pr.3"
 	// A commit that changes the subject and a mark together is a change.
 	c = w.write(ana, "demo.pr.3", `{stage: new, n: 1, "@sys": {charter: {"`+obligation.Book(open)+`": {made: {y: 1}}}}}`)
-	want["stage"][c], want["open"][c] = "demo.pr.1 demo.pr.3", "demo.pr.1 demo.pr.2 demo.pr.3"
-	// What the rule's owner may not read is not selected. A change to it still wakes the rule,
-	// as today: it is beneath a place the owner reads, and that is how fine the question is.
+	want["stage"][c], want["open"][c] = "demo.pr.3", "demo.pr.3"
+	// What the rule's owner may not read is not selected, and a change to it names nobody: the
+	// subjects the owner's rules select did not change.
 	hidden := entity.RefAt("demo", "pr", "9")
 	if err := entity.Establish(w.system, hidden, ben, entity.Ref{}, []entity.Grant{}); err != nil {
 		t.Fatal(err)
 	}
-	c = w.write(ben, "demo.pr.9", "{stage: new}")
-	want["stage"][c], want["open"][c] = "demo.pr.1 demo.pr.3", "demo.pr.1 demo.pr.2 demo.pr.3"
+	w.write(ben, "demo.pr.9", "{stage: new}")
 	c = w.write(ana, "demo.pr.3", "{stage: new, more: 1}")
-	want["stage"][c], want["open"][c] = "demo.pr.1 demo.pr.3", "demo.pr.1 demo.pr.2 demo.pr.3"
+	want["stage"][c], want["open"][c] = "demo.pr.3", "demo.pr.3"
 	// A new revision of `stage`, under a new name here so both are asked: at the commit that
 	// made it stand, every subject it selects in the state standing then.
 	n2, replaced := w.apply(map[string]string{
@@ -160,8 +160,9 @@ func TestWhatARuleMatchesAtEachCommit(t *testing.T) {
 	done := queue.Rev{At: "demo", Rule: "done", N: n2}
 	want["done"][replaced] = "demo.pr.2"
 	c = w.write(ana, "demo.pr.1", "{stage: done}")
-	want["done"][c], want["open"][c] = "demo.pr.1 demo.pr.2", "demo.pr.1 demo.pr.2 demo.pr.3"
-	want["stage"][c] = "demo.pr.3"
+	// The subject came to be one `done` selects and stopped being one `stage` does; the one
+	// `done` selected already, and the one `stage` still does, did not change.
+	want["done"][c], want["open"][c] = "demo.pr.1", "demo.pr.1"
 	end := w.head()
 
 	revs := map[string]queue.Rev{"stage": stage, "go": goRule, "open": open, "done": done}
