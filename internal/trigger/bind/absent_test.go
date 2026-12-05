@@ -199,3 +199,31 @@ action:
 		t.Fatalf("when what the condition reads is the same: %q, %v; want nobody", names(got), err)
 	}
 }
+
+// unattributed is a store that cannot say what its principal may read.
+type unattributed struct{ entity.Store }
+
+// Whether a rule's owner may read what a commit changed, not answered: that is an error, and
+// the commit is asked about again. Read as "may not", the rule is not matched there and the
+// engine's cursor passes the commit.
+func TestAReadCheckThatIsNotAnsweredIsNotAnAnswerOfNo(t *testing.T) {
+	w := newCharterWorld(t)
+	n, _ := w.apply(map[string]string{"seen": `condition:
+  subject:
+    path: "demo.pr.*"
+action:
+  patch: {seen: true}
+`})
+	rev := queue.Rev{At: "demo", Rule: "seen", N: n}
+	c := w.write(ana, "demo.pr.1", "{sha: abc}")
+	down := &Rules{System: w.system, As: func(principal string) entity.Store {
+		return unattributed{entity.As(w.system, principal)}
+	}}
+	if got, err := down.Matched(rev, c); err == nil {
+		t.Fatalf("with the check unanswered: %q and no error", names(got))
+	}
+	up := &Rules{System: w.system}
+	if got, err := up.Matched(rev, c); err != nil || names(got) != "demo.pr.1" {
+		t.Fatalf("asked again: %q, %v; want demo.pr.1", names(got), err)
+	}
+}

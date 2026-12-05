@@ -82,7 +82,9 @@ The records are under `mirror.trigger`:
 
 **An apply waits for the reconciler; nothing else does.** A new rule looks at everything
 standing, and every subject it matches becomes a firing. So an apply at the front of the
-queue waits 10ms for each firing the reconciler could step now, 30s at most. A firing that
+queue waits until the reconciler has looked at the last apply's commit, and then 10ms for each
+firing of the last apply's revisions that the reconciler could step now, 30s at most. A
+request that was rejected is not the last apply: it made no revision stand. A firing that
 waits on something named (a running task, an answer, a lift) is not counted. The wait is
 pacing. It is not a condition of the commit, and got wrong it only lets a storm start early.
 A pending request says it is waiting, for how many firings, and for how long at most.
@@ -190,20 +192,38 @@ the hook's own task runs.
 
 ### The cursor and the take
 
-The reconciler looks at the store's commits in order. **The take at a commit is one system
-commit**, conditional on the cursor being behind that commit. It covers every rule standing
-at that commit: a record at the gate and the hold for each rule and subject matched and not
-held, `owed` for each matched and held, and the cursor moved. Where nothing matched, the
-cursor is moved every 64 commits.
+The reconciler looks at the store's commits in order. **The take at a commit is made in
+system commits of at most 16 subjects each**, over every rule standing at that commit: a
+record at the gate and the hold for each rule and subject matched and not held, `owed` for
+each matched and held. Each of those commits is conditional on the cursor as read, behind
+the commit looked at, on each hold as read, and on each revision not cancelled. It does not
+move the cursor.
+
+- **A hold says what it was last taken at** (`taken`), so a take that stopped part way is
+  finished without taking any subject twice. A hold forgets it once the cursor has passed.
+- **The cursor passes a commit in a commit of its own**, and only when every subject matched
+  there is taken or its revision is cancelled. Where nothing matched, it is moved every 64
+  commits.
 
 A request that applies a rule revision is itself a commit in that order. The old revision is
 looked at up to the commit before it, and the new one from it.
 
-**Matching costs what it did before.** At a commit that changes anything a rule reads, every
-subject the rule selects is named, changed by that commit or not. A rule that does not latch
-is taken again for every subject at every such commit. A charter of many level rules over
-many subjects pays for that: the repo-charters story takes five to six times as long as it
-did on the engine before this one.
+**Which subjects a commit names.** A rule is asked about a commit only if the commit changed
+something the rule reads that its owner may read. It then names a subject when the subject
+is selected at the commit and one of these holds:
+
+- the subject was not selected at the commit before;
+- the commit changed the subject;
+- what the condition reads of another entity differs from the commit before;
+- the rule's `when` came to hold at the commit, or its `on` rose;
+- the commit made the rule stand.
+
+A subject selected before and after, with nothing it is asked about changed, is not named. A
+rule whose condition reads only its subject is asked about just the subjects the commit
+changed, and no others are read.
+
+Whether the owner may read what a commit changed is a question to the store. Unanswered, it
+is an error and the commit is asked about again; it is never read as "may not".
 
 **When history no longer reaches the cursor**, the reconciler moves the cursor to the head
 and records the gap: from which commit to which, and the rules standing. Every rule then
@@ -256,6 +276,8 @@ For each record, in this order:
 
 A step is **due** when nothing is pending and `outside` is empty or has ended.
 
+- **One firing that cannot be stepped does not stop the others.** A round steps every other
+  record, says its pace, and reports the one that went wrong. It is asked again next round.
 - **A commit the store will not take is tried again.** It is not a failure of the action.
   The record waits on something named, and `why` says what.
 - **A cancel is exact.** No write or start lands after the mark.
@@ -277,10 +299,11 @@ cursor. There is no opening sequence.
 | Crash falls | Found | Next |
 |---|---|---|
 | after a commit matched, before its take | the cursor behind that commit | the engine looks at the commit again and takes |
+| part way through a take, or before the cursor passed | the cursor behind that commit; holds that say `taken` at it | the rest is taken, none twice; then the cursor passes |
 | after the take | a record at the gate, due | its asks are named, or it moves |
 | after a move, before the write | `pending`, no mark | write: the patch is worked out now |
 | after the write | `pending`, marked | the derives again, then start. The patch is not made again |
-| after a start, before the task's record | `outside` owed, not standing | create |
+| after a start, before the task's record | `outside` owed, not standing | create; where the task can no longer be started, its record is left failed with the reason |
 | after the create, before a runner is named | the task is `created` and names no runner | place |
 | after the place, before anything was asked | the task is `created` and names its runner | ask that runner |
 | task or ask in hand | `outside` not ended | the ask attaches; wait for the end |
@@ -338,7 +361,7 @@ The whole id names that task alone.
 ## How it is known to be right
 
 Each of the two designs has a model, written with `internal/lp` and searched whole:
-`internal/trigger/design/revisions` (588 states) and `internal/trigger/design/firing`
+`internal/trigger/design/revisions` (890 states) and `internal/trigger/design/firing`
 (12,496 states). A test in each package, `TestTheCodeDoesWhatTheModelDoes`, takes the
 model's steps with the real code against the real store, and reads the store back after
 each. By default it walks a sample. `VIFF_MODEL_EVERY_RUN=1` walks every run.

@@ -167,19 +167,30 @@ func (r *Rules) Matched(rev queue.Rev, commit int64) ([]entity.Ref, error) {
 	if err != nil {
 		return nil, err
 	}
+	// What went wrong asking whether the rule's owner may read what the commit changed. The
+	// commit is asked as it is walked (Only), so this is read after each walk of it.
+	var unread error
 	if !whole {
 		// As the rule's owner sees it: a change to what they may not read does not wake it.
 		who := entity.PrincipalOf(l.Store)
 		seen := c.Only(func(ref entity.Ref) bool {
 			ok, err := entity.Holds(l.Store, who, entity.Read, ref)
+			unread = errors.Join(unread, err)
 			return err == nil && ok
 		})
-		if !l.Rule.Touches(seen) {
+		touches := l.Rule.Touches(seen)
+		if unread != nil {
+			return nil, notAnswered(rev, commit, unread)
+		}
+		if !touches {
 			return nil, nil
 		}
 		c = seen
 	}
 	subjects, err := l.At(c, whole)
+	if unread != nil {
+		return nil, notAnswered(rev, commit, unread)
+	}
 	if errors.Is(err, refs.ErrAbsent) {
 		// Its condition reads a place where nothing stands at the commit. That is the state
 		// at the commit, and it will read the same however often it is asked: the rule names
@@ -191,6 +202,13 @@ func (r *Rules) Matched(rev queue.Rev, commit int64) ([]entity.Ref, error) {
 		return nil, nil
 	}
 	return subjects, err
+}
+
+// notAnswered is the error of a commit asked about for a rule where whether its owner may read
+// what the commit changed was not answered. That is not an answer of no: read as one, the rule
+// is not matched there and the cursor passes the commit. The commit is asked about again.
+func notAnswered(rev queue.Rev, commit int64, err error) error {
+	return fmt.Errorf("whether the owner of %s may read what commit %d changed: %w", rev, commit, err)
 }
 
 // Standing is every subject the revision's condition names as things stand: what Matched

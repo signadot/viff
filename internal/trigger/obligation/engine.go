@@ -1114,8 +1114,18 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 		return e.Asks.Create(e.as(r.Rev), r, v.shape.Gates[i], r.Outside[i])
 	}
 	m, refused, err := e.Tasks.Spec(r)
-	if err != nil || refused != "" {
+	if err != nil {
 		return false, err
+	}
+	if refused != "" {
+		// It could be started when the firing's record came to name it (Start), and cannot
+		// be now: its runner is gone, or its limits moved. Its record is left as Start
+		// leaves one refused there, ended failed with the reason, and the firing goes on
+		// from a task that failed. Left unmade, no step applied to the firing again.
+		if err := e.Tasks.Refuse(r, r.Outside[i], refused); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	if m.Occurrence == 0 {
 		m.Occurrence = r.Matched // the commit that woke the firing
