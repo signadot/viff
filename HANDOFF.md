@@ -139,6 +139,35 @@ as taken, so the design's test asks `Ask` and `AskRest` themselves whether they 
    tests; add a few instance journeys (`test/smoke.sh` is the only one today).
 5. The queue: its replay is 101s and nothing here touches it.
 
+## Idea, not started: a covered package as a summary for its consumers
+
+Raised 2026-12-05. If a model covers every exported symbol of a package, a consumer could be
+executed symbolically with each call into the package replaced by the model steps that function
+can take, or nothing. The step proofs show the direction this needs (what the code does, the
+model's step does), so a safety property of consumer-plus-model would hold of
+consumer-plus-package. Progress would not carry over: nothing shows a function takes a step
+wherever the model allows one.
+
+In pieces already: the abstraction is scattered over the `Saw` expressions, `view.found()` (the
+store's value of thirteen facts) and the replay's `read()` (all of the older model's);
+`viffd/flowsmodel_test.go` is the concretisation by hand, for one consumer; the prover already
+compiles each model step to a circuit. `lp`'s join of models may be the model-level version
+(`join.go`, not read closely).
+
+Missing, in the order to do them:
+
+1. The abstraction as one stated function from store contents to model state, used by
+   `found()`, the replay, and a run-time check of every `Saw` (which today records that a fact
+   was read and not its value, so the proof trusts the expression). Lifted to sets of states it
+   and its inverse image are the Galois connection. Ghost facts depend on history, so for them
+   it is a relation.
+2. Every exported path marked: `Take`, `TakeOwed`, the queue, the chain bound's refusal.
+3. What a function returns tied to the step taken: a consumer branches on `(bool, error)`.
+4. The consumer's own callbacks (`Engine.Tasks`, `Engine.Asks`) as steps supposed of it.
+5. The source reader substituting a step's circuit at a call site. It reads guard-and-effect
+   code only, so the consumers in reach are small ones: the reconciler's dispatch, a listing's
+   predicates.
+
 ## Loose ends
 
 - The prover's own test suite has not been run against the batching change.
