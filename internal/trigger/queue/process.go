@@ -41,6 +41,7 @@ type Queue struct {
 
 	mu    sync.Mutex
 	last  int64     // the commit the engine is to have looked at: the last apply's, or the head when this processor began
+	lastN int64     // the request whose firings an apply waits for: the last apply's, or the one before the front when this processor began
 	front int64     // the request at the front of the queue when last asked about
 	since time.Time // since when it has been
 }
@@ -78,6 +79,11 @@ type Pace struct {
 	// those the round did not reach, and the rules yet to look after a gap in history. A
 	// firing waiting on something named (a task, an answer, a lift, a write refused) is none.
 	Steppable int
+	// Of is how many of those are firings of the revisions request n made stand. An apply
+	// waits for these of the last apply and for no others: firings of rules that stood
+	// before it are not what it set off, and a source that keeps them coming would hold
+	// every charter request.
+	Of func(n int64) int
 }
 
 // How long an apply waits for each firing the engine could step, and at most.
@@ -92,7 +98,7 @@ const (
 //   - until the engine has looked at the last apply's commit, so what that one set off is
 //     counted. An engine looks at every commit in the end, so this does not last;
 //   - and then until the request has been at the front of the queue for Unit for each firing
-//     the engine could step now, at most Cap. That is asked again each time, so it shortens
+//     of the last apply's revisions the engine could step now, at most Cap. That is asked again each time, so it shortens
 //     as the engine works through them; and it is finite whatever the engine does, so rules
 //     that set each other off for ever hold the queue for no longer than they are many.
 func (q *Queue) wait(n int64, req Request) string {
@@ -118,12 +124,19 @@ func (q *Queue) wait(n int64, req Request) string {
 	if q.front != n {
 		q.front, q.since = n, now()
 	}
+	if q.lastN == 0 {
+		q.lastN = n - 1
+	}
 	p := q.Pace()
 	if p.Looked < q.last {
 		return fmt.Sprintf("waiting for the engine: it has looked up to commit %d of %d", p.Looked, q.last)
 	}
-	if rest := min(most, unit*time.Duration(p.Steppable)) - now().Sub(q.since); rest > 0 {
-		return fmt.Sprintf("waiting for the engine: %d firings it could step now; taken up in %s at most", p.Steppable, rest.Round(time.Millisecond))
+	set := 0
+	if p.Of != nil {
+		set = p.Of(q.lastN)
+	}
+	if rest := min(most, unit*time.Duration(set)) - now().Sub(q.since); rest > 0 {
+		return fmt.Sprintf("waiting for the engine: %d firings of the last charter applied that it could step now; taken up in %s at most", set, rest.Round(time.Millisecond))
 	}
 	return ""
 }
@@ -168,6 +181,7 @@ func (q *Queue) Step() (n int64, did bool, waiting string, err error) {
 	if committed && err == nil && req.Kind == Apply {
 		q.mu.Lock()
 		q.last = max(q.last, rev)
+		q.lastN = n
 		q.mu.Unlock()
 	}
 	if committed && err == nil && c.beside != nil && c.beside.Landed != nil && c.answer.Outcome == Applied {

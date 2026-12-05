@@ -38,8 +38,11 @@ type world struct {
 	// What the engine says of itself: it has looked up to the head unless unlooked, and could
 	// step this many firings. now is the processor's clock.
 	steppable int
-	unlooked  bool
-	now       time.Time
+	// ofN, where set, is the firings the engine could step by the request that made their
+	// revisions stand; where nil, every one of steppable is the last apply's.
+	ofN      map[int64]int
+	unlooked bool
+	now      time.Time
 }
 
 func newWorld(t *testing.T) *world {
@@ -70,9 +73,9 @@ func (w *world) processor() *Queue {
 		},
 		Pace: func() Pace {
 			if w.unlooked {
-				return Pace{Steppable: w.steppable}
+				return Pace{Steppable: w.steppable, Of: w.of}
 			}
-			return Pace{Looked: w.system.(interface{ Rev() int64 }).Rev(), Steppable: w.steppable}
+			return Pace{Looked: w.system.(interface{ Rev() int64 }).Rev(), Steppable: w.steppable, Of: w.of}
 		},
 		Now: func() time.Time { return w.now },
 	}
@@ -801,6 +804,32 @@ func TestDoneWaitsForTheCursor(t *testing.T) {
 	}
 }
 
+func (w *world) of(n int64) int {
+	if w.ofN != nil {
+		return w.ofN[n]
+	}
+	return w.steppable
+}
+
+// An apply waits for the firings of the revisions the last apply made stand, and for no
+// others: with a million firings of older revisions to step it is taken up at once.
+func TestAnApplyWaitsOnlyForTheLastApplysFirings(t *testing.T) {
+	w := newWorld(t)
+	w.now = time.Unix(1000, 0)
+	one := w.applied(ana, apply("sdlc", map[string]string{"review": "1"}))
+	two := w.applied(ana, apply("other", map[string]string{"x": "1"}))
+	w.steppable, w.ofN = 1_000_003, map[int64]int{one: 1_000_000, two: 3}
+	three := w.add(ana, apply("third", map[string]string{"x": "1"}))
+	want := "waiting for the engine: 3 firings of the last charter applied that it could step now; taken up in 30ms at most"
+	if n, did, waiting, err := w.q.Step(); err != nil || did || n != three || waiting != want {
+		t.Fatalf("n=%d did=%v waiting=%q err=%v", n, did, waiting, err)
+	}
+	w.ofN[two] = 0
+	if a := w.step(three); a.Outcome != Applied {
+		t.Fatalf("with none of the last apply's left: %+v", a)
+	}
+}
+
 // Section 3, pacing: an apply waits ten milliseconds for each firing the engine could step,
 // counted from when it reached the front of the queue, and what is queued behind it waits with
 // it. A remove or an uninstall at the front does not wait, and neither does a cancel, which is
@@ -810,7 +839,7 @@ func TestOnlyAnApplyWaitsForTheEngine(t *testing.T) {
 	w.now = time.Unix(1000, 0)
 	one := w.applied(ana, apply("sdlc", map[string]string{"review": "1", "deploy": "1"}))
 	w.steppable = 41
-	const waits = "waiting for the engine: 41 firings it could step now; taken up in "
+	const waits = "waiting for the engine: 41 firings of the last charter applied that it could step now; taken up in "
 
 	// A remove at the front is processed at once.
 	rm := w.add(ana, Request{Kind: Remove, At: "sdlc", Rule: "deploy"})
@@ -910,7 +939,7 @@ func TestAnApplysWaitIsBoundedAndCountsWhatTheLastOneSetOff(t *testing.T) {
 		want  string
 	}{{0, "30s"}, {29*time.Second + 999*time.Millisecond, "1ms"}} {
 		w.now = w.now.Add(c.after)
-		want := "waiting for the engine: 1000000 firings it could step now; taken up in " + c.want + " at most"
+		want := "waiting for the engine: 1000000 firings of the last charter applied that it could step now; taken up in " + c.want + " at most"
 		if _, did, waiting, err := w.q.Step(); err != nil || did || waiting != want {
 			t.Fatalf("a million firings to step: did=%v waiting=%q err=%v; want %q", did, waiting, err, want)
 		}
