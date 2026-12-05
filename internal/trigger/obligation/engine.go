@@ -293,7 +293,13 @@ func Init(system entity.Store) error {
 		grant := entity.Grant{At: ref.Segs(), To: map[entity.Level][]string{entity.Read: {every}}}
 		_, _, err := system.Write(entity.Write{At: ref.At(), Value: entity.Obj{}.Payload(), When: []entity.Require{entity.Created()}, Grants: []entity.Grant{grant}})
 		if errors.Is(err, entity.ErrStands) {
-			err = entity.AddGrant(system, ref, grant)
+			// ErrStands is also a perms record standing for a place that does not itself stand
+			// (the server seeds one for the suspensions). The place is made to stand all the
+			// same: every step reads it, and the store answers a read of what is absent from
+			// the nearest thing above it that stands.
+			if err = entity.AddGrant(system, ref, grant); err == nil {
+				_, _, err = system.Write(entity.Write{At: ref.At(), Value: entity.Obj{}.Payload(), When: []entity.Require{entity.Created()}})
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", ref, err)
