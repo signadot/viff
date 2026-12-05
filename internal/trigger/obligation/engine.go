@@ -164,7 +164,7 @@ type Engine struct {
 	Now func() time.Time
 
 	mu      sync.Mutex
-	derived map[string]bool
+	derived map[string]bool    // by firing and position; one no longer standing there is dropped each round
 	paced   map[string]*pacing // by firing; a firing no longer standing is dropped each round
 	fired   int                // firings that left the gate for their action since the engine started
 	looked  int64              // the last commit looked at with nothing to take there; losing it only means looking again
@@ -263,12 +263,20 @@ func (e *Engine) Due() (at time.Time, ok bool) {
 func (e *Engine) forget(standing []Record) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.paced) == 0 {
+	if len(e.paced) == 0 && len(e.derived) == 0 {
 		return
 	}
 	is := make(map[string]bool, len(standing))
+	at := make(map[string]bool, len(standing))
 	for _, r := range standing {
 		is[r.ID()] = true
+		at[e.derivedKey(r)] = true
+	}
+	// A firing's derives are remembered for the position it is at, and no longer.
+	for k := range e.derived {
+		if !at[k] {
+			delete(e.derived, k)
+		}
 	}
 	for id := range e.paced {
 		if !is[id] {

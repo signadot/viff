@@ -3,6 +3,7 @@ package bind
 import (
 	"errors"
 	"fmt"
+	"github.com/signadot/tony-format/go-tony/ir/kpath"
 	"slices"
 	"sort"
 	"sync"
@@ -127,6 +128,30 @@ func (r *Rules) commit(n int64) (c entity.Commit, ok bool, err error) {
 		return c, false, nil
 	}
 	return r.commits[i], true, nil
+}
+
+// changed reports whether the commit numbered n changed ref. A commit the take is not looking
+// at is read by the ref's own history from there, which is what the ref's path holds; read
+// through commit, it was every commit of the store since, and a firing that had waited a day
+// asked for a day of the store.
+func (r *Rules) changed(n int64, ref entity.Ref) (bool, error) {
+	r.mu.Lock()
+	held := n > r.from && n <= r.through
+	r.mu.Unlock()
+	if held {
+		c, ok, err := r.commit(n)
+		return ok && c.Changed(ref), err
+	}
+	at, err := kpath.Parse(ref.KPath())
+	if err != nil {
+		return false, err
+	}
+	commits, err := r.System.Since(n-1, at)
+	if err != nil {
+		return false, err
+	}
+	i := sort.Search(len(commits), func(i int) bool { return commits[i].Rev >= n })
+	return i < len(commits) && commits[i].Rev == n && commits[i].Changed(ref), nil
 }
 
 // headsRef is the place the charters' heads stand under.

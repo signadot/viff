@@ -43,8 +43,12 @@ func (c *Chains) cause(r obligation.Record) int64 {
 	if err != nil || t.Blocks() {
 		return 0
 	}
-	commit, ok, err := c.Rules.commit(r.Matched)
-	if err != nil || !ok || !causal.ChangedIn(commit, r.Subject) {
+	// A commit no firing wrote is at no depth, and a chain goes on from it as it would begin:
+	// the tracker says the same of both, so what the commit changed is not asked.
+	if c.Tracker.DepthOf(r.Matched) == 0 {
+		return 0
+	}
+	if changed, err := c.Rules.changed(r.Matched, r.Subject); err != nil || !changed {
 		return 0
 	}
 	return r.Matched

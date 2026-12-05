@@ -651,3 +651,30 @@ func TestAFiringThatGoesWrongDoesNotStopTheOthers(t *testing.T) {
 		t.Errorf("the pace after a round with a firing that went wrong: %+v, want looked up to %d at least", p, head)
 	}
 }
+
+// What the engine remembers of derives made is kept for firings standing at that position, and
+// dropped with them: a long-lived engine does not grow by a key for every firing there ever was.
+func TestDerivesRememberedAreDroppedWithTheirFiring(t *testing.T) {
+	w := newWorld(t)
+	r := w.run(modelShape()).along(toDerived...)
+	e := r.e
+	e.mu.Lock()
+	n := len(e.derived)
+	e.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("after a derive the engine remembers %d, want 1", n)
+	}
+	w.quiesce(e)
+	if !r.gone() {
+		t.Fatalf("the firing still stands: %+v", r.rec())
+	}
+	if _, err := e.Once(0); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	n = len(e.derived)
+	e.mu.Unlock()
+	if n != 0 {
+		t.Errorf("with no firing standing the engine remembers %d derives, want none", n)
+	}
+}
