@@ -303,7 +303,7 @@ cursor. There is no opening sequence.
 | after the take | a record at the gate, due | its asks are named, or it moves |
 | after a move, before the write | `pending`, no mark | write: the patch is worked out now |
 | after the write | `pending`, marked | the derives again, then start. The patch is not made again |
-| after a start, before the task's record | `outside` owed, not standing | create; where the task can no longer be started, its record is left failed with the reason |
+| after a start, before the task's record | `outside` owed, not standing | create, whether or not a runner takes it now; place waits for one, and says why |
 | after the create, before a runner is named | the task is `created` and names no runner | place |
 | after the place, before anything was asked | the task is `created` and names its runner | ask that runner |
 | task or ask in hand | `outside` not ended | the ask attaches; wait for the end |
