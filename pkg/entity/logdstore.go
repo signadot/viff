@@ -2055,11 +2055,33 @@ type pastReads struct {
 	mu   sync.Mutex
 	at   map[atCommit]*ir.Node
 	keys []atCommit // in the order kept, the oldest first
+	size map[atCommit]int
+	held int // the weight of every answer kept
 }
 
 // pastReadsKept is how many answers are kept: a few commits' worth of what the rules of a
 // charter read.
 const pastReadsKept = 512
+
+// pastReadsWeight is how much of them is kept, by weight (nodeWeight): about sixty-four
+// megabytes. The count alone let the answers kept grow with what a rule reads: a rule over a
+// tree of megabytes had 512 copies of it kept, which was gigabytes.
+const pastReadsWeight = 64 << 20
+
+// nodeWeight is about how many bytes a node and all beneath it hold.
+func nodeWeight(n *ir.Node) int {
+	if n == nil {
+		return 0
+	}
+	w := 128 + len(n.String) + len(n.Tag)
+	for _, f := range n.Fields {
+		w += nodeWeight(f)
+	}
+	for _, v := range n.Values {
+		w += nodeWeight(v)
+	}
+	return w
+}
 
 func (p *pastReads) get(k atCommit) (*ir.Node, bool) {
 	p.mu.Lock()
@@ -2078,16 +2100,22 @@ func (p *pastReads) put(k atCommit, n *ir.Node) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.at == nil {
-		p.at = map[atCommit]*ir.Node{}
+		p.at, p.size = map[atCommit]*ir.Node{}, map[atCommit]int{}
 	}
 	if _, ok := p.at[k]; !ok {
 		p.keys = append(p.keys, k)
-		if len(p.keys) > pastReadsKept {
-			delete(p.at, p.keys[0])
-			p.keys = p.keys[1:]
-		}
 	}
-	p.at[k] = n
+	w := nodeWeight(n)
+	p.held += w - p.size[k]
+	p.at[k], p.size[k] = n, w
+	// The oldest go first, and the one just kept stays whatever it weighs.
+	for len(p.keys) > 1 && (len(p.keys) > pastReadsKept || p.held > pastReadsWeight) {
+		old := p.keys[0]
+		p.held -= p.size[old]
+		delete(p.at, old)
+		delete(p.size, old)
+		p.keys = p.keys[1:]
+	}
 }
 
 // ForgetPastReads drops the answers kept of reads at past commits. A store whose history was
@@ -2096,7 +2124,7 @@ func (p *pastReads) put(k atCommit, n *ir.Node) {
 func (s *LogdStore) ForgetPastReads() {
 	s.past.mu.Lock()
 	defer s.past.mu.Unlock()
-	s.past.at, s.past.keys = nil, nil
+	s.past.at, s.past.keys, s.past.size, s.past.held = nil, nil, nil, 0
 }
 
 // matchAtStore is matchAt asked of the store.
