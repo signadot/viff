@@ -408,6 +408,9 @@ func (v *view) heldBySuspension() bool {
 	return lp.SawAs(kind.Outside, v.k, kind.IsHeld, len(v.out) > 0 && v.out[0].Out == Held)
 }
 func (v *view) restOpen() bool { return kind.ROpen.Saw(v.k, v.rest(Out.open)) }
+func (v *view) restAllowed() bool {
+	return kind.ROK.Saw(v.k, v.rest(func(o Out) bool { return o == EndedDone }))
+}
 func (v *view) restHeld() bool {
 	return kind.RHeld.Saw(v.k, v.rest(func(o Out) bool { return o == Held }))
 }
@@ -1589,6 +1592,16 @@ func (v *view) started0() {
 	kind.DNow.Set(v.k, false)
 }
 
+// noRest says that a record removed has no other asks: nothing is so of any of them.
+func (v *view) noRest() {
+	kind.RNew.Set(v.k, false)
+	kind.ROpen.Set(v.k, false)
+	kind.RHeld.Set(v.k, false)
+	kind.ROK.Set(v.k, false)
+	kind.RBad.Set(v.k, false)
+	kind.RCanc.Set(v.k, false)
+}
+
 // removed says what the removal of the record leaves.
 func (v *view) removed() {
 	kind.Rec.Set(v.k, false)
@@ -1890,43 +1903,75 @@ func (e *Engine) EndCancelled(id string) (bool, error) {
 // ended some other way; else removes it.
 func (e *Engine) FinishCancel(id string) (bool, error) {
 	v, ok, err := e.view(id)
-	if err != nil || !ok || !v.stopped() {
+	if err != nil {
 		return false, err
 	}
-	r := v.r
-	other := false // something ended some other way than cancelled
-	for _, st := range v.out {
-		if st.Out.live() {
-			return false, nil
-		}
-		other = other || st.Out == EndedDone || st.Out == EndedFailed
+	if !v.stands(ok) || !v.isCancelled() || v.atCanc() {
+		return false, nil
 	}
+	// Nothing live is left: none open, and no ask a suspension withdrew to be put again.
+	if v.open() || v.restOpen() || v.heldBySuspension() || v.restHeld() {
+		return false, nil
+	}
+	r := v.r
 	t := v.asRecord()
 	t.require(entity.Require{At: revMark(r.Rev), Pattern: entity.Present()})
-	if r.At != Gate && !other {
+	// Something ended some other way than cancelled: the record goes to no onCancelled.
+	if !v.atGate() && !v.endedOK() && !v.endedBad() && !v.restAllowed() && !v.restBad() {
 		next, more, err := v.shape.Next(r.At, Cancelled)
 		if err != nil {
 			return false, err
 		}
-		if more {
+		if kind.HasCanc.Saw(v.k, more) {
+			sp := kind.FinishCancel.Begin(v.k)
 			ended := ""
 			if len(r.Outside) > 0 {
 				ended = r.Outside[0]
 			}
 			if err := e.dropTaskHolds(t, r); err != nil {
+				sp.Cancel()
 				return false, err
 			}
 			t.move(r, next, ended, Cancelled, "")
-			return e.commit(t)
+			did, err := e.commit(t)
+			if !did || err != nil {
+				sp.Cancel()
+				return false, err
+			}
+			// The cancel may have landed while the position's writes were owed or made: what
+			// was said of them is of the position left.
+			kind.Acked.Set(v.k, false)
+			kind.Skipped.Set(v.k, false)
+			kind.DNow.Set(v.k, false)
+			kind.Canc.Set(v.k, true)
+			kind.Outside.Set(v.k, kind.None)
+			kind.Runner.Set(v.k, false)
+			kind.Pending.Set(v.k, true)
+			sp.End()
+			return true, nil
 		}
 	}
+	sp := kind.FinishCancel.Begin(v.k)
 	if err := e.unmark(t, r); err != nil {
+		sp.Cancel()
 		return false, err
 	}
 	if err := e.remove(t, r); err != nil {
+		sp.Cancel()
 		return false, err
 	}
-	return e.commit(t)
+	did, err := e.commit(t)
+	if !did || err != nil {
+		sp.Cancel()
+		return false, err
+	}
+	kind.Acked.Set(v.k, false)
+	kind.Skipped.Set(v.k, false)
+	kind.DNow.Set(v.k, false)
+	v.noRest()
+	v.removed()
+	sp.End()
+	return true, nil
 }
 
 // Orphan ends a task nothing can work any more: failed and orphaned, by the system, conditional

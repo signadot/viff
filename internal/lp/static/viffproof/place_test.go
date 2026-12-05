@@ -25,7 +25,7 @@ func steps() string {
 	if s := os.Getenv("LP_STEPS"); s != "" {
 		return s
 	}
-	return "Place Create leave gate Start Write Derive Hold Repose"
+	return "Place Create leave gate Start Write Derive Hold Repose FinishCancel"
 }
 
 func proved(t *testing.T, fn string) {
