@@ -8,8 +8,12 @@ One example runs through the page. A team keeps its code in `acme/app` on GitHub
 on a pull request fail, the team wants an agent to make them pass. When they pass, the pull
 request is merged into `main`, but only once a person says yes.
 
-Here is one of its rules — fix a pull request whose checks have failed. The four concepts below
-name its parts.
+Here is the team's charter, as its two rules. The other three concepts are each a part of it:
+the comments mark the data, the task and the ask.
+
+<a id="the-fix-rule"></a>
+
+The first rule fixes a pull request whose checks have failed.
 
 ```tony
 condition:
@@ -25,35 +29,65 @@ action:
         git: {repo: $[subject.value.repo], from: $[subject.value.head], push: {}}
 ```
 
-A second rule reacts when the checks pass: its action merges into `main`, behind a
-`gates: [{name: merge, mode: ask}]` — the *ask* that waits for a person. The whole file of rules
-is the *charter*.
+<a id="the-gate"></a>
+
+The second rule reacts when the checks pass. Its action merges into `main`, and a gate stands in
+front of the action: the *ask* that waits for a person.
+
+```tony
+condition:
+  subject:
+    path: "github.acme.app.pr.*"
+    value: {state: open, checks: success}
+gates:                                         # an ASK: the rule waits here for an answer
+- name: merge
+  mode: ask
+  pose: "Merge *$[subject.value.title]* into main?"
+  answerers: [dana@example.com]
+action:
+  derive:                                      # DATA that viff's GitHub connection carries out
+  - path: "github.acme.app.out"
+    value:
+      to: "pr.$[subject.value.number]"
+      merge: {sha: .[subject.value.headSha]}
+```
+
+Both rules are shown without their `name:` and `stratum:`
+([charters](tutorial/charters.md) has whole ones). The whole file of rules is the *charter*.
 
 ## What you work with
 
 | Term | What it is | In the example |
 |---|---|---|
-| **data** | what viff knows about the world, each piece at an address | `github.acme.app.pr.42`: pull request 42 as GitHub last reported it, `{state: open, checks: failure, …}` |
-| **charter** | your rules: when the data changes like this, do that | when an open pull request's checks fail, start an agent on it; when they pass, merge it |
-| **task** | work done in the world by an agent or a script | the agent checks out the pull request's branch, makes the checks pass, and pushes the branch |
-| **ask** | a question put to a person, which a step waits on | the merge into `main` waits for dana to answer yes |
+| **data** | what viff knows about the world, each piece at an address | the `subject` of [each rule](#the-fix-rule), such as `github.acme.app.pr.42`: pull request 42 as GitHub last reported it, `{state: open, checks: failure, …}` |
+| **task** | work done in the world by an agent or a script | the `spawn` of [the fix rule](#the-fix-rule): an agent checks out the pull request's branch, makes the checks pass, and pushes the branch |
+| **ask** | a question put to a person, which a step waits on | [the gate](#the-gate) on the merge into `main` waits for dana to answer yes |
+| **charter** | your rules: when the data changes like this, do that | the two rules: when an open pull request's checks fail, start an agent on it; when they pass, merge it |
 
 **Data.** The systems viff watches write their state into it, and so do your rules and tasks.
-Every write says who made it. You read the data with `viff data` and follow its changes with
-`viff watch` ([data](tutorial/data.md)).
+Every write says who made it. In the example, the `subject` of [each rule](#the-fix-rule) selects
+the data the rule is about: the pull requests of `acme/app`, each at `github.acme.app.pr.<n>`, by
+what GitHub last reported of them. [The merge rule](#the-gate) writes data too. Its `derive` puts
+a record under `github.acme.app.out`, and viff's connection to GitHub carries that out as the
+merge. You read the data with `viff data` and follow its changes with `viff watch`
+([data](tutorial/data.md)).
+
+**Task.** A rule starts a task with `spawn`, as [the fix rule](#the-fix-rule) does: an agent, and
+the prompt that says what to do. A task runs on a runner, which holds the credentials for the
+systems the task uses. Its environment says which systems and repositories it may reach. The fix
+rule's task gets one: the pull request's repository, at the pull request's branch, which it may
+push. Its autonomy says which of its steps go ahead and which ask first. You watch and steer
+tasks with `viff task` ([tasks](reference/tasks.md)).
+
+**Ask.** An ask goes to the people it names, and they answer from the CLI, Slack or a pull
+request. A deadline can settle it when nobody answers. A rule asks through a gate, as
+[the merge rule above](#the-gate) does: `pose` is the question, and `answerers` says whose yes
+counts ([gates](reference/gates.md)). `viff question` lists what waits on you, and `viff ask`
+puts a question of your own, with what to do on a yes ([asking](asking.md)).
 
 **Charter.** A charter is a file of rules. Each rule has a condition on the data and an action:
 change the data, or start a task. You install a charter with `viff charter -a`
 ([charters](tutorial/charters.md)).
-
-**Task.** A task runs on a runner, which holds the credentials for the systems the task uses.
-Its environment says which systems and repositories it may reach, and its autonomy says which of
-its steps go ahead and which ask first. You watch and steer tasks with `viff task`
-([tasks](reference/tasks.md)).
-
-**Ask.** An ask goes to the people it names, and they answer from the CLI, Slack or a pull
-request. A deadline can settle it when nobody answers. `viff question` lists what waits on you,
-and `viff ask` puts a question of your own, with what to do on a yes ([asking](asking.md)).
 
 ## The loop
 
