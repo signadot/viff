@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/signadot/tony-format/go-tony"
@@ -223,5 +225,49 @@ func TestACommitWithoutSomeOfWhatItWroteTouchesTheRest(t *testing.T) {
 	}
 	if _, ok := (Commit{Rev: 7}).Without(marks); ok {
 		t.Error("a commit with no delta was divided")
+	}
+}
+
+// ChangedAt names the nodes at a depth that a commit changed, under where a pattern is
+// anchored, and says where it cannot: a place replaced or removed above that depth.
+func TestTheNodesACommitChangedAtADepth(t *testing.T) {
+	names := func(refs []Ref) string {
+		var out []string
+		for _, r := range refs {
+			out = append(out, r.String())
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+	for _, c := range []struct {
+		delta string
+		want  string
+		ok    bool
+	}{
+		// a field of one node, a node whole, and a place the pattern is not anchored at
+		{`{demo: {pr: {"1": {stage: new}, "2": !replace {stage: done}}, flag: {go: {up: true}}}, other: {pr: {"9": {a: 1}}}}`, `demo.pr."1" demo.pr."2"`, true},
+		// a node removed is a node changed
+		{`demo: pr: {"3": !delete null}`, `demo.pr."3"`, true},
+		// beneath the depth: the node above it changed
+		{`demo: pr: {"1": {"@sys": {charter: {x: {made: {y: 1}}}}}}`, `demo.pr."1"`, true},
+		// nothing under the place
+		{`other: thing: {"1": {a: 1}}`, ``, true},
+		// the place replaced, or removed, or what holds it: every node changed and none named
+		{`demo: pr: !replace {"1": {stage: new}}`, ``, false},
+		{`demo: !delete null`, ``, false},
+		{`demo: 3`, ``, false},
+	} {
+		got, ok := Commit{}.WithDelta(doc(t, c.delta)).ChangedAt(3, []string{"demo", "pr"})
+		if ok != c.ok || names(got) != c.want {
+			t.Errorf("%s: %q ok=%v, want %q ok=%v", c.delta, names(got), ok, c.want, c.ok)
+		}
+	}
+	// What the reader may not see is left out; a commit with no delta cannot say.
+	seen := Commit{}.WithDelta(doc(t, `demo: pr: {"1": {a: 1}, "2": {a: 1}}`)).Only(func(r Ref) bool { return r.String() != `demo.pr."2"` })
+	if got, ok := seen.ChangedAt(3, []string{"demo", "pr"}); !ok || names(got) != `demo.pr."1"` {
+		t.Errorf("with one hidden: %q ok=%v", names(got), ok)
+	}
+	if _, ok := (Commit{}).ChangedAt(3, []string{"demo", "pr"}); ok {
+		t.Error("a commit with no delta says which nodes it changed")
 	}
 }

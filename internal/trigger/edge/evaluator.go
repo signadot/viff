@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -153,6 +154,11 @@ func (l Look) At(c entity.Commit, whole bool) ([]entity.Ref, error) {
 	if !whole && wroteOnlyBookkeeping(t, l.Book, c) {
 		return nil, nil // it wrote only bookkeeping, said by the commit itself: not a cause
 	}
+	if !whole && t.Condition.On == nil {
+		if subjects, ok, err := l.each(c); ok || err != nil {
+			return subjects, err
+		}
+	}
 	now, err := store.AsOf(c.Rev, match.Paths(reads)...)
 	if err != nil {
 		return nil, err
@@ -196,6 +202,82 @@ func (l Look) At(c entity.Commit, whole bool) ([]entity.Ref, error) {
 		return selected, nil
 	}
 	return l.woken(c, selected, match.Paths(reads)), nil
+}
+
+// subjectAlone reports whether what the rule selects is decided by each subject's own state and
+// nothing else: no `when`, no read of another entity in its condition, and a subject that is a
+// pattern of names and wildcards, of one depth. Its pattern is answered with it. Such a rule is
+// asked about one subject by reading that subject.
+func subjectAlone(t rules.Trigger) (entity.Pattern, bool) {
+	m := t.Condition.Subject
+	if t.Condition.When != nil {
+		return entity.Pattern{}, false
+	}
+	if _, names := m.Names(); names {
+		return entity.Pattern{}, false
+	}
+	if pred := m.Predicate(); pred != nil {
+		if specs, err := refs.ReadTargets(pred); err != nil || len(specs) > 0 {
+			return entity.Pattern{}, false
+		}
+	}
+	p, err := m.Pattern()
+	if err != nil || p.Depth() == 0 || len(p.Place()) == 0 {
+		return entity.Pattern{}, false
+	}
+	for _, seg := range p.Path {
+		if entity.PathIsDescend(seg) {
+			return entity.Pattern{}, false
+		}
+	}
+	return p, true
+}
+
+// selectsAlone reports whether a rule whose subject stands alone (subjectAlone) selects ref at
+// rev, by reading ref there and nothing else. The state read is answered with it.
+func (l Look) selectsAlone(rev int64, ref entity.Ref) (bool, entity.Snapshot, error) {
+	now, err := l.Store.AsOf(rev, ref.Segs())
+	if err != nil {
+		return false, nil, err
+	}
+	return slices.Contains(l.Rule.Condition.Subject.Select(now), ref), now, nil
+}
+
+// each is At for a rule with no `on` whose subject stands alone, at a commit that says which
+// subjects it changed: each of those is read, and named where the rule selects it there and
+// the commit changed more of it than the rule's own bookkeeping. A subject the commit did not
+// change reads what it read at the commit before, and is not asked about. So a commit that
+// changes one subject of a thousand costs a read of one, where it cost a read of them all.
+//
+// ok is false where it cannot be asked this way, and At asks as it does for every other rule.
+func (l Look) each(c entity.Commit) (subjects []entity.Ref, ok bool, err error) {
+	t := l.Rule
+	if c.Net() {
+		return nil, false, nil
+	}
+	p, alone := subjectAlone(t)
+	if !alone {
+		return nil, false, nil
+	}
+	changed, ok := c.ChangedAt(p.Depth(), p.Place())
+	if !ok {
+		return nil, false, nil
+	}
+	for _, ref := range changed {
+		if !p.MatchRef(ref) {
+			continue
+		}
+		selected, now, err := l.selectsAlone(c.Rev, ref)
+		if err != nil {
+			return nil, true, err
+		}
+		if !selected || onlyOwnBookkeeping(t, l.Book, c, l.Store, [][]string{ref.Segs()}, now) {
+			continue
+		}
+		subjects = append(subjects, ref)
+	}
+	sort.Slice(subjects, func(i, j int) bool { return subjects[i].String() < subjects[j].String() })
+	return subjects, true, nil
 }
 
 // woken is those of the subjects selected at a commit that the commit is a cause for: the
@@ -256,6 +338,10 @@ type sight struct {
 // selected because the edge that named it has passed.
 func (l Look) Selects(rev int64, subj entity.Ref) (bool, error) {
 	t := l.Rule
+	if p, alone := subjectAlone(t); alone && p.MatchRef(subj) {
+		selected, _, err := l.selectsAlone(rev, subj)
+		return selected, err
+	}
 	now, err := l.Store.AsOf(rev, match.Paths(t.Reads())...)
 	if err != nil {
 		return false, err
