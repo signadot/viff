@@ -174,6 +174,11 @@ func TestWhereAFiringsChainGoesOnFrom(t *testing.T) {
 	rec := func(rule string, subject entity.Ref, matched int64) obligation.Record {
 		return obligation.Record{Rev: queue.Rev{At: "demo", Rule: rule, N: n}, Subject: subject, Matched: matched}
 	}
+	// A commit no firing wrote: a chain goes on from it as it would begin, and nothing is read.
+	if got := c.cause(rec("plain", one, at)); got != 0 {
+		t.Errorf("a commit no firing wrote: the chain goes on from %d, want 0", got)
+	}
+	c.Tracker.Seed(at, causal.Link{Depth: 5, Chain: "before"})
 	for _, k := range []struct {
 		what string
 		rec  obligation.Record
@@ -190,7 +195,6 @@ func TestWhereAFiringsChainGoesOnFrom(t *testing.T) {
 	}
 	// A write goes one deeper than the commit its firing's chain goes on from; one made after
 	// a task of the firing's ended begins a chain.
-	c.Tracker.Seed(at, causal.Link{Depth: 5, Chain: "before"})
 	c.Wrote(rec("plain", one, at), 9001, false)
 	c.Wrote(rec("plain", one, at), 9002, true)
 	c.Wrote(rec("gated", one, at), 9003, false)
