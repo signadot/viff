@@ -1072,7 +1072,7 @@ func (e *Engine) Start(id string) (bool, error) {
 		}
 		r.Holding = false
 	}
-	how, why := Done, ""
+	how, why, ended := Done, "", "" // ended: the refused task's record, which a hook reads as it reads any task that ended
 	if act.Spawns {
 		_, refused, err := e.Tasks.Spec(r)
 		if err != nil {
@@ -1089,7 +1089,7 @@ func (e *Engine) Start(id string) (bool, error) {
 		if err := e.Tasks.Refuse(r, r.TaskID(), refused); err != nil {
 			return false, err
 		}
-		how, why = Failed, refused
+		how, why, ended = Failed, refused, r.TaskID()
 	}
 	next, more, err := v.shape.Next(r.At, how)
 	if err != nil {
@@ -1101,7 +1101,7 @@ func (e *Engine) Start(id string) (bool, error) {
 			return false, err
 		}
 	} else {
-		t.move(r, next, "", how, why)
+		t.move(r, next, ended, how, why)
 	}
 	did, err := e.commit(t)
 	if did && err == nil && why != "" {

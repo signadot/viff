@@ -20,7 +20,6 @@ import (
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/launch"
 	"go.viff.dev/viff/pkg/mirror"
-	"go.viff.dev/viff/pkg/task"
 )
 
 // Chain is the chain of the action at a position, as a task's id and a derived entity's address
@@ -185,15 +184,6 @@ func (r *Rules) reading(rec obligation.Record) (rd reading, trouble string, err 
 				return rd, fmt.Sprintf("the record of the task that ended, %s, is not there to read", rec.Ended), nil
 			}
 			rd.oc.Event = entity.Event{Ref: mirror.Ref(rec.Ended), To: e.Payload}
-		} else if rec.Why != "" {
-			// THE POSITION WAS NOT STARTED: what it would start was refused, so no task has a
-			// record, and the hook reads the end the firing's record carries: failed, with the
-			// reason, under the id the task would have had.
-			was := rec
-			was.At = obligation.Pos(strings.TrimSuffix(string(rec.At), string(rec.At)[strings.LastIndex(string(rec.At), ".on"):]))
-			id := was.TaskID()
-			rd.oc.Event = entity.Event{Ref: mirror.Ref(id), To: entity.Obj{
-				"status": string(task.Failed), "err": fmt.Sprintf("spawn %s: %s", id, rec.Why)}.Payload()}
 		}
 		return rd, "", nil
 	}
