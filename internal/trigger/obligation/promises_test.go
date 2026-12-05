@@ -221,9 +221,9 @@ func TestTheWorkedExample(t *testing.T) {
 			// The system: take, the gate's ask named, three moves, three starts, remove.
 			// The rule: the ask created; then write, create and place, three times, where a
 			// task's creation is two commits, its record and its run's (pkg/mirror).
-			9, 13, []string{"subject.wrote[0]=1", "subject.wrote[1]=1", "subject.wrote.onDone=1", "task done: 3", "ask proceed: 1"}},
+			10, 13, []string{"subject.wrote[0]=1", "subject.wrote[1]=1", "subject.wrote.onDone=1", "task done: 3", "ask proceed: 1"}},
 		{"a rule that only writes", &Shape{Action: &Action{Writes: true}},
-			3, 1, []string{"subject.wrote.=1"}}, // take, move, write, remove
+			4, 1, []string{"subject.wrote.=1"}}, // take, pass, move, write, remove
 	} {
 		w := newWorld(t)
 		w.noDerives = true

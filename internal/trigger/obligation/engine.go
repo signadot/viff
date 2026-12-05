@@ -446,64 +446,112 @@ func (e *Engine) giveUp(t *tx, r Record) error {
 	t.require(h.asRead(ref))
 	if h.Firing == r.ID() {
 		h.Firing = ""
+		e.forgetTaken(&h)
 		t.put(ref.At(), h.value())
 	}
 	return nil
 }
 
-// Take looks at one commit after the cursor: one system commit that covers every rule standing
-// at that commit. For each subject a rule matched there: a record at the gate, holding, and the
-// hold, where nobody has it; `owed` on the hold where somebody does. And the cursor moved to
-// the commit. It is conditional on the cursor being where it was read, behind this commit; on
-// each hold as read; and for each rule on its revision not being cancelled. Which rules stand
-// is read at the commit looked at, not at the head.
+// forgetTaken drops what a hold says is taken once the cursor is at or past it: no commit at
+// or before the cursor is looked at again, so it has nothing left to say. The cursor only
+// moves on, so a cursor read a moment ago is good enough.
+func (e *Engine) forgetTaken(h *hold) {
+	if h.Taken == 0 {
+		return
+	}
+	if cursor, err := Cursor(e.System); err == nil && h.Taken <= cursor {
+		h.Taken = 0
+	}
+}
+
+// takeChunk is how many subjects one commit of a take holds. The store reads a record by
+// decoding every entry that wrote it, whole, so an entry of some hundreds of records is paid
+// for at every later read of any of them.
+var takeChunk = 16
+
+// taken is one subject a revision matched at a commit.
+type taken struct {
+	rev     queue.Rev
+	subject entity.Ref
+}
+
+// Take looks at one commit after the cursor, and covers every rule standing at that commit.
+// For each subject a rule matched there: a record at the gate, holding, and the hold, where
+// nobody has it; `owed` on the hold where somebody does; and on the hold, that the commit is
+// taken for that rule and subject.
 //
-// took says a record or an `owed` was written. Where nothing matched, nothing is committed:
-// the cursor is moved now and then (Pass).
+// It is made in commits of at most takeChunk subjects. Each is conditional on each hold as
+// read, which says the commit is not taken already, and for each rule on its revision not
+// being cancelled. The cursor is no condition of it and it does not move the cursor: Pass
+// does, once the commit is taken. So a take that stops part way is made again, and takes only
+// what was not taken. Which rules stand is read at the commit looked at, not at the head.
+//
+// took says a record or an `owed` was written.
 func (e *Engine) Take(commit int64) (took bool, err error) {
+	took, _, err = e.take(commit)
+	return took, err
+}
+
+// take is Take, and says also whether the commit is now taken whole: every subject matched
+// there is taken, here or before, or its revision is cancelled. Only then may the cursor pass.
+func (e *Engine) take(commit int64) (took, whole bool, err error) {
 	cursor, err := Cursor(e.System)
 	if err != nil || commit <= cursor {
-		return false, err
+		return false, err == nil, err
 	}
 	snap, err := e.System.AsOf(commit, queue.Slices()...)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	stood, err := queue.Standing(snap)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	t := &tx{}
-	t.require(entity.Require{At: cursorRef.At(), Pattern: entity.Obj{"at": cursor}.Payload()})
-	// Cancelled since: nothing is taken under it, and a mark is for good. Read once for all
-	// that stood, not once for each: a read for each rule at each commit was most of what
-	// looking at a commit cost.
-	gone, err := queue.AllCancelled(e.System)
-	if err != nil {
-		return false, err
-	}
+	var all []taken
 	for _, rev := range stood {
-		if gone[rev] {
-			continue
-		}
 		subjects, err := e.Rules.Matched(rev, commit)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		for _, subject := range subjects {
-			if err := e.takeInto(t, rev, subject, commit); err != nil {
-				return false, err
-			}
-			t.require(rev.NotCancelled())
-			took = true
+			all = append(all, taken{rev, subject})
 		}
 	}
-	if !took {
-		return false, nil
+	for len(all) > 0 {
+		n := min(takeChunk, len(all))
+		t := &tx{}
+		// Cancelled since: nothing is taken under it, and a mark is for good. Read once for all
+		// of a commit, not once for each: a read for each rule at each commit was most of what
+		// looking at a commit cost.
+		gone, err := queue.AllCancelled(e.System)
+		if err != nil {
+			return took, false, err
+		}
+		wrote := false
+		for _, p := range all[:n] {
+			if gone[p.rev] {
+				continue
+			}
+			w, err := e.takeInto(t, p.rev, p.subject, commit)
+			if err != nil {
+				return took, false, err
+			}
+			if w {
+				t.require(p.rev.NotCancelled())
+				wrote = true
+			}
+		}
+		if wrote {
+			committed, _, err := t.commit(e.System)
+			if err != nil || !committed {
+				// A hold or a cancel mark changed under it: the commit is looked at again.
+				return took, false, err
+			}
+			took = true
+		}
+		all = all[n:]
 	}
-	t.put(cursorRef.At(), entity.Obj{"at": commit})
-	committed, _, err := t.commit(e.System)
-	return committed && err == nil, err
+	return took, true, nil
 }
 
 // Pass moves the cursor to a commit at which, and before which, nothing is left to take. It is
@@ -1336,9 +1384,10 @@ func (e *Engine) askOnce(id string, i int) (bool, error) {
 // Look takes at a commit after the cursor, and where there was nothing to take there moves the
 // cursor to it.
 func (e *Engine) Look(commit int64) (took bool, err error) {
-	if took, err = e.Take(commit); err != nil || took {
+	took, whole, err := e.take(commit)
+	if err != nil || !whole {
 		return took, err
 	}
 	_, err = e.Pass(commit)
-	return false, err
+	return took, err
 }

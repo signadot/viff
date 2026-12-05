@@ -143,11 +143,6 @@ func TestEachConditionOfEachCommit(t *testing.T) {
 		{"take", []string{"Match"}, nil,
 			func(e *Engine, r *run) (bool, error) { return e.Take(r.matched) },
 			[]cond{
-				{"the cursor behind this commit, as read", func(r *run) {
-					if ok, err := w.engine().Pass(r.matched); err != nil || !ok {
-						t.Fatalf("pass: %v %v", ok, err)
-					}
-				}},
 				{"each hold as read", func(r *run) {
 					entitytest.Set(t, w.system, holdRef(r.rev, r.subject), entity.Obj{"firing": "another", "subject": r.subject.String(), "rule": entity.Obj{"at": r.rev.At, "name": r.rev.Rule}}.Payload())
 				}},

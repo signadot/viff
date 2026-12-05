@@ -244,10 +244,14 @@ func Carried(r entity.Reader, rev queue.Rev) (bool, error) {
 	return false, err
 }
 
-// hold is the hold of a rule on a subject: the firing that has it, or nobody, and the match it
-// turned away, which is owed one look when it is given up.
+// hold is what the engine keeps of a rule about a subject, in one record: the firing that has
+// the hold, or nobody; the match the hold turned away, which is owed one look when it is given
+// up; and the latest commit taken for the two, which is what keeps a commit from being taken
+// twice. A take is conditional on this record and on no other of the engine's: the cursor is
+// where the engine looks from, and is passed after the takes.
 type hold struct {
 	Firing  string     // the id of the firing that has it; "" is nobody
+	Taken   int64      // the latest commit taken for this rule and subject; 0 once the cursor is past it
 	Owed    int64      // the commit of the latest match turned away; 0 is none
 	OwedN   int64      // the revision that stood at that commit
 	Rev     queue.Rev  // the rule (its revision is not the hold's)
@@ -271,7 +275,7 @@ func holdOf(p entity.Payload) (hold, error) {
 		return hold{}, fmt.Errorf("a hold's subject: %w", err)
 	}
 	rule := entity.Get(p, "rule")
-	return hold{Firing: entity.Str(p, "firing"), Owed: num(o["owed"]), OwedN: num(o["owedN"]),
+	return hold{Firing: entity.Str(p, "firing"), Taken: num(o["taken"]), Owed: num(o["owed"]), OwedN: num(o["owedN"]),
 		Rev: queue.Rev{At: entity.Str(rule, "at"), Rule: entity.Str(rule, "name")}, Subject: subject, stands: true, read: p}, nil
 }
 
@@ -283,9 +287,10 @@ func (h hold) asRead(ref entity.Ref) entity.Require {
 	return entity.Require{At: ref.At(), Pattern: entity.Exactly(h.read)}
 }
 
-// value is the hold as it is written: whole, or removed where it names nobody and owes nothing.
+// value is the hold as it is written: whole, or removed where it names nobody, owes nothing
+// and says of no commit that it is taken.
 func (h hold) value() any {
-	if h.Firing == "" && h.Owed == 0 {
+	if h.Firing == "" && h.Owed == 0 && h.Taken == 0 {
 		return entity.Removed()
 	}
 	v := entity.Obj{"rule": entity.Obj{"at": h.Rev.At, "name": h.Rev.Rule}, "subject": h.Subject.String()}
@@ -294,6 +299,9 @@ func (h hold) value() any {
 	}
 	if h.Owed != 0 {
 		v["owed"], v["owedN"] = h.Owed, h.OwedN
+	}
+	if h.Taken != 0 {
+		v["taken"] = h.Taken
 	}
 	return entity.Raw(v.Payload())
 }

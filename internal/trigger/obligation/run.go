@@ -98,7 +98,7 @@ func (e *Engine) TakeStanding(rev queue.Rev) (bool, error) {
 			return false, err
 		}
 		for _, subject := range subjects {
-			if err := e.takeInto(t, rev, subject, g.To); err != nil {
+			if _, err := e.takeInto(t, rev, subject, g.To); err != nil {
 				return false, err
 			}
 		}
@@ -112,16 +112,20 @@ func (e *Engine) TakeStanding(rev queue.Rev) (bool, error) {
 }
 
 // takeInto adds to a commit the take of one subject under one revision, at a commit: a record
-// at the gate and the hold where nobody has it, `owed` on the hold where somebody does;
-// conditional on the hold as read.
-func (e *Engine) takeInto(t *tx, rev queue.Rev, subject entity.Ref, commit int64) error {
+// at the gate and the hold where nobody has it, `owed` on the hold where somebody does, and on
+// the hold that the commit is taken; conditional on the hold as read. Where the hold says the
+// commit is taken already it adds nothing, and says so.
+func (e *Engine) takeInto(t *tx, rev queue.Rev, subject entity.Ref, commit int64) (bool, error) {
 	ref := holdRef(rev, subject)
 	h, err := readHold(e.System, ref)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if h.Taken >= commit {
+		return false, nil
 	}
 	t.require(h.asRead(ref))
-	h.Rev, h.Subject = queue.Rev{At: rev.At, Rule: rev.Rule}, subject
+	h.Rev, h.Subject, h.Taken = queue.Rev{At: rev.At, Rule: rev.Rule}, subject, commit
 	if h.Firing == "" {
 		r := Record{Rev: rev, Subject: subject, Matched: commit, At: Gate, Holding: true}
 		t.put(r.Ref().At(), entity.Raw(r.payload()))
@@ -130,7 +134,7 @@ func (e *Engine) takeInto(t *tx, rev queue.Rev, subject entity.Ref, commit int64
 		h.Owed, h.OwedN = commit, rev.N
 	}
 	t.put(ref.At(), h.value())
-	return nil
+	return true, nil
 }
 
 func (e *Engine) head() int64 { return e.System.(interface{ Rev() int64 }).Rev() }
@@ -186,7 +190,7 @@ func (e *Engine) Once(limit int) (did int, err error) {
 	e.mu.Unlock()
 	head := e.head()
 	for c := from + 1; c <= head && !full(); c++ {
-		took, err := e.Take(c)
+		took, whole, err := e.take(c)
 		if errors.Is(err, entity.ErrReplayTooOld) {
 			if _, err := e.Skip(); err != nil {
 				return did, err
@@ -198,9 +202,20 @@ func (e *Engine) Once(limit int) (did int, err error) {
 		}
 		if took {
 			did++
+		}
+		if !whole {
+			// A hold changed under the take: the commit is looked at again in the next round.
+			return did, nil
+		}
+		if took {
+			// Taken whole: the cursor passes it now, so that what waits on the cursor does not
+			// wait on a later commit.
+			if _, err := e.Pass(c); err != nil {
+				return did, err
+			}
 			continue
 		}
-		// Not taken: nothing matched there, or another engine has looked at it.
+		// Nothing to take: nothing matched there, or it was taken before.
 		if now, err := Cursor(e.System); err != nil {
 			return did, err
 		} else if now >= c {
