@@ -1,10 +1,13 @@
 # Handoff: the step proofs, on `lp-premises`
 
-State of this worktree on 2026-12-05. Branch `lp-premises`, rebased that day on `lp`
-(`9ea194b1`): the static prover, the `lp-markers` work carried over, and what was added since,
-33 commits. Everything is local commits; nothing is pushed, and `origin/lp-premises` is the
-four prover commits from before the first rebase, so a push is a force push. The tip before
-this rebase is tagged `lp-premises-pre-rebase-2`.
+State of this worktree on 2026-12-06. Branch `lp-premises`, rebased that day on `main`
+(`7729b50a`, the merge of `lp`): the static prover, the `lp-markers` work carried over, and what
+was added since, 33 commits and this note. Everything is local commits; nothing is pushed, and
+`origin/lp-premises` is the four prover commits from before the first rebase, so a push is a
+force push. The tip before this rebase is tagged `lp-premises-pre-rebase-3`. `lp` was rewritten
+before it was merged, so the rebase was from the old `lp` (`9ea194b1`) onto `main`; between the
+two, `main` differs in the store (a removal of what does not stand writes nothing), `bind`,
+docs and the site, and not in the engine.
 
 ## What this branch is for
 
