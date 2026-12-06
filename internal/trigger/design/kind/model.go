@@ -195,6 +195,7 @@ var (
 	Skip                     = lp.NewStep(Firings, Engine, (*Firing).Skip)
 	Derive                   = lp.NewStep(Firings, Engine, (*Firing).Derive)
 	Place                    = lp.NewStep(Firings, Engine, (*Firing).Place)
+	PlaceRefused             = lp.NewStep(Firings, Engine, (*Firing).PlaceRefused)
 	AskAgain                 = lp.NewStep(Firings, Engine, (*Firing).AskAgain)
 	Repose                   = lp.NewStep(Firings, Engine, (*Firing).Repose)
 	CreateRest               = lp.NewStep(Firings, Engine, (*Firing).CreateRest)
@@ -207,6 +208,7 @@ var (
 	Start                    = lp.NewStep(Firings, Engine, (*Firing).Start)
 	StartRefused             = lp.NewStep(Firings, Engine, (*Firing).StartRefused)
 	Create                   = lp.NewStep(Firings, Engine, (*Firing).Create)
+	CreateRefused            = lp.NewStep(Firings, Engine, (*Firing).CreateRefused)
 	Ask                      = lp.NewStep(Firings, Engine, (*Firing).Ask)
 	AskRest                  = lp.NewStep(Firings, Engine, (*Firing).AskRest)
 	EndCancelled             = lp.NewStep(Firings, Engine, (*Firing).EndCancelled)
@@ -216,7 +218,7 @@ var (
 	EndCancelledRestHeldLast = lp.NewStep(Firings, Engine, (*Firing).EndCancelledRestHeldLast)
 	FinishCancel             = lp.NewStep(Firings, Engine, (*Firing).FinishCancel)
 	EngineSteps              = []string{"Take", "TakeOwed", "Step", "Write", "Skip", "Derive", "Start", "StartRefused",
-		"Create", "CreateRest", "CreateRestLast", "Place", "Ask", "AskRest", "Hold", "HoldRest", "HoldRestLast", "Repose", "ReposeRest", "ReposeRestLast", "EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "EndCancelledRestHeld", "EndCancelledRestHeldLast", "FinishCancel"}
+		"Create", "CreateRefused", "CreateRest", "CreateRestLast", "Place", "PlaceRefused", "Ask", "AskRest", "Hold", "HoldRest", "HoldRestLast", "Repose", "ReposeRest", "ReposeRestLast", "EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "EndCancelledRestHeld", "EndCancelledRestHeldLast", "FinishCancel"}
 	CancelledSteps = []string{"EndCancelled", "EndCancelledRest", "EndCancelledRestLast", "EndCancelledRestHeld", "EndCancelledRestHeldLast", "FinishCancel", "Write", "Derive", "Start"}
 
 	// Everybody else's.
@@ -654,6 +656,18 @@ func (s *Firing) Create() bool {
 	return true
 }
 
+// CreateRefused: the task cannot be started now, though it could when the
+// record came to name it. Its record is made ended failed, with the reason.
+func (s *Firing) CreateRefused() bool {
+	if !s.Rec || s.At == Gate || s.Out != ToCreate || s.Susp || s.Cancelled {
+		return false
+	}
+	bump(&s.S)
+	s.Through = s.Through || (s.InHook && s.W == 1)
+	s.Out = EndedBad
+	return true
+}
+
 // CreateRest: another of the gate's asks is made.
 func (s *Firing) CreateRest() bool {
 	return !s.Susp && !s.Cancelled && s.rest(&s.RNew, &s.ROpen, false)
@@ -690,6 +704,16 @@ func (s *Firing) Place() bool {
 		return false
 	}
 	s.Runner = true
+	return true
+}
+
+// PlaceRefused: no runner will take the task. Its record is ended failed with
+// the reason: left created it had no step, and no runner to cancel it on.
+func (s *Firing) PlaceRefused() bool {
+	if !s.Rec || s.At == Gate || s.Out != Created || s.Runner || s.Susp || s.Cancelled {
+		return false
+	}
+	s.Out = EndedBad
 	return true
 }
 
@@ -859,8 +883,8 @@ func (s *Firing) EndsOK() bool {
 }
 
 // EndsBad: it failed or was denied, or its runner was lost for good and the
-// system wrote the end; or its record was made and no runner would take it,
-// and its end was written with the reason.
+// system wrote the end. (Where no runner will take it the end is the
+// engine's: CreateRefused, PlaceRefused.)
 func (s *Firing) EndsBad() bool {
 	if !open(s.Out) {
 		return false
@@ -913,8 +937,8 @@ func Model() lp.Model[Firing] {
 		Facts: []lp.AnyFact[Firing]{Up, Behind, Matches, Rec, At, Outside, RNew, ROpen, RHeld, ROK, RBad, RCanc, Asks, HasDenied, Ungated, Runner, Holding, Pending, Acked,
 			Skipped, DNow, Canc, HoldOther, Owed, Susp, Cancelled, Refused, InHook, Next, HasCanc, Spawns, Bare, W, S, K, S0, Asked, Through,
 			Der, NoDer, Unallowed, Dangling, TwoRuns, Turned, Stale, Late},
-		Steps: lp.Steps(Take, TakeOwed, Step, Write, Skip, Derive, Start, StartRefused, Create, CreateRest, CreateRestLast,
-			Place, Ask, AskRest, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, EndCancelledRest, EndCancelledRestLast, EndCancelledRestHeld, EndCancelledRestHeldLast, FinishCancel),
+		Steps: lp.Steps(Take, TakeOwed, Step, Write, Skip, Derive, Start, StartRefused, Create, CreateRefused, CreateRest, CreateRestLast,
+			Place, PlaceRefused, Ask, AskRest, AskAgain, Hold, HoldRest, HoldRestLast, Repose, ReposeRest, ReposeRestLast, EndCancelled, EndCancelledRest, EndCancelledRestLast, EndCancelledRestHeld, EndCancelledRestHeldLast, FinishCancel),
 		Assumes: lp.Steps(Match, Unmatch, Taken, EndsOK, EndsBad, EndsCancel, RestOK, RestOKLast, RestBad, RestBadLast, RestCancel,
 			RestCancelLast, OtherGivesUp, Suspend, Lift, Cancel, Refuse, Allow, Unack, ShapeNext, ShapeCanc, ShapeSpawns, ShapeBare,
 			ShapeAsks, ShapeDenied),
