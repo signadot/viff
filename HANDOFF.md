@@ -186,6 +186,10 @@ Missing, in the order to do them:
 
 ## Loose ends
 
+- Only the tip is verified. From `design/kind`'s first commit to "a held ask is live, as on
+  lp", history has the engine as `main` has it and the model as it was before: the proofs of
+  `FinishCancel` and `endCancelled` are not expected to pass at those commits. Folding the
+  model's change back would rewrite about twenty commits, ten of which change the model.
 - The prover's own test suite has not been run against the batching change.
 - `make check-layers` has not been run (`pkg/entity` now imports `internal/lp`).
 - The model's wrong-design check takes 150s, 190s on a busy machine.
