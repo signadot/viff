@@ -2074,6 +2074,13 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 	if unreadable(w, r, err) {
 		return
 	}
+	// SETTLED WITH NO DECISION: orphaned by its run's end, withdrawn by its task, or held by a
+	// suspension until it is asked again. Nothing waits on an answer to it, and none is taken —
+	// said as what it is, which is neither "no such question" nor somebody else's answer.
+	if found && entity.Str(q.Payload, "status") == mirror.QuestionOrphaned {
+		http.Error(w, settledWithoutAnswer(body.ID, q.Payload), http.StatusConflict)
+		return
+	}
 	if !found {
 		if !raised() {
 			http.Error(w, "no such question", http.StatusNotFound)
@@ -2243,6 +2250,24 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request, body api
 		return
 	}
 	http.Error(w, "no such question", http.StatusNotFound)
+}
+
+// settledWithoutAnswerSays opens answerQuestion's refusal of an answer to a question that settled
+// with no decision, fixed so a client tells it apart from the others by it as well as by status:
+// "no such question" (404), "already answered by " (409), and this (409).
+const settledWithoutAnswerSays = "settled without an answer: "
+
+// settledWithoutAnswer is that refusal: the question's status, whether a suspension holds it, and
+// why it settled, where its record says.
+func settledWithoutAnswer(id string, q entity.Payload) string {
+	says := settledWithoutAnswerSays + "question " + id + " is " + entity.Str(q, "status")
+	if held, _ := entity.ToObj(q)[mirror.SuspendedField].(bool); held {
+		says += ", held by a suspension"
+	}
+	if why := entity.Str(q, "why"); why != "" {
+		says += ": " + why
+	}
+	return says
 }
 
 // settle delivers a resolution to whatever is waiting on a question and records it. It is the
@@ -2952,13 +2977,25 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// NOT UNDER SOMEBODY ELSE'S ID: an id names one party's work, and a run under one that
-	// stands writes over the record the last run left.
+	// NOT UNDER SOMEBODY ELSE'S ID, said as whose it is.
 	if owner, other, err := entity.OwnedByOther(s.storeFor(r), mirror.Ref(id), body.Principal); unreadable(w, r, err) {
 		return
 	} else if other {
 		http.Error(w, fmt.Sprintf("task id %q stands as %s's: an id names one party's work, so run "+
 			"this under another id (or a `name`, and the id is derived from it)", id, owner), http.StatusConflict)
+		return
+	}
+	// NOR UNDER ONE THAT STANDS, even one's own, live or ended: an id names ONE RUN, as a
+	// firing's and a name's do, so a question the run asks (`<id>~2`) is that run's and no
+	// other's. A second run under it would ask its questions at the first run's ids, rejoining
+	// their records and the answers on them (signadot/viff#22), and write its fields over the
+	// first run's record. A record that still says live is no proof its runner holds the run: a
+	// runner restarted, or a run whose end is not written yet, builds a new one under the id.
+	if _, stands, err := s.storeFor(r).Get(mirror.Ref(id)); unreadable(w, r, err) {
+		return
+	} else if stands {
+		http.Error(w, fmt.Sprintf("task id %q stands: an id names one run, so run this under another "+
+			"id (or a `name`, and the id is derived from it)", id), http.StatusConflict)
 		return
 	}
 	// Whose it is: the record of a task somebody typed is owned by whoever typed it.

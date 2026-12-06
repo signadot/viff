@@ -2,8 +2,10 @@ package viffd
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -298,5 +300,76 @@ func TestOneJoinerLeavingKeepsTheQuestion(t *testing.T) {
 	if got := questionDoc(t, srv, id); got["status"] != mirror.QuestionPending {
 		t.Fatalf("status = %v, want still pending — somebody is still blocked on it: %+v",
 			got["status"], got)
+	}
+}
+
+// answerSays posts an answer to id and hands back the status and the body's text.
+func answerSays(t *testing.T, base, id string) (int, string) {
+	t.Helper()
+	resp := postTony(t, base+answerPath(id), api.Resolve{Choice: "proceed", By: tester})
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+// An answer that is not taken says why, and a client tells the whys apart by the status and the
+// opening words: somebody answered first, there is no such question, or it settled with nobody's
+// decision. The last writes nothing.
+func TestTheRefusedAnswersAreToldApart(t *testing.T) {
+	srv := testServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Answered already.
+	const answered = "mirror.trigger.review.review~1"
+	answerable(t, srv, answered)
+	first := postTony(t, ts.URL+answerPath(answered), api.Resolve{Choice: "deny", By: tester})
+	first.Body.Close()
+	if first.StatusCode != http.StatusNoContent {
+		t.Fatalf("the first answer = %s", first.Status)
+	}
+	// Settled with no decision: withdrawn by its task, and held by a suspension.
+	const withdrawn, held = "mirror.trigger.review.review~2", "mirror.trigger.review.review~3"
+	for _, id := range []string{withdrawn, held} {
+		mirror.PostQuestion(srv.Store, task.Pending{Question: task.GateQuestion{ID: id, Origin: "review", Gate: "review"}}, "")
+	}
+	mirror.DropQuestion(srv.Store, withdrawn, "the task ended")
+	mirror.HoldQuestion(srv.Store, held, "the flow was suspended")
+
+	for _, c := range []struct {
+		id, opens string
+		status    int
+		says      []string
+	}{
+		{answered, "already answered by ", http.StatusConflict, nil},
+		{"mirror.trigger.nope.nope~9", "no such question", http.StatusNotFound, nil},
+		{withdrawn, settledWithoutAnswerSays, http.StatusConflict, []string{mirror.QuestionOrphaned, "the task ended"}},
+		{held, settledWithoutAnswerSays, http.StatusConflict, []string{mirror.QuestionOrphaned, "held by a suspension", "the flow was suspended"}},
+	} {
+		status, body := answerSays(t, ts.URL, c.id)
+		if status != c.status || !strings.HasPrefix(body, c.opens) {
+			t.Errorf("answering %s = %d %q, want %d opening %q", c.id, status, body, c.status, c.opens)
+		}
+		for _, s := range c.says {
+			if !strings.Contains(body, s) {
+				t.Errorf("answering %s says %q, which does not say %q", c.id, body, s)
+			}
+		}
+	}
+	// The openings are three, and none is another's.
+	opens := []string{"already answered by ", "no such question", settledWithoutAnswerSays}
+	for i, a := range opens {
+		for j, b := range opens {
+			if i != j && strings.HasPrefix(a, b) {
+				t.Errorf("the reply opening %q opens with %q too", a, b)
+			}
+		}
+	}
+	// A refusal writes nothing: no stale answer, no claim, no ballot.
+	for _, id := range []string{withdrawn, held} {
+		q := questionDoc(t, srv, id)
+		if q["status"] != mirror.QuestionOrphaned || q["stale"] != nil || q["followed"] != nil || q["ballots"] != nil {
+			t.Errorf("a refused answer wrote on %s: %+v", id, q)
+		}
 	}
 }

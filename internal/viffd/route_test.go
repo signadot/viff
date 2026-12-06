@@ -6,7 +6,9 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
+
+	"go.viff.dev/viff/pkg/launch"
+	"go.viff.dev/viff/pkg/runner"
 )
 
 // routedServer is a viff instance whose own runner hosts nothing, with two runners registered by workload
@@ -87,24 +89,35 @@ func TestAHandshakeThatFailsFallsThroughToTheNextRunner(t *testing.T) {
 	}
 }
 
-// A RUN STILL LIVE IS LAUNCHED WHERE IT RUNS: a second launch of its id goes to the runner its
+// A RUN STILL LIVE IS LAUNCHED WHERE IT RUNS: a launch of its id is routed to the runner its
 // record names, whose join answers with the run, rather than by load to the other runner, which
-// would start a second copy and leave the first unreachable.
+// would start a second copy and leave the first unreachable. A hand run under the id is refused
+// before it is routed at all: an id names one run.
 func TestALiveRunIsLaunchedAgainWhereItRuns(t *testing.T) {
 	srv, ts, _ := routedServer(t)
 	defer ts.Close()
-	spawn := map[string]any{"id": "dup", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}}
+	spec := map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}
+	spawn := map[string]any{"id": "dup", "spawn": spec}
 	spawnOK(t, ts, spawn)
 	waitTaskStatus(t, srv, "dup", "running")
 	if got := instanceOf(t, srv, "dup")["runnerName"]; got != "mirror.runners.a" {
 		t.Fatalf("the first launch went to %v, want mirror.runners.a, first by name", got)
 	}
-	spawnOK(t, ts, spawn) // by load, b: a carries the run
-	// The record is the mirror's to rewrite, after the launch answers: watched for a while, it
-	// must not move to b.
-	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if got := instanceOf(t, srv, "dup")["runnerName"]; got != "mirror.runners.a" {
-			t.Fatalf("the second launch of the live id went to %v, want mirror.runners.a, where it runs", got)
-		}
+	// Routed again, as a firing's task is when it is placed: to a, where it runs, though b
+	// carries less.
+	l, err := launchOf("dup", launch.Spec{Agent: &runner.Agent{Name: "fake"}, Prompt: "t"}, tester)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if place, err := srv.route(&l, nil); err != nil || place.name != "mirror.runners.a" {
+		t.Fatalf("the live id routed to %q (%v), want mirror.runners.a, where it runs", place.name, err)
+	}
+	// Spawned again by hand: refused, and the record left on a.
+	resp := postTony(t, ts.URL+"/tasks", spawn)
+	if body := readBody(t, resp); resp.StatusCode != http.StatusConflict || !strings.Contains(body, `task id "dup" stands`) {
+		t.Fatalf("a second spawn of the live id = %s %s, want 409 saying it stands", resp.Status, body)
+	}
+	if got := instanceOf(t, srv, "dup")["runnerName"]; got != "mirror.runners.a" {
+		t.Fatalf("the refused spawn moved the run to %v", got)
 	}
 }

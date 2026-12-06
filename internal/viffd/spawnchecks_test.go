@@ -94,3 +94,38 @@ func TestACharterFiresWithItsNetwork(t *testing.T) {
 		t.Fatalf("the firing's task = %v, want it done with the network its charter gave it", rec)
 	}
 }
+
+// AN ID NAMES ONE RUN. A hand run under an id that stands, even the caller's own, is refused, so
+// the questions a run asks (`<id>~2`) are that run's and no other's (signadot/viff#22); a `name`
+// is minted a new id each time, so two runs of one name are two tasks.
+func TestAHandRunUnderAnIdThatStandsIsRefused(t *testing.T) {
+	srv := testServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	spawn := func(body map[string]any) (int, string) {
+		t.Helper()
+		resp := postTony(t, ts.URL+"/tasks", body)
+		return resp.StatusCode, readBody(t, resp)
+	}
+	once := map[string]any{"id": "once", "spawn": map[string]any{"script": "true"}}
+	if code, body := spawn(once); code != http.StatusOK {
+		t.Fatalf("the first run = %d %s", code, body)
+	}
+	waitTerminal(t, srv.Store, "once")
+	first, ok, err := srv.Store.Get(entity.ViffRef("task", "instance", "once"))
+	if err != nil || !ok {
+		t.Fatalf("the first run left no record: %v", err)
+	}
+	if code, body := spawn(once); code != http.StatusConflict || !strings.Contains(body, `task id "once" stands`) {
+		t.Fatalf("a second run under the id = %d %s, want 409 saying it stands", code, body)
+	}
+	if again, _, _ := srv.Store.Get(entity.ViffRef("task", "instance", "once")); entity.Str(again.Payload, "startedAt") != entity.Str(first.Payload, "startedAt") {
+		t.Fatalf("the refused run wrote over the first run's record: %v", entity.ToObj(again.Payload))
+	}
+	named := map[string]any{"name": "twice", "spawn": map[string]any{"script": "true"}}
+	_, a := spawn(named)
+	_, b := spawn(named)
+	if a == b || !strings.Contains(a, "twice-") || !strings.Contains(b, "twice-") {
+		t.Fatalf("two runs of one name = %q and %q, want two ids", a, b)
+	}
+}
