@@ -1769,8 +1769,41 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 	if !v.toCreate() {
 		return false, nil
 	}
+	if v.atGate() {
+		sp := kind.Create.Begin(v.k)
+		made, err := e.create(v, 0)
+		if err != nil || !made {
+			sp.Cancel()
+			return made, err
+		}
+		kind.Outside.Set(v.k, kind.Created)
+		sp.End()
+		return true, nil
+	}
+	r := v.r
+	m, refused, err := e.Tasks.Spec(r)
+	if err != nil {
+		return false, err
+	}
+	if refused != "" {
+		// It could be started when the record came to name it (Start), and cannot be now.
+		// One rule for a task that cannot be started, wherever that is found: its record is
+		// left ended failed with the reason, and the firing goes on from a task that failed
+		// (CreateRefused).
+		sp := kind.CreateRefused.Begin(v.k)
+		if err := e.Tasks.Refuse(r, r.Outside[0], refused); err != nil {
+			sp.Cancel()
+			return true, err
+		}
+		kind.Outside.Set(v.k, kind.EndedBad)
+		sp.End()
+		return true, nil
+	}
+	if m.Occurrence == 0 {
+		m.Occurrence = r.Matched // the commit that woke the firing
+	}
 	sp := kind.Create.Begin(v.k)
-	made, err := e.create(v, 0)
+	made, err := mirror.Create(TaskAs(e.as, r.Rev, m.ActsFor), r.Outside[0], m)
 	if err != nil || !made {
 		sp.Cancel()
 		return made, err
@@ -1780,25 +1813,9 @@ func (e *Engine) Create(id string, i int) (bool, error) {
 	return true, nil
 }
 
+// create makes the i'th of a gate's asks.
 func (e *Engine) create(v *view, i int) (bool, error) {
-	r := v.r
-	if r.At == Gate {
-		return e.Asks.Create(e.as(r.Rev), r, v.shape.Gates[i], r.Outside[i])
-	}
-	m, refused, err := e.Tasks.Spec(r)
-	if err != nil {
-		return false, err
-	}
-	if refused != "" {
-		// It could be started when the record came to name it (Start), and cannot be now.
-		// One rule for a task that cannot be started, wherever that is found: its record is
-		// left ended failed with the reason, and the firing goes on from a task that failed.
-		return true, e.Tasks.Refuse(r, r.Outside[i], refused)
-	}
-	if m.Occurrence == 0 {
-		m.Occurrence = r.Matched // the commit that woke the firing
-	}
-	return mirror.Create(TaskAs(e.as, r.Rev, m.ActsFor), r.Outside[i], m)
+	return e.Asks.Create(e.as(v.r.Rev), v.r, v.shape.Gates[i], v.r.Outside[i])
 }
 
 // TaskAs is the store a firing's task record is written through: as the rule revision, or,
@@ -1838,8 +1855,16 @@ func (e *Engine) Place(id string) (bool, error) {
 	}
 	if refused != "" {
 		// As at Create: a task `created` that no runner takes is ended failed with the
-		// reason. Left `created` it had no step, and no runner an operator could cancel it on.
-		return true, e.Tasks.Refuse(v.r, v.r.Outside[0], refused)
+		// reason (PlaceRefused). Left `created` it had no step, and no runner an operator
+		// could cancel it on.
+		sp := kind.PlaceRefused.Begin(v.k)
+		if err := e.Tasks.Refuse(v.r, v.r.Outside[0], refused); err != nil {
+			sp.Cancel()
+			return true, err
+		}
+		kind.Outside.Set(v.k, kind.EndedBad)
+		sp.End()
+		return true, nil
 	}
 	actsFor, err := e.taskActsFor(v.r.Outside[0])
 	if err != nil {

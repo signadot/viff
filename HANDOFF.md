@@ -20,8 +20,8 @@ Twelve engine functions are proved to be steps of the model `internal/trigger/de
 
 | Engine function (`obligation/engine.go`) | Model steps | Time |
 |---|---|---|
-| `Place` | `Place` | 3s |
-| `Create` | `Create`, `CreateRest`, `CreateRestLast` | 8s |
+| `Place` | `Place`, `PlaceRefused` | 3s |
+| `Create` | `Create`, `CreateRefused`, `CreateRest`, `CreateRestLast` | 8s |
 | `leave` (`Step` at an action) | `Step` | 20s |
 | `gate` (`Step` at the gate) | `Step` | 11s |
 | `Start` | `Start`, `StartRefused` | 18s |
@@ -75,8 +75,8 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
   that a task or ask is in hand is supposed of the runner or the ask system (`Taken`). An
   onCancelled is a hook (`InHook`), as the store's position says. From `lp`'s changes to the
   engine: an ask a suspension withdrew is live, so a cancel ends it and `FinishCancel` waits
-  for that; and a task no runner will take ends failed from created (`EndsBad`, supposed of
-  others, though the engine's `Place` and `Create` write it: those paths are not marked). `design/firing` (one rule, 12,496
+  for that; and a task that cannot be started, or that no runner will take, is ended failed by
+  the engine (`CreateRefused`, `PlaceRefused`). `design/firing` (one rule, 12,496
   states) is still there, and the replay (`obligation/model_test.go`) still runs on it.
 - **Markers in the engine**: reads are said once, as methods on `view` (`v.stands`, `v.pending`,
   `v.isCovered`, ...). Each model step has its own `Begin`/`End` path.
