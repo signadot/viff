@@ -68,6 +68,12 @@ func (r Result[S]) follow(m Model[S], marked []AnyFact[S], events []Event, byTes
 	for i, st := range steps {
 		said[i] = slices.Contains(m.Said, st.Name)
 	}
+	others := map[int]bool{} // the steps the model supposes others take
+	for _, st := range m.Assumes {
+		if i, ok := stepNamed[st.Name]; ok {
+			others[i] = true
+		}
+	}
 	out := Outcome{Unmarked: map[string]int{}, Windows: map[string][]string{}}
 	windows := map[string]map[string]bool{}
 
@@ -195,8 +201,14 @@ func (r Result[S]) follow(m Model[S], marked []AnyFact[S], events []Event, byTes
 				sp.changed[f.Name()] = true
 				continue
 			}
-			// Outside any step: one step of the model must explain it, perhaps
-			// together with the changes held before it.
+			// Outside any step. Found as it was last said to be (Fact.Found),
+			// nothing changed and there is nothing to explain. Otherwise one
+			// step of the model must explain it, or several of the steps the
+			// model supposes others take, perhaps together with the changes
+			// held before it.
+			if was := obs; func() bool { f.put(&was, e.Value); return f.Same(&was, &obs) }() {
+				continue
+			}
 			if len(at) == 0 && base == nil {
 				f.put(&obs, e.Value)
 				at = resync()
@@ -218,6 +230,33 @@ func (r Result[S]) follow(m Model[S], marked []AnyFact[S], events []Event, byTes
 						to[ed.to] = true
 						by[steps[ed.step].Name] = true
 					}
+				}
+			}
+			if len(to) == 0 {
+				// What others do between two looks of the code is any number
+				// of their steps: a task taken in hand and then ended.
+				seen := map[S]bool{}
+				var queue []S
+				for s := range base {
+					seen[s] = true
+					queue = append(queue, s)
+				}
+				for len(queue) > 0 {
+					s := queue[0]
+					queue = queue[1:]
+					for _, ed := range r.next[s] {
+						if !others[ed.step] || seen[ed.to] {
+							continue
+						}
+						seen[ed.to] = true
+						queue = append(queue, ed.to)
+						if looksLike(ed.to) {
+							to[ed.to] = true
+						}
+					}
+				}
+				if len(to) > 0 {
+					by["several of others' steps"] = true
 				}
 			}
 			if len(to) > 0 {
@@ -316,8 +355,26 @@ func (r Result[S]) follow(m Model[S], marked []AnyFact[S], events []Event, byTes
 				at = resync()
 				continue
 			}
+			// Where the run may have stood when it took the step. What the
+			// step's caller owes (Model.Requires) must hold in one of them,
+			// and the step is compared only from those where it does: the
+			// code of the step is not asked to take it from the others.
+			pre := closure(at)
+			if req, owed := m.Requires[sp.step]; owed {
+				kept := map[S]bool{}
+				for s := range pre {
+					if req.Holds(s) {
+						kept[s] = true
+					}
+				}
+				if len(kept) == 0 {
+					out.Findings = append(out.Findings, Finding{[]string{sp.step}, fmt.Sprintf("%s: taken where what its caller owes does not hold: %s", sp.step, req.Name)})
+				} else {
+					pre = kept
+				}
+			}
 			var could, did []S
-			for s := range closure(at) {
+			for s := range pre {
 				t := s
 				if !steps[i].Do(&t) {
 					continue
@@ -338,7 +395,7 @@ func (r Result[S]) follow(m Model[S], marked []AnyFact[S], events []Event, byTes
 				out.Findings = append(out.Findings, Finding{[]string{sp.step}, sp.step + ": taken where the model says it cannot be"})
 				// Carry on as if it had been taken, where that looks like what the code did.
 				taken := map[S]bool{}
-				for s := range closure(at) {
+				for s := range pre {
 					t := s
 					steps[i].Do(&t)
 					if looksLike(t) {
@@ -359,7 +416,7 @@ func (r Result[S]) follow(m Model[S], marked []AnyFact[S], events []Event, byTes
 						code = append(code, fmt.Sprintf("%s=%v", f.Name(), f.Value(&obs)))
 					}
 				}
-				for s := range closure(at) {
+				for s := range pre {
 					t := s
 					if steps[i].Do(&t) {
 						for _, f := range marked {

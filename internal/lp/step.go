@@ -99,6 +99,7 @@ func (st StepOf[S, K]) Begin(key K) Span {
 	k := fmt.Sprint(key)
 	if On {
 		emitOf(st.markOf(), "begin", st.Name, k, nil)
+		beginReads(st.Name, any(key))
 	}
 	return Span{st.Name, k, st.markOf()}
 }
@@ -108,6 +109,7 @@ func (st StepOf[S, K]) Begin(key K) Span {
 func (sp Span) Cancel() {
 	if On {
 		emitOf(sp.of, "cancel", sp.step, sp.key, nil)
+		endReads(false)
 	}
 }
 
@@ -115,6 +117,7 @@ func (sp Span) Cancel() {
 func (sp Span) End() {
 	if On {
 		emitOf(sp.of, "end", sp.step, sp.key, nil)
+		endReads(true)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"go.viff.dev/viff/internal/trigger/design/kind"
+
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/suspend"
@@ -322,6 +324,7 @@ func Cursor(r entity.Reader) (int64, error) {
 type tx struct {
 	root entity.Obj
 	when []entity.Require
+	took []kind.Key // the firings whose records the commit makes (takeInto)
 }
 
 func (t *tx) put(at entity.Path, v any) {
@@ -401,3 +404,7 @@ func (s suspensions) cover(r Record) bool {
 	}
 	return false
 }
+
+// Payload is a record as it is written: for a test of what reads records, which writes them
+// as a model says they may stand.
+func Payload(r Record) entity.Payload { return r.payload() }
