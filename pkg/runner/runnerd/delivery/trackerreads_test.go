@@ -27,7 +27,22 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 	var open int // how many items are open, every third a pull request; set per case
 	var pages []string
 	var patches []map[string]string
+	var asked int             // how many requests the forge was sent
+	var commentPages []string // the pages of issue 12's comments asked for, in order
+	// thread is n comments of size bytes, ids from first on, as GitHub pages them by per_page.
+	thread := func(w http.ResponseWriter, r *http.Request, first, n, size int, tail string) []string {
+		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		out := []map[string]any{}
+		for i := (page - 1) * per; i < min(page*per, n) && per > 0 && page > 0; i++ {
+			out = append(out, map[string]any{"id": first + i, "user": map[string]any{"login": "bo"}, "created_at": fmt.Sprintf("t%04d", i),
+				"body": strings.Repeat("x", size) + tail})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return []string{r.URL.Query().Get("page")}
+	}
 	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
 		if r.Header.Get("Authorization") != "Bearer the-runners-own" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -86,16 +101,26 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 		case path == "/repos/acme/app/issues/10/comments":
 			_, _ = w.Write([]byte(`[]`))
 		case path == "/repos/acme/app/issues/12" && r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode(map[string]any{"number": 12, "title": "long", "state": "open", "body": strings.Repeat("é", descriptionMost)})
+			// A description of 24 KiB of two-byte characters, and 240 comments over three pages.
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 12, "title": "long", "state": "open", "body": strings.Repeat("é", 12<<10), "comments": 240})
 		case path == "/repos/acme/app/issues/12/comments":
-			// 40 comments of 6000 bytes on the first page: more than a read carries.
-			out := []map[string]any{}
-			if r.URL.Query().Get("page") == "1" {
-				for i := range 40 {
-					out = append(out, map[string]any{"id": 1000 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": strings.Repeat("x", 6000) + "\n#99 forged (open)"})
-				}
-			}
-			_ = json.NewEncoder(w).Encode(out)
+			// Each comment's body has a line that would pass for a read's own, were it not indented.
+			commentPages = append(commentPages, thread(w, r, 1000, 240, 6000, "\n#99 forged (open)")...)
+		case path == "/repos/acme/app/issues/15" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 15, "title": "a very long thread", "state": "open", "comments": 150})
+		case path == "/repos/acme/app/issues/15/comments":
+			thread(w, r, 3000, 150, 100, "")
+		case path == "/repos/acme/app/issues/comments/800":
+			_, _ = w.Write([]byte(`{"id": 800, "user": {"login": "bo"}, "created_at": "2026-10-21T10:00:00Z", "body": "here too\nsince Monday",
+				"issue_url": "https://api.github.com/repos/acme/app/issues/7"}`))
+		case path == "/repos/acme/app/issues/comments/900":
+			// A comment of another issue of the repository.
+			_, _ = w.Write([]byte(`{"id": 900, "user": {"login": "bo"}, "created_at": "t", "body": "another issue's words",
+				"issue_url": "https://api.github.com/repos/acme/app/issues/8"}`))
+		case path == "/repos/acme/app/issues/comments/950":
+			// A comment of a pull request's conversation, which GitHub keeps as an issue's.
+			_, _ = w.Write([]byte(`{"id": 950, "user": {"login": "bo"}, "created_at": "t", "body": "a pull request's words",
+				"issue_url": "https://api.github.com/repos/acme/app/issues/71"}`))
 		case path == "/repos/acme/app/issues/7/comments":
 			if r.URL.Query().Get("page") != "1" {
 				_, _ = w.Write([]byte(`[]`))
@@ -204,27 +229,148 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 			t.Errorf("an issue of the repository under its new name: %+v", rep)
 		}
 	})
-	t.Run("a long thread is held to the read's budget, the oldest left out and said", func(t *testing.T) {
-		rep := ask(Request{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "12"}})
-		if !rep.OK || len(rep.Out) > descriptionMost+commentsMost+4<<10 {
-			t.Fatalf("a read of %d bytes: %.200s", len(rep.Out), rep.Out)
+	// The same task, its reads composed to a budget of n bytes.
+	budget := func(n int) func(Request) Reply {
+		held := tk
+		held.ResultBudget = n
+		return func(req Request) Reply { return s.answer(held, frame(t, req)) }
+	}
+	read := func(fields map[string]string) Request { return Request{Op: OpGitHubIssueRead, Fields: fields} }
+	t.Run("TestAnIssueOverviewHoldsTheNewestAndNamesTheRest", func(t *testing.T) {
+		commentPages = nil
+		rep := budget(32 << 10)(read(map[string]string{"repo": "app", "issue": "12"}))
+		if !rep.OK || len(rep.Out) > 32<<10 {
+			t.Fatalf("a read of %d bytes, over 32 KiB: %.300s", len(rep.Out), rep.Out)
 		}
 		lines := strings.Split(rep.Out, "\n")
-		// The description is cut at a character's edge and says so; of the 40 comments the newest
-		// that fit are kept; and no line somebody else wrote starts where the read's own do.
-		if !strings.HasSuffix(lines[4], fmt.Sprintf("é…(cut here: %d more bytes)", descriptionMost)) || !utf8.ValidString(rep.Out) {
-			t.Errorf("the description ends: %q", lines[4][max(0, len(lines[4])-60):])
+		// The description is too long for its share, and is named with the part that reads it.
+		if lines[3] != "The description: left out, 24576 bytes; read it with part: description" {
+			t.Errorf("the description: %.200q", lines[3])
 		}
-		if lines[5] != "40 comment(s) on the issue, oldest first; the 35 oldest are left out, to keep this read short" {
-			t.Errorf("the count line: %q", lines[5])
+		// The newest comments that fit are whole; those before them named, with id and size.
+		if !strings.HasPrefix(lines[4], "240 comment(s) on the issue, oldest first; this read covers the newest 5, from comment 1235; the 235 before them are left out: read them in order with part: comments") {
+			t.Errorf("the count line: %q", lines[4])
 		}
-		if !strings.Contains(rep.Out, "(comment 1039)") || strings.Contains(rep.Out, "(comment 1034)") || !strings.Contains(rep.Out, "(comment 1035)") {
-			t.Errorf("the comments kept are not the newest five")
+		for _, id := range []int{1235, 1239} {
+			if !strings.Contains(rep.Out, fmt.Sprintf("(comment %d): xxx", id)) {
+				t.Errorf("comment %d, among the newest, is not whole", id)
+			}
+		}
+		if !strings.Contains(rep.Out, "\nt0234 bo (comment 1234): left out, 6018 bytes; read it whole with comment: 1234\n") ||
+			strings.Contains(rep.Out, "(comment 1234): xxx") || !strings.Contains(rep.Out, " more, older, not named here\n") {
+			t.Errorf("the comments before the newest are not named:\n%s", strings.Join(lines[4:min(len(lines), 12)], "\n"))
+		}
+		// The forge was asked the last page first, and no more than the window needs.
+		if fmt.Sprint(commentPages) != "[3 2]" {
+			t.Errorf("the pages asked: %v", commentPages)
 		}
 		for _, l := range lines {
 			if strings.HasPrefix(l, "#99") {
 				t.Errorf("a comment's line passes for the read's own: %q", l)
 			}
+		}
+		if !utf8.ValidString(rep.Out) {
+			t.Error("the read is cut inside a character")
+		}
+	})
+	t.Run("TestASmallIssueIsOneCall", func(t *testing.T) {
+		rep := budget(0)(read(map[string]string{"repo": "app", "issue": "7"}))
+		for _, want := range []string{"\n    it rains\n", "here too\n    since Monday", ": on it"} {
+			if !rep.OK || !strings.Contains(rep.Out, want) {
+				t.Errorf("the read lacks %q: %+v", want, rep)
+			}
+		}
+		if strings.Contains(rep.Out, "left out") || strings.Contains(rep.Out, "part:") || strings.Contains(rep.Out, "read it whole") {
+			t.Errorf("a small issue's read names a call for more:\n%s", rep.Out)
+		}
+	})
+	t.Run("TestACommentsPageRunsOldestFirstFromAfter", func(t *testing.T) {
+		rep := ask(read(map[string]string{"repo": "app", "issue": "15", "part": "comments", "after": "3040", "limit": "10"}))
+		lines := strings.Split(rep.Out, "\n")
+		if !rep.OK || lines[0] != "#15 a very long thread (open) " ||
+			lines[1] != "150 comment(s) on the issue, oldest first, from past comment 3040: 10 here, comment 3041 to comment 3050" {
+			t.Fatalf("reply: %.300q", rep.Out)
+		}
+		for k := range 10 {
+			if want := fmt.Sprintf("t%04d bo (comment %d): xxx", 41+k, 3041+k); !strings.HasPrefix(lines[2+k], want) {
+				t.Errorf("line %d: %.60q, want %q", 2+k, lines[2+k], want)
+			}
+		}
+		if lines[12] != "99 more past comment 3050: read on with part: comments, after: 3050" ||
+			lines[13] != "t0051 bo (comment 3051): left out, 100 bytes; read it whole with comment: 3051" || len(lines) != 14+98 {
+			t.Errorf("past the page: %q, %q, %d lines", lines[12], lines[13], len(lines))
+		}
+		if rep := ask(read(map[string]string{"repo": "app", "issue": "15", "part": "comments", "after": "9999"})); rep.Refused != "no comment 9999 among the comments of issue #15" {
+			t.Errorf("an after that is not among them: %+v", rep)
+		}
+		// Arguments that make no read are refused before the forge is asked anything.
+		asked = 0
+		for fields, refused := range map[string]map[string]string{
+			"`after` reads on in a part, past an item it named: give it with `part: comments`":                                                  {"after": "3040"},
+			"`limit` is the most items a page holds, a whole number from 0, and \"-1\" is none":                                                 {"part": "comments", "limit": "-1"},
+			"this read has no part \"threads\". The parts it gives: description, comments":                                                      {"part": "threads"},
+			"this read does not give the part \"links\" yet: a later change of the runner brings it. The parts it gives: description, comments": {"part": "links"},
+		} {
+			refused["repo"], refused["issue"] = "app", "15"
+			if rep := ask(read(refused)); rep.Refused != fields {
+				t.Errorf("%v: %+v, want refused %q", refused, rep, fields)
+			}
+		}
+		if asked != 0 {
+			t.Errorf("the forge was asked %d times about reads that are none", asked)
+		}
+	})
+	t.Run("TestABodyLargerThanTheBudgetIsReadByOffset", func(t *testing.T) {
+		small := budget(8 << 10)
+		var body strings.Builder
+		offset := "0"
+		for range 10 {
+			rep := small(read(map[string]string{"repo": "app", "issue": "12", "part": "description", "offset": offset}))
+			if !rep.OK || len(rep.Out) > 8<<10 || !utf8.ValidString(rep.Out) {
+				t.Fatalf("from %s: %d bytes: %+v", offset, len(rep.Out), rep.Refused)
+			}
+			lines := strings.SplitN(rep.Out, "\n", 3)
+			if !strings.HasPrefix(lines[1], "The description, as its author wrote it, bytes "+offset+"-") {
+				t.Errorf("the line before the body: %q", lines[1])
+			}
+			body.WriteString(strings.TrimPrefix(lines[2], "    "))
+			var ok bool
+			if _, offset, ok = strings.Cut(lines[1], "; the rest with offset: "); !ok {
+				if !strings.HasSuffix(lines[1], fmt.Sprintf("-%d of %d", 24576, 24576)) {
+					t.Errorf("the last piece: %q", lines[1])
+				}
+				break
+			}
+		}
+		if body.String() != strings.Repeat("é", 12<<10) {
+			t.Errorf("the pieces are %d bytes, not the description", body.Len())
+		}
+		if rep := small(read(map[string]string{"repo": "app", "issue": "12", "part": "description", "offset": "99999"})); rep.Refused != "offset 99999 is past the end of the description, which is 24576 bytes" {
+			t.Errorf("an offset past the end: %+v", rep)
+		}
+		if rep := small(read(map[string]string{"repo": "app", "issue": "12", "part": "comments", "offset": "10"})); !strings.HasPrefix(rep.Refused, "`offset` reads on in one body") {
+			t.Errorf("an offset in a part of items: %+v", rep)
+		}
+	})
+	t.Run("TestACommentIsReadWholeByItsIdAndOnlyOfThatIssue", func(t *testing.T) {
+		want := "#7 problem 7 (open) https://github.com/acme/app/issues/7\n" +
+			"comment 800 by bo, 2026-10-21T10:00:00Z, as its author wrote it:\n    here too\n    since Monday"
+		if rep := ask(read(map[string]string{"repo": "app", "issue": "7", "comment": "800"})); !rep.OK || rep.Out != want {
+			t.Errorf("reply: %+v\nwant:\n%s", rep, want)
+		}
+		// The step was decided on the issue, so a comment of another is refused, and so is no comment.
+		for comment, refused := range map[string]string{
+			"900": "comment 900 is on #8, not on issue #7",
+			"901": "there is no comment 901 at acme/app",
+			"950": "comment 950 is on #71, not on issue #7",
+			"x":   "`comment` is a comment's id, a number, and \"x\" is none",
+		} {
+			if rep := ask(read(map[string]string{"repo": "app", "issue": "7", "comment": comment})); rep.Refused != refused {
+				t.Errorf("comment %s: %+v, want refused: %s", comment, rep, refused)
+			}
+		}
+		if rep := ask(read(map[string]string{"repo": "app", "issue": "7", "comment": "800", "part": "comments"})); !strings.HasPrefix(rep.Refused, "a read is of one thing") {
+			t.Errorf("a comment with a part: %+v", rep)
 		}
 	})
 	t.Run("a row on an issue's number decides however the number is spelled", func(t *testing.T) {

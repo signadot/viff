@@ -99,7 +99,7 @@ var ops = map[string]op{
 	OpGitHubIssueCreate:  named(OpGitHubIssueCreate, (*Server).githubIssue, "repo", "title").withBody(),
 	OpGitHubIssueUpdate:  named(OpGitHubIssueUpdate, (*Server).githubIssue, "repo", "issue", "title").withBody(),
 	OpGitHubIssueList:    named(OpGitHubIssueList, (*Server).githubIssue, "repo"),
-	OpGitHubIssueRead:    named(OpGitHubIssueRead, (*Server).githubIssue, "repo", "issue"),
+	OpGitHubIssueRead:    named(OpGitHubIssueRead, (*Server).githubIssue, "repo", "issue", "part", "after", "comment").withNumbers("limit", "offset"),
 	OpGitHubIssueComment: named(OpGitHubIssueComment, (*Server).githubIssue, "repo", "issue").withBody(),
 	OpGitHubIssueClose:   named(OpGitHubIssueClose, (*Server).githubIssue, "repo", "issue"),
 	OpLinearIssueCreate:  named(OpLinearIssueCreate, (*Server).linearIssue, "team", "title").withBody(),

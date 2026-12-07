@@ -281,6 +281,95 @@ func githubPages[T any](ctx context.Context, hc *http.Client, token, target stri
 	}
 }
 
+// readPage is how many items one request of a read's listing asks for: GitHub's most. GitHub
+// lists an issue's comments and a pull request's review comments oldest first, and its reviews
+// in the order they were given, so a read pages them as they are listed.
+const readPage = 100
+
+// listingPage is one page of a listing of a read's, oldest first.
+func listingPage[T any](ctx context.Context, hc *http.Client, token, target string, page int) ([]T, error) {
+	var batch []T
+	err := githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", target, readPage, page), nil, &batch, readLimit)
+	return batch, err
+}
+
+// enoughFor is whether a read holds enough of a part's items for a result of budget bytes and
+// limit items: more than the budget holds whole, and as many again as it names past them.
+func enoughFor(budget, limit int) func([]item) bool {
+	return func(items []item) bool {
+		size := 0
+		for _, it := range items {
+			size += len(it.whole())
+		}
+		return size >= budget && len(items) >= max(limit, 1)+stubsNamed
+	}
+}
+
+// newestItems reads a listing of about count items from its LAST page back, the newest first,
+// until enough of them are read or the listing's first page is: what an overview's window on
+// the part needs, without reading a long thread from its start. A listing longer than its count
+// (comments made since) is read on past it. older is how many items come before those read.
+func newestItems[T any](ctx context.Context, hc *http.Client, token, target string, count int, of func(T) item, enough func([]item) bool) (items []item, older int, err error) {
+	last := max(1, (count+readPage-1)/readPage)
+	for p := last; ; p++ {
+		batch, err := listingPage[T](ctx, hc, token, target, p)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, x := range batch {
+			items = append(items, of(x))
+		}
+		if len(batch) < readPage {
+			break
+		}
+	}
+	for p := last - 1; p >= 1 && !enough(items); p-- {
+		batch, err := listingPage[T](ctx, hc, token, target, p)
+		if err != nil {
+			return nil, 0, err
+		}
+		page := make([]item, 0, len(batch))
+		for _, x := range batch {
+			page = append(page, of(x))
+		}
+		items = append(page, items...)
+		last = p
+	}
+	return items, (last - 1) * readPage, nil
+}
+
+// itemsPast reads a listing from its first page, for the items past the one whose id is after
+// ("" for all of them), until enough of those are read or the listing ends: what a page of a
+// part needs. upTo is how many items come before those read, after among them; more is whether
+// the listing goes on past what was read. An after that is not in the listing is said by found.
+func itemsPast[T any](ctx context.Context, hc *http.Client, token, target, after string, of func(T) item, enough func([]item) bool) (items []item, upTo int, found, more bool, err error) {
+	found = after == ""
+	for p := 1; ; p++ {
+		batch, err := listingPage[T](ctx, hc, token, target, p)
+		if err != nil {
+			return nil, 0, false, false, err
+		}
+		for _, x := range batch {
+			it := of(x)
+			switch {
+			case found:
+				items = append(items, it)
+			case it.id == after:
+				found = true
+				upTo++
+			default:
+				upTo++
+			}
+		}
+		if len(batch) < readPage {
+			return items, upTo, found, false, nil
+		}
+		if found && enough(items) {
+			return items, upTo, true, true, nil
+		}
+	}
+}
+
 // ListGitHubPRs is the repository's open pull requests, one line each, newest change first as
 // GitHub orders them.
 func ListGitHubPRs(ctx context.Context, hc *http.Client, token, api, owner, repo string) (string, error) {

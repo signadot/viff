@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -315,6 +316,47 @@ func (p part) window(share, limit int) (string, bool) {
 	}
 	b.WriteString(r.past + r.held)
 	return b.String(), false
+}
+
+// section is the part as a section of an overview, holding at most limit items (0, the budget
+// alone). A part not read to its oldest needs more than any budget holds.
+func (p part) section(limit int) section {
+	need := headRoom
+	for _, it := range p.items {
+		need += len(it.whole())
+	}
+	if p.beyond > 0 {
+		need = math.MaxInt / 4
+	}
+	return section{need: need, render: func(share int) (string, bool) { return p.window(share, limit) }}
+}
+
+// descriptionSection is a description as a section of an overview: whole where it fits its
+// share, and else its stub, its size and the part that reads it. None is no section.
+func descriptionSection(body string) section {
+	if strings.TrimSpace(body) == "" {
+		return section{}
+	}
+	whole := "\nThe description, as its author wrote it:\n    " + written(body)
+	stub := fmt.Sprintf("\nThe description: left out, %d bytes; read it with part: description", len(body))
+	return section{need: len(whole), single: true, render: func(share int) (string, bool) {
+		if len(whole) <= share {
+			return whole, true
+		}
+		return stub, false
+	}}
+}
+
+// descriptionRead is `part: description`: the description from offset on, under the thing's line.
+func descriptionRead(title, body string, a readArgs) (string, string) {
+	if strings.TrimSpace(body) == "" {
+		return title + "\nno description", ""
+	}
+	text, refused := bodyAt("The description, as its author wrote it", "the description", body, a.offset, a.budget-len(title)-1)
+	if refused != "" {
+		return "", refused
+	}
+	return title + "\n" + text, ""
 }
 
 // page is a part read on from past the item after ("" from its first), oldest first, within
