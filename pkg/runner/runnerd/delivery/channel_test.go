@@ -137,6 +137,22 @@ func TestSettleWaitsForThePushInFlight(t *testing.T) {
 	}
 }
 
+// A RESULT AT THE MOST BUDGET FITS A FRAME once encoded: the answer crosses the channel as Tony,
+// which grows text (a thread of short lines by about 15%, quotes and accents more), so the most a
+// `resultBudget` may be leaves the encoding room under the frame.
+func TestAResultAtTheMostBudgetFitsAFrame(t *testing.T) {
+	for _, line := range []string{"x", "comment line\n", `said "this" \ that` + "\n", "é\n"} {
+		out := strings.Repeat(line, MaxResultBudget/len(line))
+		body, err := codec.Marshal(Reply{ID: 1, OK: true, Out: out}, codec.Tony)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(body) > maxFrame {
+			t.Errorf("%d bytes of %q encode to %d, over the frame's %d", len(out), line, len(body), maxFrame)
+		}
+	}
+}
+
 // A FRAME TOO LARGE FOR THE CHANNEL LEAVES IT IN STEP: an answer over the cap is said to be one,
 // in a frame that fits; a request over it is refused before it is sent; one sent anyway is
 // dropped and answered. The next act on the channel is carried as if none of them had been.

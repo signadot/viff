@@ -260,8 +260,8 @@ func (c Config) resultBudget(doer string) int {
 	return cmp.Or(resultBudgets[doer], delivery.DefaultResultBudget)
 }
 
-// checkResultBudget checks a doer's `resultBudget`: a size, from resultBudgetLeast to what one
-// frame of the task's channel carries.
+// checkResultBudget checks a doer's `resultBudget`: a size, from resultBudgetLeast to
+// delivery.MaxResultBudget, the most whose answer fits a frame of the task's channel once encoded.
 func checkResultBudget(at, given string) error {
 	if given == "" {
 		return nil
@@ -270,8 +270,8 @@ func checkResultBudget(at, given string) error {
 	if err != nil {
 		return fmt.Errorf("%s.resultBudget: %w", at, err)
 	}
-	if n < resultBudgetLeast || n > delivery.MaxFrame {
-		return fmt.Errorf("%s.resultBudget: %s is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 1Mi, what the task's channel carries in one answer",
+	if n < resultBudgetLeast || n > delivery.MaxResultBudget {
+		return fmt.Errorf("%s.resultBudget: %s is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 512Ki, half the 1Mi the task's channel carries in one answer, since the answer crosses it encoded and the encoding grows text",
 			at, given)
 	}
 	return nil

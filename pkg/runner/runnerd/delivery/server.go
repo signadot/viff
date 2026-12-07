@@ -121,17 +121,20 @@ func (c Credential) read() (string, error) {
 	return c()
 }
 
+// DefaultResultBudget is the bytes a read composes to for a task that names none (Task.ResultBudget):
+// the viff agent's, half of the 256 KiB of a tool's result it keeps. MaxResultBudget is the most
+// any budget may be: the answer crosses the task's channel encoded (send: codec.Tony), and the
+// encoding grows text, about 15% for a thread of short lines and more for quotes and accents, so a
+// result of the frame's own size (1 MiB) does not fit one. Half the frame leaves the encoding
+// room.
+const (
+	DefaultResultBudget = 128 << 10
+	MaxResultBudget     = maxFrame / 2
+)
+
 // Task is one task as the server knows it: its id, the workspace it works in, the launch whose
 // provenance its commits must carry, where its credential comes from, and who to tell what
 // staging did.
-// DefaultResultBudget is the bytes a read composes to for a task that names none (Task.ResultBudget):
-// the viff agent's, under half of the 256 KiB of a tool's result it keeps. MaxFrame is the most a
-// frame of the task's channel carries, and so the most any budget may be.
-const (
-	DefaultResultBudget = 128 << 10
-	MaxFrame            = maxFrame
-)
-
 type Task struct {
 	ID        string
 	Workspace *workspace.Workspace

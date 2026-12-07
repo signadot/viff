@@ -630,9 +630,11 @@ func TestTheResultBudgetIsConfiguredPerDoer(t *testing.T) {
 		}
 	}
 	for given, says := range map[string]string{
-		"4Ki": "agents.claude.resultBudget: 4Ki is outside what a read is composed to: from 8Ki",
-		"2Mi": "agents.claude.resultBudget: 2Mi is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 1Mi",
-		"big": `agents.claude.resultBudget: "big" is no size`,
+		"4Ki":   "agents.claude.resultBudget: 4Ki is outside what a read is composed to: from 8Ki",
+		"2Mi":   "agents.claude.resultBudget: 2Mi is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 512Ki",
+		"1Mi":   "agents.claude.resultBudget: 1Mi is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 512Ki, half the 1Mi the task's channel carries in one answer, since the answer crosses it encoded",
+		"513Ki": "agents.claude.resultBudget: 513Ki is outside",
+		"big":   `agents.claude.resultBudget: "big" is no size`,
 	} {
 		bad := Config{Agents: map[string]Agent{claude.Agent: {ResultBudget: given}}}
 		if err := bad.checkAgent(claude.Agent, bad.Agents[claude.Agent]); err == nil || !strings.Contains(err.Error(), says) {
