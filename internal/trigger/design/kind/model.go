@@ -10,7 +10,7 @@
 package kind
 
 import (
-	"go.viff.dev/viff/internal/lp"
+	"github.com/go-air/lp"
 	"go.viff.dev/viff/internal/trigger/design/firing"
 )
 

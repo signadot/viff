@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/lp"
+	"github.com/go-air/lp"
 	"go.viff.dev/viff/internal/trigger/design/firing"
 	"go.viff.dev/viff/internal/trigger/design/kind"
 	"go.viff.dev/viff/internal/trigger/queue"
@@ -375,7 +375,7 @@ func TestTheCodeDoesWhatTheModelDoes(t *testing.T) {
 	if os.Getenv("VIFF_MODEL_EVERY_RUN") == "" {
 		// A few runs: every four-hundredth, the deepest included. That each of the engine's
 		// functions is the model's step is proved from its source, for a rule of any shape
-		// (internal/lp/static/viffproof), and the scenarios are followed beside the model as
+		// (internal/trigger/viffproof), and the scenarios are followed beside the model as
 		// they run (TestTheScenariosAreWalksOfTheModel); what is left to these runs is that
 		// the store, read back, says what the model says. Every run takes a quarter of an
 		// hour, and is asked for by name: VIFF_MODEL_EVERY_RUN=1.

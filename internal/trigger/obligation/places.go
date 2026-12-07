@@ -1,7 +1,7 @@
 package obligation
 
 import (
-	"go.viff.dev/viff/internal/lp"
+	"github.com/go-air/lp"
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/design/kind"
 	"go.viff.dev/viff/internal/trigger/queue"

@@ -16,7 +16,7 @@
 // subject's absence.
 package firing
 
-import "go.viff.dev/viff/internal/lp"
+import "github.com/go-air/lp"
 
 // Pos is where the record is.
 type Pos uint8

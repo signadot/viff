@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"go.viff.dev/viff/internal/lp"
+	"github.com/go-air/lp"
 )
 
 func TestTheDesign(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/lp"
+	"github.com/go-air/lp"
 	"go.viff.dev/viff/internal/trigger/design/revisions"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/entity/entitytest"

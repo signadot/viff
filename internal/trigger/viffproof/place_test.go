@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/lp/static/load"
-	"go.viff.dev/viff/internal/lp/static/prove"
-	"go.viff.dev/viff/internal/lp/static/vocab"
+	"github.com/go-air/lp/static/load"
+	"github.com/go-air/lp/static/prove"
+	"github.com/go-air/lp/static/vocab"
 	"go.viff.dev/viff/internal/trigger/design/kind"
 )
 
@@ -36,7 +36,7 @@ func proved(t *testing.T, fn string) {
 		prove.Seed, _ = strconv.ParseInt(v, 10, 64)
 	}
 	began := time.Now()
-	prog, err := load.Load("../../../..", "proof", "./internal/trigger/design/kind/", "./internal/trigger/obligation/")
+	prog, err := load.Load("../../..", "proof", "./internal/trigger/design/kind/", "./internal/trigger/obligation/")
 	if err != nil {
 		t.Fatal(err)
 	}

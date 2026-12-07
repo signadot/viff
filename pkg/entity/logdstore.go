@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-air/lp"
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
@@ -17,7 +18,6 @@ import (
 	"github.com/signadot/tony-format/go-tony/system/libctl"
 	logdapi "github.com/signadot/tony-format/go-tony/system/logd/api"
 	"github.com/signadot/tony-format/go-tony/token"
-	"go.viff.dev/viff/internal/lp"
 )
 
 // DefaultRoot is the top-level kinded-path segment the viff instance lives under in logd.

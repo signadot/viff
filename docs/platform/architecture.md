@@ -68,7 +68,7 @@ through task control and mirrored back into the store.
 
 [How rules run](engine.md) is the design: the queue and the revisions, the firing
 obligation record, and a task's record. Each design has a model, in `internal/trigger/design/firing` and
-`internal/trigger/design/revisions`, written with `internal/lp` and searched whole. A test in
+`internal/trigger/design/revisions`, written with `github.com/go-air/lp` and searched whole. A test in
 each package, `TestTheCodeDoesWhatTheModelDoes`, walks the real code against the real store
 along the model's runs. By default it walks a sample; `VIFF_MODEL_EVERY_RUN=1` walks every
 run. The long story of the repo-charters charter, twenty steps over a dozen candidates, takes

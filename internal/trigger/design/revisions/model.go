@@ -9,7 +9,7 @@
 // uninstalls the charter, or uninstalls it and cancels what stood.
 package revisions
 
-import "go.viff.dev/viff/internal/lp"
+import "github.com/go-air/lp"
 
 // Kind is what request 2 asks.
 type Kind uint8

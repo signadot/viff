@@ -9,6 +9,15 @@ before it was merged, so the rebase was from the old `lp` (`9ea194b1`) onto `mai
 two, `main` differs in the store (a removal of what does not stand writes nothing), `bind`,
 docs and the site, and not in the engine.
 
+## `lp` is its own repository
+
+Since 2026-12-07 `lp` and the prover are `github.com/go-air/lp` (one module: `lp` and
+`lp/static`), with the history of viff's `internal/lp`; a clone is at
+`~/Dev/github.com/go-air/lp`. viff requires it by a pseudo-version, no tag yet. viff's own
+proofs stay here, in `internal/trigger/viffproof`, part of viff's module, so `go test ./...`
+runs them (about two to four minutes). A change to `lp` or the prover is a commit there and a
+`go get github.com/go-air/lp@<commit>` here. `make check-layers` passes.
+
 ## What this branch is for
 
 Making the engine's steps provable from source against a model, with `lp` markers, so that the
@@ -46,11 +55,11 @@ test fails where one is not. The replay is cut from 154 runs to 16 (15s to 3s).
 ## How to run
 
 ```sh
-# the proofs (own module; -count=1 because the engine's source is read at run time)
-cd internal/lp/static && go test ./viffproof/ -count=1 -timeout 900s -v
+# the proofs (-count=1 because the engine's source is read at run time)
+go test ./internal/trigger/viffproof/ -count=1 -timeout 900s -v
 
 # one proof, with per-question times and circuit hashes
-LP_STEPS=gate LP_TIMES=1 go test ./viffproof/ -count=1 -timeout 600s -v
+LP_STEPS=gate LP_TIMES=1 go test ./internal/trigger/viffproof/ -count=1 -timeout 600s -v
 
 # the model, and that each wrong design breaks what it should (130s)
 go test ./internal/trigger/design/kind/ -count=1 -timeout 900s
@@ -80,10 +89,10 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
   states) is still there, and the replay (`obligation/model_test.go`) still runs on it.
 - **Markers in the engine**: reads are said once, as methods on `view` (`v.stands`, `v.pending`,
   `v.isCovered`, ...). Each model step has its own `Begin`/`End` path.
-- **`lp` additions** (`internal/lp/readset_on.go`): `Read`, `Written.When`, `At`, `StandsAt`,
+- **`lp` additions** (`readset_on.go` in `github.com/go-air/lp`): `Read`, `Written.When`, `At`, `StandsAt`,
   `Look`, `Judge`, `Unconditioned`, `Unread`. `pkg/entity/logdstore.go` reports store reads and
   what each write was conditional on.
-- **Prover changes** (`internal/lp/static/prove`): unsigned fields; everything asked of a taking
+- **Prover changes** (`lp/static/prove`): unsigned fields; everything asked of a taking
   is asked first as one question (`OneByOne` turns that off; `TogetherBudget` 10s); `LP_TIMES`
   prints a hash of each circuit.
 - **`obligation/view_test.go`**: a proof takes each read the code marks (`Saw`) to be the
@@ -132,7 +141,6 @@ Proof-test switches: `LP_STEPS` (functions to prove), `LP_WIDTH` (bits, default 
   allowed always has an action), say so in code.
 - **A source that does not build is read as no takings.** The proof test fails on zero takings.
 - **A width too small is silent garbage.** Four bits holds every value the model has now.
-- `site/` is in viff's `.gitignore`; `internal/lp/static/site` was force-added.
 
 ## Decided
 
@@ -191,7 +199,6 @@ Missing, in the order to do them:
   `FinishCancel` and `endCancelled` are not expected to pass at those commits. Folding the
   model's change back would rewrite about twenty commits, ten of which change the model.
 - The prover's own test suite has not been run against the batching change.
-- `make check-layers` has not been run (`pkg/entity` now imports `internal/lp`).
 - The model's wrong-design check takes 150s, 190s on a busy machine.
 - The scenarios take no path with a third ask, a `Create` under a suspension, or a second
   `Derive`: broken versions of those are caught by the proofs and not by the walk check.

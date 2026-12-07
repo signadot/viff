@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"go.viff.dev/viff/internal/lp"
+	"github.com/go-air/lp"
 )
 
 // EVERY READ OF A STEP IS A CONDITION OF ITS COMMIT. The store says each read it serves and
