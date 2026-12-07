@@ -50,7 +50,7 @@ func TestTheRunnerActsOnWhatTheTaskAsks(t *testing.T) {
 		Attributes: map[string]*ir.Node{"repo": systems.Regexp("^github\\.com/acme/")},
 		Verbs:      map[string][]systems.Shape{"fetch": {{}}, "push": {{"ref": ir.FromString("refs/heads/main")}, {"ref": systems.Regexp("^refs/heads/viff/")}}},
 	}}}
-	ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, ceilings, l, io.Discard)
+	ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, ceilings, 0, l, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestAPushAsAnotherIdentityIsRefusedAndNothingLeaves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, systemstest.Open(l.Environment), l, io.Discard)
+			ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, systemstest.Open(l.Environment), 0, l, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -344,7 +344,7 @@ func TestABranchIsTheTasksOwnWhenItMadeIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, systemstest.Open(l.Environment), l, io.Discard)
+	ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, systemstest.Open(l.Environment), 0, l, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +610,7 @@ func openChannel(t *testing.T, forge string, repo runner.Repo, policy task.Auton
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, systemstest.Open(l.Environment), l, io.Discard)
+	ch, err := Open(l.ID, ws, mirrors, func(workspace.Repo) (string, error) { return "", nil }, Services{}, systemstest.Open(l.Environment), 0, l, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,7 +47,7 @@ func TestAReplacedPolicyIsCheckedByTheRunnerAndReachesItsChannel(t *testing.T) {
 	env.Systems["git"][0].Verbs["push"] = []systems.Shape{{"ref": systems.Regexp("^refs/heads/viff/")}}
 	l := &runner.Launch{ID: "x", Prompt: "p", Agent: &runner.Agent{Name: "viff"}, Environment: env,
 		Autonomy: task.Autonomy{{Match: &task.Match{System: "git"}, Then: ask}, {Then: ask}}}
-	ch, err := delivery.Open(l.ID, &workspace.Workspace{}, nil, func(workspace.Repo) (string, error) { return "", nil }, delivery.Services{}, nil, l, io.Discard)
+	ch, err := delivery.Open(l.ID, &workspace.Workspace{}, nil, func(workspace.Repo) (string, error) { return "", nil }, delivery.Services{}, nil, 0, l, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

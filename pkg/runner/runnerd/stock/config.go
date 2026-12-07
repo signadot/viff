@@ -192,7 +192,7 @@ type Config struct {
 }
 
 // Agent is one agent the runner runs: its program's own keys, which are the agent's (codex
-// `bin`, `sandbox`, `config`; claude `bin`; viff none), and the four keys every agent takes.
+// `bin`, `sandbox`, `config`; claude `bin`; viff none), and the five keys every agent takes.
 type Agent struct {
 	// Bin is the program, the agent's name on PATH by default (codex, claude).
 	Bin string `tony:"field=bin,omitzero"`
@@ -210,6 +210,9 @@ type Agent struct {
 	Annotations map[string]Annotation `tony:"field=annotations,omitzero"`
 	// Systems is the agent's ceilings, by system (System).
 	Systems map[string]System `tony:"field=systems,omitzero"`
+	// ResultBudget is the most a read of the runner's composes one result to for the agent, a
+	// size (`48Ki`): what the agent keeps of a tool's result whole. Absent is resultBudgets'.
+	ResultBudget string `tony:"field=resultBudget,omitzero"`
 }
 
 // Script is the runner's scripts: their ceilings and their shell environment.
@@ -219,6 +222,59 @@ type Script struct {
 	ShellEnv []string `tony:"field=shellEnv,omitzero"`
 	// Systems is the scripts' ceilings, by system (System).
 	Systems map[string]System `tony:"field=systems,omitzero"`
+	// ResultBudget is Agent.ResultBudget, for a script.
+	ResultBudget string `tony:"field=resultBudget,omitzero"`
+}
+
+// resultBudgets is the bytes a read composes one result to for each doer that names none
+// (`resultBudget`). The viff agent keeps 256 KiB of a tool's result (viff/exec.go), and is given
+// half. A script reads the whole result from viff-call-tool's output, and only the channel's frame
+// bounds it. CODEX'S AND CLAUDE'S ARE CONSERVATIVE AND WAIT ON MEASUREMENT: Codex is said to keep
+// about 48,000 bytes of a result, head and tail, and Claude Code to hand a result past 50,000
+// characters over as a file, neither measured here yet; 32 KiB sits under both.
+var resultBudgets = map[string]int{
+	AgentName:    128 << 10,
+	codex.Agent:  32 << 10,
+	claude.Agent: 32 << 10,
+	ScriptDoer:   256 << 10,
+}
+
+// resultBudgetLeast is the least a `resultBudget` may be: a read's fields, its checks and a line
+// for each part it does not hold whole.
+const resultBudgetLeast = 8 << 10
+
+// resultBudget is the bytes a read composes one result to for doer: its section's
+// `resultBudget`, or resultBudgets' where it names none (Check has read it).
+func (c Config) resultBudget(doer string) int {
+	given := ""
+	if doer == ScriptDoer {
+		if c.Script != nil {
+			given = c.Script.ResultBudget
+		}
+	} else {
+		given = c.Agents[doer].ResultBudget
+	}
+	if n, err := parseBytes(given); given != "" && err == nil {
+		return int(n)
+	}
+	return cmp.Or(resultBudgets[doer], delivery.DefaultResultBudget)
+}
+
+// checkResultBudget checks a doer's `resultBudget`: a size, from resultBudgetLeast to what one
+// frame of the task's channel carries.
+func checkResultBudget(at, given string) error {
+	if given == "" {
+		return nil
+	}
+	n, err := parseBytes(given)
+	if err != nil {
+		return fmt.Errorf("%s.resultBudget: %w", at, err)
+	}
+	if n < resultBudgetLeast || n > delivery.MaxFrame {
+		return fmt.Errorf("%s.resultBudget: %s is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 1Mi, what the task's channel carries in one answer",
+			at, given)
+	}
+	return nil
 }
 
 // Setting is the operator's say over one setting of an agent's.
@@ -909,6 +965,9 @@ func (c *Config) Check() error {
 		if err := checkShellEnv("script", c.Script.ShellEnv); err != nil {
 			return err
 		}
+		if err := checkResultBudget("script", c.Script.ResultBudget); err != nil {
+			return err
+		}
 		if err := c.checkSystems(ScriptDoer, c.Script.Systems); err != nil {
 			return err
 		}
@@ -940,11 +999,14 @@ func (c *Config) checkAgent(name string, a Agent) error {
 	for key, set := range map[string]bool{"bin": a.Bin != "", "sandbox": a.Sandbox != "", "config": a.Config != nil} {
 		if set && !slices.Contains(program[name], key) {
 			own := cmp.Or(strings.Join(program[name], ", "), "none")
-			return fmt.Errorf("%s.%s: %s takes no %s (its program's keys: %s; every agent's: shellEnv, settings, annotations, systems)",
+			return fmt.Errorf("%s.%s: %s takes no %s (its program's keys: %s; every agent's: shellEnv, settings, annotations, systems, resultBudget)",
 				at, key, name, key, own)
 		}
 	}
 	if err := checkShellEnv(at, a.ShellEnv); err != nil {
+		return err
+	}
+	if err := checkResultBudget(at, a.ResultBudget); err != nil {
 		return err
 	}
 	if name == codex.Agent {

@@ -92,7 +92,7 @@ func TestSettleWaitsForThePushInFlight(t *testing.T) {
 	// a push in flight at the moment the process dies.
 	asked, release := make(chan struct{}), make(chan struct{})
 	cred := func(workspace.Repo) (string, error) { close(asked); <-release; return "", nil }
-	ch, err := Open(l.ID, ws, m, cred, Services{}, systemstest.Open(l.Environment), l, io.Discard)
+	ch, err := Open(l.ID, ws, m, cred, Services{}, systemstest.Open(l.Environment), 0, l, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

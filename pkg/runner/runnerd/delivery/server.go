@@ -124,6 +124,14 @@ func (c Credential) read() (string, error) {
 // Task is one task as the server knows it: its id, the workspace it works in, the launch whose
 // provenance its commits must carry, where its credential comes from, and who to tell what
 // staging did.
+// DefaultResultBudget is the bytes a read composes to for a task that names none (Task.ResultBudget):
+// the viff agent's, under half of the 256 KiB of a tool's result it keeps. MaxFrame is the most a
+// frame of the task's channel carries, and so the most any budget may be.
+const (
+	DefaultResultBudget = 128 << 10
+	MaxFrame            = maxFrame
+)
+
 type Task struct {
 	ID        string
 	Workspace *workspace.Workspace
@@ -155,6 +163,10 @@ type Task struct {
 	// Credential is the secret a push to one of the task's repositories is made with, or why
 	// there is none. The runner decides; its own forge token is the usual answer.
 	Credential func(repo workspace.Repo) (string, error)
+	// ResultBudget is how many bytes a read composes its result to for this task's doer (the
+	// runner's `resultBudget`, Channel.Open): what the doer keeps of a tool's result whole. 0 is
+	// DefaultResultBudget.
+	ResultBudget int
 
 	// mcp is the task's sessions with the MCP servers the runner calls, made as Serve begins and
 	// closed as it returns, nil where the runner calls none. An op apart keeps it (apart):

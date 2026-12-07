@@ -34,6 +34,9 @@ type Repos struct {
 	// runner performs, by system: its doer's offer's (runner.Offer.Systems), read again at each
 	// act, whatever the task's autonomy said. Nil bounds nothing beyond the task's autonomy.
 	Ceilings func(*runner.Launch) map[string]systems.Ceiling
+	// ResultBudget is the bytes a read composes its result to for a launch's doer
+	// (delivery.Task.ResultBudget). Nil, or 0, is delivery.DefaultResultBudget.
+	ResultBudget func(*runner.Launch) int
 }
 
 // DefaultForge is where a runner fetches `owner/name` when its configuration names nowhere else.
@@ -89,7 +92,11 @@ func (rs *Repos) prepare(ctx context.Context, l *runner.Launch, dir string, log 
 	if rs.Ceilings != nil {
 		ceilings = rs.Ceilings(l)
 	}
-	ch, err := delivery.Open(l.ID, ws, rs.Mirrors, rs.credential, rs.Services, ceilings, l, log)
+	budget := 0
+	if rs.ResultBudget != nil {
+		budget = rs.ResultBudget(l)
+	}
+	ch, err := delivery.Open(l.ID, ws, rs.Mirrors, rs.credential, rs.Services, ceilings, budget, l, log)
 	if err != nil {
 		_ = ws.Remove(context.Background())
 		return nil, err
