@@ -70,14 +70,15 @@ func TestTaskResolveAnswersALocalGate(t *testing.T) {
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
 
-	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{ID: "local-1", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: stepAsks}})
-	spawn.Body.Close()
+	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{Name: "local-1", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: stepAsks}})
 	if spawn.StatusCode >= 300 {
+		spawn.Body.Close()
 		t.Fatalf("spawn = %s", spawn.Status)
 	}
-	qid := waitQuestion(t, srv, "local-1")
+	local1 := spawned(t, spawn).ID
+	qid := waitQuestion(t, srv, local1)
 
-	resp := postTony(t, ops.URL+"/tasks/local-1/resolve",
+	resp := postTony(t, ops.URL+"/tasks/"+local1+"/resolve",
 		api.Resolve{ID: qid, Choice: "proceed", By: "user:walter@example.com"})
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
@@ -108,12 +109,13 @@ func TestARunAsksAtAGateOverItsStep(t *testing.T) {
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
 
-	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{ID: "shell-1", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: task.Autonomy{{Name: "shell", Match: &task.Match{System: "commands", Verb: "run"}, Then: task.Then{Mode: task.ThenAsk}}, {Then: task.Then{Mode: task.ThenAllow}}}}})
-	spawn.Body.Close()
+	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{Name: "shell-1", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: task.Autonomy{{Name: "shell", Match: &task.Match{System: "commands", Verb: "run"}, Then: task.Then{Mode: task.ThenAsk}}, {Then: task.Then{Mode: task.ThenAllow}}}}})
 	if spawn.StatusCode >= 300 {
+		spawn.Body.Close()
 		t.Fatalf("spawn = %s", spawn.Status)
 	}
-	qid := waitQuestion(t, srv, "shell-1")
+	shell1 := spawned(t, spawn).ID
+	qid := waitQuestion(t, srv, shell1)
 	e, _, _ := srv.Store.Get(mirror.QuestionRef(qid))
 	if gate := entity.ToObj(e.Payload)["gate"]; gate != "shell" {
 		t.Fatalf("the question is gate %v, want shell: %+v", gate, entity.ToObj(e.Payload))
@@ -130,12 +132,13 @@ func TestAHostedTasksControlIsRecordedAsItsRequester(t *testing.T) {
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
 
-	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{ID: "local-2", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: stepAsks}})
-	spawn.Body.Close()
+	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{Name: "local-2", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: stepAsks}})
 	if spawn.StatusCode >= 300 {
+		spawn.Body.Close()
 		t.Fatalf("spawn = %s", spawn.Status)
 	}
-	waitQuestion(t, srv, "local-2") // held at its gate, so it is hosted and live
+	local2 := spawned(t, spawn).ID
+	waitQuestion(t, srv, local2) // held at its gate, so it is hosted and live
 	send := func(method, path, body string) *http.Response {
 		t.Helper()
 		req, err := http.NewRequest(method, ops.URL+path, strings.NewReader(body))
@@ -150,19 +153,22 @@ func TestAHostedTasksControlIsRecordedAsItsRequester(t *testing.T) {
 		return resp
 	}
 	for name, resp := range map[string]*http.Response{
-		"vector": send(http.MethodPut, "/tasks/local-2/autonomy", `{autonomy: [{then: ask}], by: "system:docket"}`),
-		"say":    send(http.MethodPost, "/tasks/local-2/say", `{instruction: "hello", by: "user:ceo@example.com"}`),
-		"spawn":  send(http.MethodPost, "/tasks", `{id: local-3, script: "true", principal: "system:charter"}`),
+		"vector": send(http.MethodPut, "/tasks/"+local2+"/autonomy", `{autonomy: [{then: ask}], by: "system:docket"}`),
+		"say":    send(http.MethodPost, "/tasks/"+local2+"/say", `{instruction: "hello", by: "user:ceo@example.com"}`),
+		"spawn":  send(http.MethodPost, "/tasks", `{name: local-3, spawn: {script: "true"}, principal: "system:charter"}`),
 	} {
-		resp.Body.Close()
+		body := readBody(t, resp)
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s by somebody else: %s, want 400", name, resp.Status)
+		}
+		if name == "spawn" && !strings.Contains(body, "the request is made as") {
+			t.Errorf("a spawn by somebody else was refused for something else: %s", body)
 		}
 	}
 	// As itself, named or not, each is done — and the record says who slid the policy.
 	for name, resp := range map[string]*http.Response{
-		"vector": send(http.MethodPut, "/tasks/local-2/autonomy", `{autonomy: [{then: ask}]}`),
-		"say":    send(http.MethodPost, "/tasks/local-2/say", `{instruction: "hello", by: "`+tester+`"}`),
+		"vector": send(http.MethodPut, "/tasks/"+local2+"/autonomy", `{autonomy: [{then: ask}]}`),
+		"say":    send(http.MethodPost, "/tasks/"+local2+"/say", `{instruction: "hello", by: "`+tester+`"}`),
 	} {
 		resp.Body.Close()
 		want := http.StatusNoContent
@@ -175,7 +181,7 @@ func TestAHostedTasksControlIsRecordedAsItsRequester(t *testing.T) {
 	}
 	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
-		if e, ok, _ := srv.Store.Get(mirror.Ref("local-2")); ok && entity.Str(e.Payload, "autonomyBy") != "" {
+		if e, ok, _ := srv.Store.Get(mirror.Ref(local2)); ok && entity.Str(e.Payload, "autonomyBy") != "" {
 			if got := entity.Str(e.Payload, "autonomyBy"); got != "user:"+tester {
 				t.Errorf("autonomyBy = %q, want the requester", got)
 			}

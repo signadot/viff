@@ -73,18 +73,18 @@ func TestOnlyAPersonsAskIsDeleted(t *testing.T) {
 func TestWordsToAnEndedTaskAreRefused(t *testing.T) {
 	srv, ts := sayServer(t)
 	const alice = "user:alice@example.com"
-	spawnSaying(t, ts.URL, alice, "run-done", "mute", false)
-	first := sayTo(t, ts.URL, alice, "run-done", "anyone there?")
+	tid := spawnSaying(t, ts.URL, alice, "run-done", "mute", false)
+	first := sayTo(t, ts.URL, alice, tid, "anyone there?")
 	waitAsk(t, srv, first, mirror.QuestionOrphaned) // the task has ended
 
 	b, _ := codec.Marshal(api.Say{Instruction: "still there?", By: alice}, codec.Tony)
-	resp := postAs(t, alice, ts.URL+"/tasks/run-done/say", "application/tony", string(b))
+	resp := postAs(t, alice, ts.URL+"/tasks/"+tid+"/say", "application/tony", string(b))
 	if resp.StatusCode != http.StatusConflict {
 		var out api.Asked
 		_ = client.Decode(resp, &out)
 		t.Fatalf("words to an ended task: %s (taken as %q), want 409", resp.Status, out.ID)
 	}
-	if code, msg := flowAct(t, ts, "say", alice, api.FlowSelect{Task: "run-done", Text: "still there?"}); code != http.StatusConflict {
+	if code, msg := flowAct(t, ts, "say", alice, api.FlowSelect{Task: tid, Text: "still there?"}); code != http.StatusConflict {
 		t.Fatalf("flow say to an ended task: %d %s, want 409", code, msg)
 	}
 	for _, e := range entity.Below(srv.Store, mirror.IsAsk, 1, entity.ViffRoot, mirror.AskSystem) {

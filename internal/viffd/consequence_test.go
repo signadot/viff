@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.viff.dev/viff/pkg/entity"
-	"go.viff.dev/viff/pkg/mirror"
 )
 
 // ONLY A PERSON'S ASK CARRIES WHAT FOLLOWS ITS ANSWER (consequence.go): a rule's gate and an
@@ -55,8 +54,7 @@ func TestAnAutonomyRowsAskTakesNoOn(t *testing.T) {
 	srv := askingServer(t)
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
-	const id = "cq-0"
-	resp := postTony(t, ops.URL+"/tasks", map[string]any{"id": id, "spawn": map[string]any{
+	resp := postTony(t, ops.URL+"/tasks", map[string]any{"name": "cq-0", "spawn": map[string]any{
 		"script": "true", "environment": stepEnv,
 		"autonomy": []map[string]any{
 			{"match": map[string]any{"system": "commands"}, "then": map[string]any{"ask": map[string]any{
@@ -69,7 +67,7 @@ func TestAnAutonomyRowsAskTakesNoOn(t *testing.T) {
 	} else if !strings.Contains(body, `"on"`) {
 		t.Errorf("an autonomy row's ask with on: refused without naming it: %s", body)
 	}
-	if _, ok, _ := srv.Store.Get(mirror.Ref(id)); ok {
-		t.Errorf("an autonomy row's ask with on: the refused spawn left a task record")
+	if left := taskRecords(t, srv); len(left) != 0 {
+		t.Errorf("an autonomy row's ask with on: the refused spawn left a task record: %v", left)
 	}
 }

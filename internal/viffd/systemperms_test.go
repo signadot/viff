@@ -102,12 +102,12 @@ func TestControlIsHeldByTheTasksOwner(t *testing.T) {
 	defer ts.Close()
 
 	pr(t, srv, "1", "payments")
-	spawnAs(t, "alice@example.com", ts.URL, "run-1", `change.pr."1"`)
-	waitQuestion(t, srv, "run-1") // running, and blocked on its gate: there is something to cancel
+	tid := spawnAs(t, "alice@example.com", ts.URL, "run-1", `change.pr."1"`)
+	waitQuestion(t, srv, tid) // running, and blocked on its gate: there is something to cancel
 
 	say := func(as string) int {
 		body, _ := codec.Marshal(api.Say{Instruction: "carry on", By: as}, codec.Tony)
-		resp := postAs(t, as, ts.URL+"/tasks/run-1/say", "application/tony", string(body))
+		resp := postAs(t, as, ts.URL+"/tasks/"+tid+"/say", "application/tony", string(body))
 		resp.Body.Close()
 		return resp.StatusCode
 	}
@@ -120,7 +120,7 @@ func TestControlIsHeldByTheTasksOwner(t *testing.T) {
 	// Pause and resume are control verbs like say: the runtime mount serves them only after
 	// the same check.
 	verb := func(as, op string) int {
-		resp := postAs(t, as, ts.URL+"/tasks/run-1/"+op, "application/tony", "")
+		resp := postAs(t, as, ts.URL+"/tasks/"+tid+"/"+op, "application/tony", "")
 		resp.Body.Close()
 		return resp.StatusCode
 	}
@@ -132,7 +132,7 @@ func TestControlIsHeldByTheTasksOwner(t *testing.T) {
 			t.Fatalf("the owner's %s of their task: %d", op, code)
 		}
 	}
-	if ok, _ := entity.Holds(srv.Store, "user:bob@example.com", entity.Control, mirror.Ref("run-1")); ok {
+	if ok, _ := entity.Holds(srv.Store, "user:bob@example.com", entity.Control, mirror.Ref(tid)); ok {
 		t.Fatal("bob holds control")
 	}
 }
@@ -294,8 +294,8 @@ func TestWhatTheSystemMakesInItsOwnHalfIsNotAnybodysToTake(t *testing.T) {
 // a record at an address of the caller's choosing, and in viff's half a record for a node
 // nothing stands at is a reservation: whatever the system makes there afterwards — the calendar
 // the base charter derives at the hour, a kind nobody has installed into, the task a rule spawns
-// under an id that is a function of what fired — would be the reserver's. And an id that does
-// stand as somebody's is theirs: the system's rule does not run its task over it.
+// under an id that is a function of what fired — would be the reserver's. Nor does a hand run
+// take one: a spawn does not choose its id.
 func TestANameTheSystemHasNotUsedYetCannotBeReserved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "system.tony")
 	if err := os.WriteFile(path, []byte(`{
@@ -354,44 +354,20 @@ func TestANameTheSystemHasNotUsedYetCannotBeReserved(t *testing.T) {
 	if !strings.Contains(first, "demo.sys.1") {
 		t.Skipf("the rule's task id %q is not a function of its subject here; nothing to run under first", first)
 	}
-	// …and run a task under the next one before the rule does.
+	// …and bob runs a task under the next one before the rule does, or under the one it took:
+	// he cannot, since a spawn does not choose its id, and nothing stands at either for it.
 	second := strings.Replace(first, "demo.sys.1", "demo.sys.2", 1)
-	resp = postAs(t, bob, ts.URL+"/tasks", "application/tony", fmt.Sprintf(`{id: %q, spawn: {script: "true"}}`, second))
-	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		t.Fatalf("bob running a task under an id of his choosing: %s", resp.Status)
-	}
-	taskRef := mirror.Ref(second)
-	if got := owner(t, srv, taskRef); got != "user:"+bob {
-		t.Fatalf("the fixture is wrong: bob's task is %q's", got)
-	}
-	// ENDED, so that nothing but the record stands at the id: the runtime refuses a second task
-	// under an id it is still running, and what is left once it has forgotten is the record.
-	resp = postAs(t, bob, ts.URL+"/tasks/"+second+"/cancel", "application/tony", "")
-	resp.Body.Close()
-	var began string
-	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline) && began == ""; time.Sleep(10 * time.Millisecond) {
-		if e := tasks()[second]; entity.Str(e.Payload, "ended") != "" {
-			began = entity.Str(e.Payload, "startedAt")
+	for _, id := range []string{second, first} {
+		resp = postAs(t, bob, ts.URL+"/tasks", "application/tony", fmt.Sprintf(`{id: %q, spawn: {script: "true"}}`, id))
+		if body := bodyOf(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `unknown field "id"`) {
+			t.Errorf("bob running a task under %s: %s %s, want 400 for the key", id, resp.Status, body)
 		}
 	}
-	if began == "" {
-		t.Fatal("the fixture is wrong: bob's task never ended")
+	if _, ok := tasks()[second]; ok {
+		t.Errorf("bob's refused spawn left a record at %s", second)
 	}
-	resp = putAs(t, "alice@example.com", ts.URL, "demo.sys.2", entity.Obj{"stage": "open"}.Payload())
-	resp.Body.Close()
-	time.Sleep(500 * time.Millisecond) // long enough for the firing to have spawned, had it
-	if e := tasks()[second]; began == "" || entity.Str(e.Payload, "startedAt") != began {
-		t.Errorf("the system's rule ran its task over bob's record, which began at %q: %v", began, entity.ToObj(e.Payload))
-	}
-	if got := owner(t, srv, taskRef); got != "user:"+bob {
-		t.Errorf("after the rule fired, the task at bob's id is %q's", got)
-	}
-	// And bob, for his part, does not run one under the system's.
-	resp = postAs(t, bob, ts.URL+"/tasks", "application/tony", fmt.Sprintf(`{id: %q, spawn: {prompt: "true"}}`, first))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Errorf("bob running a task under the system's task's id: %s, want 409", resp.Status)
+	if got := owner(t, srv, mirror.Ref(first)); !entity.IsSystem(got) {
+		t.Errorf("after bob's spawn, the system's task is %q's", got)
 	}
 }
 

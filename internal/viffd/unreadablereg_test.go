@@ -107,14 +107,14 @@ func TestARegistrationNamingNoSubjectIsUnreadable(t *testing.T) {
 	}{
 		{"show", getAs(t, "user:"+tester, ts.URL+"/runners/old"), http.StatusInternalServerError},
 		{"check", getAs(t, "user:"+tester, ts.URL+"/runners/old/check"), http.StatusConflict},
-		{"spawn", postTony(t, ts.URL+"/tasks", map[string]any{"id": "on-old", "spawn": map[string]any{"script": "true"}}), http.StatusBadRequest},
+		{"spawn", postTony(t, ts.URL+"/tasks", map[string]any{"name": "on-old", "spawn": map[string]any{"script": "true"}}), http.StatusBadRequest},
 	} {
 		if body := readBody(t, c.resp); c.resp.StatusCode != c.code || !strings.Contains(body, readd) {
 			t.Errorf("%s = %s: %s, want %d saying to add it again", c.what, c.resp.Status, body, c.code)
 		}
 	}
-	if _, ok, _ := srv.Store.Get(entity.ViffRef("task", "instance", "on-old")); ok {
-		t.Error("a spawn on the unreadable registration left a task record")
+	if left := taskRecords(t, srv); len(left) != 0 {
+		t.Errorf("a spawn on the unreadable registration left a task record: %v", left)
 	}
 
 	// Added again with its subject, it is a runner.

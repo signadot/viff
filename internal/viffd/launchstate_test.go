@@ -18,15 +18,16 @@ func TestASpawnWritesItsLaunchOnTheRecord(t *testing.T) {
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "launched", "spawn": map[string]any{
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "launched", "spawn": map[string]any{
 		"script": "true", "environment": map[string]any{"vars": map[string]any{"TOKEN": "s3cret"},
 			"systems": map[string]any{"question": map[string]any{}, "network": map[string]any{"mode": "open"}}},
 	}})
-	if out := readBody(t, resp); resp.StatusCode/100 != 2 {
-		t.Fatalf("spawn = %s: %s", resp.Status, out)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("spawn = %s: %s", resp.Status, readBody(t, resp))
 	}
-	waitTaskStatus(t, srv, "launched", "done")
-	rec, _, _ := srv.Store.Get(mirror.Ref("launched"))
+	launched := spawned(t, resp).ID
+	waitTaskStatus(t, srv, launched, "done")
+	rec, _, _ := srv.Store.Get(mirror.Ref(launched))
 	if env := mirror.EnvironmentOf(rec.Payload); env == nil || env.Systems["question"] == nil {
 		t.Errorf("the record's environment is %v, want the spawn's", entity.ToObj(rec.Payload)["environment"])
 	}
@@ -44,16 +45,17 @@ func TestWhatViffHostedOfATaskIsDroppedAfterItEnds(t *testing.T) {
 	srv.Start(t.Context())
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "brief", "spawn": map[string]any{
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "brief", "spawn": map[string]any{
 		"script": "true", "environment": map[string]any{"systems": map[string]any{"network": map[string]any{"mode": "open"}}},
 	}})
-	if out := readBody(t, resp); resp.StatusCode/100 != 2 {
-		t.Fatalf("spawn = %s: %s", resp.Status, out)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("spawn = %s: %s", resp.Status, readBody(t, resp))
 	}
-	waitTaskStatus(t, srv, "brief", "done")
+	brief := spawned(t, resp).ID
+	waitTaskStatus(t, srv, brief, "done")
 	// The record says done before the end arms the retention, so the clock is moved until the
 	// timer has been armed and passed.
-	waitRetired(t, srv, clock, "brief")
+	waitRetired(t, srv, clock, brief)
 
 	first := srv.host("again", hostedTask{subject: "first"})
 	srv.retire("again", first)

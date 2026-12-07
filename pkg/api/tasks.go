@@ -7,21 +7,18 @@ import (
 )
 
 // Spawn runs a task by hand (`POST /tasks`, `viff task run -f`): a spawn as a charter writes
-// one, and what is about this request rather than the work — its id, a conversation, who asks.
+// one, and what is about this request rather than the work — its name, a conversation, who asks.
 //
 //tony:schemagen=viff-spawn,notag
 type Spawn struct {
-	// ID names the run. It is validated rather than taken as given: an id is the prefix of
-	// every gate question the run raises (`<id>~d1`), and answering one recovers the owner by
-	// cutting at the first `~` — so an id carrying one hands its questions to a task that
-	// is not it. It also lands in a URL path (`/tasks/{id}`). And it names ONE run: a spawn under
-	// an id a task record stands at is refused (409), so a run's questions are its own.
+	// Name is a label for the run, from which its id is minted and returned: `--name review`
+	// becomes `review-8f306077b1c2`, which is readable, unique, and cannot be malformed. Without
+	// one the id is a minted `run-…`.
 	//
-	// Prefer Name, which is a label the runtime derives a safe id FROM.
-	ID string `tony:"field=id,omitzero"` // empty → derived from Name, or a minted `run-…`
-	// Name is a label for the run, from which the id is derived and returned. It exists so a
-	// caller can say what a run IS without choosing its address: `--name review` becomes
-	// `review-8f306077b1c2`, which is readable, unique, and cannot be malformed.
+	// THERE IS NO `id`: a caller does not choose a run's address. An id names one run, and the
+	// questions it asks are named by it (`<id>~2`), so a run under an id that stood before would
+	// ask at the earlier run's questions and rejoin their answers (signadot/viff#22). A body
+	// that says `id` is refused as a key the request does not have.
 	Name string `tony:"field=name,omitzero"`
 	// Spawn is the work, as a charter's spawn writes it (launch.Spec), read as strictly and
 	// meaning the same: nothing is filled in that it does not say. Nothing fires for it, so it

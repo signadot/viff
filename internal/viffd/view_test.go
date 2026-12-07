@@ -82,10 +82,10 @@ func TestARunnerReadThatFailedIsNotARunnerNotInstalled(t *testing.T) {
 		}
 	}
 
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "waits", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "waits", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
 	msg := readBody(t, resp)
-	if !strings.Contains(msg, "could not be read") || !strings.Contains(msg, "context deadline exceeded") {
-		t.Errorf("spawn with the store unreadable = %s %q, want the read's failure", resp.Status, msg)
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(msg, "context deadline exceeded") {
+		t.Errorf("spawn with the store unreadable = %s %q, want 503 with the store's failure", resp.Status, msg)
 	}
 	if strings.Contains(msg, "is installed") || strings.Contains(msg, "are installed") {
 		t.Errorf("spawn with the store unreadable = %q, which says what is installed", msg)

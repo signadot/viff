@@ -30,17 +30,18 @@ func TestAnInterruptedHostedTaskWithdrawsItsQuestionAtOnce(t *testing.T) {
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
 
-	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{ID: "held-1", Spawn: launch.Spec{Script: "true", Subject: `demo.pr."1"`, Environment: stepEnv, Autonomy: stepAsks}})
-	spawn.Body.Close()
+	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{Name: "held-1", Spawn: launch.Spec{Script: "true", Subject: `demo.pr."1"`, Environment: stepEnv, Autonomy: stepAsks}})
 	if spawn.StatusCode >= 300 {
+		spawn.Body.Close()
 		t.Fatalf("spawn = %s", spawn.Status)
 	}
-	qid := waitQuestion(t, srv, "held-1")
+	id := spawned(t, spawn).ID
+	qid := waitQuestion(t, srv, id)
 
 	// An intervention — a pause holds the run, and the machine withdraws whatever gate was
 	// outstanding (effDropGate). The task stands paused, so no terminal sweep can settle the
 	// question first: what leaves it off the docket is the withdrawal the runner reports.
-	if code, msg := control(t, ops, "/tasks/held-1/pause", nil); code != http.StatusNoContent {
+	if code, msg := control(t, ops, "/tasks/"+id+"/pause", nil); code != http.StatusNoContent {
 		t.Fatalf("pause = %d %s", code, msg)
 	}
 

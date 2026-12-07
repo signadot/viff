@@ -21,19 +21,21 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// runByHand has ali run a task by hand, about the subject where one is given, and waits for
-// it to be running.
-func runByHand(t *testing.T, srv *Server, ts *httptest.Server, id, subject string) {
+// runByHand has ali run a task by hand under the name, about the subject where one is given,
+// waits for it to be running, and answers its id.
+func runByHand(t *testing.T, srv *Server, ts *httptest.Server, name, subject string) string {
 	t.Helper()
 	spec := map[string]any{"script": "sleep 300"}
 	if subject != "" {
 		spec["subject"] = subject
 	}
-	resp := postAsTony(t, ali, ts.URL+"/tasks", map[string]any{"id": id, "spawn": spec})
-	if body := readBody(t, resp); resp.StatusCode != http.StatusOK {
-		t.Fatalf("running %s by hand = %s: %s", id, resp.Status, body)
+	resp := postAsTony(t, ali, ts.URL+"/tasks", map[string]any{"name": name, "spawn": spec})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("running %s by hand = %s: %s", name, resp.Status, readBody(t, resp))
 	}
+	id := spawned(t, resp).ID
 	waitTaskStatus(t, srv, id, string(task.Running))
+	return id
 }
 
 // flowsBrief is the flows listing as "task subject [held by]", and the suspensions as their ids.
@@ -64,8 +66,8 @@ func flowsBrief(t *testing.T, ts *httptest.Server, query string) (out []string) 
 // subject is the flow of its own id, and no subject's suspension holds it.
 func TestATaskNoRuleStartedIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 	srv, ts, _ := recordsServer(t)
-	runByHand(t, srv, ts, "hand", "demo.pr.1")
-	runByHand(t, srv, ts, "loose", "")
+	hand := runByHand(t, srv, ts, "hand", "demo.pr.1")
+	loose := runByHand(t, srv, ts, "loose", "")
 	paused := func(id string, want bool) func() bool {
 		return func() bool { return (recordAt(t, srv, id)["paused"] == true) == want }
 	}
@@ -76,9 +78,9 @@ func TestATaskNoRuleStartedIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 		}
 	}
 
-	same("every flow", flowsBrief(t, ts, ""), "hand demo.pr.1", "loose loose")
-	same("by its id", flowsBrief(t, ts, "?task=hand"), "hand demo.pr.1")
-	same("by its subject", flowsBrief(t, ts, "?subject=demo.pr.1"), "hand demo.pr.1")
+	same("every flow", flowsBrief(t, ts, ""), hand+" demo.pr.1", loose+" "+loose)
+	same("by its id", flowsBrief(t, ts, "?task="+hand), hand+" demo.pr.1")
+	same("by its subject", flowsBrief(t, ts, "?subject=demo.pr.1"), hand+" demo.pr.1")
 	same("by another subject", flowsBrief(t, ts, "?subject=demo.pr.2"))
 	same("by a charter", flowsBrief(t, ts, "?charter=demo&recursive=true"))
 	same("by an id nothing has", flowsBrief(t, ts, "?task=nosuch"))
@@ -87,19 +89,19 @@ func TestATaskNoRuleStartedIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 	}
 
 	// An operator's hold on the one task, and its lift.
-	if code, body := flowDo(t, ts, "suspend", `{task: hand}`); code != http.StatusOK || !strings.Contains(body, flow.HeldByOperator) {
+	if code, body := flowDo(t, ts, "suspend", "{task: "+hand+"}"); code != http.StatusOK || !strings.Contains(body, flow.HeldByOperator) {
 		t.Fatalf("the operator's hold answered %d: %s", code, body)
 	}
-	eventually(t, "the task held", paused("hand", true))
-	same("under the operator's hold", flowsBrief(t, ts, ""), "hand demo.pr.1 held by operator", "loose loose")
-	if recordAt(t, srv, "loose")["paused"] == true {
+	eventually(t, "the task held", paused(hand, true))
+	same("under the operator's hold", flowsBrief(t, ts, ""), hand+" demo.pr.1 held by operator", loose+" "+loose)
+	if recordAt(t, srv, loose)["paused"] == true {
 		t.Fatal("the operator's hold on one task held another")
 	}
-	if code, body := flowDo(t, ts, "resume", `{task: hand}`); code != http.StatusOK || strings.Contains(body, flow.HeldByOperator) {
+	if code, body := flowDo(t, ts, "resume", "{task: "+hand+"}"); code != http.StatusOK || strings.Contains(body, flow.HeldByOperator) {
 		t.Fatalf("the lift answered %d: %s", code, body)
 	}
-	eventually(t, "the task going on", paused("hand", false))
-	same("after the lift", flowsBrief(t, ts, ""), "hand demo.pr.1", "loose loose")
+	eventually(t, "the task going on", paused(hand, false))
+	same("after the lift", flowsBrief(t, ts, ""), hand+" demo.pr.1", loose+" "+loose)
 
 	// A suspension of a rule holds none of them: it names a rule, and no rule started them.
 	if code, body := install(t, ts, "?at=demo", `{name: idle, condition: {subject: {path: "demo.pr.*", value: {a: todo}}}, action: {patch: {a: done}}}`); code != http.StatusCreated {
@@ -108,18 +110,18 @@ func TestATaskNoRuleStartedIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 	if code, body := flowDo(t, ts, "suspend", `{charter: "demo:idle", subject: demo.pr.1, why: a test}`); code != http.StatusOK {
 		t.Fatalf("the rule's suspension answered %d: %s", code, body)
 	}
-	same("under a rule's suspension", flowsBrief(t, ts, ""), "hand demo.pr.1", "loose loose", `suspension demo:idle@demo.pr."1"`)
+	same("under a rule's suspension", flowsBrief(t, ts, ""), hand+" demo.pr.1", loose+" "+loose, `suspension demo:idle@demo.pr."1"`)
 	// An operator's hold meanwhile is not something the suspension holds.
-	if code, body := flowDo(t, ts, "suspend", `{task: hand}`); code != http.StatusOK {
+	if code, body := flowDo(t, ts, "suspend", "{task: "+hand+"}"); code != http.StatusOK {
 		t.Fatalf("the operator's hold answered %d: %s", code, body)
 	}
 	if st := statusOf(t, ts); st.Suspensions == nil || *st.Suspensions != (api.SuspensionCount{Count: 1}) {
 		t.Errorf("status under a rule's suspension and an operator's hold: %+v, want one in force holding nothing", st.Suspensions)
 	}
-	if code, body := flowDo(t, ts, "resume", `{task: hand}`); code != http.StatusOK {
+	if code, body := flowDo(t, ts, "resume", "{task: "+hand+"}"); code != http.StatusOK {
 		t.Fatalf("the lift answered %d: %s", code, body)
 	}
-	eventually(t, "the task going on again", paused("hand", false))
+	eventually(t, "the task going on again", paused(hand, false))
 	if code, body := flowDo(t, ts, "resume", `{charter: "demo:idle", subject: demo.pr.1}`); code != http.StatusOK {
 		t.Fatalf("its lift answered %d: %s", code, body)
 	}
@@ -134,28 +136,28 @@ func TestATaskNoRuleStartedIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 	if sus.Covers == nil || !*sus.Covers || sus.Holding == nil || sus.Holding.Tasks != 1 {
 		t.Errorf("the suspension's row: covers %v, holding %+v; want it to cover, and to hold the one task", sus.Covers, sus.Holding)
 	}
-	eventually(t, "the task held by the suspension", paused("hand", true))
-	same("under the suspension", flowsBrief(t, ts, ""), "hand demo.pr.1 held by "+sus.ID, "loose loose", "suspension "+sus.ID)
-	if recordAt(t, srv, "loose")["paused"] == true {
+	eventually(t, "the task held by the suspension", paused(hand, true))
+	same("under the suspension", flowsBrief(t, ts, ""), hand+" demo.pr.1 held by "+sus.ID, loose+" "+loose, "suspension "+sus.ID)
+	if recordAt(t, srv, loose)["paused"] == true {
 		t.Fatal("a subject's suspension held a task about nothing")
 	}
 	if st := statusOf(t, ts); st.Suspensions == nil || *st.Suspensions != (api.SuspensionCount{Count: 1, Tasks: 1, Subjects: 1}) {
 		t.Errorf("status under the suspension: %+v, want one in force holding one task about one subject", st.Suspensions)
 	}
 	// The operator's lift of the one task is refused, naming the suspension.
-	if code, body := flowDo(t, ts, "resume", `{task: hand}`); code != http.StatusConflict || !strings.Contains(body, sus.ID) {
+	if code, body := flowDo(t, ts, "resume", "{task: "+hand+"}"); code != http.StatusConflict || !strings.Contains(body, sus.ID) {
 		t.Errorf("a resume of the task under the suspension answered %d: %s; want a conflict naming %s", code, body, sus.ID)
 	}
 	// A task run by hand about the subject now is held from its start; one about another is not.
-	runByHand(t, srv, ts, "late", "demo.pr.1")
-	runByHand(t, srv, ts, "other", "demo.pr.2")
-	eventually(t, "the late task held", paused("late", true))
+	late := runByHand(t, srv, ts, "late", "demo.pr.1")
+	other := runByHand(t, srv, ts, "other", "demo.pr.2")
+	eventually(t, "the late task held", paused(late, true))
 	same("with a task started under the suspension", flowsBrief(t, ts, "?subject=demo.pr.*"),
-		"hand demo.pr.1 held by "+sus.ID, "late demo.pr.1 held by "+sus.ID, "other demo.pr.2") // and no suspension spelled so
-	if recordAt(t, srv, "other")["paused"] == true {
+		hand+" demo.pr.1 held by "+sus.ID, late+" demo.pr.1 held by "+sus.ID, other+" demo.pr.2") // and no suspension spelled so
+	if recordAt(t, srv, other)["paused"] == true {
 		t.Fatal("the suspension held a task about another subject")
 	}
-	if got, _ := recordAt(t, srv, "late")[mirror.HeldByField].([]any); len(got) != 1 || got[0] != sus.ID {
+	if got, _ := recordAt(t, srv, late)[mirror.HeldByField].([]any); len(got) != 1 || got[0] != sus.ID {
 		t.Errorf("the late task's record says it is held by %v, want %s", got, sus.ID)
 	}
 	// The tree says the task is in hand and what holds it.
@@ -164,11 +166,11 @@ func TestATaskNoRuleStartedIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 	if err := codec.Unmarshal([]byte(raw), &tree, codec.Tony); err != nil {
 		t.Fatalf("the tree %q: %v", raw, err)
 	}
-	if len(tree) != 2 || len(tree[1].Roots) != 1 || tree[1].Roots[0].ID != "other" || len(tree[1].Roots[0].HeldBy) != 0 {
+	if len(tree) != 2 || len(tree[1].Roots) != 1 || tree[1].Roots[0].ID != other || len(tree[1].Roots[0].HeldBy) != 0 {
 		t.Errorf("the trees of demo.pr.*: %+v; want a second, of demo.pr.2, with the task other that nothing holds", tree)
 	}
-	if len(tree) < 1 || !tree[0].Active || len(tree[0].Roots) != 2 || tree[0].Roots[0].ID != "hand" || tree[0].Roots[0].Kind != "task" ||
-		!slices.Equal(tree[0].Roots[0].HeldBy, []string{sus.ID}) || tree[0].Roots[1].ID != "late" {
+	if len(tree) < 1 || !tree[0].Active || len(tree[0].Roots) != 2 || tree[0].Roots[0].ID != hand || tree[0].Roots[0].Kind != "task" ||
+		!slices.Equal(tree[0].Roots[0].HeldBy, []string{sus.ID}) || tree[0].Roots[1].ID != late {
 		t.Errorf("the tree of demo.pr.1: %+v; want it active, with hand and late, hand held by %s", tree, sus.ID)
 	}
 
@@ -176,29 +178,29 @@ func TestATaskNoRuleStartedIsAFlowWhereRulesRunAsRecords(t *testing.T) {
 	if code, body := flowDo(t, ts, "resume", `{subject: demo.pr.1}`); code != http.StatusOK {
 		t.Fatalf("the lift answered %d: %s", code, body)
 	}
-	eventually(t, "the tasks going on", func() bool { return paused("hand", false)() && paused("late", false)() })
-	same("after the suspension's lift", flowsBrief(t, ts, ""), "hand demo.pr.1", "late demo.pr.1", "loose loose", "other demo.pr.2")
+	eventually(t, "the tasks going on", func() bool { return paused(hand, false)() && paused(late, false)() })
+	same("after the suspension's lift", flowsBrief(t, ts, ""), hand+" demo.pr.1", late+" demo.pr.1", loose+" "+loose, other+" demo.pr.2")
 
 	// Ended, it is no flow.
-	if code, body := flowDo(t, ts, "cancel", `{task: hand}`); code != http.StatusOK {
+	if code, body := flowDo(t, ts, "cancel", "{task: "+hand+"}"); code != http.StatusOK {
 		t.Fatalf("the cancel answered %d: %s", code, body)
 	}
-	waitTaskStatus(t, srv, "hand", string(task.Cancelled))
-	same("after the cancel", flowsBrief(t, ts, ""), "late demo.pr.1", "loose loose", "other demo.pr.2")
+	waitTaskStatus(t, srv, hand, string(task.Cancelled))
+	same("after the cancel", flowsBrief(t, ts, ""), late+" demo.pr.1", loose+" "+loose, other+" demo.pr.2")
 }
 
 // A suspension holds a task no rule started only where somebody holding it may hold work about
 // the task's subject now: the system, or one who holds control there.
 func TestWhoseSuspensionHoldsATaskNoRuleStarted(t *testing.T) {
 	srv, ts, _ := recordsServer(t)
-	runByHand(t, srv, ts, "hand", "demo.pr.1")
+	hand := runByHand(t, srv, ts, "hand", "demo.pr.1")
 	held := func(sus suspend.Suspension, holders ...string) []string {
 		t.Helper()
 		sus.Held = map[string]suspend.Holder{}
 		for _, h := range holders {
 			sus.Held[h] = suspend.Holder{}
 		}
-		got, err := srv.bareHeldBy([]suspend.Suspension{sus}, bareTask{id: "hand", subject: "demo.pr.1"})
+		got, err := srv.bareHeldBy([]suspend.Suspension{sus}, bareTask{id: hand, subject: "demo.pr.1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -251,7 +253,7 @@ func TestATaskNoRuleStartedIsAFlowAfterARestart(t *testing.T) {
 		Value: entity.Obj{"stage": "open"}.Payload()}); err != nil {
 		t.Fatal(err)
 	}
-	runByHand(t, first, ts, "hand", "demo.pr.1")
+	hand := runByHand(t, first, ts, "hand", "demo.pr.1")
 	ts.Close()
 	stop()
 
@@ -267,20 +269,20 @@ func TestATaskNoRuleStartedIsAFlowAfterARestart(t *testing.T) {
 	ts2 := httptest.NewServer(next.Handler())
 	t.Cleanup(ts2.Close)
 	eventually(t, "the new server restored", func() bool { return next.restored.Load() })
-	if got := flowsBrief(t, ts2, ""); !slices.Equal(got, []string{"hand demo.pr.1"}) {
+	if got := flowsBrief(t, ts2, ""); !slices.Equal(got, []string{hand + " demo.pr.1"}) {
 		t.Fatalf("the flows of the server that came after: %q, want the one task, once", got)
 	}
-	if code, body := flowDo(t, ts2, "suspend", `{task: hand}`); code != http.StatusOK {
+	if code, body := flowDo(t, ts2, "suspend", "{task: "+hand+"}"); code != http.StatusOK {
 		t.Fatalf("the operator's hold answered %d: %s", code, body)
 	}
-	eventually(t, "the task held", func() bool { return recordAt(t, next, "hand")["paused"] == true })
-	if code, body := flowDo(t, ts2, "resume", `{task: hand}`); code != http.StatusOK {
+	eventually(t, "the task held", func() bool { return recordAt(t, next, hand)["paused"] == true })
+	if code, body := flowDo(t, ts2, "resume", "{task: "+hand+"}"); code != http.StatusOK {
 		t.Fatalf("the lift answered %d: %s", code, body)
 	}
-	if code, body := flowDo(t, ts2, "cancel", `{task: hand}`); code != http.StatusOK {
+	if code, body := flowDo(t, ts2, "cancel", "{task: "+hand+"}"); code != http.StatusOK {
 		t.Fatalf("the cancel answered %d: %s", code, body)
 	}
-	waitTaskStatus(t, next, "hand", string(task.Cancelled))
+	waitTaskStatus(t, next, hand, string(task.Cancelled))
 	if got := flowsBrief(t, ts2, ""); len(got) != 0 {
 		t.Errorf("the flows after the cancel: %q, want none", got)
 	}

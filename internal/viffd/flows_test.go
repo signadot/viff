@@ -126,20 +126,19 @@ func TestAHandSpawnedTaskIsAFlow(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	run := func(id, subject string) {
+	run := func(name, subject string) string {
 		t.Helper()
 		url := ts.URL + "/tasks"
 		spec := map[string]any{"script": "true", "environment": stepEnv, "autonomy": stepAsks}
 		if subject != "" {
 			spec["subject"] = subject
 		}
-		body := map[string]any{"id": id, "spawn": spec}
+		body := map[string]any{"name": name, "spawn": spec}
 		resp := postTony(t, url, body)
-		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			raw, _ := io.ReadAll(resp.Body)
-			t.Fatalf("task run %s: %s %s", id, resp.Status, raw)
+			t.Fatalf("task run %s: %s %s", name, resp.Status, readBody(t, resp))
 		}
+		return spawned(t, resp).ID
 	}
 	hold := func(id string) []string {
 		t.Helper()
@@ -154,8 +153,8 @@ func TestAHandSpawnedTaskIsAFlow(t *testing.T) {
 		return row.HeldBy
 	}
 
-	run("base-run", "demo.pr.1")
-	run("loose-run", "")
+	base := run("base-run", "demo.pr.1")
+	loose := run("loose-run", "")
 
 	subjects := func(rows []api.FlowRow) string {
 		var out []string
@@ -164,25 +163,26 @@ func TestAHandSpawnedTaskIsAFlow(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := subjects(flowRows(t, ts, api.FlowSelect{})); got != "base-run@demo.pr.1,loose-run@loose-run" {
+	if got, want := subjects(flowRows(t, ts, api.FlowSelect{})), base+"@demo.pr.1,"+loose+"@"+loose; got != want {
 		t.Fatalf("flows = %v, want the subject run by hand and the subjectless run as its own id", got)
 	}
-	for _, id := range []string{"base-run", "loose-run"} {
+	for _, id := range []string{base, loose} {
 		if by := hold(id); len(by) != 1 || by[0] != "operator" {
 			t.Fatalf("flow suspend --task %s is held by %v, want the operator", id, by)
 		}
 	}
 }
 
-// spawnTask posts a task run.
-func spawnTask(t *testing.T, ts *httptest.Server, id string) {
+// spawnTask posts a task run named name, and answers the id it was minted.
+func spawnTask(t *testing.T, ts *httptest.Server, name string) string {
 	t.Helper()
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": id, "spawn": map[string]any{"script": "true", "environment": stepEnv, "autonomy": stepAsks}})
-	defer resp.Body.Close()
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": name, "spawn": map[string]any{"script": "true", "environment": stepEnv, "autonomy": stepAsks}})
 	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
 		raw, _ := io.ReadAll(resp.Body)
-		t.Fatalf("spawn %s: %s: %s", id, resp.Status, strings.TrimSpace(string(raw)))
+		t.Fatalf("spawn %s: %s: %s", name, resp.Status, strings.TrimSpace(string(raw)))
 	}
+	return spawned(t, resp).ID
 }
 
 // control posts a control write — a task verb or a gate answer — as the tester, and hands back

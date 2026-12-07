@@ -491,8 +491,8 @@ func TestTwoTasksRunInTwoPlaces(t *testing.T) {
 		"name": "gpu", "url": face.URL, "subject": face.Subject,
 	}).Body.Close()
 
-	named := spawnOK(t, ts, map[string]any{"id": "on-gpu", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
-	deflt := spawnOK(t, ts, map[string]any{"id": "on-default", "spawn": map[string]any{"script": "true"}})
+	named := spawnOK(t, ts, map[string]any{"name": "on-gpu", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
+	deflt := spawnOK(t, ts, map[string]any{"name": "on-default", "spawn": map[string]any{"script": "true"}})
 
 	// It really went there: the runner face has it, and the local runner does not.
 	remote := client.HTTP(face.Bare).(task.Lister)
@@ -560,8 +560,8 @@ func TestOperatorCanSeeWhere(t *testing.T) {
 	postTony(t, ts.URL+"/runners", map[string]any{
 		"name": "gpu", "url": face.URL, "subject": face.Subject,
 	}).Body.Close()
-	named := spawnOK(t, ts, map[string]any{"id": "there", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
-	here := spawnOK(t, ts, map[string]any{"id": "here", "spawn": map[string]any{"script": "true"}})
+	named := spawnOK(t, ts, map[string]any{"name": "there", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
+	here := spawnOK(t, ts, map[string]any{"name": "here", "spawn": map[string]any{"script": "true"}})
 
 	// ps names the runner per task, the local runner among them.
 	byID := map[string]map[string]any{}
@@ -620,7 +620,7 @@ func TestPsDoesNotFanOutOverRunners(t *testing.T) {
 	postTony(t, ts.URL+"/runners", map[string]any{
 		"name": "gpu", "url": face.URL, "subject": face.Subject,
 	}).Body.Close()
-	live := spawnOK(t, ts, map[string]any{"id": "live", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
+	live := spawnOK(t, ts, map[string]any{"name": "live", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t"}})
 
 	// A second installed runner that is not there at all, carrying work of its own.
 	gone := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))

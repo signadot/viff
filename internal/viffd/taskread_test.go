@@ -9,29 +9,26 @@ import (
 	"go.viff.dev/viff/pkg/entity"
 )
 
-// privateWithTasks is a viff instance that holds nothing out, with a task of alice's hosted here.
-func privateWithTasks(t *testing.T) (*Server, *httptest.Server) {
+// privateWithTasks is a viff instance that holds nothing out, with a task of alice's hosted here,
+// whose id it answers.
+func privateWithTasks(t *testing.T) (*Server, *httptest.Server, string) {
 	t.Helper()
 	srv := testServer(t)
 	entity.PolicyOf(srv.Store).SetRootChildGrants(nil)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	for _, body := range []map[string]any{
-		{"id": "hosted", "spawn": map[string]any{"script": "sleep 30"}},
-	} {
-		resp := postAsTony(t, "alice@example.com", ts.URL+"/tasks", body)
-		if msg := readBody(t, resp); resp.StatusCode >= http.StatusBadRequest {
-			t.Fatalf("spawning %v: %s %s", body["id"], resp.Status, msg)
-		}
+	resp := postAsTony(t, "alice@example.com", ts.URL+"/tasks", map[string]any{"name": "hosted", "spawn": map[string]any{"script": "sleep 30"}})
+	if resp.StatusCode >= http.StatusBadRequest {
+		t.Fatalf("spawning hosted: %s %s", resp.Status, readBody(t, resp))
 	}
-	return srv, ts
+	return srv, ts, spawned(t, resp).ID
 }
 
 // A task is read as its record is: whoever may not read the record reads neither the snapshot
 // nor the events of a task hosted here. Somebody who names nobody is among them.
 func TestATaskIsReadAsItsRecordIs(t *testing.T) {
-	_, ts := privateWithTasks(t)
-	for _, id := range []string{"hosted"} {
+	_, ts, hosted := privateWithTasks(t)
+	for _, id := range []string{hosted} {
 		for _, route := range []string{"", "/events"} {
 			url := ts.URL + "/tasks/" + id + route
 			for _, who := range []string{"bob@example.com", "runner:w", ""} {
@@ -61,10 +58,10 @@ func TestATaskInTheOpenViffIsAnybodysToRead(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 	resp := postAsTony(t, "alice@example.com", ts.URL+"/tasks",
-		map[string]any{"id": "open", "spawn": map[string]any{"script": "sleep 30"}})
-	resp.Body.Close()
+		map[string]any{"name": "open", "spawn": map[string]any{"script": "sleep 30"}})
+	open := spawned(t, resp).ID
 	for _, who := range []string{"bob@example.com", ""} {
-		resp := getAs(t, who, ts.URL+"/tasks/open")
+		resp := getAs(t, who, ts.URL+"/tasks/"+open)
 		if body := readBody(t, resp); resp.StatusCode != http.StatusOK {
 			t.Errorf("%q reads a task in the open viff: %s %q", who, resp.Status, body)
 		}

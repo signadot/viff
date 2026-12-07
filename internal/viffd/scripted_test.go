@@ -60,12 +60,13 @@ func TestASpawnWithNoPolicyIsGivenNoVerb(t *testing.T) {
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
 
-	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{ID: "unstated", Spawn: launch.Spec{Script: "true", Environment: openNet}})
-	spawn.Body.Close()
+	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{Name: "unstated", Spawn: launch.Spec{Script: "true", Environment: openNet}})
 	if spawn.StatusCode >= 300 {
+		spawn.Body.Close()
 		t.Fatalf("spawn = %s", spawn.Status)
 	}
-	noQuestionWithin(t, srv, "unstated", 300*time.Millisecond)
+	unstated := spawned(t, spawn).ID
+	noQuestionWithin(t, srv, unstated, 300*time.Millisecond)
 }
 
 // A script that says `auto` runs unattended, which is how a charter that means it says so: one
@@ -75,13 +76,14 @@ func TestAScriptedSpawnCanSayAuto(t *testing.T) {
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
 
-	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{ID: "vectored", Spawn: launch.Spec{Script: "true", Environment: openNet, Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}})
-	spawn.Body.Close()
+	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{Name: "vectored", Spawn: launch.Spec{Script: "true", Environment: openNet, Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}})
 	if spawn.StatusCode >= 300 {
+		spawn.Body.Close()
 		t.Fatalf("spawn = %s", spawn.Status)
 	}
-	noQuestionWithin(t, srv, "vectored", 200*time.Millisecond)
-	waitTaskStatus(t, srv, "vectored", "done")
+	vectored := spawned(t, spawn).ID
+	noQuestionWithin(t, srv, vectored, 200*time.Millisecond)
+	waitTaskStatus(t, srv, vectored, "done")
 }
 
 // A failing script fails the task: a trigger's onDone never fires on a command that did not
@@ -91,10 +93,11 @@ func TestAScriptedCommandThatFailsFailsTheTask(t *testing.T) {
 	ops := httptest.NewServer(srv.Handler())
 	defer ops.Close()
 
-	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{ID: "broken", Spawn: launch.Spec{Script: "exit 3", Environment: openNet, Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}})
-	spawn.Body.Close()
+	spawn := postTony(t, ops.URL+"/tasks", api.Spawn{Name: "broken", Spawn: launch.Spec{Script: "exit 3", Environment: openNet, Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}})
 	if spawn.StatusCode >= 300 {
+		spawn.Body.Close()
 		t.Fatalf("spawn = %s", spawn.Status)
 	}
-	waitTaskStatus(t, srv, "broken", "failed")
+	broken := spawned(t, spawn).ID
+	waitTaskStatus(t, srv, broken, "failed")
 }

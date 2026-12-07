@@ -1,7 +1,6 @@
 package viffd
 
 import (
-	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -45,8 +44,8 @@ func waitTerminal(t *testing.T, store entity.Store, id string) {
 //
 // A reader who trusts `ended` concludes the task is over; one who trusts `status` concludes it
 // is running (git-issue gjv063rrh12ksvgnfsn0). The record says its run (`occurrence`), and an
-// id names one run: a second run under an id whose run ended is refused, so the record is never
-// two runs at once (signadot/viff#22).
+// id names one run: a hand run's is minted, so no second run comes under it
+// (signadot/viff#22).
 func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 	drive := func(l runner.Launch, reg *task.Registry) *task.Task {
 		sup := systemstest.Opened(task.NewSupervisor(l.Environment, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, reg), l.Environment)
@@ -64,22 +63,11 @@ func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "1"),
 		entity.Obj{"stage": "open"}.Payload())
 
-	spawnTask(t, ts, "run-1")
-	first := occurrenceOf(t, store, "run-1")
-	waitTerminal(t, store, "run-1")
+	id := spawnTask(t, ts, "run")
+	first := occurrenceOf(t, store, id)
+	waitTerminal(t, store, id)
 	if first == 0 {
 		t.Fatal("a run with no occurrence: the record cannot say which run it is")
-	}
-
-	// A second run of the SAME id, once the viff instance has moved on: refused, and the
-	// record still says the first run.
-	entitytest.Set(t, store, entity.RefAt("demo", "pr", "2"),
-		entity.Obj{"stage": "open"}.Payload())
-	if code, body := spawnSays(t, ts, "run-1"); code != http.StatusConflict {
-		t.Fatalf("a second run of run-1 = %d %s, want 409", code, body)
-	}
-	if again := occurrenceOf(t, store, "run-1"); again != first {
-		t.Fatalf("the refused run moved the record to occurrence %d from %d", again, first)
 	}
 }
 

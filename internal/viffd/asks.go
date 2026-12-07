@@ -110,10 +110,7 @@ func (s *Server) raiseAsk(store entity.Store, asker string, body api.Ask, now ti
 	if err := askAudience(s.Store, asker, body.About, answerers); err != nil {
 		return "", http.StatusForbidden, err
 	}
-	id, err := spawnID(api.Spawn{Name: body.Name})
-	if err != nil {
-		return "", http.StatusBadRequest, err
-	}
+	id := spawnID(body.Name)
 	ref := mirror.AskRef(id)
 	// Its asker's record — and a resolver's ask is whoever installed it's, since a resolver acts
 	// as them; `from.principal` still says the resolver raised it.
@@ -612,10 +609,7 @@ func (s *Server) followAsk(ref entity.Ref) {
 		return
 	}
 	spec, perr := thenSpec(node)
-	id, err := spawnID(api.Spawn{Name: ref.Name()})
-	if err != nil {
-		return
-	}
+	id := spawnID(ref.Name())
 	if !s.markRanWith(ref, row, entity.Obj{"task": id}) {
 		return
 	}

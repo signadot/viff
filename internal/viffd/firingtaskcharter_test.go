@@ -88,17 +88,18 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		t.Fatalf("add = %s: %s", resp.Status, readBody(t, resp))
 	}
 	resp.Body.Close()
-	resp = postTony(t, ts.URL+"/tasks", map[string]any{"id": "installer", "spawn": map[string]any{
+	resp = postTony(t, ts.URL+"/tasks", map[string]any{"name": "installer", "spawn": map[string]any{
 		"script": "true",
 		"environment": map[string]any{"systems": map[string]any{
 			"viff":    map[string]any{},
 			"network": map[string]any{"mode": "open"},
 		}},
 	}})
-	if out := readBody(t, resp); resp.StatusCode/100 != 2 {
-		t.Fatalf("spawn installer = %s: %s", resp.Status, out)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("spawn installer = %s: %s", resp.Status, readBody(t, resp))
 	}
-	waitTaskStatus(t, srv, "installer", "running")
+	installer := spawned(t, resp).ID
+	waitTaskStatus(t, srv, installer, "running")
 
 	head := func() queue.Head {
 		t.Helper()
@@ -114,7 +115,7 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		"installing charters": {`{script: "true", environment: {systems: {viff: {}}}}`, "charter-install"},
 		"looser autonomy":     {`{script: "true", autonomy: [{then: allow}]}`, "action.spawn.autonomy"},
 	} {
-		if code, body := carryFor(t, http.MethodPost, ts.URL+"/charter?format=tony", token, "installer", hookedTaskCharter(c.spawn)); code != http.StatusForbidden ||
+		if code, body := carryFor(t, http.MethodPost, ts.URL+"/charter?format=tony", token, installer, hookedTaskCharter(c.spawn)); code != http.StatusForbidden ||
 			!strings.Contains(body, c.want) {
 			t.Errorf("the task installing a spawn on %s = %d %s, want 403 naming %s", what, code, body, c.want)
 		}
@@ -124,7 +125,7 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 	}
 
 	file := hookedTaskCharter(`{script: "true", environment: {systems: {network: {mode: open}}}}`)
-	if code, body := carryFor(t, http.MethodPost, ts.URL+"/charter?format=tony", token, "installer", file); code != http.StatusCreated {
+	if code, body := carryFor(t, http.MethodPost, ts.URL+"/charter?format=tony", token, installer, file); code != http.StatusCreated {
 		t.Fatalf("the task's install within it = %d %s", code, body)
 	}
 	// The check is asked as whoever asks. The task's own check of the file it installed says
@@ -139,7 +140,7 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		}
 		return out
 	}
-	if got := checked(carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r.task&format=tony", token, "installer", file)); got.Verdict != "installs" ||
+	if got := checked(carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r.task&format=tony", token, installer, file)); got.Verdict != "installs" ||
 		len(got.Packages) != 1 || changes(got.Packages[0]) != "added ; changed ; removed ; held " {
 		t.Errorf("the task's check of what it installed: %+v", got)
 	}
@@ -147,14 +148,14 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		changes(got.Packages[0]) != "added ; changed rules.build,rules.spare; removed ; held " { // the file's two rules
 		t.Errorf("the owner's check of what the task installed: %+v", got)
 	}
-	if got := checked(carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r.task&format=tony", token, "installer",
+	if got := checked(carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r.task&format=tony", token, installer,
 		hookedTaskCharter(`{script: "true", environment: {systems: {viff: {}}}}`))); got.Verdict != "refused" || !strings.Contains(got.Refusal, "charter-install") {
 		t.Errorf("the task's check of a spawn that installs charters: %+v", got)
 	}
 	rev := func() queue.Rev { return queue.Rev{At: "repos.r.task", Rule: "build", N: head().Rules["build"]} }
 	tasks := rev()
 	by, within, err := queue.InstalledBy(system, tasks)
-	if err != nil || by != "installer" || entity.Get(within, "systems") == nil {
+	if err != nil || by != installer || entity.Get(within, "systems") == nil {
 		t.Fatalf("the revision the task's request created: task %q within %v (%v), want the task and what it could hand on", by, within, err)
 	}
 	if entity.Get(entity.Get(within, "systems"), "network") == nil || strings.Contains(codecString(t, within), "charter-install") {
@@ -164,16 +165,16 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		t.Errorf("the rule the task installed acts as %q, want the task's owner", owner)
 	}
 	resp = getAs(t, "user:"+tester, ts.URL+"/charter?at=repos.r.task&format=tony")
-	if read := readBody(t, resp); strings.Count(read, "task: installer") != 2 {
+	if read := readBody(t, resp); strings.Count(read, "task: "+installer) != 2 {
 		t.Errorf("the charter reads %q, want each of its two rules marked with the task that installed it", read)
 	}
 
 	// The task ends and its record goes; its rule stands, held within what its request said.
-	if code, msg := control(t, ts, "/tasks/installer/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
+	if code, msg := control(t, ts, "/tasks/"+installer+"/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("cancel = %d %s", code, msg)
 	}
-	waitTaskStatus(t, srv, "installer", "cancelled")
-	if _, _, err := srv.Store.Write(entity.Write{At: mirror.Ref("installer").At()}); err != nil {
+	waitTaskStatus(t, srv, installer, "cancelled")
+	if _, _, err := srv.Store.Write(entity.Write{At: mirror.Ref(installer).At()}); err != nil {
 		t.Fatal(err)
 	}
 	open := func(id string) {
@@ -213,7 +214,7 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 	}
 	n, err := queue.Add(system, "user:"+tester, queue.Request{Kind: queue.Apply, At: "repos.r.task",
 		Charters: map[string]queue.Charter{"repos.r.task": {Rules: map[string]entity.Payload{"build": content}}},
-		Task:     "installer", Within: entity.Obj{"systems": entity.Obj{}}.Payload()})
+		Task:     installer, Within: entity.Obj{"systems": entity.Obj{}}.Payload()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,11 +233,11 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		stage, why = entity.Str(pr.Payload, "stage"), entity.Str(pr.Payload, "why")
 		return stage == "broken" || stage == "built"
 	})
-	if stage != "broken" || !strings.Contains(why, "installed by task installer") || !strings.Contains(why, "environment.systems.network") {
+	if stage != "broken" || !strings.Contains(why, "installed by task "+installer) || !strings.Contains(why, "environment.systems.network") {
 		t.Errorf("a firing beyond the task left the subject %s: %q, want it broken, naming the task and the network", stage, why)
 	}
 	// And the task that could not be started has its record, failed, with the same reason.
-	if status, said := firingTaskOf(t, srv, "two"); status != "failed" || !strings.Contains(said, "installed by task installer") {
+	if status, said := firingTaskOf(t, srv, "two"); status != "failed" || !strings.Contains(said, "installed by task "+installer) {
 		t.Errorf("the refused task's record is %s: %q, want it failed naming the task", status, said)
 	}
 
@@ -246,7 +247,7 @@ func TestATasksCharterIsHeldWithinTheTaskWhereRulesRunAsRecords(t *testing.T) {
 		t.Fatalf("installed by its owner, revision %d says task %q within %v (%v); want a new one that names no task", rev().N, by, within, err)
 	}
 	resp = getAs(t, "user:"+tester, ts.URL+"/charter?at=repos.r.task&format=tony")
-	if read := readBody(t, resp); strings.Contains(read, "task: installer") {
+	if read := readBody(t, resp); strings.Contains(read, "task: "+installer) {
 		t.Errorf("installed by its owner, the charter reads %q", read)
 	}
 	open("three")

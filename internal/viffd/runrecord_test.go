@@ -3,7 +3,6 @@ package viffd
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -16,13 +15,14 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// A failed run's records keep its failure, and no second run writes over them.
+// A failed run's records keep its failure, and a run of the same name after a restart writes
+// over neither.
 //
 // That is what a run record and a one-run id buy together. The staging record that prompted
 // this read `ended` before `started`: a second run under one id patched its fields over the
 // first's, and the failure was gone — no record that it happened, no reason, nothing to compare
-// against. An id now names one run, so a second run under an id whose run ended is refused
-// (signadot/viff#22), and the first run's instance and run record stay as it left them.
+// against. An id now names one run, and a hand run's is minted (signadot/viff#22), so the first
+// run's instance and run record stay as it left them.
 //
 // The run also writes itself at CREATION rather than only at the terminal, which matters for
 // a run that never finishes: staging held one wedged for three-quarters of an hour, and a
@@ -38,43 +38,37 @@ func TestAFailedRunsRecordsAreNotWrittenOver(t *testing.T) {
 
 	srv := serverWith(t, drive, store)
 	ts := httptest.NewServer(srv.Handler())
-	spawnTask(t, ts, "run-1")
-	waitTerminal(t, store, "run-1")
-	first := occurrenceOf(t, store, "run-1")
+	id := spawnTask(t, ts, "run")
+	waitTerminal(t, store, id)
+	first := occurrenceOf(t, store, id)
 	// The run record is written at the run's start and again at its end, after the instance.
-	for deadline := time.Now().Add(waitLong); runRecord(t, store, "run-1", first)["err"] == nil; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(waitLong); runRecord(t, store, id, first)["err"] == nil; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the failed run's record carries no reason: %v", runRecord(t, store, "run-1", first))
+			t.Fatalf("the failed run's record carries no reason: %v", runRecord(t, store, id, first))
 		}
 	}
 	ts.Close()
 
 	// TWO RUNTIMES over one store, because a restart is how an id came to run twice: staging's
-	// 18:15 and 19:05 runs. The second runtime refuses it, reading the record the first left.
+	// 18:15 and 19:05 runs. The same name run again after it is another task.
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "2"),
 		entity.Obj{"stage": "open"}.Payload())
 	srv2 := serverWith(t, drive, store)
 	ts2 := httptest.NewServer(srv2.Handler())
 	defer ts2.Close()
-	if code, body := spawnSays(t, ts2, "run-1"); code != http.StatusConflict {
-		t.Fatalf("a second run of run-1 after a restart = %d %s, want 409", code, body)
+	if again := spawnTask(t, ts2, "run"); again == id {
+		t.Fatalf("a run of the same name after a restart was given the first run's id %q", id)
+	} else {
+		waitTerminal(t, store, again)
 	}
 
-	inst := entity.ToObj(mustGet(t, store, mirror.Ref("run-1")))
+	inst := entity.ToObj(mustGet(t, store, mirror.Ref(id)))
 	if inst["err"] == nil || inst["occurrence"] != first {
-		t.Fatalf("the refused run wrote over the failed run's record: %v", inst)
+		t.Fatalf("the later run wrote over the failed run's record: %v", inst)
 	}
-	if a := runRecord(t, store, "run-1", first); a["err"] == nil {
+	if a := runRecord(t, store, id, first); a["err"] == nil {
 		t.Fatalf("the failed run's run record lost its reason: %v", a)
 	}
-}
-
-// spawnSays posts the hand run spawnTask does, and hands back the status and the
-// body's text, whatever they are.
-func spawnSays(t *testing.T, ts *httptest.Server, id string) (int, string) {
-	t.Helper()
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": id, "spawn": map[string]any{"script": "true", "environment": stepEnv, "autonomy": stepAsks}})
-	return resp.StatusCode, readBody(t, resp)
 }
 
 func runRecord(t *testing.T, store entity.Store, id string, occurrence int64) entity.Obj {
@@ -110,10 +104,10 @@ func TestAClearedFieldIsAbsent(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	spawnTask(t, ts, "run-1")
-	waitTerminal(t, store, "run-1")
+	id := spawnTask(t, ts, "run")
+	waitTerminal(t, store, id)
 
-	rec := entity.ToObj(mustGet(t, store, mirror.Ref("run-1")))
+	rec := entity.ToObj(mustGet(t, store, mirror.Ref(id)))
 	for _, k := range []string{"observed", "pending"} {
 		if v, present := rec[k]; present && v == nil {
 			t.Fatalf("%q is present holding null; a cleared field must be absent: %v", k, rec)

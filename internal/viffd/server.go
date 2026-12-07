@@ -2919,38 +2919,30 @@ type gateResolver interface {
 // honors --runner, not just trigger spawns) and mirror it into the store (so a run
 // is a task:instance entity — observable, and its completion can drive triggers) — the
 // consistency the "tasks are entities" model wants.
-// spawnID settles what a run is called, and refuses an id that would break the surfaces an id
-// crosses.
+// spawnID mints the id of a run by hand, or of an ask, from its name: the name with what an id
+// cannot carry made `_`, and a nonce, or `run-` and a nonce where there is no name.
+//
+// A CALLER DOES NOT CHOOSE AN ID. An id names one run, and its questions are named by it
+// (`<id>~2`): a run under an id that stood before would ask at the earlier run's questions,
+// rejoining their records and the answers on them (signadot/viff#22), and those outlive the task
+// record, so no check of the id finds them all. A minted id has never stood.
 //
 // `~` is the separator between a task and its questions (task.GateSep), and answering one
-// recovers the owner by cutting at the FIRST occurrence — so `a~b` raises `a~b~d1` and hands it
-// to a task called `a`, which is either nothing or somebody else's run. The rest are the
-// characters an id cannot survive in a URL path, since ids are addressed at `/tasks/{id}`.
-// The trigger side has stripped exactly these from subject-derived ids all along (safeSeg); the
-// ad-hoc face never had to, because until `--name` it never let a caller near one.
-//
-// A NAME is the safe way to say what a run is: it is sanitised and made unique here, so the
-// caller gets a readable id back rather than choosing an address.
-func spawnID(body api.Spawn) (string, error) {
-	if body.ID != "" {
-		if bad := strings.IndexAny(body.ID, badInID); bad >= 0 {
-			return "", fmt.Errorf("task id %q may not contain %q: it is the prefix of every "+
-				"gate question this run raises (<id>~d1) and it is addressed in a URL path. "+
-				"Use `name` instead and the id is derived from it", body.ID, body.ID[bad:bad+1])
-		}
-		return body.ID, nil
-	}
+// recovers the owner by cutting at the FIRST occurrence, so a name carrying one would hand its
+// questions to another task. The rest are the characters an id cannot survive in a URL path,
+// since ids are addressed at `/tasks/{id}`.
+func spawnID(name string) string {
 	nonce := mintNonce()[:12]
-	if body.Name == "" {
-		return "run-" + nonce, nil
+	if name == "" {
+		return "run-" + nonce
 	}
 	label := strings.Map(func(r rune) rune {
 		if strings.ContainsRune(badInID, r) {
 			return '_'
 		}
 		return r
-	}, body.Name)
-	return label + "-" + nonce, nil
+	}, name)
+	return label + "-" + nonce
 }
 
 // badInID is `~` plus what an id cannot survive in a URL path.
@@ -2972,32 +2964,7 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 	if body.Principal, ok = actor(w, s.storeFor(r), body.Principal); !ok {
 		return
 	}
-	id, err := spawnID(body)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	// NOT UNDER SOMEBODY ELSE'S ID, said as whose it is.
-	if owner, other, err := entity.OwnedByOther(s.storeFor(r), mirror.Ref(id), body.Principal); unreadable(w, r, err) {
-		return
-	} else if other {
-		http.Error(w, fmt.Sprintf("task id %q stands as %s's: an id names one party's work, so run "+
-			"this under another id (or a `name`, and the id is derived from it)", id, owner), http.StatusConflict)
-		return
-	}
-	// NOR UNDER ONE THAT STANDS, even one's own, live or ended: an id names ONE RUN, as a
-	// firing's and a name's do, so a question the run asks (`<id>~2`) is that run's and no
-	// other's. A second run under it would ask its questions at the first run's ids, rejoining
-	// their records and the answers on them (signadot/viff#22), and write its fields over the
-	// first run's record. A record that still says live is no proof its runner holds the run: a
-	// runner restarted, or a run whose end is not written yet, builds a new one under the id.
-	if _, stands, err := s.storeFor(r).Get(mirror.Ref(id)); unreadable(w, r, err) {
-		return
-	} else if stands {
-		http.Error(w, fmt.Sprintf("task id %q stands: an id names one run, so run this under another "+
-			"id (or a `name`, and the id is derived from it)", id), http.StatusConflict)
-		return
-	}
+	id := spawnID(body.Name)
 	// Whose it is: the record of a task somebody typed is owned by whoever typed it.
 	store := s.storeFor(r)
 	spec := body.Spawn
@@ -3061,8 +3028,7 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "spawn: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	// Whom it acts for, which its rows naming nobody ask.
-	h := s.launch(store, id, hostedTask{subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, mirror.Meta{
+	meta := mirror.Meta{
 		// What it was asked and what ran it, on the record as a rule's spawn puts them: the
 		// two facts a reader of this task wants beside its status, and for a task on a named
 		// runner the record is the only place they can be read without that runner.
@@ -3075,7 +3041,22 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		// Store.Rev() here looked obvious and is a store ROUND TRIP — it opens a watch when
 		// none is live — which put a network call in front of the record write and let the
 		// task's first gate question arrive before the record it is about.
-	})
+	}
+	// THE RUN'S RECORD, OPENED HERE, as a firing's is (mirror.Create): one write, conditional on
+	// nothing standing at the id. The id was minted, so nothing does, and the condition keeps
+	// the rule that an id names one run from resting on the nonce alone. Opened before the
+	// answer, so a store that cannot take it is the caller's 503 rather than a 200 for a task
+	// whose launch failed. The launch finds the record live and naming no runner, and places it.
+	if created, err := mirror.Create(store, id, meta); err != nil || !created {
+		why := "a record stands at the id minted for it"
+		if err != nil {
+			why = err.Error()
+		}
+		codec.HTTPError(w, r, http.StatusServiceUnavailable, fmt.Sprintf("task %s: its record could not be written, and nothing was started: %s", id, why))
+		return
+	}
+	// Whom it acts for, which its rows naming nobody ask.
+	h := s.launch(store, id, hostedTask{subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, meta)
 	// A FLOW, like a rule's task: one of the tasks no rule started, read from its record
 	// (bare.go), so `viff flow` lists it, the flow verbs reach it, and it is held now where
 	// something holds its subject's work.

@@ -539,8 +539,8 @@ an index, not a transcript: it keeps what an observer needs.
 A task id names one [run](../glossary.md#run). A task a rule started has its firing in its id
 (`review@demo.pr.2@12.4480`), so a rule that fires again about one subject starts another task
 under another id. A task you run by hand is given an id minted from its `name`, or a `run-…` one.
-A spawn that gives an `id` of its own is refused (`409`) while a task record stands at it. The
-questions a run asks are named by its id (`<id>~2`), so each is that run's and no other's.
+You cannot choose a task's id: a spawn that says `id` is refused (`400`). The questions a run
+asks are named by its id (`<id>~2`), so each is that run's and no other's.
 
 `mirror.task.instance.<id>` is the task. Its run also has a record of its own, at an address
 that carries the occurrence:

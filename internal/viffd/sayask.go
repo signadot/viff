@@ -21,10 +21,7 @@ import (
 //
 // THE RECORD BEFORE THE WORDS, so the task's say frame, echoing the ask, finds it standing.
 func (s *Server) sayTo(r *http.Request, taskID string, h task.Handle, words, by string) (string, error) {
-	askID, err := spawnID(api.Spawn{Name: "say"})
-	if err != nil {
-		return "", err
-	}
+	askID := spawnID("say")
 	ref, about := mirror.AskRef(askID), mirror.Ref(taskID)
 	rec := entity.Obj{
 		"name": "say", mirror.FromField: mirror.FromPrincipal(by), mirror.ToField: entity.Obj{"task": taskID},

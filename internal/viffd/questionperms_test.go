@@ -39,14 +39,15 @@ func answerAs(t *testing.T, as, url, id string) *http.Response {
 	return postAs(t, as, url+answerPath(id), "application/tony", string(b))
 }
 
-func spawnAs(t *testing.T, as, url, id, subject string) {
+// spawnAs runs a script by hand as somebody, under a name, and answers the id it was minted.
+func spawnAs(t *testing.T, as, url, name, subject string) string {
 	t.Helper()
-	body := fmt.Sprintf(`{id: %q, spawn: {script: "true", subject: %q, environment: %s, autonomy: %s}}`, id, subject, stepEnvTony, stepAsksTony)
+	body := fmt.Sprintf(`{name: %q, spawn: {script: "true", subject: %q, environment: %s, autonomy: %s}}`, name, subject, stepEnvTony, stepAsksTony)
 	resp := postAs(t, as, url+"/tasks", "application/tony", body)
-	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("spawn %s: %s", id, resp.Status)
+		t.Fatalf("spawn %s: %s: %s", name, resp.Status, bodyOf(t, resp))
 	}
+	return spawned(t, resp).ID
 }
 
 // A question a task raises is co-owned by the task's owner through the link the mirror
@@ -59,11 +60,11 @@ func TestATasksOwnerAnswersWhatItAsked(t *testing.T) {
 	withoutTheDocketDefault(t, srv)
 
 	pr(t, srv, "1", "payments")
-	spawnAs(t, "alice@example.com", ts.URL, "run-1", `change.pr."1"`)
-	qid := waitQuestion(t, srv, "run-1")
+	tid := spawnAs(t, "alice@example.com", ts.URL, "run-1", `change.pr."1"`)
+	qid := waitQuestion(t, srv, tid)
 
 	rec, ok, err := srv.Store.Get(entity.PermsRef(mirror.QuestionRef(qid)))
-	if err != nil || !ok || entity.Str(rec.Payload, entity.UnderField) != mirror.Ref("run-1").String() {
+	if err != nil || !ok || entity.Str(rec.Payload, entity.UnderField) != mirror.Ref(tid).String() {
 		t.Fatalf("the question's record does not link it under its task: %v (ok=%v err=%v)", rec.Payload, ok, err)
 	}
 	if got := entity.Str(rec.Payload, entity.OwnerField); got != entity.SystemDocket {
