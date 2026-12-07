@@ -129,13 +129,14 @@ type Spec struct {
 	// Occurrence is the store revision this run is ABOUT: the commit that woke the firing.
 	// Engine-owned like Subject and Chain — a charter that writes it is overwritten.
 	//
-	// A task id names the WORK, deliberately: it is derived from the chain and the subject so
-	// that a re-fire is idempotent, a completion hook is scoped to the run that raised it, and
-	// `viff flow demo:pr:1` has something to address. Nothing named the RUN, and one record
-	// per id would let a second run overwrite the first (git-issue gjv063rrh12ksvgnfsn0). A
-	// revision rather than a sequence number or a timestamp: an operator asking "which run" is
-	// holding a commit, not a count. Zero when nothing caused it — an ad-hoc `viff task run`
-	// stamps the store's own revision at spawn instead.
+	// A task id names one RUN: a firing's carries its firing (obligation.Record.TaskID), so a
+	// rule that fires again starts another task, and a hand run's is minted. It once named the
+	// work, and a second run under it overwrote the first's record (git-issue
+	// gjv063rrh12ksvgnfsn0); this is what told them apart then. Now it says, as a field, which
+	// commit the run is about, and addresses the run's own record (mirror.RunRef). A revision
+	// rather than a sequence number or a timestamp: an operator asking "which run" is holding a
+	// commit, not a count. Zero when nothing caused it — an ad-hoc `viff task run` stamps the
+	// store's own revision at spawn instead.
 	//
 	// It rides to the RECORD and stops there: not a value a charter can read (see
 	// deriveMayReference), but what a reader of the record uses to tell one run from the next.

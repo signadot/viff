@@ -68,8 +68,9 @@ func (tk *Tracker) Track(fp Task) bool {
 // have its terminal record pass reap ahead of the registration reap looks for, and nothing
 // would write that record again. One read of the record, after the registration, closes that.
 //
-// The record must be this run's: an id names the work, and the run before left its terminal
-// record at the same address. A run's mirror replaces that record before the task is tracked
+// The record must be this run's. An id names one run, but a viff from before a firing's id
+// carried its firing gave every firing about a subject one id, and the run before left its
+// terminal record at the same address. A run's mirror replaces that record before the task is tracked
 // (mirror.Reflect), and where the firing's commit is known the record has to name it too. A task
 // tracked with no firing behind it has only the first of the two, and a mirror whose opening
 // write did not land leaves the earlier run's record to be taken for this one's.
