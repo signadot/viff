@@ -498,9 +498,6 @@ func linearIssueText(i linear.Issue) string {
 	if len(i.Comments) > 0 {
 		b.WriteString(", oldest first")
 	}
-	if i.MoreComments {
-		b.WriteString("; these are the newest, and the issue has older ones this read does not hold")
-	}
 	if left > 0 {
 		fmt.Fprintf(&b, "; the %d oldest are left out, to keep this read short", left)
 	}

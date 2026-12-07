@@ -31,18 +31,21 @@ type Issue struct {
 	Parent     string // the parent's identifier
 	CreatedAt  string
 	UpdatedAt  string
-	// Description and Comments are what ReadIssue reads and ListIssues does not.
+	// Description and Comments are what ReadIssue reads and ListIssues does not: every comment
+	// of the issue, oldest first.
 	Description string
-	Comments    []IssueComment // oldest first
-	// MoreComments is whether the issue has comments older than those read.
-	MoreComments bool
+	Comments    []IssueComment
 }
 
 // IssueComment is one comment of an issue's discussion.
 type IssueComment struct {
+	// ID is Linear's id for the comment, which reads it alone (ReadComment).
+	ID   string
 	At   string
 	By   string
 	Body string
+	// Parent is the id of the comment this one replies to in its thread, "" for none.
+	Parent string
 }
 
 // person is a user as the reads ask for one, and who is the name a task is told: the display
@@ -91,21 +94,41 @@ type read struct {
 	Parent *struct {
 		Identifier string `json:"identifier"`
 	} `json:"parent"`
-	Comments struct {
-		PageInfo pageInfo `json:"pageInfo"`
-		Nodes    []struct {
-			CreatedAt string  `json:"createdAt"`
-			Body      string  `json:"body"`
-			User      *person `json:"user"`
-		} `json:"nodes"`
-	} `json:"comments"`
+	Comments comments `json:"comments"`
 }
+
+// comments is a page of an issue's comments as the reads' queries answer it.
+type comments struct {
+	PageInfo pageInfo  `json:"pageInfo"`
+	Nodes    []comment `json:"nodes"`
+}
+
+// comment is one comment as the reads' queries answer it.
+type comment struct {
+	ID        string  `json:"id"`
+	CreatedAt string  `json:"createdAt"`
+	Body      string  `json:"body"`
+	User      *person `json:"user"`
+	Parent    *struct {
+		ID string `json:"id"`
+	} `json:"parent"`
+}
+
+func (c comment) comment() IssueComment {
+	out := IssueComment{ID: c.ID, At: c.CreatedAt, By: who(c.User), Body: c.Body}
+	if c.Parent != nil {
+		out.Parent = c.Parent.ID
+	}
+	return out
+}
+
+// commentFields is what the reads ask of a comment.
+const commentFields = `id createdAt body user { name displayName } parent { id }`
 
 func (r read) issue() Issue {
 	i := Issue{Identifier: r.Identifier, Title: r.Title, URL: r.URL, State: r.State.Name, StateType: r.State.Type,
 		Priority: r.PriorityLabel, Creator: who(r.Creator), Assignee: who(r.Assignee),
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Description: r.Description,
-		MoreComments: r.Comments.PageInfo.HasNextPage}
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Description: r.Description}
 	for _, l := range r.Labels.Nodes {
 		i.Labels = append(i.Labels, l.Name)
 	}
@@ -119,12 +142,16 @@ func (r read) issue() Issue {
 		i.Parent = r.Parent.Identifier
 	}
 	for _, c := range r.Comments.Nodes {
-		i.Comments = append(i.Comments, IssueComment{At: c.CreatedAt, By: who(c.User), Body: c.Body})
+		i.Comments = append(i.Comments, c.comment())
 	}
-	// Linear's timestamps are RFC 3339 in UTC, which sort as text. The order Linear lists a
-	// connection in is its own to choose, so the order a task reads is made here.
-	slices.SortStableFunc(i.Comments, func(a, b IssueComment) int { return strings.Compare(a.At, b.At) })
 	return i
+}
+
+// oldestFirst sorts comments by when they were made. Linear's timestamps are RFC 3339 in UTC,
+// which sort as text. The order Linear lists a connection in is its own to choose, so the order
+// a task reads is made here.
+func oldestFirst(cs []IssueComment) {
+	slices.SortStableFunc(cs, func(a, b IssueComment) int { return strings.Compare(a.At, b.At) })
 }
 
 // issueFields is what both reads ask of an issue; ReadIssue asks for its words beside them.
@@ -132,14 +159,14 @@ const issueFields = `identifier title url priorityLabel createdAt updatedAt
   state { name type } creator { name displayName } assignee { name displayName }
   labels(first: 50) { nodes { name } } project { name } cycle { number } parent { identifier }`
 
-// CommentsMost is how many of an issue's comments ReadIssue reads: one page, and an issue with
-// more says so (Issue.MoreComments). Linear pages forward from the newest (its schema's
-// PaginationOrderBy, and what its API answers: `first: 2` of seven comments is the last two
-// made), so the page is the newest comments and what it lacks is older.
+// CommentsMost is how many of an issue's comments one request of ReadIssue asks for. Linear
+// pages a connection by a cursor (pageInfo.endCursor, given back as `after`), and ReadIssue
+// walks every page, so the read holds every comment however many there are.
 const CommentsMost = 100
 
-// ReadIssue reads an issue a person names (`ENG-42`), with its description and its comments,
-// oldest first, as the credential auth. An issue the credential cannot see is refused by name.
+// ReadIssue reads an issue a person names (`ENG-42`), with its description and every one of its
+// comments, oldest first, with their ids and the comment each replies to, as the credential
+// auth. An issue the credential cannot see is refused by name.
 func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifier string) (Issue, error) {
 	a := newAPI(auth, base, hc)
 	identifier = strings.TrimSpace(identifier)
@@ -152,7 +179,7 @@ func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifi
 	const q = `query($id: String!, $comments: Int!) { issue(id: $id) {
   ` + issueFields + `
   description
-  comments(first: $comments) { pageInfo { hasNextPage } nodes { createdAt body user { name displayName } } }
+  comments(first: $comments) { pageInfo { hasNextPage endCursor } nodes { ` + commentFields + ` } }
 } }`
 	if err := a.lookup(ctx, q, map[string]any{"id": identifier, "comments": CommentsMost}, &r); err != nil {
 		return Issue{}, err
@@ -163,7 +190,77 @@ func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifi
 	if err := sameIssue(identifier, r.Issue.Identifier); err != nil {
 		return Issue{}, err
 	}
-	return r.Issue.issue(), nil
+	i := r.Issue.issue()
+	// The pages past the first, by the cursor each ends at, asking for the comments alone.
+	const more = `query($id: String!, $comments: Int!, $after: String) { issue(id: $id) {
+  identifier
+  comments(first: $comments, after: $after) { pageInfo { hasNextPage endCursor } nodes { ` + commentFields + ` } }
+} }`
+	for page := r.Issue.Comments.PageInfo; page.HasNextPage; {
+		after := page.EndCursor
+		if after == "" {
+			return Issue{}, fmt.Errorf("linear: the comments of %s go on past a page with no cursor to read on from", identifier)
+		}
+		var next struct {
+			Issue *struct {
+				Identifier string   `json:"identifier"`
+				Comments   comments `json:"comments"`
+			} `json:"issue"`
+		}
+		if err := a.lookup(ctx, more, map[string]any{"id": identifier, "comments": CommentsMost, "after": after}, &next); err != nil {
+			return Issue{}, err
+		}
+		if next.Issue == nil || next.Issue.Identifier == "" {
+			return Issue{}, noIssue(identifier)
+		}
+		if err := sameIssue(identifier, next.Issue.Identifier); err != nil {
+			return Issue{}, err
+		}
+		for _, c := range next.Issue.Comments.Nodes {
+			i.Comments = append(i.Comments, c.comment())
+		}
+		page = next.Issue.Comments.PageInfo
+		if page.HasNextPage && page.EndCursor == after {
+			return Issue{}, fmt.Errorf("linear: the comments of %s page on from %s to the same cursor", identifier, after)
+		}
+	}
+	oldestFirst(i.Comments)
+	return i, nil
+}
+
+// ReadComment reads one comment of the issue a person names (`ENG-42`), by its id, as the
+// credential auth. A comment of another issue is refused, saying which, since a caller that
+// decided on the issue decided on its comments; one this credential cannot see is refused as
+// no comment.
+func ReadComment(ctx context.Context, auth, base string, hc *http.Client, identifier, id string) (IssueComment, error) {
+	a := newAPI(auth, base, hc)
+	identifier, id = strings.TrimSpace(identifier), strings.TrimSpace(id)
+	if identifier == "" || id == "" {
+		return IssueComment{}, fmt.Errorf("linear: an issue identifier (ENG-42) and a comment id are required")
+	}
+	var r struct {
+		Comment *struct {
+			comment
+			Issue *struct {
+				Identifier string `json:"identifier"`
+			} `json:"issue"`
+		} `json:"comment"`
+	}
+	const q = `query($id: String!) { comment(id: $id) { ` + commentFields + ` issue { identifier } } }`
+	if err := a.lookup(ctx, q, map[string]any{"id": id}, &r); err != nil {
+		return IssueComment{}, err
+	}
+	if r.Comment == nil || r.Comment.ID == "" {
+		return IssueComment{}, refusal("linear: no comment %s this credential can see", id)
+	}
+	if r.Comment.Issue == nil || !strings.EqualFold(r.Comment.Issue.Identifier, identifier) {
+		on := "no issue"
+		if r.Comment.Issue != nil {
+			on = r.Comment.Issue.Identifier
+		}
+		return IssueComment{}, refusal("linear: comment %s is on %s, not on %s", id, on, strings.ToUpper(identifier))
+	}
+	return r.Comment.comment.comment(), nil
 }
 
 // sameIssue is an error where the issue Linear answered with is not the one asked for by name.

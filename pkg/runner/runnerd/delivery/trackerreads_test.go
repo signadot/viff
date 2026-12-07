@@ -525,7 +525,7 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 				"createdAt":"2026-10-20T09:00:00.000Z","updatedAt":"2026-10-22T09:00:00.000Z","description":"when\nit rains",
 				"state":{"name":"In Progress","type":"started"},"creator":{"name":"Ana A","displayName":"ana"},"assignee":{"name":"Zed Z","displayName":""},
 				"labels":{"nodes":[{"name":"bug"},{"name":"roof"}]},"project":{"name":"Roof"},"cycle":{"number":12},"parent":{"identifier":"ENG-40"},
-				"comments":{"pageInfo":{"hasNextPage":true},"nodes":[
+				"comments":{"pageInfo":{"hasNextPage":false},"nodes":[
 					{"createdAt":"2026-10-21T11:00:00.000Z","body":"on it","user":{"name":"Zed Z","displayName":"zed"}},
 					{"createdAt":"2026-10-21T10:00:00.000Z","body":"here too\nsince Monday","user":null}]}}}}`))
 		case strings.Contains(in.Query, "issueUpdate("):
@@ -560,7 +560,7 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 			"by ana; created 2026-10-20T09:00:00.000Z, updated 2026-10-22T09:00:00.000Z\n" +
 			"priority High; labelled bug, roof; assigned to Zed Z; project Roof; cycle 12; parent ENG-40\n" +
 			"The description, as its author wrote it:\n    when\n    it rains\n" +
-			"2 comment(s), oldest first; these are the newest, and the issue has older ones this read does not hold\n" +
+			"2 comment(s), oldest first\n" +
 			"2026-10-21T10:00:00.000Z (nobody): here too\n    since Monday\n" +
 			"2026-10-21T11:00:00.000Z zed: on it"
 		if !rep.OK || rep.Out != want {

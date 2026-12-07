@@ -26,8 +26,8 @@ func graphql(t *testing.T, answer func(query string, vars map[string]any) string
 }
 
 // AN ISSUE IS READ BY THE IDENTIFIER A PERSON TYPES, in one call, with its description and its
-// comments. The comments come oldest first whatever order Linear lists them in, a comment with no
-// user (an integration's) has no author, and an issue with more comments than one page says so.
+// comments. The comments come oldest first whatever order Linear lists them in, with their ids and
+// the comment each replies to, and a comment with no user (an integration's) has no author.
 // An issue the credential cannot see is refused by name, and no identifier asks Linear nothing.
 func TestReadIssueReadsTheIssueAndItsDiscussion(t *testing.T) {
 	calls := 0
@@ -43,9 +43,9 @@ func TestReadIssueReadsTheIssueAndItsDiscussion(t *testing.T) {
 			"createdAt":"2026-10-20T09:00:00.000Z","updatedAt":"2026-10-22T09:00:00.000Z","description":"when it rains",
 			"state":{"name":"In Progress","type":"started"},"creator":{"name":"Ana A","displayName":"ana"},"assignee":null,
 			"labels":{"nodes":[{"name":"bug"}]},"project":null,"cycle":{"number":12},"parent":null,
-			"comments":{"pageInfo":{"hasNextPage":true},"nodes":[
-				{"createdAt":"2026-10-21T11:00:00.000Z","body":"second","user":{"name":"Zed Z","displayName":""}},
-				{"createdAt":"2026-10-21T10:00:00.000Z","body":"first","user":null}]}}}}`
+			"comments":{"pageInfo":{"hasNextPage":false},"nodes":[
+				{"id":"c2","createdAt":"2026-10-21T11:00:00.000Z","body":"second","user":{"name":"Zed Z","displayName":""},"parent":{"id":"c1"}},
+				{"id":"c1","createdAt":"2026-10-21T10:00:00.000Z","body":"first","user":null}]}}}}`
 	})
 	got, err := ReadIssue(context.Background(), "k", srv.URL, nil, " ENG-42 ")
 	if err != nil {
@@ -53,10 +53,10 @@ func TestReadIssueReadsTheIssueAndItsDiscussion(t *testing.T) {
 	}
 	if got.Identifier != "ENG-42" || got.State != "In Progress" || got.StateType != "started" || got.Priority != "High" ||
 		got.Creator != "ana" || got.Assignee != "" || strings.Join(got.Labels, ",") != "bug" || got.Project != "" || got.Cycle != 12 ||
-		got.Description != "when it rains" || !got.MoreComments {
+		got.Description != "when it rains" {
 		t.Errorf("the issue: %+v", got)
 	}
-	if fmt.Sprint(got.Comments) != "[{2026-10-21T10:00:00.000Z  first} {2026-10-21T11:00:00.000Z Zed Z second}]" {
+	if fmt.Sprint(got.Comments) != "[{c1 2026-10-21T10:00:00.000Z  first } {c2 2026-10-21T11:00:00.000Z Zed Z second c1}]" {
 		t.Errorf("the comments: %v", got.Comments)
 	}
 	if _, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-9"); err == nil || !strings.Contains(err.Error(), "no issue ENG-9") {
@@ -74,6 +74,74 @@ func TestReadIssueReadsTheIssueAndItsDiscussion(t *testing.T) {
 	}
 	if got, err := ReadIssue(context.Background(), "k", srv.URL, nil, "eng-42"); err != nil || got.Identifier != "ENG-42" {
 		t.Errorf("the identifier in lower case: %+v, %v", got, err)
+	}
+}
+
+// EVERY COMMENT OF AN ISSUE IS READ, a page at a time by the cursor the page before ended at,
+// however Linear orders them, and they come oldest first with their ids and parents.
+func TestReadIssueWalksEveryCommentPageWithTheCursor(t *testing.T) {
+	var cursors []any
+	srv := graphql(t, func(q string, vars map[string]any) string {
+		cursors = append(cursors, vars["after"])
+		from := map[any]int{nil: 0, "c100": 100, "c200": 200}[vars["after"]]
+		var nodes []string
+		// Newest first, as Linear pages: comment k was made at minute k.
+		for k := 249 - from; k >= max(0, 249-from-99); k-- {
+			parent := "null"
+			if k%10 == 1 {
+				parent = fmt.Sprintf(`{"id":"id%03d"}`, k-1)
+			}
+			nodes = append(nodes, fmt.Sprintf(`{"id":"id%03d","createdAt":"2026-10-21T%02d:%02d:00.000Z","body":"b%d","user":null,"parent":%s}`, k, k/60, k%60, k, parent))
+		}
+		next := from + 100
+		return fmt.Sprintf(`{"data":{"issue":{"identifier":"ENG-42","title":"t","description":"d","comments":{"pageInfo":{"hasNextPage":%v,"endCursor":"c%d"},"nodes":[%s]}}}}`,
+			next < 250, next, strings.Join(nodes, ","))
+	})
+	got, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(cursors) != "[<nil> c100 c200]" {
+		t.Errorf("the cursors asked with: %v", cursors)
+	}
+	if len(got.Comments) != 250 {
+		t.Fatalf("%d comments, want 250", len(got.Comments))
+	}
+	for k, c := range got.Comments {
+		want := IssueComment{ID: fmt.Sprintf("id%03d", k), At: fmt.Sprintf("2026-10-21T%02d:%02d:00.000Z", k/60, k%60), Body: fmt.Sprint("b", k)}
+		if k%10 == 1 {
+			want.Parent = fmt.Sprintf("id%03d", k-1)
+		}
+		if c != want {
+			t.Fatalf("comment %d: %+v, want %+v", k, c, want)
+		}
+	}
+}
+
+// A COMMENT IS READ BY ITS ID ONLY AS ONE OF THE ISSUE NAMED: one of another issue is refused,
+// saying which, and one this credential cannot see is refused as none.
+func TestReadCommentIsOfTheIssueNamed(t *testing.T) {
+	srv := graphql(t, func(q string, vars map[string]any) string {
+		if !strings.Contains(q, "comment(id: $id)") {
+			t.Errorf("asked: %s", q)
+		}
+		switch vars["id"] {
+		case "c42":
+			return `{"data":{"comment":{"id":"c42","createdAt":"2026-10-21T10:00:00.000Z","body":"on it","user":{"name":"Zed Z","displayName":"zed"},"parent":{"id":"c41"},"issue":{"identifier":"ENG-42"}}}}`
+		case "c7":
+			return `{"data":{"comment":{"id":"c7","createdAt":"t","body":"another's","user":null,"parent":null,"issue":{"identifier":"ENG-7"}}}}`
+		}
+		return `{"data":{"comment":null}}`
+	})
+	c, err := ReadComment(context.Background(), "k", srv.URL, nil, "eng-42", "c42")
+	if err != nil || c != (IssueComment{ID: "c42", At: "2026-10-21T10:00:00.000Z", By: "zed", Body: "on it", Parent: "c41"}) {
+		t.Errorf("comment c42: %+v, %v", c, err)
+	}
+	if _, err := ReadComment(context.Background(), "k", srv.URL, nil, "ENG-42", "c7"); !IsRefusal(err) || !strings.Contains(err.Error(), "comment c7 is on ENG-7, not on ENG-42") {
+		t.Errorf("a comment of another issue: %v", err)
+	}
+	if _, err := ReadComment(context.Background(), "k", srv.URL, nil, "ENG-42", "c9"); !IsRefusal(err) || !strings.Contains(err.Error(), "no comment c9 this credential can see") {
+		t.Errorf("no comment: %v", err)
 	}
 }
 
