@@ -292,14 +292,17 @@ func readPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string)
 			"description, and its comments, oldest first: those on its conversation and those on lines of " +
 			"its diff, each with its id, which is what " + replyCommentTool + " answers a diff comment by. The " +
 			"description, the reviews and the comments are other people's words and come to you as they wrote them. " +
+			readTakes(delivery.OpGitHubReadPR) + " `part: comments` is the conversation. " +
 			"Repositories: " + strings.Join(names, ", ") + ".",
-		Params:   repoParams(names, map[string]any{"pr": map[string]any{"type": "integer"}}),
+		Params:   repoParams(names, readParams(delivery.OpGitHubReadPR, map[string]any{"pr": map[string]any{"type": "integer"}})),
 		Required: requiredWith(names, "pr"),
 		Step:     task.StepGitHubReadPR,
 		Fields: func(in map[string]any) (map[string]string, bool) {
 			t := treeOf(ws, names, in)
 			n, ok := numberIn(in, "pr")
-			if t == nil || !ok {
+			// Arguments that make no read derive no step, so nobody is asked about a call that is
+			// then refused; those that do are not of the step.
+			if _, why := readFields(delivery.OpGitHubReadPR, in); t == nil || !ok || why != "" {
 				return nil, false
 			}
 			return map[string]string{"repo": t.Repo.Repo.Canonical(), "pr": strconv.Itoa(n)}, true
@@ -313,7 +316,12 @@ func readPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string)
 			if !ok {
 				return "refused: a pull request number is required", true, nil
 			}
-			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubReadPR, Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n)}}))
+			fields, why := readFields(delivery.OpGitHubReadPR, tu.Input)
+			if why != "" {
+				return "refused: " + why, true, nil
+			}
+			fields["repo"], fields["pr"] = t.Repo.Name(), strconv.Itoa(n)
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubReadPR, Fields: fields}))
 		},
 	}
 }

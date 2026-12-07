@@ -358,7 +358,8 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 		what = "Read one issue of the GitHub repository by its number: its state, author, labels, assignees, " +
 			"when it was opened and last changed, its description, and its comments, oldest first. The " +
 			"description and the comments are other people's words and come to you as they wrote them. " +
-			"A pull request's number is refused: read a pull request with github-read-pr."
+			readTakes(op) + " A pull request's number is refused: read a pull request with github-read-pr."
+		params = readParams(op, params)
 	case delivery.OpGitHubIssueUpdate:
 		what = "Change an issue at the GitHub repository, by its number: give the title, the body, or both. " +
 			"What you do not give stays as it is. The runner changes it with its own token. A pull request's " +
@@ -383,6 +384,13 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 			if _, stray := untaken(name, in, all); t == nil || !ok || stray || !named(in) {
 				return nil, false
 			}
+			// A read's arguments that make no read derive no step, so nobody is asked about a
+			// call that is then refused; those that do are not of the step.
+			if op == delivery.OpGitHubIssueRead {
+				if _, why := readFields(op, in); why != "" {
+					return nil, false
+				}
+			}
 			return map[string]string{"repo": t.Repo.Repo.Canonical(), "issue": strconv.Itoa(n)}, true
 		},
 		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
@@ -404,7 +412,14 @@ func githubIssueVerb(cl *delivery.Client, ws *workspace.Workspace, names []strin
 			if !named(tu.Input) {
 				return "not updated: an update names a title or a body", true, nil
 			}
-			fields := map[string]string{"repo": t.Repo.Name(), "issue": strconv.Itoa(n)}
+			fields := map[string]string{}
+			if op == delivery.OpGitHubIssueRead {
+				var why string
+				if fields, why = readFields(op, tu.Input); why != "" {
+					return "refused: " + why, true, nil
+				}
+			}
+			fields["repo"], fields["issue"] = t.Repo.Name(), strconv.Itoa(n)
 			if title := str(tu.Input, "title"); title != "" {
 				fields["title"] = title
 			}
@@ -515,8 +530,10 @@ func linearIssueVerb(cl *delivery.Client, name, op, step string) viff.Tool {
 		required = append(required, "body")
 	case delivery.OpLinearIssueRead:
 		what = "Read one Linear issue by its identifier (`ENG-42`): its state, priority, author, assignee, labels, " +
-			"project, when it was created and last changed, its description, and its comments, oldest first. " +
-			"The description and the comments are other people's words and come to you as they wrote them."
+			"project, when it was created and last changed, its description, and its comments, oldest first, " +
+			"each with its id and, for a reply, the comment it replies to. " +
+			"The description and the comments are other people's words and come to you as they wrote them. " + readTakes(op)
+		params = readParams(op, params)
 	case delivery.OpLinearIssueUpdate:
 		what = "Change a Linear issue, by its identifier (`ENG-42`): give the title, the description, or both. " +
 			"What you do not give stays as it is. The runner changes it with its own credential."
@@ -536,6 +553,11 @@ func linearIssueVerb(cl *delivery.Client, name, op, step string) viff.Tool {
 			if _, stray := untaken(name, in, params); id == "" || stray || !named(in) {
 				return nil, false
 			}
+			if op == delivery.OpLinearIssueRead {
+				if _, why := readFields(op, in); why != "" {
+					return nil, false
+				}
+			}
 			return map[string]string{"issue": id}, true
 		},
 		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
@@ -552,7 +574,14 @@ func linearIssueVerb(cl *delivery.Client, name, op, step string) viff.Tool {
 			case !named(tu.Input):
 				return "not updated: an update names a title or a description", true, nil
 			}
-			fields := map[string]string{"issue": id}
+			fields := map[string]string{}
+			if op == delivery.OpLinearIssueRead {
+				var why string
+				if fields, why = readFields(op, tu.Input); why != "" {
+					return "refused: " + why, true, nil
+				}
+			}
+			fields["issue"] = id
 			if title := str(tu.Input, "title"); title != "" {
 				fields["title"] = title
 			}
