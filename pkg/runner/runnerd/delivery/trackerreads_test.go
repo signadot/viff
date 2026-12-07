@@ -29,6 +29,7 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 	var patches []map[string]string
 	var asked int             // how many requests the forge was sent
 	var commentPages []string // the pages of issue 12's comments asked for, in order
+	var shortPages []string   // the pages of issue 16's comments asked for, in order
 	// thread is n comments of size bytes, ids from first on, as GitHub pages them by per_page.
 	thread := func(w http.ResponseWriter, r *http.Request, first, n, size int, tail string) []string {
 		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
@@ -110,6 +111,10 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 15, "title": "a very long thread", "state": "open", "comments": 150})
 		case path == "/repos/acme/app/issues/15/comments":
 			thread(w, r, 3000, 150, 100, "")
+		case path == "/repos/acme/app/issues/16" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 16, "title": "a long thread of short comments", "state": "open", "comments": 1000})
+		case path == "/repos/acme/app/issues/16/comments":
+			shortPages = append(shortPages, thread(w, r, 5000, 1000, 200, "")...)
 		case path == "/repos/acme/app/issues/comments/800":
 			_, _ = w.Write([]byte(`{"id": 800, "user": {"login": "bo"}, "created_at": "2026-10-21T10:00:00Z", "body": "here too\nsince Monday",
 				"issue_url": "https://api.github.com/repos/acme/app/issues/7"}`))
@@ -318,6 +323,34 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 		}
 		if asked != 0 {
 			t.Errorf("the forge was asked %d times about reads that are none", asked)
+		}
+	})
+	t.Run("a limit reads no more of a long thread than its page uses", func(t *testing.T) {
+		// A page of 10 and the stubsNamed past them, and one to say there are more, is all it
+		// uses: three pages of 50, not the budget's worth of 200-byte comments.
+		shortPages = nil
+		rep := ask(read(map[string]string{"repo": "app", "issue": "16", "part": "comments", "limit": "10"}))
+		if !rep.OK || !strings.Contains(rep.Out, "1000 comment(s) on the issue, oldest first, from the first: 10 here, comment 5000 to comment 5009") ||
+			!strings.Contains(rep.Out, "990 more past comment 5009: read on with part: comments, after: 5009") {
+			t.Errorf("the page: %.400q", rep.Out)
+		}
+		if fmt.Sprint(shortPages) != "[1 2 3]" {
+			t.Errorf("a page of 10 asked the pages %v", shortPages)
+		}
+		// So does an overview's window on the newest, from the last page back (the page past
+		// the last is asked for comments made since the count).
+		shortPages = nil
+		if rep := ask(read(map[string]string{"repo": "app", "issue": "16", "limit": "10"})); !rep.OK ||
+			!strings.Contains(rep.Out, "1000 comment(s) on the issue, oldest first; this read covers the newest 10, from comment 5990") {
+			t.Errorf("the overview: %.400q", rep.Out)
+		}
+		if fmt.Sprint(shortPages) != "[20 21 19 18]" {
+			t.Errorf("an overview of 10 asked the pages %v", shortPages)
+		}
+		// With no limit, the budget alone says how much is read.
+		shortPages = nil
+		if rep := ask(read(map[string]string{"repo": "app", "issue": "16", "part": "comments"})); !rep.OK || len(shortPages) <= 3 {
+			t.Errorf("a page of the budget asked the pages %v", shortPages)
 		}
 	})
 	t.Run("TestABodyLargerThanTheBudgetIsReadByOffset", func(t *testing.T) {

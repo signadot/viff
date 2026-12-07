@@ -306,14 +306,19 @@ func listingPage[T any](ctx context.Context, hc *http.Client, token, target stri
 }
 
 // enoughFor is whether a read holds enough of a part's items for a result of budget bytes and
-// limit items: more than the budget holds whole, and as many again as it names past them.
+// limit items: with a limit, the limit and the stubsNamed past them and one to say there are
+// more, all a page of it can use; else more than the budget holds whole, and as many again as it
+// names past them.
 func enoughFor(budget, limit int) func([]item) bool {
 	return func(items []item) bool {
+		if limit > 0 && len(items) >= limit+stubsNamed+1 {
+			return true
+		}
 		size := 0
 		for _, it := range items {
 			size += len(it.whole())
 		}
-		return size >= budget && len(items) >= max(limit, 1)+stubsNamed
+		return size >= budget && len(items) > stubsNamed
 	}
 }
 
@@ -509,13 +514,14 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	if err != nil {
 		return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	enough := enoughFor(a.budget, a.limit)
-	conv, older, err := newestItems(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), p.Comments, issueComment, enough)
+	conv, older, err := newestItems(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), p.Comments, issueComment, enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
 	conversation.items, conversation.total, conversation.beyond = conv, older+len(conv), older
-	inline, older, err := newestItems(ctx, hc, token, one+"/comments", p.ReviewComments, diffComment, enough)
+	// The comments on the diff have no part to read the rest by, so they are named past any
+	// limit as far as the budget goes: their fetch is the budget's alone.
+	inline, older, err := newestItems(ctx, hc, token, one+"/comments", p.ReviewComments, diffComment, enoughFor(a.budget, 0))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
