@@ -191,6 +191,12 @@ func TestEachToolsStepIsTheRunners(t *testing.T) {
 			t.Errorf("%s is the step %s, and stepInputs has no use of it", tl.Name, tl.Step)
 			continue
 		}
+		// What a stock tool's use gives is what the tool takes: a read's `part`, `after` and
+		// `limit` are among them, and the step is the same with them. (A server's tool is given
+		// arguments its list does not name, which it drops.)
+		if taken := asTaken(tl.Params, in); tl.Step != task.StepMCPCall && len(taken) != len(in) {
+			t.Errorf("%s takes only %v of %v", tl.Name, taken, in)
+		}
 		in = asTaken(tl.Params, in)
 		st, ok := toolStep(tl, in)
 		if !ok {
