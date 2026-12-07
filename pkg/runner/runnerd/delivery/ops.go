@@ -88,7 +88,7 @@ var ops = map[string]op{
 		deadline: workspace.ForgeTimeout, ask: (*Server).pullRequest},
 
 	OpGitHubListPRs: named(OpGitHubListPRs, (*Server).githubRead, "repo"),
-	OpGitHubReadPR:  named(OpGitHubReadPR, (*Server).githubRead, "repo", "pr"),
+	OpGitHubReadPR:  named(OpGitHubReadPR, (*Server).githubRead, "repo", "pr", "part", "after", "comment", "review").withNumbers("limit", "offset"),
 
 	OpGitHubCommentPR:    named(OpGitHubCommentPR, (*Server).githubComment, "repo", "pr").withBody(),
 	OpGitHubReplyComment: named(OpGitHubReplyComment, (*Server).githubComment, "repo", "pr", "comment").withBody(),

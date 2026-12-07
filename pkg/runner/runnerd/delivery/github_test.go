@@ -171,8 +171,20 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 				_, _ = w.Write([]byte(`[]`))
 				return
 			}
-			_, _ = w.Write([]byte(`[{"user": {"login": "bo"}, "state": "CHANGES_REQUESTED", "submitted_at": "2026-10-21T10:00:00Z", "body": "one thing\nand another"},
-				{"user": {"login": "zed"}, "state": "COMMENTED", "submitted_at": "2026-10-21T11:00:00Z", "body": ""}]`))
+			_, _ = w.Write([]byte(`[{"id": 3, "user": {"login": "bo"}, "state": "CHANGES_REQUESTED", "submitted_at": "2026-10-21T10:00:00Z", "body": "one thing\nand another"},
+				{"id": 4, "user": {"login": "zed"}, "state": "COMMENTED", "submitted_at": "2026-10-21T11:00:00Z", "body": ""}]`))
+		case path == "/repos/acme/app/pulls/7/reviews/5":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 5, "user": map[string]any{"login": "bo"}, "state": "CHANGES_REQUESTED",
+				"submitted_at": "2026-10-21T10:00:00Z", "body": strings.Repeat("r", 20<<10), "pull_request_url": "https://api.github.com/repos/acme/app/pulls/7"})
+		case path == "/repos/acme/app/issues/comments/800":
+			_, _ = w.Write([]byte(`{"id": 800, "user": {"login": "bo"}, "created_at": "2026-10-21T09:00:00Z", "body": "is this the\nright base?",
+				"issue_url": "https://api.github.com/repos/acme/app/issues/7"}`))
+		case path == "/repos/acme/app/pulls/comments/900":
+			_, _ = w.Write([]byte(`{"id": 900, "user": {"login": "bo"}, "created_at": "2026-10-21T10:00:00Z", "body": "rename this", "path": "a/b.go", "line": 12,
+				"pull_request_url": "https://api.github.com/repos/acme/app/pulls/7"}`))
+		case path == "/repos/acme/app/pulls/comments/950":
+			_, _ = w.Write([]byte(`{"id": 950, "user": {"login": "bo"}, "created_at": "t", "body": "elsewhere", "path": "c.go", "line": 1,
+				"pull_request_url": "https://api.github.com/repos/acme/app/pulls/72"}`))
 		case path == "/repos/acme/app/issues/7/comments":
 			if r.URL.Query().Get("page") != "1" {
 				_, _ = w.Write([]byte(`[]`))
@@ -229,8 +241,8 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			"by ana, main <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
 			"review requested from zed, teams platform\n" +
 			"2 review(s), oldest first\n" +
-			"2026-10-21T10:00:00Z bo CHANGES_REQUESTED: one thing\n    and another\n" +
-			"2026-10-21T11:00:00Z zed COMMENTED\n" +
+			"2026-10-21T10:00:00Z bo CHANGES_REQUESTED (review 3): one thing\n    and another\n" +
+			"2026-10-21T11:00:00Z zed COMMENTED (review 4)\n" +
 			"The description, as its author wrote it:\n    why\n    and how\n" +
 			"1 comment(s) on the conversation, oldest first\n" +
 			"2026-10-21T09:00:00Z bo (comment 800): is this the\n    right base?\n" +
@@ -240,6 +252,56 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			"2026-10-21T13:00:00Z zed (comment 903, on a/old.go, outdated: line 40 when it was made): and this"
 		if !rep.OK || rep.Out != want {
 			t.Fatalf("reply: %+v\nwant:\n%s", rep, want)
+		}
+	})
+	read := func(fields map[string]string) Reply {
+		fields["repo"], fields["pr"] = "app", "7"
+		return ask(Request{Op: OpGitHubReadPR, Fields: fields})
+	}
+	t.Run("TestAPullRequestReadsACommentOfEitherKindByItsId", func(t *testing.T) {
+		for comment, want := range map[string]string{
+			"800": "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
+				"comment 800 by bo, 2026-10-21T09:00:00Z, as its author wrote it:\n    is this the\n    right base?",
+			"900": "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
+				"comment 900 by bo, 2026-10-21T10:00:00Z, on a/b.go:12, as its author wrote it:\n    rename this",
+		} {
+			if rep := read(map[string]string{"comment": comment}); !rep.OK || rep.Out != want {
+				t.Errorf("comment %s: %+v\nwant:\n%s", comment, rep, want)
+			}
+		}
+		for comment, refused := range map[string]string{
+			"950": "comment 950 is on pull request #72, not #7",
+			"999": "there is no comment 999 at acme/app",
+		} {
+			if rep := read(map[string]string{"comment": comment}); rep.Refused != refused {
+				t.Errorf("comment %s: %+v, want refused %q", comment, rep, refused)
+			}
+		}
+	})
+	t.Run("TestAReviewIsReadWholeByItsIdOnItsPullRequest", func(t *testing.T) {
+		rep := read(map[string]string{"review": "5"})
+		if !rep.OK || !strings.HasPrefix(rep.Out, "#7 change 7 (open) https://github.com/acme/app/pull/7\nreview 5 by bo, 2026-10-21T10:00:00Z, CHANGES_REQUESTED, as its author wrote it:\n    rrr") ||
+			strings.Count(rep.Out, "r") < 20<<10 {
+			t.Errorf("review 5: %.200q", rep.Out)
+		}
+		if rep := read(map[string]string{"review": "6"}); rep.Refused != "no review 6 on pull request #7" {
+			t.Errorf("a review that is not there: %+v", rep)
+		}
+		// Under a budget it does not fit, it is read on by offset.
+		small := tk
+		small.ResultBudget = 8 << 10
+		rep = s.answer(small, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "review": "5"}}))
+		head, _, _ := strings.Cut(rep.Out, "\n    ")
+		_, next, ok := strings.Cut(head, "; the rest with offset: ")
+		if !rep.OK || len(rep.Out) > 8<<10 || !ok {
+			t.Fatalf("review 5 in 8 KiB: %d bytes, %.200q", len(rep.Out), rep.Out)
+		}
+		rep = s.answer(small, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "review": "5", "offset": next}}))
+		if !rep.OK || !strings.Contains(rep.Out, "as its author wrote it, bytes "+next+"-") {
+			t.Errorf("review 5 from %s: %.200q", next, rep.Out)
+		}
+		if rep := read(map[string]string{"review": "5", "comment": "800"}); rep.Refused != "a read is of one thing: give `comment` or `review`, not both" {
+			t.Errorf("a review and a comment: %+v", rep)
 		}
 	})
 	for _, tc := range []struct {
@@ -330,7 +392,7 @@ func TestReadGitHubPRSaysItsHeadsChecks(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	out, err := ReadGitHubPR(context.Background(), srv.Client(), "tok", srv.URL, "acme", "app", 9)
+	out, _, err := ReadGitHubPR(context.Background(), srv.Client(), "tok", srv.URL, "acme", "app", 9, readArgs{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,4 +547,154 @@ func TestATaskCommentsOnAPullRequestThroughTheRunner(t *testing.T) {
 			t.Errorf("reply: %+v", rep)
 		}
 	})
+}
+
+// prForge is a forge holding pull request 7 of acme/app, its description desc, its reviews, its
+// comments on its conversation and on its diff as many as each says, with bodies of each's size,
+// and checks failing on its head; n counts the requests it was sent.
+func prForge(t *testing.T, desc string, reviews, conversation, inline, size, failing int, body func(size int) string, n *int) *httptest.Server {
+	many := func(r *http.Request, total int, each func(i int) map[string]any) []map[string]any {
+		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		out := []map[string]any{}
+		for i := (page - 1) * per; per > 0 && page > 0 && i < min(page*per, total); i++ {
+			out = append(out, each(i))
+		}
+		return out
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*n++
+		var out any
+		switch r.URL.Path {
+		case "/repos/acme/app/pulls/7":
+			out = map[string]any{"number": 7, "title": "big", "state": "open", "body": desc, "comments": conversation, "review_comments": inline,
+				"head": map[string]any{"ref": "f", "sha": "abcdef1234567"}, "base": map[string]any{"ref": "main"}}
+		case "/repos/acme/app/pulls/7/reviews":
+			out = many(r, reviews, func(i int) map[string]any {
+				return map[string]any{"id": 100 + i, "user": map[string]any{"login": "bo"}, "state": "COMMENTED", "submitted_at": fmt.Sprintf("r%02d", i), "body": body(size)}
+			})
+		case "/repos/acme/app/issues/7/comments":
+			out = many(r, conversation, func(i int) map[string]any {
+				return map[string]any{"id": 1000 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": body(size)}
+			})
+		case "/repos/acme/app/pulls/7/comments":
+			out = many(r, inline, func(i int) map[string]any {
+				return map[string]any{"id": 2000 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": body(size), "path": "a.go", "line": i + 1}
+			})
+		case "/repos/acme/app/commits/abcdef1234567/check-runs":
+			runs := []map[string]any{}
+			for i := range failing {
+				runs = append(runs, map[string]any{"name": fmt.Sprintf("job %d", i), "status": "completed", "conclusion": "failure", "html_url": "https://ci/" + strings.Repeat("u", 100)})
+			}
+			out = map[string]any{"check_runs": runs}
+		case "/repos/acme/app/commits/abcdef1234567/status":
+			out = map[string]any{"statuses": []any{}}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A PULL REQUEST'S OVERVIEW HOLDS ITS REVIEWS, CHECKS AND INLINE COMMENTS UNDER THE RULE at its
+// worst: more of each than a read holds, each body past its share by itself and mostly newlines,
+// which indenting grows. Nothing is cut in place: each review and comment not held is named with
+// the call that reads it whole, the description with its part, the checks as they were, and the
+// whole is within the budget.
+func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t *testing.T) {
+	// Each body is 16 KiB as written and 40 KiB as the read carries it.
+	long := func(int) string { return strings.Repeat("x\n", 8<<10) }
+	var n int
+	forge := prForge(t, strings.Repeat("d\n", 24<<10), 40, 40, 40, 0, 80, long, &n)
+	out, refused, err := ReadGitHubPR(t.Context(), forge.Client(), "tok", forge.URL, "acme", "app", 7, readArgs{budget: 128 << 10})
+	if err != nil || refused != "" {
+		t.Fatal(err, refused)
+	}
+	if len(out) > 128<<10 {
+		t.Errorf("a read of %d bytes, over its budget of 128 KiB", len(out))
+	}
+	for _, want := range []string{
+		"\n40 review(s), oldest first; this read covers the newest ",
+		"\n  failing: job 49 ", "\n  and 30 more, failing or not done, not named here",
+		"\nThe description: left out, 49152 bytes; read it with part: description",
+		"\n40 comment(s) on the conversation, oldest first; this read covers the newest ",
+		"\n40 comment(s) on the diff, oldest first; this read covers the newest ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the read lacks %q", want)
+		}
+	}
+	for i := range 40 {
+		for _, alt := range [][2]string{
+			{fmt.Sprintf("(review %d): x", 100+i), fmt.Sprintf("read it whole with review: %d\n", 100+i)},
+			{fmt.Sprintf("(comment %d): x", 1000+i), fmt.Sprintf("read it whole with comment: %d\n", 1000+i)},
+			{fmt.Sprintf("(comment %d, on a.go:%d): x", 2000+i, i+1), fmt.Sprintf("read it whole with comment: %d\n", 2000+i)},
+		} {
+			if !strings.Contains(out, alt[0]) && !strings.Contains(out+"\n", alt[1]) {
+				t.Errorf("neither held nor named: %q", alt[0])
+			}
+		}
+	}
+	if strings.Contains(out, "cut here") || strings.Contains(out, "failing: job 50 ") {
+		t.Errorf("the read cuts in place, or names a check past those it names")
+	}
+}
+
+// THE SAME READ IS COMPOSED TO EACH DOER'S BUDGET: what codex keeps holds fewer comments whole and
+// names the rest, what the viff agent keeps holds them all, and a task that names no budget is
+// composed to the viff agent's.
+func TestTheSameReadIsComposedToEachDoersBudget(t *testing.T) {
+	var n int
+	forge := prForge(t, "why", 0, 20, 0, 5<<10, 0, func(size int) string { return strings.Repeat("c", size) }, &n)
+	ws := githubTree("acme/app", "https://github.com/acme/app.git")
+	s := &Server{Log: io.Discard, Services: Services{GitHubAPI: forge.URL}, Ceilings: performs("github")}
+	read := func(budget int) string {
+		tk := Task{ID: "b1", Workspace: ws, Launch: within([]string{"acme/app"}, "github"), ResultBudget: budget,
+			Credential: func(workspace.Repo) (string, error) { return "tok", nil }}
+		rep := s.answer(tk, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7"}}))
+		if !rep.OK {
+			t.Fatalf("budget %d: %+v", budget, rep)
+		}
+		return rep.Out
+	}
+	small, large, none := read(32<<10), read(128<<10), read(0)
+	held := func(out string) int { return strings.Count(out, "): ccc") }
+	if len(small) > 32<<10 || held(small) >= 20 || held(small) == 0 || !strings.Contains(small, "read it whole with comment: 1000") {
+		t.Errorf("in 32 KiB: %d bytes, %d of 20 held", len(small), held(small))
+	}
+	if held(large) != 20 || strings.Contains(large, "left out") {
+		t.Errorf("in 128 KiB: %d of 20 held", held(large))
+	}
+	if none != large {
+		t.Errorf("a task naming no budget is not composed as the viff agent's")
+	}
+}
+
+// A PART A LATER CHANGE GIVES IS REFUSED BY NAME, not read as nothing, and before the forge is
+// asked: the pull request's reviews, threads, files, commits and checks, and an issue's links.
+func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
+	var n int
+	forge := prForge(t, "why", 0, 0, 0, 0, 0, func(int) string { return "" }, &n)
+	ws := githubTree("acme/app", "https://github.com/acme/app.git")
+	s := &Server{Log: io.Discard, Services: Services{GitHubAPI: forge.URL}, Ceilings: performs("github", "github-issue")}
+	tk := Task{ID: "p1", Workspace: ws, Launch: within([]string{"acme/app"}, "github", "github-issue"), Credential: func(workspace.Repo) (string, error) { return "tok", nil }}
+	for _, req := range []Request{
+		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "reviews"}},
+		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "threads"}},
+		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "files"}},
+		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "commits"}},
+		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "checks"}},
+		{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}},
+	} {
+		want := fmt.Sprintf("this read does not give the part %q yet: a later change of the runner brings it. The parts it gives: description, comments", req.Fields["part"])
+		if rep := s.answer(tk, frame(t, req)); rep.Refused != want {
+			t.Errorf("%s part %s: %+v", req.Op, req.Fields["part"], rep)
+		}
+	}
+	if n != 0 {
+		t.Errorf("the forge was asked %d times", n)
+	}
 }

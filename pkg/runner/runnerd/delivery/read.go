@@ -432,12 +432,14 @@ type section struct {
 }
 
 // overview writes sections in order within budget bytes: the fixed ones whole, and what they
-// leave shared among the others fairly (fairShare). What a part does not need of its share, a
-// part that is cut is then given, so a small part held whole leaves the rest to a long one.
+// leave shared among the others fairly (fairShare). What a section does not use of its share
+// goes back to be shared again among those that are cut, so a small part held whole leaves the
+// rest to a long one; and once a fair share lets no cut part hold more (each item larger than an
+// equal share), what is still left is offered to the cut parts in order, so the budget is not
+// left unused where one part could hold another item whole.
 func overview(sections []section, budget int) string {
 	avail := budget
-	var needs []int
-	var shared []int
+	var needs, shared []int
 	for i, s := range sections {
 		if s.render == nil {
 			avail -= len(s.fixed)
@@ -452,31 +454,51 @@ func overview(sections []section, budget int) string {
 	for k := range shared {
 		open[k] = true
 	}
+	// render composes section k at its share, keeps what it used as its share, and closes it
+	// where more would not lengthen it.
+	render := func(k int) {
+		t, whole := sections[shared[k]].render(shares[k])
+		texts[k], shares[k] = t, len(t)
+		if whole || sections[shared[k]].single {
+			open[k] = false
+		}
+	}
+	spare := func() int {
+		left := avail
+		for _, sh := range shares {
+			left -= sh
+		}
+		return left
+	}
+	for k := range shared {
+		render(k)
+	}
 	for range 8 {
-		spare, any := avail, false
-		var wants []int
-		var who []int
-		for k, i := range shared {
+		var wants, who []int
+		for k := range shared {
 			if open[k] {
-				t, whole := sections[i].render(shares[k])
-				texts[k] = t
-				// A section held whole, or one body named by its stub, needs no more than it has.
-				if whole || sections[i].single {
-					shares[k], open[k] = len(t), false
-				}
-			}
-			spare -= shares[k]
-			if open[k] {
-				any = true
-				wants = append(wants, sections[i].need-shares[k])
+				wants = append(wants, needs[k]-shares[k])
 				who = append(who, k)
 			}
 		}
-		if !any || spare <= 0 {
+		left := spare()
+		if len(who) == 0 || left <= 0 {
 			break
 		}
-		for j, more := range fairShare(wants, spare) {
+		before := avail - left
+		for j, more := range fairShare(wants, left) {
 			shares[who[j]] += more
+			render(who[j])
+		}
+		if avail-spare() <= before {
+			// Equal shares hold no more: what is left goes to the cut parts in order.
+			for _, k := range who {
+				if left := spare(); left > 0 {
+					shares[k] += left
+					render(k)
+				}
+			}
+			break
 		}
 	}
 	var b strings.Builder
