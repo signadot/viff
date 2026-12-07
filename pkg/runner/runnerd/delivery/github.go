@@ -382,7 +382,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	for _, r := range reviews {
 		e := fmt.Sprintf("\n%s %s %s", r.SubmittedAt, login(r.User), r.State)
 		if body := strings.TrimSpace(r.Body); body != "" {
-			e += ": " + written(body, bodyMost)
+			e += ": " + clip(written(body), bodyMost)
 		}
 		entries = append(entries, e)
 	}
@@ -440,18 +440,10 @@ func clip(s string, most int) string {
 	return fmt.Sprintf("%s…(cut here: %d more bytes)", s[:n], len(s)-n)
 }
 
-// written is what somebody wrote, as a read carries it beside the line that says whose it is:
-// every line after its first indented, so no line of it starts where the read's own lines do,
-// and then cut at most. The cut is of the text as the read carries it, indentation and all: a
-// body that is mostly newlines grows fivefold when indented, and is held to most all the same.
-func written(body string, most int) string {
-	return clip(strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    "), most)
-}
-
 // writeDescription is a description, where there is one, under a line that says it is one.
 func writeDescription(b *strings.Builder, body string) {
 	if strings.TrimSpace(body) != "" {
-		b.WriteString("\nThe description, as its author wrote it:\n    " + written(body, descriptionMost))
+		b.WriteString("\nThe description, as its author wrote it:\n    " + clip(written(body), descriptionMost))
 	}
 }
 
@@ -507,7 +499,7 @@ func writeComments(b *strings.Builder, where string, cs []ghComment, cut bool) {
 		}
 		e.WriteString(")")
 		if strings.TrimSpace(c.Body) != "" {
-			e.WriteString(": " + written(c.Body, bodyMost))
+			e.WriteString(": " + clip(written(c.Body), bodyMost))
 		}
 		entries = append(entries, e.String())
 	}

@@ -385,7 +385,7 @@ func linearIssueText(i linear.Issue) string {
 	for _, c := range i.Comments {
 		e := fmt.Sprintf("\n%s %s", c.At, cmp.Or(c.By, "(nobody)"))
 		if strings.TrimSpace(c.Body) != "" {
-			e += ": " + written(c.Body, bodyMost)
+			e += ": " + clip(written(c.Body), bodyMost)
 		}
 		entries = append(entries, e)
 	}
