@@ -101,7 +101,7 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 		case path == "/repos/acme/app/issues/10/comments":
 			_, _ = w.Write([]byte(`[]`))
 		case path == "/repos/acme/app/issues/12" && r.Method == http.MethodGet:
-			// A description of 24 KiB of two-byte characters, and 240 comments over three pages.
+			// A description of 24 KiB of two-byte characters, and 240 comments over five pages.
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 12, "title": "long", "state": "open", "body": strings.Repeat("é", 12<<10), "comments": 240})
 		case path == "/repos/acme/app/issues/12/comments":
 			// Each comment's body has a line that would pass for a read's own, were it not indented.
@@ -261,7 +261,7 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 			t.Errorf("the comments before the newest are not named:\n%s", strings.Join(lines[4:min(len(lines), 12)], "\n"))
 		}
 		// The forge was asked the last page first, and no more than the window needs.
-		if fmt.Sprint(commentPages) != "[3 2]" {
+		if fmt.Sprint(commentPages) != "[5 4 3]" {
 			t.Errorf("the pages asked: %v", commentPages)
 		}
 		for _, l := range lines {
@@ -516,6 +516,26 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 				 "state":{"name":"In Progress","type":"started"},"assignee":{"name":"Zed Z","displayName":"zed"},"labels":{"nodes":[{"name":"bug"}]}},
 				{"identifier":"ENG-40","title":"the roof","url":"https://linear.app/x/issue/ENG-40","priorityLabel":"No priority","updatedAt":"2026-10-21T09:00:00.000Z",
 				 "state":{"name":"Backlog","type":"backlog"},"labels":{"nodes":[]}}]}}]}}}`))
+		case strings.Contains(in.Query, "comments(") && in.Variables["id"] == "ENG-43":
+			// 30 comments of 4 KiB, ids u00…u29, two of them replies, newest first as Linear lists them.
+			var nodes []string
+			for k := 29; k >= 0; k-- {
+				parent := "null"
+				if k == 11 || k == 27 {
+					parent = fmt.Sprintf(`{"id":"u%02d"}`, k-1)
+				}
+				nodes = append(nodes, fmt.Sprintf(`{"id":"u%02d","createdAt":"2026-10-21T10:%02d:00.000Z","body":%q,"user":{"name":"Bo","displayName":"bo"},"parent":%s}`,
+					k, k, strings.Repeat("w", 4<<10), parent))
+			}
+			fmt.Fprintf(w, `{"data":{"issue":{"identifier":"ENG-43","title":"a long one","url":"https://linear.app/x/issue/ENG-43","description":"short",
+				"state":{"name":"Todo","type":"unstarted"},"labels":{"nodes":[]},"comments":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}`, strings.Join(nodes, ","))
+		case strings.Contains(in.Query, "comment(id:"):
+			if in.Variables["id"] != "u27" {
+				_, _ = w.Write([]byte(`{"data":{"comment":null}}`))
+				return
+			}
+			fmt.Fprintf(w, `{"data":{"comment":{"id":"u27","createdAt":"2026-10-21T10:27:00.000Z","body":%q,"user":{"name":"Bo","displayName":"bo"},"parent":{"id":"u26"},"issue":{"identifier":"ENG-43"}}}}`,
+				strings.Repeat("é", 10<<10))
 		case strings.Contains(in.Query, "comments("):
 			if in.Variables["id"] != "ENG-42" {
 				_, _ = w.Write([]byte(`{"data":{"issue":null}}`))
@@ -526,8 +546,8 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 				"state":{"name":"In Progress","type":"started"},"creator":{"name":"Ana A","displayName":"ana"},"assignee":{"name":"Zed Z","displayName":""},
 				"labels":{"nodes":[{"name":"bug"},{"name":"roof"}]},"project":{"name":"Roof"},"cycle":{"number":12},"parent":{"identifier":"ENG-40"},
 				"comments":{"pageInfo":{"hasNextPage":false},"nodes":[
-					{"createdAt":"2026-10-21T11:00:00.000Z","body":"on it","user":{"name":"Zed Z","displayName":"zed"}},
-					{"createdAt":"2026-10-21T10:00:00.000Z","body":"here too\nsince Monday","user":null}]}}}}`))
+					{"id":"c2","createdAt":"2026-10-21T11:00:00.000Z","body":"on it","user":{"name":"Zed Z","displayName":"zed"},"parent":{"id":"c1"}},
+					{"id":"c1","createdAt":"2026-10-21T10:00:00.000Z","body":"here too\nsince Monday","user":null}]}}}}`))
 		case strings.Contains(in.Query, "issueUpdate("):
 			updates = append(updates, in.Variables["id"], in.Variables["input"])
 			_, _ = w.Write([]byte(`{"data":{"issueUpdate":{"success":true,"issue":{"identifier":"ENG-42","url":"https://linear.app/x/issue/ENG-42"}}}}`))
@@ -561,13 +581,65 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 			"priority High; labelled bug, roof; assigned to Zed Z; project Roof; cycle 12; parent ENG-40\n" +
 			"The description, as its author wrote it:\n    when\n    it rains\n" +
 			"2 comment(s), oldest first\n" +
-			"2026-10-21T10:00:00.000Z (nobody): here too\n    since Monday\n" +
-			"2026-10-21T11:00:00.000Z zed: on it"
+			"2026-10-21T10:00:00.000Z (nobody) (comment c1): here too\n    since Monday\n" +
+			"2026-10-21T11:00:00.000Z zed (comment c2, in reply to c1): on it"
 		if !rep.OK || rep.Out != want {
 			t.Fatalf("reply: %+v\nwant:\n%s", rep, want)
 		}
 		if rep := ask(Request{Op: OpLinearIssueRead, Fields: map[string]string{"issue": "ENG-9"}}); rep.Refused != "no issue ENG-9 this credential can see" {
 			t.Errorf("an issue that is not there: %+v", rep)
+		}
+	})
+	t.Run("TestALinearReadPagesByIdAndReadsOneWhole", func(t *testing.T) {
+		held := tk
+		held.ResultBudget = 32 << 10
+		read := func(fields map[string]string) Reply {
+			fields["issue"] = "ENG-43"
+			return s.answer(held, frame(t, Request{Op: OpLinearIssueRead, Fields: fields}))
+		}
+		rep := read(map[string]string{})
+		if !rep.OK || len(rep.Out) > 32<<10 {
+			t.Fatalf("the overview, %d bytes: %+v", len(rep.Out), rep.Refused)
+		}
+		// The newest that fit are whole, the rest named by their ids; a reply says to which.
+		for _, want := range []string{
+			"30 comment(s), oldest first; this read covers the newest 7, from comment u23; the 23 before them are left out: read them in order with part: comments",
+			"\n2026-10-21T10:00:00.000Z bo (comment u00): left out, 4096 bytes; read it whole with comment: u00\n",
+			"\n2026-10-21T10:11:00.000Z bo (comment u11, in reply to u10): left out, 4096 bytes; read it whole with comment: u11\n",
+			"\n2026-10-21T10:27:00.000Z bo (comment u27, in reply to u26): www",
+			"\n2026-10-21T10:29:00.000Z bo (comment u29): www",
+		} {
+			if !strings.Contains(rep.Out, want) {
+				t.Errorf("the overview lacks %q", want)
+			}
+		}
+		// A page, oldest first from past a comment it named.
+		rep = read(map[string]string{"part": "comments", "after": "u04", "limit": "5"})
+		if !rep.OK || !strings.Contains(rep.Out, "\n30 comment(s), oldest first, from past comment u04: 5 here, comment u05 to comment u09\n2026-10-21T10:05:00.000Z bo (comment u05): www") ||
+			!strings.Contains(rep.Out, "\n20 more past comment u09: read on with part: comments, after: u09\n") || strings.Contains(rep.Out, "(comment u10): www") {
+			t.Errorf("a page past u04: %+v", rep.Refused)
+		}
+		if rep := read(map[string]string{"part": "comments", "after": "u99"}); rep.Refused != "no comment u99 among the comments of ENG-43" {
+			t.Errorf("an after that is not among them: %+v", rep)
+		}
+		// One comment by its id, whole, and on by offset where it is larger than the result.
+		held.ResultBudget = 8 << 10
+		rep = read(map[string]string{"comment": "u27"})
+		head, _, _ := strings.Cut(rep.Out, "\n    ")
+		_, next, ok := strings.Cut(head, "; the rest with offset: ")
+		if !rep.OK || !ok || !strings.HasPrefix(head, "ENG-43: comment u27 by bo, 2026-10-21T10:27:00.000Z, in reply to u26, as its author wrote it, bytes 0-") {
+			t.Fatalf("comment u27: %.200q", rep.Out)
+		}
+		rep = read(map[string]string{"comment": "u27", "offset": next})
+		if !rep.OK || !strings.Contains(rep.Out, ", bytes "+next+"-") {
+			t.Errorf("comment u27 from %s: %.200q", next, rep.Out)
+		}
+		held.ResultBudget = 32 << 10
+		if rep := read(map[string]string{"comment": "u27"}); !rep.OK || strings.Count(rep.Out, "é") != 10<<10 {
+			t.Errorf("comment u27 in 32 KiB is not whole: %.200q", rep.Out)
+		}
+		if rep := read(map[string]string{"comment": "u05"}); rep.Refused != "no comment u05 this credential can see" {
+			t.Errorf("a comment that is not there: %+v", rep)
 		}
 	})
 	t.Run("an update sends what it names, and nothing else", func(t *testing.T) {

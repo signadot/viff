@@ -105,7 +105,7 @@ var ops = map[string]op{
 	OpLinearIssueCreate:  named(OpLinearIssueCreate, (*Server).linearIssue, "team", "title").withBody(),
 	OpLinearIssueUpdate:  named(OpLinearIssueUpdate, (*Server).linearIssue, "issue", "title").withBody(),
 	OpLinearIssueList:    named(OpLinearIssueList, (*Server).linearIssue, "team"),
-	OpLinearIssueRead:    named(OpLinearIssueRead, (*Server).linearIssue, "issue"),
+	OpLinearIssueRead:    named(OpLinearIssueRead, (*Server).linearIssue, "issue", "part", "after", "comment").withNumbers("limit", "offset"),
 	OpLinearIssueComment: named(OpLinearIssueComment, (*Server).linearIssue, "issue").withBody(),
 	OpLinearIssueClose:   named(OpLinearIssueClose, (*Server).linearIssue, "issue"),
 

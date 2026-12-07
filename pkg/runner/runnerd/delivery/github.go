@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"go.viff.dev/viff/pkg/task"
 )
@@ -213,8 +212,9 @@ const (
 
 // How the reads page: a listing item carries both repositories whole, and an issue or a comment a
 // body of up to 65536 characters, so readLimit holds a page of 50 whose every body is as long as
-// GitHub lets one be, in four-byte characters. most is where a read stops and says so rather than
-// walking a repository of thousands of open pull requests for one task.
+// GitHub lets one be, in four-byte characters. most is where a list stops and says so rather
+// than walking a repository of thousands of open pull requests for one task; a read of one pull
+// request or issue is not bounded by it, and reads a part as far as its result needs.
 const (
 	prsPerPage = 50
 	prsMost    = 500
@@ -292,10 +292,11 @@ func githubPages[T any](ctx context.Context, hc *http.Client, token, target stri
 	}
 }
 
-// readPage is how many items one request of a read's listing asks for: GitHub's most. GitHub
-// lists an issue's comments and a pull request's review comments oldest first, and its reviews
-// in the order they were given, so a read pages them as they are listed.
-const readPage = 100
+// readPage is how many items one request of a read's listing asks for: a page readLimit holds
+// at its worst (prsPerPage). GitHub lists an issue's comments and a pull request's review
+// comments oldest first, and its reviews in the order they were given, so a read pages them as
+// they are listed.
+const readPage = prsPerPage
 
 // listingPage is one page of a listing of a read's, oldest first.
 func listingPage[T any](ctx context.Context, hc *http.Client, token, target string, page int) ([]T, error) {
@@ -647,49 +648,8 @@ func readPRReview(ctx context.Context, hc *http.Client, token, one, owner, repo 
 	return title + "\n" + text, "", nil
 }
 
-// How much of other people's words one read carries. A doer keeps the head of a long tool result
-// and drops the rest (the viff agent at 256 KiB), so a read is held to under half of that whatever
-// the thread holds: one body is cut at bodyMost, a description at descriptionMost, and the reviews,
-// and the comments of each kind, at reviewsMost and commentsMost together, the oldest left out
-// first. Each cut says it is one. A pull request's read is the largest, four such parts and its
-// checks: 112 KiB and what checksNamed lines come to.
-const (
-	bodyMost        = 8 << 10
-	descriptionMost = 24 << 10
-	commentsMost    = 32 << 10
-	// checksNamed is how many failing and unfinished checks a read names; the rest are counted.
-	checksNamed = 50
-)
-
-// clip is s cut to most bytes, at a character's edge, saying how much was cut.
-func clip(s string, most int) string {
-	if len(s) <= most {
-		return s
-	}
-	n := most
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return fmt.Sprintf("%s…(cut here: %d more bytes)", s[:n], len(s)-n)
-}
-
-// writeDescription is a description, where there is one, under a line that says it is one.
-func writeDescription(b *strings.Builder, body string) {
-	if strings.TrimSpace(body) != "" {
-		b.WriteString("\nThe description, as its author wrote it:\n    " + clip(written(body), descriptionMost))
-	}
-}
-
-// newest is the last of entries that fit in budget bytes together, and how many before them
-// were left out. The last one is kept whatever its size: each is cut to bodyMost already.
-func newest(entries []string, budget int) (kept []string, left int) {
-	from := len(entries)
-	for from > 0 && (from == len(entries) || budget >= len(entries[from-1])) {
-		from--
-		budget -= len(entries[from])
-	}
-	return entries[from:], from
-}
+// checksNamed is how many failing and unfinished checks a read names; the rest are counted.
+const checksNamed = 50
 
 // ghComment is a comment as the reads decode it: one on a conversation, an issue's or a pull
 // request's, or one on a line of a pull request's diff, which also says where it is and, on a

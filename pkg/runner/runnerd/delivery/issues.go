@@ -469,40 +469,58 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 	})
 }
 
-// linearIssueText is one Linear issue as a task is told of it: its fields, its description, and
-// its comments oldest first, indented and held to a budget as GitHub's are (ReadGitHubPR).
-func linearIssueText(i linear.Issue) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s (%s) %s\n", i.Identifier, i.Title, linearState(i), i.URL)
-	fmt.Fprintf(&b, "by %s; created %s, updated %s\n%s", cmp.Or(i.Creator, "(nobody)"), i.CreatedAt, i.UpdatedAt, linearTagged(i))
+// linearRead is one Linear issue as a task asked for it (readArgs), read as the GitHub reads
+// are composed: the overview, its fields, its description and its newest comments as far as the
+// budget holds them; its description alone; or a page of its comments, oldest first, from past
+// `after`. Linear's read holds every comment, so a page is made here, by the comments' ids.
+func linearRead(i linear.Issue, a readArgs) (out, refused string) {
+	title := fmt.Sprintf("%s %s (%s) %s", i.Identifier, i.Title, linearState(i), i.URL)
+	var items []item
+	for _, c := range i.Comments {
+		items = append(items, linearItem(c))
+	}
+	comments := part{noun: "comment(s)", by: "comment", name: "comments", items: items, total: len(items)}
+	switch a.part {
+	case "description":
+		return descriptionRead(title, i.Description, a)
+	case "comments":
+		rest, ok := itemsAfter(items, a.after)
+		if !ok {
+			return "", fmt.Sprintf("no comment %s among the comments of %s", a.after, i.Identifier)
+		}
+		comments.items = rest
+		return title + "\n" + comments.page(a.after, a.budget-len(title)-1, a.limit), ""
+	}
+	fields := fmt.Sprintf("%s\nby %s; created %s, updated %s\n%s", title, cmp.Or(i.Creator, "(nobody)"), i.CreatedAt, i.UpdatedAt, linearTagged(i))
 	if i.Project != "" {
-		b.WriteString("; project " + i.Project)
+		fields += "; project " + i.Project
 	}
 	if i.Cycle != 0 {
-		fmt.Fprintf(&b, "; cycle %d", i.Cycle)
+		fields += fmt.Sprintf("; cycle %d", i.Cycle)
 	}
 	if i.Parent != "" {
-		b.WriteString("; parent " + i.Parent)
+		fields += "; parent " + i.Parent
 	}
-	writeDescription(&b, i.Description)
-	var entries []string
-	for _, c := range i.Comments {
-		e := fmt.Sprintf("\n%s %s", c.At, cmp.Or(c.By, "(nobody)"))
-		if strings.TrimSpace(c.Body) != "" {
-			e += ": " + clip(written(c.Body), bodyMost)
-		}
-		entries = append(entries, e)
+	return overview([]section{{fixed: fields}, descriptionSection(i.Description), comments.section(a.limit)}, a.budget), ""
+}
+
+// linearItem is a comment of a Linear issue as a read's item: a reply says the comment it
+// replies to.
+func linearItem(c linear.IssueComment) item {
+	return item{id: c.ID, head: fmt.Sprintf("%s %s (comment %s%s)", c.At, cmp.Or(c.By, "(nobody)"), c.ID, linearReply(c)), body: c.Body}
+}
+
+func linearReply(c linear.IssueComment) string {
+	if c.Parent == "" {
+		return ""
 	}
-	kept, left := newest(entries, commentsMost)
-	fmt.Fprintf(&b, "\n%d comment(s)", len(i.Comments))
-	if len(i.Comments) > 0 {
-		b.WriteString(", oldest first")
-	}
-	if left > 0 {
-		fmt.Fprintf(&b, "; the %d oldest are left out, to keep this read short", left)
-	}
-	b.WriteString(strings.Join(kept, ""))
-	return b.String()
+	return ", in reply to " + c.Parent
+}
+
+// linearComment is one comment of a Linear issue, by its id, whole, or from a.offset on.
+func linearComment(identifier string, c linear.IssueComment, a readArgs) (string, string) {
+	lead := fmt.Sprintf("%s: comment %s by %s, %s%s, as its author wrote it", identifier, c.ID, cmp.Or(c.By, "(nobody)"), c.At, linearReply(c))
+	return bodyAt(lead, "comment "+c.ID, c.Body, a.offset, a.budget)
 }
 
 // linearState is an issue's state as its team names it, with Linear's word for the kind of
@@ -555,6 +573,14 @@ func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, 
 	} else {
 		fields["issue"] = strings.ToUpper(strings.TrimSpace(req.Field("issue")))
 	}
+	// A read's arguments that make no read are refused before anybody is asked about it.
+	var read readArgs
+	if req.Op == OpLinearIssueRead {
+		var why string
+		if read, why = readRequest(tk, req); why != "" {
+			return before(Reply{Refused: why})
+		}
+	}
 	return asking(task.NewStep(req.Op, fields), func() Reply {
 		base, hc := s.Services.LinearAPI, s.http()
 		var out string
@@ -582,12 +608,25 @@ func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, 
 			fmt.Fprintf(s.Log, "delivery: %s: %s of %s\n", tk.ID, req.Op, team)
 			return Reply{OK: true, Out: b.String()}
 		case OpLinearIssueRead:
-			i, err := linear.ReadIssue(ctx, auth, base, hc, fields["issue"])
-			if err != nil {
-				return linearFailed(err)
+			var refused string
+			if read.comment != "" {
+				c, err := linear.ReadComment(ctx, auth, base, hc, fields["issue"], read.comment)
+				if err != nil {
+					return linearFailed(err)
+				}
+				out, refused = linearComment(fields["issue"], c, read)
+			} else {
+				i, err := linear.ReadIssue(ctx, auth, base, hc, fields["issue"])
+				if err != nil {
+					return linearFailed(err)
+				}
+				out, refused = linearRead(i, read)
 			}
-			fmt.Fprintf(s.Log, "delivery: %s: %s %s\n", tk.ID, req.Op, i.Identifier)
-			return Reply{OK: true, Out: linearIssueText(i)}
+			if refused != "" {
+				return Reply{Refused: refused}
+			}
+			fmt.Fprintf(s.Log, "delivery: %s: %s %s\n", tk.ID, req.Op, fields["issue"])
+			return Reply{OK: true, Out: out}
 		case OpLinearIssueUpdate:
 			if strings.TrimSpace(req.Field("title")) == "" && strings.TrimSpace(req.Body) == "" {
 				return Reply{Refused: "an update names a title or a description"}
