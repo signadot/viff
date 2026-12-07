@@ -51,7 +51,7 @@ spawn:
 | `github-issue-create` | opens an issue at the repository, with a title and body; the task reads back its number and url | `github-issue.create`, with `repo` |
 | `github-issue-update` | changes an issue there, by its number: its title, its body, or both. What it does not name stays as it is, and an update that names neither is refused. | `github-issue.update`, with `repo`, `issue` |
 | `github-issue-list` | reads the open issues, most recently changed first: each one's number, title, author, labels, assignees, how many comments it has, and when it last changed. Pull requests are not among them. It reads the first 500 open issues and pull requests together, and says so. | `github-issue.list`, with `repo` |
-| `github-issue-read` | reads one issue by its number: its state, author, labels, assignees and milestone, its description, and its comments, oldest first, each with its id. It reads the first 500 comments and says so. | `github-issue.read`, with `repo`, `issue` |
+| `github-issue-read` | reads one issue by its number: its state, author, labels, assignees and milestone, its description, and its comments, oldest first, each with its id. As much as fits is held whole, the newest comments first, and the rest named by id. It also takes `part` (`description`, `comments`), `after`, `limit`, `comment` and `offset`, as `github-read-pr` does ([how much a read holds](github.md#how-much-a-read-holds)); a comment of another issue or of a pull request is refused. | `github-issue.read`, with `repo`, `issue` |
 | `github-issue-comment` | comments on an issue there, by its number | `github-issue.comment`, with `repo`, `issue` |
 | `github-issue-close` | closes an issue there, by its number | `github-issue.close`, with `repo`, `issue` |
 
@@ -66,8 +66,11 @@ close a pull request.
 
 The reads are steps too, as a Slack read is: what the tracker holds is not the task's until it
 is read, and a row can keep a task from it. A title, a description and a comment are other
-people's words, and they come into the task's context as written, indented and held to a size
-as a pull request's are ([github](github.md#what-a-task-can-do)). A task that only reads names
+people's words, and they come into the task's context as written, indented, and composed to the
+doer's result budget as a pull request's are ([github](github.md#how-much-a-read-holds)). A
+read's arguments (`part`, `after`, `limit`, `comment`, `offset`) are not of its step: who may
+read an issue may read each part and each comment of it, and a comment is checked to be the
+issue's. A task that only reads names
 the reads: `github-issue: [{repo: acme/app, list: {}, read: {}}]`, or `read: {issue: 12}` for
 one issue.
 
