@@ -145,6 +145,43 @@ func TestReadCommentIsOfTheIssueNamed(t *testing.T) {
 	}
 }
 
+// A COMMENT OR AN ISSUE AN INTEGRATION WROTE NAMES IT, not `(nobody)`: Daniel's ENG-1389, whose
+// 29 comments are Docker Scout's. Linear's `botActor` (an ActorBot, its `name` and `type`) is
+// asked for beside the user, and named where there is no user; the schema is taken on trust.
+func TestABotsCommentAndIssueNameTheBot(t *testing.T) {
+	srv := graphql(t, func(q string, vars map[string]any) string {
+		if !strings.Contains(q, "botActor { name type }") {
+			t.Errorf("the bot is not asked for: %s", q)
+		}
+		if strings.Contains(q, "comment(id: $id)") {
+			return `{"data":{"comment":{"id":"c5","createdAt":"t","body":"scan","user":null,"botActor":{"name":"Docker Scout","type":"integration"},"parent":null,"issue":{"identifier":"ENG-1389"}}}}`
+		}
+		return `{"data":{"issue":{"identifier":"ENG-1389","title":"CVEs","creator":null,"botActor":{"name":null,"type":"workflow"},
+			"comments":{"pageInfo":{"hasNextPage":false},"nodes":[
+			{"id":"c1","createdAt":"2026-10-21T10:00:00.000Z","body":"scan","user":null,"botActor":{"name":"Docker Scout","type":"integration"}},
+			{"id":"c2","createdAt":"2026-10-21T11:00:00.000Z","body":"ok","user":{"name":"Zed Z","displayName":"zed"},"botActor":null},
+			{"id":"c3","createdAt":"2026-10-21T12:00:00.000Z","body":"?","user":null,"botActor":null}]}}}}`
+	})
+	i, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-1389")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i.Creator != "workflow (bot)" {
+		t.Errorf("the issue's creator: %q", i.Creator)
+	}
+	var by []string
+	for _, c := range i.Comments {
+		by = append(by, c.By)
+	}
+	if strings.Join(by, "|") != "Docker Scout (bot)|zed|" {
+		t.Errorf("the comments' authors: %q", by)
+	}
+	c, err := ReadComment(context.Background(), "k", srv.URL, nil, "ENG-1389", "c5")
+	if err != nil || c.By != "Docker Scout (bot)" {
+		t.Errorf("comment c5 by id: %+v, %v", c, err)
+	}
+}
+
 // A TEAM'S OPEN ISSUES ARE LISTED A PAGE AT A TIME, most recently changed first, asking Linear
 // for every state that is neither completed nor canceled. The list stops at its most and says
 // whether there was more; a team the credential cannot see is refused by name.

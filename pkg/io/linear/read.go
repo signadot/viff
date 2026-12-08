@@ -49,10 +49,37 @@ type IssueComment struct {
 }
 
 // person is a user as the reads ask for one, and who is the name a task is told: the display
-// name, the full name where there is none, and "" for no user, an integration's comment.
+// name, the full name where there is none, and "" for no user (an integration's comment, which
+// author names by its bot).
 type person struct {
 	Name        string `json:"name"`
 	DisplayName string `json:"displayName"`
+}
+
+// bot is what Linear says wrote a comment or made an issue where no user did (`botActor`, an
+// ActorBot): an integration, an API client, a workflow. Unverified against the live API.
+type bot struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// author is who wrote a comment or made an issue: the user, else the bot or integration Linear
+// names, said as one (`Docker Scout (bot)`), and "" where Linear names neither.
+func author(p *person, b *bot) string {
+	if w := who(p); w != "" {
+		return w
+	}
+	if b == nil {
+		return ""
+	}
+	name := b.Name
+	if name == "" {
+		name = b.Type
+	}
+	if name == "" {
+		return ""
+	}
+	return name + " (bot)"
 }
 
 func who(p *person) string {
@@ -79,6 +106,7 @@ type read struct {
 		Type string `json:"type"`
 	} `json:"state"`
 	Creator  *person `json:"creator"`
+	BotActor *bot    `json:"botActor"`
 	Assignee *person `json:"assignee"`
 	Labels   struct {
 		Nodes []struct {
@@ -109,13 +137,14 @@ type comment struct {
 	CreatedAt string  `json:"createdAt"`
 	Body      string  `json:"body"`
 	User      *person `json:"user"`
+	BotActor  *bot    `json:"botActor"`
 	Parent    *struct {
 		ID string `json:"id"`
 	} `json:"parent"`
 }
 
 func (c comment) comment() IssueComment {
-	out := IssueComment{ID: c.ID, At: c.CreatedAt, By: who(c.User), Body: c.Body}
+	out := IssueComment{ID: c.ID, At: c.CreatedAt, By: author(c.User, c.BotActor), Body: c.Body}
 	if c.Parent != nil {
 		out.Parent = c.Parent.ID
 	}
@@ -123,11 +152,11 @@ func (c comment) comment() IssueComment {
 }
 
 // commentFields is what the reads ask of a comment.
-const commentFields = `id createdAt body user { name displayName } parent { id }`
+const commentFields = `id createdAt body user { name displayName } botActor { name type } parent { id }`
 
 func (r read) issue() Issue {
 	i := Issue{Identifier: r.Identifier, Title: r.Title, URL: r.URL, State: r.State.Name, StateType: r.State.Type,
-		Priority: r.PriorityLabel, Creator: who(r.Creator), Assignee: who(r.Assignee),
+		Priority: r.PriorityLabel, Creator: author(r.Creator, r.BotActor), Assignee: who(r.Assignee),
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Description: r.Description}
 	for _, l := range r.Labels.Nodes {
 		i.Labels = append(i.Labels, l.Name)
@@ -156,7 +185,7 @@ func oldestFirst(cs []IssueComment) {
 
 // issueFields is what both reads ask of an issue; ReadIssue asks for its words beside them.
 const issueFields = `identifier title url priorityLabel createdAt updatedAt
-  state { name type } creator { name displayName } assignee { name displayName }
+  state { name type } creator { name displayName } botActor { name type } assignee { name displayName }
   labels(first: 50) { nodes { name } } project { name } cycle { number } parent { identifier }`
 
 // CommentsMost is how many of an issue's comments one request of ReadIssue asks for. Linear
