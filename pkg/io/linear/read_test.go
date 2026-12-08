@@ -230,15 +230,24 @@ func TestUpdateIssueSendsOnlyWhatItNames(t *testing.T) {
 	}
 }
 
-// WHAT LINEAR SAYS IS THE REQUEST'S OWN ERROR IS A REFUSAL WHERE A NAME IS LOOKED UP, in Linear's
-// words: `issue(id:)` fails for an issue that is not there, with an error it marks `userError`.
+// WHAT LINEAR SAYS IS THE REQUEST'S OWN ERROR IS A REFUSAL WHERE A NAME IS LOOKED UP, saying what
+// was asked for: `issue(id:)` fails for an issue that is not there, with an error it marks
+// `userError`, which is said as GitHub's reads say theirs (Daniel saw `Entity not found: Issue`).
 // An error it does not mark so is a failure of the call. So is one it marks so on a MUTATION: a
 // credential without the scope to write is the operator's to see, not the task's to plan around.
 func TestAUserErrorIsARefusal(t *testing.T) {
 	answer := `{"data":null,"errors":[{"message":"Entity not found: Issue","extensions":{"userError":true}}]}`
 	srv := graphql(t, func(string, map[string]any) string { return answer })
-	if _, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-9"); !IsRefusal(err) || err.Error() != "linear: Entity not found: Issue" {
+	if _, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-9"); !IsRefusal(err) || err.Error() != "linear: no issue ENG-9 this credential can see" {
 		t.Errorf("a user error: %v (a refusal: %v)", err, IsRefusal(err))
+	}
+	answer = `{"data":null,"errors":[{"message":"Entity not found: Comment","extensions":{"userError":true}}]}`
+	if _, err := ReadComment(context.Background(), "k", srv.URL, nil, "ENG-9", "c9"); !IsRefusal(err) || err.Error() != "linear: no comment c9 this credential can see" {
+		t.Errorf("a comment that is not there: %v (a refusal: %v)", err, IsRefusal(err))
+	}
+	answer = `{"data":null,"errors":[{"message":"Argument Validation Error","extensions":{"userError":true}}]}`
+	if _, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-9"); !IsRefusal(err) || err.Error() != "linear: issue ENG-9 could not be read: Linear says Argument Validation Error" {
+		t.Errorf("another user error: %v (a refusal: %v)", err, IsRefusal(err))
 	}
 	answer = `{"data":null,"errors":[{"message":"Internal server error"}]}`
 	if _, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-9"); err == nil || IsRefusal(err) {

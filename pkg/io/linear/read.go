@@ -181,7 +181,7 @@ func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifi
   description
   comments(first: $comments) { pageInfo { hasNextPage endCursor } nodes { ` + commentFields + ` } }
 } }`
-	if err := a.lookup(ctx, q, map[string]any{"id": identifier, "comments": CommentsMost}, &r); err != nil {
+	if err := a.lookup(ctx, q, map[string]any{"id": identifier, "comments": CommentsMost}, &r, "issue "+identifier); err != nil {
 		return Issue{}, err
 	}
 	if r.Issue == nil || r.Issue.Identifier == "" {
@@ -207,7 +207,7 @@ func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifi
 				Comments   comments `json:"comments"`
 			} `json:"issue"`
 		}
-		if err := a.lookup(ctx, more, map[string]any{"id": identifier, "comments": CommentsMost, "after": after}, &next); err != nil {
+		if err := a.lookup(ctx, more, map[string]any{"id": identifier, "comments": CommentsMost, "after": after}, &next, "issue "+identifier); err != nil {
 			return Issue{}, err
 		}
 		if next.Issue == nil || next.Issue.Identifier == "" {
@@ -247,7 +247,7 @@ func ReadComment(ctx context.Context, auth, base string, hc *http.Client, identi
 		} `json:"comment"`
 	}
 	const q = `query($id: String!) { comment(id: $id) { ` + commentFields + ` issue { identifier } } }`
-	if err := a.lookup(ctx, q, map[string]any{"id": id}, &r); err != nil {
+	if err := a.lookup(ctx, q, map[string]any{"id": id}, &r, "comment "+id); err != nil {
 		return IssueComment{}, err
 	}
 	if r.Comment == nil || r.Comment.ID == "" {
@@ -286,18 +286,24 @@ func refusal(format string, args ...any) error {
 	return viffio.Permanent(&Refusal{why: fmt.Sprintf(format, args...)})
 }
 
-// lookup is a query that finds what a name names: an issue by its identifier, a team by its key.
-// An error Linear says is the request's own is, there, an answer about the name, and a Refusal in
-// Linear's words: `issue(id:)` fails for an issue that is not there or cannot be seen (`Entity
-// not found: Issue`), where this client once took it to answer null. ONLY A LOOKUP reads such an
-// error so. The same mark on a mutation is on what the caller may do or sent (a credential
-// without the scope, an input Linear will not take), which an operator is to see as the failure
-// it is, not a task to plan around.
-func (a *api) lookup(ctx context.Context, q string, vars map[string]any, out any) error {
+// lookup is a query that finds what a name names: an issue by its identifier, a team by its key,
+// a comment by its id; what says what was asked for, as a person reads it (`issue ENG-42`). An
+// error Linear says is the request's own is, there, an answer about the name, and a Refusal that
+// says what was asked for: `issue(id:)` fails for an issue that is not there or cannot be seen
+// (`Entity not found: Issue`), where this client once took it to answer null, and that is said as
+// the null answer is (`no issue ENG-42 this credential can see`); another such error is said with
+// what was asked for and Linear's words. ONLY A LOOKUP reads such an error so. The same mark on a
+// mutation is on what the caller may do or sent (a credential without the scope, an input Linear
+// will not take), which an operator is to see as the failure it is, not a task to plan around.
+func (a *api) lookup(ctx context.Context, q string, vars map[string]any, out any, what string) error {
 	err := a.query(ctx, q, vars, out)
 	var r requestError
 	if errors.As(err, &r) {
-		return viffio.Permanent(&Refusal{why: r.Error()})
+		said := strings.TrimPrefix(r.Error(), "linear: ")
+		if strings.Contains(said, "Entity not found") {
+			return refusal("linear: no %s this credential can see", what)
+		}
+		return refusal("linear: %s could not be read: Linear says %s", what, said)
 	}
 	return err
 }
@@ -326,7 +332,7 @@ func (a *api) named(ctx context.Context, identifier string) (string, error) {
 		} `json:"issue"`
 	}
 	const q = `query($id: String!) { issue(id: $id) { id identifier } }`
-	if err := a.lookup(ctx, q, map[string]any{"id": identifier}, &found); err != nil {
+	if err := a.lookup(ctx, q, map[string]any{"id": identifier}, &found, "issue "+identifier); err != nil {
 		return "", err
 	}
 	if found.Issue == nil || found.Issue.ID == "" {
@@ -375,7 +381,7 @@ func ListIssues(ctx context.Context, auth, base string, hc *http.Client, teamKey
 				} `json:"nodes"`
 			} `json:"teams"`
 		}
-		if err := a.lookup(ctx, q, vars, &out); err != nil {
+		if err := a.lookup(ctx, q, vars, &out, "team "+teamKey); err != nil {
 			return nil, false, err
 		}
 		if len(out.Teams.Nodes) == 0 {
