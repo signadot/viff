@@ -127,7 +127,7 @@ The arguments beside a read's step, the same on `github-issue-read` and `linear-
 |---|---|
 | `part` | `description`, the description alone; `comments`, the comments a page at a time, oldest first (on a pull request, those on its conversation). On a pull request also `reviews` and `diff-comments` (the comments on lines of its diff), a page at a time the same way. Omitted, the overview. The parts a later version brings (`threads`, `files`, `commits`, `checks`; `links` on an issue) are refused by name, and so is a part no read has. |
 | `after` | with a part of items (`comments`, `reviews`, `diff-comments`), a page from past the item with this id, one a result named. An id that is not among the part's items is refused. |
-| `limit` | the most items a page holds; omitted or 0, the budget alone. |
+| `limit` | the most items a page holds; omitted or 0, as many as fit the result (the budget alone). A negative one is refused. |
 | `comment` | one comment whole, by its id. On a pull request, a comment of its conversation or of its diff; a comment of another pull request or issue is refused, saying where it is. |
 | `review` | on a pull request, one review whole, by its id: who, when, what they decided and said. |
 | `offset` | with `part: description`, `comment` or `review`, the body from this byte on, for one larger than a result: the result says `bytes K-M of N; the rest with offset: M`. |

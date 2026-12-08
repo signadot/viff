@@ -50,7 +50,8 @@ func readTakes(op string) string {
 	return "With no `part`, you read " + of + " overview: as much as fits of each part, the newest first, and " +
 		"every item it does not hold named on a line with its id, its size and the call that reads it, or counted " +
 		"with the `part` that reads it. `part: description` reads the description alone; " + paged + " `after`, an " +
-		"id a result named, reads on from past that item; `limit` is the most items a page holds. " + one + " `offset` reads on in one body (the description, a comment, a " +
+		"id a result named, reads on from past that item; `limit` is the most items a page holds, and 0 or none " +
+		"means as many as fit the result. " + one + " `offset` reads on in one body (the description, a comment, a " +
 		"review) too long for one result, from the byte the last result said."
 }
 
