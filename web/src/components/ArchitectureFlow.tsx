@@ -164,7 +164,7 @@ const edges: Edge[] = [
   forward('e-cg', 'charter', 'gate'),
   forward('e-ga', 'gate', 'action'),
   feedback('r-writes', 'action', 'store', 'sb', 'tb', COLOR.brand, 'writes data'),
-  feedback('r-out', 'action', 'github', 'st', 'tt', COLOR.auto, 'acts back out — a comment, a tag, a PR'),
+  feedback('r-out', 'action', 'github', 'st', 'tt', COLOR.auto, 'acts back out: a comment, a tag, a PR'),
 ];
 
 export default function ArchitectureFlow() {
