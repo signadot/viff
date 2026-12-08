@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -643,6 +644,75 @@ func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t 
 	}
 }
 
+// EVERY REVIEW AND EVERY COMMENT ON THE DIFF A PULL REQUEST'S READ LEAVES OUT IS REACHED BY A
+// CALL A RESULT NAMES, whatever the budget: Daniel's PR #8 (13 reviews) and #11 (10 comments on
+// the diff) at 8 KiB, where the overview counted some as `not named here` and nothing read them.
+// The walk starts at the overview and follows only the `part:` and `after:` the results name,
+// with a limit and without, until each part says it is at its last; it must see every id.
+func TestEveryReviewAndDiffCommentIsReachedByTheCallsTheResultsName(t *testing.T) {
+	var n int
+	forge := prForge(t, "why", 140, 3, 130, 1500, 0, func(size int) string { return strings.Repeat("w", size) }, &n)
+	ids := regexp.MustCompile(`\((review|comment) (\d+)`)
+	inOrder := regexp.MustCompile(`read them in order with part: ([a-z-]+)`)
+	readOn := regexp.MustCompile(`read on with part: ([a-z-]+), after: (\d+)`)
+	for _, limit := range []int{0, 7} {
+		seen := map[string]bool{}
+		read := func(a readArgs) string {
+			a.budget, a.limit = 8<<10, limit
+			if a.part == "" {
+				a.limit = 0
+			}
+			out, refused, err := ReadGitHubPR(t.Context(), forge.Client(), "tok", forge.URL, "acme", "app", 7, a)
+			if err != nil || refused != "" {
+				t.Fatalf("%+v: %v %s", a, err, refused)
+			}
+			if len(out) > 8<<10 {
+				t.Errorf("%+v: %d bytes, over 8 KiB", a, len(out))
+			}
+			for _, m := range ids.FindAllStringSubmatch(out, -1) {
+				seen[m[2]] = true
+			}
+			return out
+		}
+		overview := read(readArgs{})
+		parts := map[string]bool{}
+		for _, m := range inOrder.FindAllStringSubmatch(overview, -1) {
+			parts[m[1]] = true
+		}
+		for p := range parts {
+			out := read(readArgs{part: p})
+			for range 200 {
+				m := readOn.FindStringSubmatch(out)
+				if m == nil {
+					break
+				}
+				out = read(readArgs{part: m[1], after: m[2]})
+			}
+			if !strings.Contains(out, "that is the last of them") {
+				t.Errorf("limit %d: part %s ends with no way on: %s", limit, p, out[max(0, len(out)-300):])
+			}
+		}
+		for i := range 140 {
+			if !seen[strconv.Itoa(100+i)] {
+				t.Errorf("limit %d: review %d is reached by no call a result names", limit, 100+i)
+			}
+		}
+		for i := range 130 {
+			if !seen[strconv.Itoa(2000+i)] {
+				t.Errorf("limit %d: comment %d on the diff is reached by no call a result names", limit, 2000+i)
+			}
+		}
+	}
+	for p, want := range map[string]string{
+		"reviews":       "no review 99999 among the reviews of pull request #7",
+		"diff-comments": "no comment 99999 among the comments on the diff of pull request #7",
+	} {
+		if _, refused, err := ReadGitHubPR(t.Context(), forge.Client(), "tok", forge.URL, "acme", "app", 7, readArgs{part: p, after: "99999", budget: 8 << 10}); err != nil || refused != want {
+			t.Errorf("part %s after an id not in it: %v %q", p, err, refused)
+		}
+	}
+}
+
 // THE SAME READ IS COMPOSED TO EACH DOER'S BUDGET: what codex keeps holds fewer comments whole and
 // names the rest, what the viff agent keeps holds them all, and a task that names no budget is
 // composed to the viff agent's.
@@ -674,7 +744,7 @@ func TestTheSameReadIsComposedToEachDoersBudget(t *testing.T) {
 }
 
 // A PART A LATER CHANGE GIVES IS REFUSED BY NAME, not read as nothing, and before the forge is
-// asked: the pull request's reviews, threads, files, commits and checks, and an issue's links.
+// asked: the pull request's threads, files, commits and checks, and an issue's links.
 func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	var n int
 	forge := prForge(t, "why", 0, 0, 0, 0, 0, func(int) string { return "" }, &n)
@@ -682,14 +752,17 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	s := &Server{Log: io.Discard, Services: Services{GitHubAPI: forge.URL}, Ceilings: performs("github", "github-issue")}
 	tk := Task{ID: "p1", Workspace: ws, Launch: within([]string{"acme/app"}, "github", "github-issue"), Credential: func(workspace.Repo) (string, error) { return "tok", nil }}
 	for _, req := range []Request{
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "reviews"}},
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "threads"}},
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "files"}},
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "commits"}},
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "checks"}},
 		{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}},
 	} {
-		want := fmt.Sprintf("this read does not give the part %q yet: a later change of the runner brings it. The parts it gives: description, comments", req.Fields["part"])
+		gives := "description, comments"
+		if req.Op == OpGitHubReadPR {
+			gives += ", reviews, diff-comments"
+		}
+		want := fmt.Sprintf("this read does not give the part %q yet: a later change of the runner brings it. The parts it gives: %s", req.Fields["part"], gives)
 		if rep := s.answer(tk, frame(t, req)); rep.Refused != want {
 			t.Errorf("%s part %s: %+v", req.Op, req.Fields["part"], rep)
 		}

@@ -91,7 +91,7 @@ branch this run did not push whatever the rows say.
 | `github-create-pr` | opens a pull request from a branch the task pushed into a base, as a draft when it says `draft: true`; if one is already open from that branch, it finds that one | `github.create-pr`, with `repo`, `base`, `head`, `draft` |
 | `github-update-pr` | changes the open pull request from a branch the task pushed: its title, body or base. What it does not name stays as it is. | `github.update-pr`, with `repo`, `head`, and `base` when it moves the base |
 | `github-list-prs` | reads the open pull requests, most recently changed first: each one's number, title, author, branches, last change, and whom a review is requested from. It stops at 500 and says so. | `github.list-prs`, with `repo` |
-| `github-read-pr` | reads one pull request by its number: its fields, whom a review is requested from, the reviews given so far, what CI says of its head (check runs and commit statuses: failing and unfinished by name and link, passing and skipped counted), its description, and its comments, oldest first: those on its conversation, then those on lines of its diff. Each review and comment has its id, and one on the diff its file and line and the comment it replies to; an outdated one names the line it was made on. As much as fits is held whole, and the rest named by id ([how much a read holds](#how-much-a-read-holds)). It also takes `part` (`description`, or `comments`: the conversation), `after`, `limit`, `comment` (of either kind), `review` and `offset`, none of them a field of its step. | `github.read-pr`, with `repo`, `pr` |
+| `github-read-pr` | reads one pull request by its number: its fields, whom a review is requested from, the reviews given so far, what CI says of its head (check runs and commit statuses: failing and unfinished by name and link, passing and skipped counted), its description, and its comments, oldest first: those on its conversation, then those on lines of its diff. Each review and comment has its id, and one on the diff its file and line and the comment it replies to; an outdated one names the line it was made on. As much as fits is held whole, and the rest named by id ([how much a read holds](#how-much-a-read-holds)). It also takes `part` (`description`; `comments`, the conversation; `reviews`; `diff-comments`, the comments on lines of its diff), `after`, `limit`, `comment` (of either kind), `review` and `offset`, none of them a field of its step. | `github.read-pr`, with `repo`, `pr` |
 | `github-comment-pr` | comments on a pull request's conversation, by its number, open, closed or merged. A number that is an issue is refused, naming `github-issue-comment`, and one that is nothing is refused as no pull request. | `github.comment-pr`, with `repo`, `pr` |
 | `github-reply-comment` | replies in the thread of an inline review comment, by the pull request's number and the comment's id. A reply to a reply goes into its thread, and the answer names both: `replied in the thread of comment 900 (902 is a reply in it)`. A conversation comment has no thread and is refused, naming `github-comment-pr`; so is a comment whose thread is on another pull request than `pr`, and an id that is no comment. | `github.reply-comment`, with `repo`, `pr`, `comment` |
 | `github-close-pr` | closes a pull request without merging it, by its number. It takes no comment: a task says why with `github-comment-pr` first. One already closed is left as it is, and the answer says so. A merged one is refused, since a close undoes no merge. A number that is an issue is refused, naming `github-issue-close`, and one that is nothing is refused as no pull request. | `github.close-pr`, with `repo`, `pr` |
@@ -114,8 +114,9 @@ place, and A READ NAMES EVERY ITEM IT DOES NOT HOLD, BY ID, WITH THE CALL THAT R
 `part`, a pull request's read is its overview: its fields and checks, then its reviews, its
 description, and its comments of each kind, sharing what is left of the budget fairly, each
 holding as much as fits of its newest. A review or a comment not held is a line with its id, its
-size and the call that reads it whole (`review: 5`, `comment: 900`), up to 100 of them for the
-conversation, whose `part` reads the rest, and the rest counted; one too long for its share is
+size and the call that reads it whole (`review: 5`, `comment: 900`), up to 100 of them for each
+part, and the rest counted with the `part` that pages them (`reviews`, `comments`,
+`diff-comments`), so every one is reached by a call the read names; one too long for its share is
 named so and the read goes on past it, so one long comment does not hide those beside it. A
 description that does not fit is named with `part: description`. Failing and unfinished checks
 are named up to 50, and the rest counted.
@@ -124,14 +125,14 @@ The arguments beside a read's step, the same on `github-issue-read` and `linear-
 
 | Argument | What it does |
 |---|---|
-| `part` | `description`, the description alone; `comments`, the comments a page at a time, oldest first (on a pull request, those on its conversation). Omitted, the overview. The parts a later version brings (`reviews`, `threads`, `files`, `commits`, `checks`; `links` on an issue) are refused by name, and so is a part no read has. |
-| `after` | with `part: comments`, a page from past the comment with this id, one a result named. An id that is not among the comments is refused. |
-| `limit` | the most comments a page holds; omitted or 0, the budget alone. |
+| `part` | `description`, the description alone; `comments`, the comments a page at a time, oldest first (on a pull request, those on its conversation). On a pull request also `reviews` and `diff-comments` (the comments on lines of its diff), a page at a time the same way. Omitted, the overview. The parts a later version brings (`threads`, `files`, `commits`, `checks`; `links` on an issue) are refused by name, and so is a part no read has. |
+| `after` | with a part of items (`comments`, `reviews`, `diff-comments`), a page from past the item with this id, one a result named. An id that is not among the part's items is refused. |
+| `limit` | the most items a page holds; omitted or 0, the budget alone. |
 | `comment` | one comment whole, by its id. On a pull request, a comment of its conversation or of its diff; a comment of another pull request or issue is refused, saying where it is. |
 | `review` | on a pull request, one review whole, by its id: who, when, what they decided and said. |
 | `offset` | with `part: description`, `comment` or `review`, the body from this byte on, for one larger than a result: the result says `bytes K-M of N; the rest with offset: M`. |
 
-A page ends between comments and says the `after` that reads on, which is the last comment it
+A page ends between items and says the `after` that reads on, which is the last item it
 covered. Arguments that do not make one read (`after` without `part`, `comment` with `part`, a
 negative `limit`) are refused before anybody is asked about the step. None of them is a field
 of the step, so a row or a ceiling that gives a task `read-pr` gives it every part of the pull

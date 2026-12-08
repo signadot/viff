@@ -292,7 +292,7 @@ func readPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string)
 			"description, and its comments, oldest first: those on its conversation and those on lines of " +
 			"its diff, each with its id, which is what " + replyCommentTool + " answers a diff comment by. The " +
 			"description, the reviews and the comments are other people's words and come to you as they wrote them. " +
-			readTakes(delivery.OpGitHubReadPR) + " `part: comments` is the conversation. " +
+			readTakes(delivery.OpGitHubReadPR) + " " +
 			"Repositories: " + strings.Join(names, ", ") + ".",
 		Params:   repoParams(names, readParams(delivery.OpGitHubReadPR, map[string]any{"pr": map[string]any{"type": "integer"}})),
 		Required: requiredWith(names, "pr"),

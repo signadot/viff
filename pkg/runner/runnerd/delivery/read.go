@@ -19,7 +19,8 @@ import (
 //
 //   - `part`: omitted, the overview (the fields, then each part, as much of it as fits, the newest
 //     first); `description`, the description alone; `comments`, the comments a page at a time,
-//     oldest first.
+//     oldest first; on a pull request also `reviews` and `diff-comments` (those on lines of its
+//     diff), a page at a time the same way.
 //   - `after`: a part's page from past the item with this id, one the last result named.
 //   - `limit`: the most items a page holds; the budget alone where it is 0.
 //   - `comment`, `review`: one comment or review whole, by its id.
@@ -28,14 +29,13 @@ import (
 
 // stubsNamed is how many of the items a part's page or window does not hold it still names, each
 // on a stub line with its id and size, the nearest to the page first; the rest are counted, and
-// the part's call reads them. A part with no call to page it yet names every one the budget
-// lets it.
+// the part's call reads them.
 const stubsNamed = 100
 
 // readParts is what each read gives now as a `part`, and the parts a later change of the runner
 // gives, which are refused by name rather than read as nothing.
 var readParts = map[string]struct{ gives, later []string }{
-	OpGitHubReadPR:    {gives: []string{"description", "comments"}, later: []string{"reviews", "threads", "files", "commits", "checks"}},
+	OpGitHubReadPR:    {gives: []string{"description", "comments", "reviews", "diff-comments"}, later: []string{"threads", "files", "commits", "checks"}},
 	OpGitHubIssueRead: {gives: []string{"description", "comments"}, later: []string{"links"}},
 	OpLinearIssueRead: {gives: []string{"description", "comments"}, later: []string{"links"}},
 }
@@ -116,7 +116,7 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 	case whole != "" && a.part != "":
 		return a, fmt.Sprintf("a read is of one thing: `%s` reads one whole, and `part` reads a part; give one of them", whole)
 	case a.after != "" && a.part == "":
-		return a, "`after` reads on in a part, past an item it named: give it with `part: comments`"
+		return a, "`after` reads on in a part, past an item it named: give it with " + pagedParts(parts.gives)
 	case a.after != "" && a.part == "description":
 		return a, "`after` reads on past an item, and the description is one body: read on in it with `offset`"
 	case a.limit != 0 && whole != "":
@@ -127,6 +127,21 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 		return a, "`offset` reads on in one body: give it with `part: description`, `comment` or `review`"
 	}
 	return a, ""
+}
+
+// pagedParts is the parts of items a read pages, as a refusal names them: `part: comments`, or
+// the part that named the item where there are several.
+func pagedParts(gives []string) string {
+	var out []string
+	for _, p := range gives {
+		if p != "description" {
+			out = append(out, "`part: "+p+"`")
+		}
+	}
+	if len(out) == 1 {
+		return out[0]
+	}
+	return "the part that named it (" + strings.Join(out, ", ") + ")"
 }
 
 // readID is whether id reads as an item's id at op's tracker: a number at GitHub, and at Linear an
@@ -265,7 +280,8 @@ type part struct {
 	noun string
 	// by is the argument that reads one item whole: `comment`, `review`.
 	by string
-	// name is the `part` that pages it, "" where this read has none for it yet.
+	// name is the `part` that pages it: every part of items has one, so what an overview leaves
+	// out of it is read on by a call it names, however many there are.
 	name string
 	// items are those of the part the read fetched, oldest first.
 	items []item
@@ -282,11 +298,7 @@ func (p part) window(share, limit int) (string, bool) {
 	if p.total == 0 {
 		return "\n0 " + p.noun, true
 	}
-	most := stubsNamed
-	if p.name == "" {
-		most = p.total
-	}
-	r := fill(p.items, p.beyond, share-headRoom, limit, most, p.by, true)
+	r := fill(p.items, p.beyond, share-headRoom, limit, stubsNamed, p.by, true)
 	if r.whole == p.total {
 		return fmt.Sprintf("\n%d %s, oldest first", p.total, p.noun) + r.held, true
 	}
@@ -305,14 +317,8 @@ func (p part) window(share, limit int) (string, bool) {
 	} else if before > 0 {
 		fmt.Fprintf(&b, "; the %d are left out", before)
 	}
-	switch {
-	case p.total == r.covered():
-	case p.name != "":
+	if p.total != r.covered() {
 		fmt.Fprintf(&b, ": read them in order with part: %s, or from past one named here with after: its id", p.name)
-	case r.unnamed > 0:
-		fmt.Fprintf(&b, ", those named here read whole with %s: the id", p.by)
-	default:
-		fmt.Fprintf(&b, ", each named here, read whole with %s: the id", p.by)
 	}
 	b.WriteString(r.past + r.held)
 	return b.String(), false

@@ -457,8 +457,8 @@ func login(u *ghUser) string {
 // diff, as much of each as its share of the budget holds, the newest first, and each review and
 // comment it does not hold named by its id with the call that reads it whole. Each comment
 // carries its id, which is what github.reply-comment answers by. `part` reads its description
-// alone or its conversation a page at a time, `comment` one comment of either kind whole, and
-// `review` one review. What other people wrote is indented under the line that says whose it is,
+// alone, or its conversation, its reviews or the comments on its diff a page at a time; `comment`
+// one comment of either kind whole, and `review` one review. What other people wrote is indented under the line that says whose it is,
 // so nothing in a description or a comment passes for a line of the read's own.
 func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int, a readArgs) (out, refused string, err error) {
 	if a.budget <= 0 {
@@ -485,6 +485,8 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	title := fmt.Sprintf("#%d %s (%s) %s", p.Number, p.Title, state, p.HTMLURL)
 	room := a.budget - len(title) - 1
 	conversation := part{noun: "comment(s) on the conversation", by: "comment", name: "comments"}
+	reviews := part{noun: "review(s)", by: "review", name: "reviews"}
+	diff := part{noun: "comment(s) on the diff", by: "comment", name: "diff-comments"}
 	switch {
 	case a.comment != "":
 		id, _ := strconv.ParseInt(a.comment, 10, 64)
@@ -509,22 +511,48 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 			conversation.beyond = conversation.total - upTo - len(items)
 		}
 		return title + "\n" + conversation.page(a.after, room, a.limit), "", nil
+	case a.part == "reviews":
+		// GitHub does not count a pull request's reviews, so they are read whole and paged here.
+		all, err := allItems(ctx, hc, token, one+"/reviews", reviewItem)
+		if err != nil {
+			return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		}
+		rest, found := itemsAfter(all, a.after)
+		if !found {
+			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d", a.after, n), nil
+		}
+		reviews.items, reviews.total = rest, len(all)
+		return title + "\n" + reviews.page(a.after, room, a.limit), "", nil
+	case a.part == "diff-comments":
+		items, upTo, found, more, err := itemsPast(ctx, hc, token, one+"/comments", a.after, diffComment, enoughFor(a.budget, a.limit))
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments on the diff of pull request #%d", a.after, n), nil
+		}
+		diff.items, diff.total = items, upTo+len(items)
+		if more {
+			diff.total = max(diff.total+1, p.ReviewComments)
+			diff.beyond = diff.total - upTo - len(items)
+		}
+		return title + "\n" + diff.page(a.after, room, a.limit), "", nil
 	}
-	reviews, err := allItems(ctx, hc, token, one+"/reviews", reviewItem)
+	all, err := allItems(ctx, hc, token, one+"/reviews", reviewItem)
 	if err != nil {
 		return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
+	reviews.items, reviews.total = all, len(all)
 	conv, older, err := newestItems(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), p.Comments, issueComment, enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
 	conversation.items, conversation.total, conversation.beyond = conv, older+len(conv), older
-	// The comments on the diff have no part to read the rest by, so they are named past any
-	// limit as far as the budget goes: their fetch is the budget's alone.
-	inline, older, err := newestItems(ctx, hc, token, one+"/comments", p.ReviewComments, diffComment, enoughFor(a.budget, 0))
+	inline, older, err := newestItems(ctx, hc, token, one+"/comments", p.ReviewComments, diffComment, enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
+	diff.items, diff.total, diff.beyond = inline, older+len(inline), older
 	fields := fmt.Sprintf("%s\nby %s", title, login(p.User))
 	if p.Base != nil && p.Head != nil {
 		fields += fmt.Sprintf(", %s <- %s", p.Base.Ref, p.Head.Ref)
@@ -534,15 +562,15 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	if p.Head != nil && p.Head.SHA != "" {
 		checks = prChecks(ctx, hc, token, api, owner, repo, p.Head.SHA)
 	}
-	// The reviews and the comments on the diff have no part of their own yet: each one the read
-	// does not hold is named with the call that reads it whole, however many there are.
+	// Each review and comment the overview does not hold is named, or counted with the part that
+	// pages it (`reviews`, `comments`, `diff-comments`), so every one is reached by a call it names.
 	return overview([]section{
 		{fixed: fields},
-		part{noun: "review(s)", by: "review", items: reviews, total: len(reviews)}.section(a.limit),
+		reviews.section(a.limit),
 		{fixed: checks},
 		descriptionSection(p.Body),
 		conversation.section(a.limit),
-		part{noun: "comment(s) on the diff", by: "comment", items: inline, total: older + len(inline), beyond: older}.section(a.limit),
+		diff.section(a.limit),
 	}, a.budget), "", nil
 }
 
