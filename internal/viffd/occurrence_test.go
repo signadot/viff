@@ -13,7 +13,7 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// waitTerminal blocks until the record says the run is over — an id is reusable only then.
+// waitTerminal blocks until the record says the run is over.
 func waitTerminal(t *testing.T, store entity.Store, id string) {
 	t.Helper()
 	deadline := time.After(waitLong)
@@ -31,12 +31,11 @@ func waitTerminal(t *testing.T, store entity.Store, id string) {
 	}
 }
 
-// A task record says WHICH RUN it describes.
+// A task record says WHICH RUN it describes, and only ever one.
 //
-// An id names the work — chain plus subject, derived so a re-fire is idempotent and a hook is
-// scoped to the run that raised it — and nothing named the run. One entity per id therefore
-// meant a second run overwrote the first, field by field, keeping whatever the newer run had
-// not yet written. Staging produced this, which is the shape being ruled out:
+// An id named the work, and nothing named the run, so a second run under an id overwrote the
+// first field by field, keeping whatever the newer run had not yet written. Staging produced
+// this:
 //
 //	started: "2026-08-13T19:05:16Z"     ← the run that was going
 //	ended:   "2026-08-13T18:15:14Z"     ← the run before it, fifty minutes earlier
@@ -44,12 +43,10 @@ func waitTerminal(t *testing.T, store entity.Store, id string) {
 //	result:  "…"                        ← and its answer
 //
 // A reader who trusts `ended` concludes the task is over; one who trusts `status` concludes it
-// is running. Both are right about different runs, and nothing in the record says so
-// (git-issue gjv063rrh12ksvgnfsn0).
+// is running (git-issue gjv063rrh12ksvgnfsn0). The record says its run (`occurrence`), and an
+// id names one run: a hand run's is minted, so no second run comes under it
+// (signadot/viff#22).
 func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
-	// A driver that finishes, because the case is a RE-FIRE: an id is reused only once the
-	// run holding it is over. A second spawn of a LIVE id is deduped by the runtime, which is
-	// the property the id exists for and not the one under test here.
 	drive := func(l runner.Launch, reg *task.Registry) *task.Task {
 		sup := systemstest.Opened(task.NewSupervisor(l.Environment, task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, reg), l.Environment)
 		return task.NewTask(l.ID, sup, &countingDriver{n: 1}, noopExecutor{})
@@ -59,31 +56,18 @@ func TestATaskRecordSaysWhichRunItIs(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// Something has happened in this viff instance before the first run — which is not staging for
+	// Something has happened in this viff instance before the run — which is not staging for
 	// the test's benefit but the ordinary case: a store at revision 0 has had no commits, so
 	// a run in it has no revision to name, and the moment anything is written that stops
 	// being true.
 	entitytest.Set(t, store, entity.RefAt("demo", "pr", "1"),
 		entity.Obj{"stage": "open"}.Payload())
 
-	spawnTask(t, ts, "run-1")
-	first := occurrenceOf(t, store, "run-1")
-	waitTerminal(t, store, "run-1")
+	id := spawnTask(t, ts, "run")
+	first := occurrenceOf(t, store, id)
+	waitTerminal(t, store, id)
 	if first == 0 {
 		t.Fatal("a run with no occurrence: the record cannot say which run it is")
-	}
-
-	// A second run of the SAME id, as a re-fire produces. The viff instance has moved on, so this
-	// run is about a later revision — which is the whole of what makes the two tellable
-	// apart.
-	entitytest.Set(t, store, entity.RefAt("demo", "pr", "2"),
-		entity.Obj{"stage": "open"}.Payload())
-	spawnTask(t, ts, "run-1")
-
-	second := occurrenceOf(t, store, "run-1")
-	if second <= first {
-		t.Fatalf("the second run's occurrence is %d, not later than the first's %d — "+
-			"two runs of one id are still indistinguishable", second, first)
 	}
 }
 

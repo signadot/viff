@@ -534,15 +534,16 @@ The record outlives the task. After the task ends, it keeps the result, the last
 last tool output and the final `status`. `viff flow show` reads them for history. The mirror is
 an index, not a transcript: it keeps what an observer needs.
 
-### One id, many runs
+### One id, one run
 
-A task id names the *work*, not one run of it. Viff derives the id from the spawning action and
-the subject. So a rule that fires twice about one subject spawns the same id twice, and the
-second firing changes nothing that the first did not. `viff flow show demo.pr.1` addresses the
-work by this id.
+A task id names one [run](../glossary.md#run). A task a rule started has its firing in its id
+(`review@demo.pr.2@12.4480`), so a rule that fires again about one subject starts another task
+under another id. A task you run by hand is given an id minted from its `name`, or a `run-…` one.
+You cannot choose a task's id: a spawn that says `id` is refused (`400`). The questions a run
+asks are named by its id (`<id>~2`), so each is that run's and no other's.
 
-`mirror.task.instance.<id>` is the latest [run](../glossary.md#run). Each run also has a record
-of its own:
+`mirror.task.instance.<id>` is the task. Its run also has a record of its own, at an address
+that carries the occurrence:
 
 ```sh
 viff data mirror task run '<id>@<occurrence>'
@@ -553,9 +554,8 @@ The `occurrence` is the store revision the run is about. For a firing, it is the
 caused the firing. For a task you started by hand, it is the revision at which viff created the
 record. Both records carry it.
 
-Read the instance to see what the work is doing now. Read the runs to see what happened the
-other times: a failed run and the successful one after it leave two run records, and the
-instance holds only the newest.
+Read the runs of one subject's work together through their `flow`, as the second command does:
+two firings about one subject are two tasks, and two run records.
 
 Viff writes a run record at the start of the run and again at its end, so a run that never
 finishes still leaves a record. **Nothing removes run records.** They are small. To remove them,
@@ -598,8 +598,10 @@ may answer at once:
 |---|---|
 | two answers at once | exactly one applies. Viff records the other under `stale` and tells its sender (`409`, naming who won). |
 | an answer to an id that nobody asked | `404` |
+| an answer to a question that settled with no answer: its run ended, its task withdrew it, or a suspension holds it | `409`, opening `settled without an answer:`, with its status and why. Nothing is recorded. |
 
-A `404` usually means a typo. A `409` means somebody else answered first.
+A `404` usually means a typo. A `409` means somebody else answered first, or that nothing waits
+on an answer any more.
 
 At a restart, a question that a task raised survives exactly as its task does. A question that a
 firing raised is settled `orphaned`, because what waited on its answer was inside the viff instance

@@ -12,26 +12,23 @@ import (
 	"go.viff.dev/viff/pkg/launch"
 )
 
-// An id is the prefix of every gate question a run raises, and answering one recovers the owner
-// by cutting at the FIRST `~` — so an id carrying one hands its questions to a task that is
-// not it. The trigger side has stripped these all along; the ad-hoc face never had to, because
-// until `--name` it never let a caller near an id.
-func TestASpawnIdMayNotBreakTheSurfacesItCrosses(t *testing.T) {
+// A CALLER DOES NOT CHOOSE AN ID. An id names one run, and the questions it asks are named by it
+// (`<id>~2`), so a run under an id that stood before would ask at the earlier run's questions and
+// rejoin their answers (signadot/viff#22). A body that says `id` is refused as a key the request
+// does not have, however good the id, and nothing is started.
+func TestASpawnMayNotChooseItsID(t *testing.T) {
 	srv := askingServer(t)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	for _, bad := range []string{"a~b", "a/b", "a b", "a#b", "a?b"} {
-		resp := postTony(t, ts.URL+"/tasks", api.Spawn{ID: bad, Spawn: launch.Spec{Script: "true"}})
-		raw, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		body := string(raw)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("id %q was accepted: %s", bad, resp.Status)
+	for _, id := range []string{"mine", "a~b", "a/b"} {
+		resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": id, "spawn": map[string]any{"script": "true"}})
+		if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `unknown field "id"`) {
+			t.Fatalf("a spawn saying id %q = %s: %s, want 400 for the key", id, resp.Status, body)
 		}
-		if !strings.Contains(body, "name") {
-			t.Fatalf("the refusal of %q does not point at the safe way: %s", bad, body)
-		}
+	}
+	if left := taskRecords(t, srv); len(left) != 0 {
+		t.Fatalf("a spawn that chose its id left a task record: %v", left)
 	}
 }
 

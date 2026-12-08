@@ -8,7 +8,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/pkg/api"
-	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd"
 	"go.viff.dev/viff/pkg/systems"
@@ -142,7 +142,8 @@ func TestASpawnGoesWhereItsDoerIsOffered(t *testing.T) {
 		{"a script, which both offer, first by name", map[string]any{"spawn": map[string]any{"script": "true"}}, "", "mirror.runners.code"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
-			c.spawn["id"] = "run-" + strings.ReplaceAll(c.what, " ", "-")
+			name := "run-" + strings.ReplaceAll(c.what, " ", "-")
+			c.spawn["name"] = name
 			resp := postTony(t, ts.URL+"/tasks", c.spawn)
 			body := readBody(t, resp)
 			switch {
@@ -152,14 +153,19 @@ func TestASpawnGoesWhereItsDoerIsOffered(t *testing.T) {
 				t.Fatalf("spawn = %s: %s, want 400 saying %q", resp.Status, body, c.want)
 			}
 			if c.want != "" {
-				if _, ok, _ := srv.Store.Get(entity.ViffRef("task", "instance", c.spawn["id"].(string))); ok {
-					t.Fatal("a refused spawn left a task record")
-				}
+				noTaskNamed(t, srv, name)
 				return
 			}
-			if got := instanceOf(t, srv, c.spawn["id"].(string))["runnerName"]; got != c.on {
+			var sp api.Spawned
+			if err := codec.Unmarshal([]byte(body), &sp, codec.Tony); err != nil {
+				t.Fatalf("decoding %s: %v", body, err)
+			}
+			if got := instanceOf(t, srv, sp.ID)["runnerName"]; got != c.on {
 				t.Fatalf("the task's record says runnerName %v, want %q", got, c.on)
 			}
+			// Ended before the next case, which routes by load: "first by name" is between
+			// runners that both carry nothing.
+			waitTerminal(t, srv.Store, sp.ID)
 		})
 	}
 

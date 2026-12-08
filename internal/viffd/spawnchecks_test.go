@@ -9,6 +9,7 @@ import (
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
+	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd/stock"
 	"go.viff.dev/viff/pkg/task"
@@ -25,23 +26,23 @@ func TestAHandRunIsCheckedAsTheRunnerWillCheckIt(t *testing.T) {
 		spawn map[string]any
 		want  string
 	}{
-		{"nothing to do", map[string]any{"id": "bare"}, "a `prompt`, for an agent, or a `script`"},
-		{"a script given a prompt", map[string]any{"id": "both", "spawn": map[string]any{"script": "true", "prompt": "go"}}, "exclude each other"},
-		{"a script given an agent", map[string]any{"id": "agented", "spawn": map[string]any{"script": "true", "agent": map[string]any{"name": "viff"}}}, "a script takes no `agent`"},
+		{"nothing to do", map[string]any{"name": "bare"}, "a `prompt`, for an agent, or a `script`"},
+		{"a script given a prompt", map[string]any{"name": "both", "spawn": map[string]any{"script": "true", "prompt": "go"}}, "exclude each other"},
+		{"a script given an agent", map[string]any{"name": "agented", "spawn": map[string]any{"script": "true", "agent": map[string]any{"name": "viff"}}}, "a script takes no `agent`"},
 		// Written by hand, it is read as strictly as a charter's spawn and binds nothing.
-		{"a key the spawn does not have", map[string]any{"id": "doer", "spawn": map[string]any{"prompt": "go", "doer": map[string]any{"agent": "viff"}}}, `unknown field "doer"`},
-		{"a key the request does not have", map[string]any{"id": "flat", "prompt": "go"}, `unknown field "prompt"`},
-		{"an expression where a firing binds one", map[string]any{"id": "dollar", "spawn": map[string]any{"prompt": "review it", "subject": "$[subject.ref]"}}, "spawn.subject: an expression is bound when a rule fires"},
-		{"what only a firing sets", map[string]any{"id": "chained", "spawn": map[string]any{"script": "true", "chain": "review"}}, "spawn.chain: a firing's"},
-		{"rows of no shape", map[string]any{"id": "rowless", "spawn": map[string]any{"script": "true", "autonomy": []map[string]any{{"then": "sometimes"}}}}, "spawn.autonomy[0]: "},
+		{"a key the spawn does not have", map[string]any{"name": "doer", "spawn": map[string]any{"prompt": "go", "doer": map[string]any{"agent": "viff"}}}, `unknown field "doer"`},
+		{"a key the request does not have", map[string]any{"name": "flat", "prompt": "go"}, `unknown field "prompt"`},
+		{"an expression where a firing binds one", map[string]any{"name": "dollar", "spawn": map[string]any{"prompt": "review it", "subject": "$[subject.ref]"}}, "spawn.subject: an expression is bound when a rule fires"},
+		{"what only a firing sets", map[string]any{"name": "chained", "spawn": map[string]any{"script": "true", "chain": "review"}}, "spawn.chain: a firing's"},
+		{"rows of no shape", map[string]any{"name": "rowless", "spawn": map[string]any{"script": "true", "autonomy": []map[string]any{{"then": "sometimes"}}}}, "spawn.autonomy[0]: "},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			resp := postTony(t, ts.URL+"/tasks", c.spawn)
 			if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, c.want) {
 				t.Fatalf("spawn = %s: %s, want 400 saying %q", resp.Status, body, c.want)
 			}
-			if _, ok, _ := srv.Store.Get(entity.ViffRef("task", "instance", c.spawn["id"].(string))); ok {
-				t.Fatal("a refused run left a task record")
+			if left := taskRecords(t, srv); len(left) != 0 {
+				t.Fatalf("a refused run left a task record: %v", left)
 			}
 		})
 	}
@@ -93,4 +94,18 @@ func TestACharterFiresWithItsNetwork(t *testing.T) {
 	if rec := ruleTask(t, srv, `demo.pr."1"`); rec["status"] != string(task.Done) {
 		t.Fatalf("the firing's task = %v, want it done with the network its charter gave it", rec)
 	}
+}
+
+// taskRecords is the ids of the task records that stand.
+func taskRecords(t *testing.T, srv *Server) []string {
+	t.Helper()
+	ents, err := entity.ListAtErr(srv.Store, []string{entity.ViffRoot, mirror.System, mirror.InstanceKind}, 4, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, e := range ents {
+		ids = append(ids, e.Ref.Name())
+	}
+	return ids
 }

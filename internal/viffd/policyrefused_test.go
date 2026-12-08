@@ -25,20 +25,24 @@ func TestARefusedPolicyLeavesViffsPart(t *testing.T) {
 	describeLocal(t, srv, stock.Open().Describe([]string{runner.NetworkOpen}))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
+	var id string
 	t.Cleanup(func() {
-		if tk := localOf(t, srv).Lookup("held"); tk != nil {
+		if id == "" {
+			return
+		}
+		if tk := localOf(t, srv).Lookup(id); tk != nil {
 			tk.Cancel("the test is over", "test")
 		}
 	})
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "held", "spawn": map[string]any{"script": "true", "environment": map[string]any{"systems": map[string]any{"network": map[string]any{"mode": "open"}}}, "autonomy": []map[string]any{
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "held", "spawn": map[string]any{"script": "true", "environment": map[string]any{"systems": map[string]any{"network": map[string]any{"mode": "open"}}}, "autonomy": []map[string]any{
 		{"name": "deploy", "then": map[string]any{"ask": map[string]any{"within": "1h", "default": "deny"}}},
 	}}})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("spawn = %s: %s", resp.Status, readBody(t, resp))
 	}
-	resp.Body.Close()
+	id = spawned(t, resp).ID
 	// A row on commands, which the local runner does not intercept for a script: it refuses it.
-	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/tasks/held/autonomy", strings.NewReader(
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/tasks/"+id+"/autonomy", strings.NewReader(
 		`{autonomy: [{match: {system: commands}, then: deny}, {name: deploy, then: {ask: {within: 1m, default: proceed}}}]}`))
 	req.Header.Set("Content-Type", "application/tony")
 	resp, err := sendAsTester(req)
@@ -49,8 +53,8 @@ func TestARefusedPolicyLeavesViffsPart(t *testing.T) {
 		t.Fatalf("the runner took a policy with a row on a system it does not intercept")
 	}
 	resp.Body.Close()
-	row, ok := srv.hostedOf("held").autonomy.Named("deploy")
+	row, ok := srv.hostedOf(id).autonomy.Named("deploy")
 	if !ok || row.Then.Ask == nil || row.Then.Ask.Default != task.Deny {
-		t.Fatalf("after a refused change viff's part of the policy is %v, want the launch's default deny", srv.hostedOf("held").autonomy)
+		t.Fatalf("after a refused change viff's part of the policy is %v, want the launch's default deny", srv.hostedOf(id).autonomy)
 	}
 }

@@ -49,19 +49,20 @@ func TestASlidGateIsAskedWithItsDefaultAndLabels(t *testing.T) {
 	}, entitytest.Store(t))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
+	var slid string
 	t.Cleanup(func() {
-		if tk := localOf(t, srv).Lookup("slid"); tk != nil {
+		if tk := localOf(t, srv).Lookup(slid); slid != "" && tk != nil {
 			tk.Cancel("the test is over", "test")
 		}
 	})
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "slid", "spawn": map[string]any{"script": "true", "environment": stepEnv, "autonomy": []map[string]any{{"match": map[string]any{"system": "commands", "verb": "run"}, "then": "allow"}, {"then": "allow"}}}})
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "slid", "spawn": map[string]any{"script": "true", "environment": stepEnv, "autonomy": []map[string]any{{"match": map[string]any{"system": "commands", "verb": "run"}, "then": "allow"}, {"then": "allow"}}}})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("spawn = %s: %s", resp.Status, readBody(t, resp))
 	}
-	resp.Body.Close()
-	slideGates(t, ts.URL, "slid", `{autonomy: [{name: hold, match: {system: commands, verb: run},
+	slid = spawned(t, resp).ID
+	slideGates(t, ts.URL, slid, `{autonomy: [{name: hold, match: {system: commands, verb: run},
 	  then: {ask: {within: 1h, default: deny, labels: {slack: C9}}}}, {then: allow}]}`)
-	qid := waitQuestion(t, srv, "slid")
+	qid := waitQuestion(t, srv, slid)
 	rec, _, _ := srv.Store.Get(mirror.QuestionRef(qid))
 	if _, dflt, _ := mirror.DeadlineOf(rec.Payload); dflt != task.Deny {
 		t.Errorf("the slid gate's question settles on %q, want its deny", dflt)
@@ -80,16 +81,16 @@ func TestASlidGateIsAskedWithItsDefaultAndLabels(t *testing.T) {
 	// The question can be posed before the slide reaches the record, which is the mirror's to
 	// write as the task's events arrive.
 	for deadline := time.Now().Add(waitLong); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if e, ok, _ := srv.Store.Get(mirror.Ref("slid")); ok && entity.Str(e.Payload, "autonomyBy") != "" {
+		if e, ok, _ := srv.Store.Get(mirror.Ref(slid)); ok && entity.Str(e.Payload, "autonomyBy") != "" {
 			break
 		}
 	}
 	var one api.Task
-	decodeTony(t, getAs(t, "user:"+tester, ts.URL+"/tasks/slid"), &one)
+	decodeTony(t, getAs(t, "user:"+tester, ts.URL+"/tasks/"+slid), &one)
 	shows("task get", one)
 	var all []api.Task
 	decodeTony(t, getAs(t, "user:"+tester, ts.URL+"/tasks"), &all)
-	if i := slices.IndexFunc(all, func(tk api.Task) bool { return tk.ID == "slid" }); i < 0 {
+	if i := slices.IndexFunc(all, func(tk api.Task) bool { return tk.ID == slid }); i < 0 {
 		t.Errorf("ps lists %v, without the task", all)
 	} else {
 		shows("ps", all[i])
@@ -104,7 +105,7 @@ func TestASlideOfGatesAloneIsTheRequestersOnARelayedTask(t *testing.T) {
 	face := runnerFace(t, ts.URL)
 	defer ts.Close()
 	postTony(t, ts.URL+"/runners", map[string]any{"name": "gpu", "url": face.URL, "subject": face.Subject}).Body.Close()
-	id := spawnOK(t, ts, map[string]any{"id": "far", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t", "environment": stepEnv, "autonomy": []map[string]any{{"match": map[string]any{"system": "commands", "verb": "run"}, "then": "ask"}, {"then": "ask"}}}})
+	id := spawnOK(t, ts, map[string]any{"name": "far", "spawn": map[string]any{"agent": map[string]any{"name": "fake"}, "prompt": "t", "environment": stepEnv, "autonomy": []map[string]any{{"match": map[string]any{"system": "commands", "verb": "run"}, "then": "ask"}, {"then": "ask"}}}})
 	slideGates(t, ts.URL, id, `{autonomy: [{name: g, match: {system: commands, verb: run}, then: ask}, {then: ask}]}`)
 	deadline := time.Now().Add(waitLong)
 	for time.Now().Before(deadline) {
@@ -131,20 +132,21 @@ func TestAPolicyReplacedByNoneIsTheDefault(t *testing.T) {
 	}, entitytest.Store(t))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
+	var none string
 	t.Cleanup(func() {
-		if tk := localOf(t, srv).Lookup("none"); tk != nil {
+		if tk := localOf(t, srv).Lookup(none); none != "" && tk != nil {
 			tk.Cancel("the test is over", "test")
 		}
 	})
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "none", "spawn": map[string]any{"script": "true", "environment": openEnv, "autonomy": []map[string]any{{"then": "allow"}}}})
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "none", "spawn": map[string]any{"script": "true", "environment": openEnv, "autonomy": []map[string]any{{"then": "allow"}}}})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("spawn = %s: %s", resp.Status, readBody(t, resp))
 	}
-	resp.Body.Close()
-	slideGates(t, ts.URL, "none", `{autonomy: []}`)
+	none = spawned(t, resp).ID
+	slideGates(t, ts.URL, none, `{autonomy: []}`)
 	deadline := time.Now().Add(waitLong)
 	for {
-		e, _, _ := srv.Store.Get(mirror.Ref("none"))
+		e, _, _ := srv.Store.Get(mirror.Ref(none))
 		p := mirror.AutonomyOf(e.Payload)
 		if entity.Str(e.Payload, "autonomyBy") != "" && len(p) == 1 && p[0].Then.Mode == task.ThenAsk {
 			return

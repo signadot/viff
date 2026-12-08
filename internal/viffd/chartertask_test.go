@@ -128,14 +128,15 @@ func TestATasksAskHandsOnNoCharterInstall(t *testing.T) {
 		t.Fatalf("add = %s: %s", resp.Status, readBody(t, resp))
 	}
 	resp.Body.Close()
-	resp = postTony(t, ts.URL+"/tasks", map[string]any{"id": "raiser", "spawn": map[string]any{
+	resp = postTony(t, ts.URL+"/tasks", map[string]any{"name": "raiser", "spawn": map[string]any{
 		"script":      "true",
 		"environment": map[string]any{"systems": map[string]any{"viff": map[string]any{}}},
 	}})
-	if out := readBody(t, resp); resp.StatusCode/100 != 2 {
-		t.Fatalf("spawn raiser = %s: %s", resp.Status, out)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("spawn raiser = %s: %s", resp.Status, readBody(t, resp))
 	}
-	waitTaskStatus(t, srv, "raiser", "running")
+	raiser := spawned(t, resp).ID
+	waitTaskStatus(t, srv, raiser, "running")
 	const alice = "user:alice@example.com"
 	spawn := func(viff string) string {
 		return `{spawn: {script: "true", environment: {systems: {viff: ` + viff + `}}}}`
@@ -147,12 +148,12 @@ func TestATasksAskHandsOnNoCharterInstall(t *testing.T) {
 		"a later row that installs":     `on: [{match: {verdict: proceed}, then: null}, {then: ` + spawn(`{charter-install: {}}`) + `}]`,
 		"an ask's row that installs":    `on: [{match: {verdict: proceed}, then: {ask: {question: "And then?", to: [` + alice + `], on: [{then: ` + spawn(`{}`) + `}]}}}]`,
 	} {
-		code, body := raiseFor(t, ts.URL, token, "raiser", `{name: more, question: "More?", to: [`+alice+`], `+follow+`}`)
+		code, body := raiseFor(t, ts.URL, token, raiser, `{name: more, question: "More?", to: [`+alice+`], `+follow+`}`)
 		if code != http.StatusBadRequest || !strings.Contains(body, "charter-install") {
 			t.Errorf("%s = %d %s, want 400 naming charter-install", what, code, body)
 		}
 	}
-	code, body := raiseFor(t, ts.URL, token, "raiser", `{name: rest, question: "The rest?", to: [`+alice+`], on: [{match: {verdict: proceed}, then: `+
+	code, body := raiseFor(t, ts.URL, token, raiser, `{name: rest, question: "The rest?", to: [`+alice+`], on: [{match: {verdict: proceed}, then: `+
 		spawn(`{data-get: {}, charter-remove: {}}`)+`}, {then: `+spawn(`{ask-create: {}}`)+`}]}`)
 	if code != http.StatusCreated {
 		t.Errorf("two rows with the rest of viff = %d %s, want it raised", code, body)

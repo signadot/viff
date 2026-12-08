@@ -11457,11 +11457,6 @@ func (s *Spawn) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 	// Create IR object map
 	irMap := make(map[string]*ir.Node)
 
-	// Field: ID
-	if s.ID != "" {
-		irMap["id"] = ir.FromString(string(s.ID))
-	}
-
 	// Field: Name
 	if s.Name != "" {
 		irMap["name"] = ir.FromString(string(s.Name))
@@ -11517,12 +11512,6 @@ func (s *Spawn) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			fieldNodeUnwrapped = fieldNodeUnwrapped.Values[0]
 		}
 		switch fieldName.String {
-		case "id":
-			// Field: ID
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "id", fieldNodeUnwrapped.Type)
-			}
-			s.ID = string(fieldNodeUnwrapped.String)
 		case "name":
 			// Field: Name
 			if fieldNodeUnwrapped.Type != ir.StringType {

@@ -15,7 +15,6 @@ import (
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/idptest"
-	"go.viff.dev/viff/pkg/mirror"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd"
 )
@@ -228,7 +227,7 @@ func TestTheLaunchHandshakeIsRecordedAsViff(t *testing.T) {
 	}
 	// Bob did not register gpu and may not write its registration; the launch's handshake is
 	// recorded all the same.
-	body, err := codec.Marshal(map[string]any{"id": "bobs", "spawn": map[string]any{"script": "true"}}, codec.Tony)
+	body, err := codec.Marshal(map[string]any{"name": "bobs", "spawn": map[string]any{"script": "true"}}, codec.Tony)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +305,7 @@ func TestTheDescribeIsTheHandshake(t *testing.T) {
 	// Nothing has checked yet and the registration still holds its description: the launch asks anyway,
 	// since the proof is at the describe and the launch is what would hand the impostor the
 	// prompt. The spawn is refused and the registration records what the handshake found.
-	resp = postTony(t, ts.URL+"/tasks", map[string]any{"id": "nope0", "spawn": map[string]any{"script": "true"}})
+	resp = postTony(t, ts.URL+"/tasks", map[string]any{"name": "nope0", "spawn": map[string]any{"script": "true"}})
 	if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "has not proved it is the runner registered") {
 		t.Fatalf("a spawn on a replaced runner, before any check = %s: %s", resp.Status, body)
 	}
@@ -326,13 +325,11 @@ func TestTheDescribeIsTheHandshake(t *testing.T) {
 		t.Fatalf("the registration after the check = %v, want what it described removed", one)
 	}
 	// Its description gone, it is passed over, and named.
-	resp = postTony(t, ts.URL+"/tasks", map[string]any{"id": "nope", "spawn": map[string]any{"script": "true"}})
+	resp = postTony(t, ts.URL+"/tasks", map[string]any{"name": "nope", "spawn": map[string]any{"script": "true"}})
 	if body := readBody(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "mirror.runners.gpu, not described") {
 		t.Fatalf("a spawn with only an unverified runner = %s: %s", resp.Status, body)
 	}
-	if _, ok, _ := srv.Store.Get(mirror.Ref("nope")); ok {
-		t.Fatal("the refused spawn was mirrored")
-	}
+	noTaskNamed(t, srv, "nope")
 
 	// The runner is itself again, and a check lets it back.
 	if err := os.WriteFile(own, []byte(cluster.Token(iodAudience, runnerSub, nil)), 0o600); err != nil {

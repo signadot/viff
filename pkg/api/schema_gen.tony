@@ -879,7 +879,6 @@ context:
 - launch: go.viff.dev/viff/pkg/launch
 define:
   converse: .[bool]
-  id: .[string]
   name: .[string]
   principal: .[string]
   spawn: !launch:viff-launch-spec null

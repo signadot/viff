@@ -149,13 +149,13 @@ func TestAnAnswerNobodyHeardStands(t *testing.T) {
 	srv := askingServer(t)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": "unheard-1", "spawn": map[string]any{"script": "sleep 5", "environment": stepEnv}})
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": "unheard-1", "spawn": map[string]any{"script": "sleep 5", "environment": stepEnv}})
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		t.Fatalf("spawn = %s: %s", resp.Status, bodyOf(t, resp))
 	}
-	resp.Body.Close()
-	const qid = "unheard-1~closed"
-	mirror.PostQuestion(srv.Store, task.Pending{Question: task.GateQuestion{ID: qid, Gate: "write"}}, "unheard-1")
+	id := spawned(t, resp).ID
+	qid := id + "~closed"
+	mirror.PostQuestion(srv.Store, task.Pending{Question: task.GateQuestion{ID: qid, Gate: "write"}}, id)
 	posed(t, srv, mirror.QuestionRef(qid))
 	resp = postTony(t, ts.URL+answerPath(qid), api.Resolve{Choice: "proceed", By: tester})
 	var rec api.Recorded

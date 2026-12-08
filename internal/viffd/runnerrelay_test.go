@@ -41,15 +41,16 @@ func asTask(t *testing.T, method, url, token, taskID, presented, account string)
 	return resp.StatusCode, string(body)
 }
 
-// spawnOn starts a script task as the tester, on the runner named, or on this viff instance's own runtime
-// where none is.
-func spawnOn(t *testing.T, ts string, id string) {
+// spawnOn starts a script task named name as the tester, on the runner named, or on this viff
+// instance's own runtime where none is, and answers its id.
+func spawnOn(t *testing.T, ts string, name string) string {
 	t.Helper()
 	spawn := map[string]any{"script": "true"}
-	resp := postTony(t, ts+"/tasks", map[string]any{"id": id, "spawn": spawn})
-	if out := readBody(t, resp); resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		t.Fatalf("spawn %s = %s: %s", id, resp.Status, out)
+	resp := postTony(t, ts+"/tasks", map[string]any{"name": name, "spawn": spawn})
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		t.Fatalf("spawn %s = %s: %s", name, resp.Status, readBody(t, resp))
 	}
+	return spawned(t, resp).ID
 }
 
 // A RUNNER CARRIES A REQUEST FOR A TASK IT HOSTS, AS THE TASK'S OWNER, through the task's record:
@@ -64,32 +65,32 @@ func TestARunnerRelaysTheOwnerOfATaskItHosts(t *testing.T) {
 		t.Fatalf("add = %s: %s", resp.Status, readBody(t, resp))
 	}
 	resp.Body.Close()
-	spawnOn(t, ts.URL, "on-gpu")
-	waitTaskStatus(t, srv, "on-gpu", "running")
+	onGPU := spawnOn(t, ts.URL, "on-gpu")
+	waitTaskStatus(t, srv, onGPU, "running")
 	// A task the local runner hosts: an agent gpu does not offer.
-	postTony(t, ts.URL+"/tasks", map[string]any{"id": "at-home", "spawn": map[string]any{"agent": map[string]any{"name": "viff"}, "prompt": "go"}}).Body.Close()
+	atHome := spawned(t, postTony(t, ts.URL+"/tasks", map[string]any{"name": "at-home", "spawn": map[string]any{"agent": map[string]any{"name": "viff"}, "prompt": "go"}})).ID
 	whoami := ts.URL + "/whoami?format=tony"
 
-	code, body := asTask(t, http.MethodGet, whoami, token, "on-gpu", "", "")
+	code, body := asTask(t, http.MethodGet, whoami, token, onGPU, "", "")
 	who := tonyOf(t, body)
 	if code != http.StatusOK || who["principal"] != "user:"+tester || who["by"] != runnerProvider || who["via"] != "runner:gpu" {
 		t.Fatalf("whoami carried for on-gpu = %d %s, want user:%s by %s via runner:gpu", code, body, tester, runnerProvider)
 	}
-	if code, body := asTask(t, http.MethodGet, whoami, token, "on-gpu", "user:"+tester, ""); code != http.StatusOK {
+	if code, body := asTask(t, http.MethodGet, whoami, token, onGPU, "user:"+tester, ""); code != http.StatusOK {
 		t.Errorf("naming the task's owner beside it = %d %s", code, body)
 	}
 
 	for what, c := range map[string]struct{ task, presented, account, want string }{
-		"another principal beside the task": {"on-gpu", "user:mallory@example.com", "", "made as the task's owner"},
+		"another principal beside the task": {onGPU, "user:mallory@example.com", "", "made as the task's owner"},
 		"a task that does not stand":        {"nobody-ran-this", "", "", "no task nobody-ran-this stands"},
-		"a task on another runner":          {"at-home", "", "", "runs on mirror.runners.local, not mirror.runners.gpu"},
-		"an account beside the task":        {"on-gpu", "", "github:alice", "never an account"},
+		"a task on another runner":          {atHome, "", "", "runs on mirror.runners.local, not mirror.runners.gpu"},
+		"an account beside the task":        {onGPU, "", "github:alice", "never an account"},
 	} {
 		if code, body := asTask(t, http.MethodGet, whoami, token, c.task, c.presented, c.account); code != http.StatusForbidden || !strings.Contains(body, c.want) {
 			t.Errorf("%s = %d %s, want 403 saying %q", what, code, body, c.want)
 		}
 	}
-	if code, body := asTask(t, http.MethodGet, whoami, "", "on-gpu", "user:"+tester, ""); code != http.StatusUnauthorized || !strings.Contains(body, "no bearer") {
+	if code, body := asTask(t, http.MethodGet, whoami, "", onGPU, "user:"+tester, ""); code != http.StatusUnauthorized || !strings.Contains(body, "no bearer") {
 		t.Errorf("a task named with no bearer = %d %s, want 401", code, body)
 	}
 
@@ -98,14 +99,14 @@ func TestARunnerRelaysTheOwnerOfATaskItHosts(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{http.MethodPost, "/tasks"}, {http.MethodPatch, "/asks/anything"}, {http.MethodGet, "/tasks"},
 	} {
-		if code, body := asTask(t, c.method, ts.URL+c.path, token, "on-gpu", "", ""); code != http.StatusForbidden || !strings.Contains(body, "carries only what a task's tools do") {
+		if code, body := asTask(t, c.method, ts.URL+c.path, token, onGPU, "", ""); code != http.StatusForbidden || !strings.Contains(body, "carries only what a task's tools do") {
 			t.Errorf("%s %s carried for on-gpu = %d %s, want 403", c.method, c.path, code, body)
 		}
 	}
 	// A refusal at the door says it is the door's, so the runner tells its fault from a no.
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/tasks", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set(api.TaskHeader, "on-gpu")
+	req.Header.Set(api.TaskHeader, onGPU)
 	if resp, err := http.DefaultClient.Do(req); err != nil {
 		t.Fatal(err)
 	} else if resp.Body.Close(); !strings.Contains(resp.Header.Get("WWW-Authenticate"), "insufficient_scope") {
@@ -113,11 +114,11 @@ func TestARunnerRelaysTheOwnerOfATaskItHosts(t *testing.T) {
 	}
 
 	// Ended, it is carried for nobody.
-	if code, msg := control(t, ts, "/tasks/on-gpu/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
+	if code, msg := control(t, ts, "/tasks/"+onGPU+"/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("cancel = %d %s", code, msg)
 	}
-	waitTaskStatus(t, srv, "on-gpu", "cancelled")
-	if code, body := asTask(t, http.MethodGet, whoami, token, "on-gpu", "", ""); code != http.StatusForbidden || !strings.Contains(body, "not running") {
+	waitTaskStatus(t, srv, onGPU, "cancelled")
+	if code, body := asTask(t, http.MethodGet, whoami, token, onGPU, "", ""); code != http.StatusForbidden || !strings.Contains(body, "not running") {
 		t.Errorf("an ended task = %d %s, want 403 not running", code, body)
 	}
 }
@@ -133,8 +134,8 @@ func TestARewrittenRegistrationRelaysNoTaskItDidNotHost(t *testing.T) {
 		t.Fatalf("add = %s: %s", resp.Status, readBody(t, resp))
 	}
 	resp.Body.Close()
-	spawnOn(t, ts.URL, "on-gpu")
-	waitTaskStatus(t, srv, "on-gpu", "running")
+	onGPU := spawnOn(t, ts.URL, "on-gpu")
+	waitTaskStatus(t, srv, onGPU, "running")
 
 	const other = "system:serviceaccount:viff:other"
 	body, err := codec.Marshal(map[string]any{"name": "gpu", "url": face.URL, "subject": other}, codec.Tony)
@@ -151,7 +152,7 @@ func TestARewrittenRegistrationRelaysNoTaskItDidNotHost(t *testing.T) {
 	if out := readBody(t, rr); rr.StatusCode/100 != 2 {
 		t.Fatalf("the registration could not be rewritten under its name (%s: %s)", rr.Status, out)
 	}
-	code, out := asTask(t, http.MethodGet, ts.URL+"/whoami?format=tony", cluster.Token(iodAudience, other, nil), "on-gpu", "", "")
+	code, out := asTask(t, http.MethodGet, ts.URL+"/whoami?format=tony", cluster.Token(iodAudience, other, nil), onGPU, "", "")
 	if code != http.StatusForbidden || !strings.Contains(out, "subject") {
 		t.Errorf("the rewritten registration carrying on-gpu = %d %s, want 403 naming the subject", code, out)
 	}
@@ -191,12 +192,12 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 		t.Fatalf("add = %s: %s", resp.Status, readBody(t, resp))
 	}
 	resp.Body.Close()
-	spawnOn(t, ts.URL, "raiser")
-	waitTaskStatus(t, srv, "raiser", "running")
+	raiser := spawnOn(t, ts.URL, "raiser")
+	waitTaskStatus(t, srv, raiser, "running")
 	const alice = "user:alice@example.com"
 
 	// Beyond the task: it was given no network, and the then's spawn asks for one.
-	code, body := raiseFor(t, ts.URL, token, "raiser", `{name: wide, question: "Open it up?", to: [`+alice+`],
+	code, body := raiseFor(t, ts.URL, token, raiser, `{name: wide, question: "Open it up?", to: [`+alice+`],
 		on: [{match: {verdict: proceed}, then: {spawn: {script: "true", environment: {systems: {network: {mode: open}}}}}}]}`)
 	if code != http.StatusBadRequest || !strings.Contains(body, "environment") {
 		t.Fatalf("a then reaching beyond the task = %d %s, want 400 naming the environment", code, body)
@@ -213,7 +214,7 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 		"another credential":                 {`{prompt: "go", virtualKey: acme.keys.other}`, ".virtualKey"},
 		"an agent its runner does not offer": {`{agent: {name: viff}, prompt: "go"}`, "no runner offers the agent viff"},
 	} {
-		code, body := raiseFor(t, ts.URL, token, "raiser", `{name: off, question: "Off it?", to: [`+alice+`], on: [{match: {verdict: proceed}, then: {spawn: `+c.spawn+`}}]}`)
+		code, body := raiseFor(t, ts.URL, token, raiser, `{name: off, question: "Off it?", to: [`+alice+`], on: [{match: {verdict: proceed}, then: {spawn: `+c.spawn+`}}]}`)
 		if code != http.StatusBadRequest || !strings.Contains(body, c.want) || strings.Contains(body, "vk-") {
 			t.Errorf("a then on %s = %d %s, want 400 naming %s, and no key", what, code, body, c.want)
 		}
@@ -225,14 +226,14 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 		"a then":              `{answer: {ask: someones-gate, choice: yes}}`,
 		"a then's ask's then": `{ask: {question: "And?", to: [` + alice + `], on: [{match: {verdict: proceed}, then: {answer: {ask: someones-gate, choice: yes}}}]}}`,
 	} {
-		code, body := raiseFor(t, ts.URL, token, "raiser", `{name: settle, question: "Settle it?", to: [`+alice+`], on: [{then: `+then+`}]}`)
+		code, body := raiseFor(t, ts.URL, token, raiser, `{name: settle, question: "Settle it?", to: [`+alice+`], on: [{then: `+then+`}]}`)
 		if code != http.StatusBadRequest || !strings.Contains(body, "answers no ask") {
 			t.Errorf("%s that answers = %d %s, want 400: what follows a task's ask answers no ask", what, code, body)
 		}
 	}
 
 	// Raised, the ask is the owner's to change, beyond the task too.
-	code, body = raiseFor(t, ts.URL, token, "raiser", `{name: mine, question: "Mine?", to: [`+alice+`],
+	code, body = raiseFor(t, ts.URL, token, raiser, `{name: mine, question: "Mine?", to: [`+alice+`],
 		on: [{match: {verdict: proceed}, then: {spawn: {script: "true"}}}]}`)
 	if code != http.StatusCreated {
 		t.Fatalf("a raise to change = %d %s", code, body)
@@ -243,7 +244,7 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 		t.Errorf("its owner changing a task's raise = %s: %s", resp.Status, bodyOf(t, resp))
 	}
 
-	code, body = raiseFor(t, ts.URL, token, "raiser", `{name: land, question: "Land it?", to: [`+alice+`],
+	code, body = raiseFor(t, ts.URL, token, raiser, `{name: land, question: "Land it?", to: [`+alice+`],
 		on: [{match: {verdict: proceed}, then: {spawn: {script: "true"}}}]}`)
 	if code != http.StatusCreated {
 		t.Fatalf("a raise within the task = %d %s", code, body)
@@ -252,7 +253,7 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 	land := mirror.AskRef(id)
 	posed(t, srv, land)
 	rec, _, _ := srv.Store.Get(land)
-	if from := entity.Get(rec.Payload, mirror.FromField); entity.Str(from, "principal") != "user:"+tester || entity.Str(from, "task") != "raiser" {
+	if from := entity.Get(rec.Payload, mirror.FromField); entity.Str(from, "principal") != "user:"+tester || entity.Str(from, "task") != raiser {
 		t.Fatalf("the ask's from = %v, want the owner and the task", entity.ToObj(from))
 	}
 
@@ -260,7 +261,7 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 	// until it settles, and answered once it has.
 	read := func(name string) entity.Obj {
 		t.Helper()
-		code, body := asTask(t, http.MethodGet, ts.URL+"/asks?format=tony", token, "raiser", "", "")
+		code, body := asTask(t, http.MethodGet, ts.URL+"/asks?format=tony", token, raiser, "", "")
 		if code != http.StatusOK {
 			t.Fatalf("the owner's asks read for the task = %d %s", code, body)
 		}
@@ -277,7 +278,7 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 	if got := read("land"); got["id"] != id || got["answer"] != "pending" {
 		t.Errorf("the ask read back before it is answered = %v, want it pending", got)
 	}
-	code, body = raiseFor(t, ts.URL, token, "raiser", `{name: tea, question: "Tea?", to: [`+alice+`]}`)
+	code, body = raiseFor(t, ts.URL, token, raiser, `{name: tea, question: "Tea?", to: [`+alice+`]}`)
 	if code != http.StatusCreated {
 		t.Fatalf("a raise with no then = %d %s", code, body)
 	}
@@ -292,10 +293,10 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 	}
 
 	// The task ends; the ask is the owner's, and stands.
-	if code, msg := control(t, ts, "/tasks/raiser/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
+	if code, msg := control(t, ts, "/tasks/"+raiser+"/cancel", map[string]any{"reason": "done here"}); code != http.StatusNoContent {
 		t.Fatalf("cancel = %d %s", code, msg)
 	}
-	waitTaskStatus(t, srv, "raiser", "cancelled")
+	waitTaskStatus(t, srv, raiser, "cancelled")
 	if got := waitField(t, srv, land, "status"); got != mirror.QuestionPending {
 		t.Fatalf("after its task ended the ask is %q, want still pending", got)
 	}
@@ -357,11 +358,11 @@ func TestATaskReadsAndWritesTheViffAsItsOwner(t *testing.T) {
 		t.Fatalf("add = %s: %s", resp.Status, readBody(t, resp))
 	}
 	resp.Body.Close()
-	spawnOn(t, ts.URL, "keeper")
-	waitTaskStatus(t, srv, "keeper", "running")
+	keeper := spawnOn(t, ts.URL, "keeper")
+	waitTaskStatus(t, srv, keeper, "running")
 	note := entity.RefAt("acme", "notes", "n1")
 
-	if code, body := carryFor(t, http.MethodPost, ts.URL+"/entity?format=tony", token, "keeper",
+	if code, body := carryFor(t, http.MethodPost, ts.URL+"/entity?format=tony", token, keeper,
 		`{at: acme.notes.n1, payload: {stage: open}}`); code/100 != 2 {
 		t.Fatalf("the task's write = %d %s", code, body)
 	}
@@ -373,18 +374,18 @@ func TestATaskReadsAndWritesTheViffAsItsOwner(t *testing.T) {
 		t.Errorf("the note the task wrote is %q's, want its owner's", o)
 	}
 
-	code, body := carryFor(t, http.MethodGet, ts.URL+"/state?at=acme.notes.n1&format=tony", token, "keeper", "")
+	code, body := carryFor(t, http.MethodGet, ts.URL+"/state?at=acme.notes.n1&format=tony", token, keeper, "")
 	if code != http.StatusOK || !strings.Contains(body, "stage: open") {
 		t.Errorf("the task's read = %d %s, want the note", code, body)
 	}
 
 	// What viff keeps for itself, the owner may not write, and nor may the task.
-	if code, body := carryFor(t, http.MethodPost, ts.URL+"/entity?format=tony", token, "keeper",
+	if code, body := carryFor(t, http.MethodPost, ts.URL+"/entity?format=tony", token, keeper,
 		`{at: mirror.task.keeper, payload: {status: done}}`); code != http.StatusForbidden {
 		t.Errorf("the task's write to its own record = %d %s, want 403", code, body)
 	}
 
-	if code, body := carryFor(t, http.MethodDelete, ts.URL+"/entity?at=acme.notes.n1", token, "keeper", ""); code != http.StatusNoContent {
+	if code, body := carryFor(t, http.MethodDelete, ts.URL+"/entity?at=acme.notes.n1", token, keeper, ""); code != http.StatusNoContent {
 		t.Fatalf("the task's removal = %d %s", code, body)
 	}
 	if _, ok, _ := srv.Store.Get(note); ok {
@@ -404,21 +405,21 @@ func TestATaskReadsTheChartersAndChecksItsOwn(t *testing.T) {
 		t.Fatalf("add = %s: %s", resp.Status, readBody(t, resp))
 	}
 	resp.Body.Close()
-	spawnOn(t, ts.URL, "reader")
-	waitTaskStatus(t, srv, "reader", "running")
+	reader := spawnOn(t, ts.URL, "reader")
+	waitTaskStatus(t, srv, reader, "running")
 	installCharter(t, ts, "", checkedPackage)
 
-	code, body := carryFor(t, http.MethodGet, ts.URL+"/charter?at=repos.r.hello&format=tony", token, "reader", "")
+	code, body := carryFor(t, http.MethodGet, ts.URL+"/charter?at=repos.r.hello&format=tony", token, reader, "")
 	if code != http.StatusOK || !strings.Contains(body, "lift") {
 		t.Errorf("the task's read of the charter = %d %s, want its rule", code, body)
 	}
 
 	changed := strings.Replace(checkedPackage, "seen: true", "seen: again", 1)
-	code, body = carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r&format=tony", token, "reader", changed)
+	code, body = carryFor(t, http.MethodPost, ts.URL+"/charter/check?at=repos.r&format=tony", token, reader, changed)
 	if code != http.StatusOK || !strings.Contains(body, "installs") || !strings.Contains(body, "rules.lift") {
 		t.Errorf("the task's check = %d %s, want it to say the change", code, body)
 	}
-	if _, body := carryFor(t, http.MethodGet, ts.URL+"/charter?at=repos.r.hello&format=tony", token, "reader", ""); strings.Contains(body, "again") {
+	if _, body := carryFor(t, http.MethodGet, ts.URL+"/charter?at=repos.r.hello&format=tony", token, reader, ""); strings.Contains(body, "again") {
 		t.Errorf("the task's check installed what it checked: %s", body)
 	}
 

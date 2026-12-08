@@ -518,8 +518,8 @@ type Action struct {
 	// Derive writes an entity that is NOT the subject — the one thing a patch cannot do, and
 	// the reason the level ordering exists. It is addressed <system>.<kind>, exactly two
 	// levels, and everything below is payload; the derived entity's id is the engine's (a
-	// function of rule and subject), as a spawn's is, so a re-fire is idempotent and no two
-	// rules can ever address the same derived entity.
+	// function of rule and subject), so a re-fire is idempotent and no two rules can ever
+	// address the same derived entity. A spawn's task id is not: it carries the firing too.
 	//
 	// Its content may reference the firing's SUBJECT and nothing else — every part of it,
 	// including subject.value, and refused at install for anything further (validateDerive,

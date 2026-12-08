@@ -11,16 +11,17 @@ import (
 	"go.viff.dev/viff/pkg/entity/entitytest"
 )
 
-// spawnFor starts a run about a subject.
-func spawnFor(t *testing.T, ts *httptest.Server, id, subject string) {
+// spawnFor starts a run named name about a subject, and answers the id it was minted.
+func spawnFor(t *testing.T, ts *httptest.Server, name, subject string) string {
 	t.Helper()
-	resp := postTony(t, ts.URL+"/tasks", map[string]any{"id": id, "spawn": map[string]any{"script": "true", "subject": subject}})
-	defer resp.Body.Close()
+	resp := postTony(t, ts.URL+"/tasks", map[string]any{"name": name, "spawn": map[string]any{"script": "true", "subject": subject}})
 	// Loudly: a test whose run never started fails three assertions later as a timeout.
 	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
 		raw, _ := io.ReadAll(resp.Body)
-		t.Fatalf("spawn %s: %s: %s", id, resp.Status, strings.TrimSpace(string(raw)))
+		t.Fatalf("spawn %s: %s: %s", name, resp.Status, strings.TrimSpace(string(raw)))
 	}
+	return spawned(t, resp).ID
 }
 
 func pr(t *testing.T, srv *Server, id, area string) entity.Ref {

@@ -792,9 +792,17 @@ func TestTheRepoChartersReconcilerInstallsWhatIsApproved(t *testing.T) {
 	waitEntity(t, srv, candL, func(p entity.Payload) bool { return strings.Contains(entity.Str(p, "answer"), "chose obsolete") })
 	prAt(t, srv, 13, strings.Repeat("9", 40), treeL)
 	// Asked again is another firing, so another task and another question: the settled one
-	// stays settled.
+	// stays settled, with its answer (signadot/viff#22).
+	obsoleteL := qidL
 	qidL = waitQuestionFor(t, srv, "r", treeL)
+	if qidL == obsoleteL {
+		t.Fatalf("the question asked again stands at the settled one's id %s", qidL)
+	}
 	answer(qidL, "proceed")
+	if q, _, _ := srv.Store.Get(mirror.AskRef(obsoleteL)); entity.Str(q.Payload, "status") != mirror.QuestionAnswered ||
+		entity.Str(q.Payload, "verdict") != "obsolete" {
+		t.Errorf("the question settled obsolete, once asked again = %v", entity.ToObj(q.Payload))
+	}
 	waitEntity(t, srv, candL, func(p entity.Payload) bool { return strings.Contains(entity.Str(p, "answer"), "chose proceed") })
 
 	// 20. A pull request merged with its question unanswered: nothing held it, and the same

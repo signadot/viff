@@ -109,9 +109,11 @@ type Meta struct {
 	// or the store's own revision when a person typed `viff task run`. Zero when neither is
 	// known.
 	//
-	// A task record is one entity per id, and an id names the work rather than the run, so
-	// without this a second run overwrites the first and the fields of two runs sit side by
-	// side with nothing to tell them apart (git-issue gjv063rrh12ksvgnfsn0).
+	// A task record is one entity per id, and an id names one run: a firing's carries the
+	// firing, a hand run's is minted, and a spawn under an id that stands is refused. When ids
+	// were reused, a second run overwrote the first and the fields of two runs sat side by side
+	// with nothing to tell them apart (git-issue gjv063rrh12ksvgnfsn0); this still says which
+	// run a record is about.
 	Occurrence int64
 	// Runner is the task-control backend hosting it — "local" or a remote URL — so a
 	// restart can decide resume-or-orphan.

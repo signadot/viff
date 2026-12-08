@@ -65,8 +65,8 @@ func TestAListingAnswersOnlyWhatMayBeRead(t *testing.T) {
 	entity.PolicyOf(srv.Store).SetRootChildGrants(nil)
 
 	pr(t, srv, "1", "payments")
-	spawnAs(t, "alice@example.com", ts.URL, "run-1", `change.pr."1"`)
-	waitQuestion(t, srv, "run-1")
+	tid := spawnAs(t, "alice@example.com", ts.URL, "run-1", `change.pr."1"`)
+	waitQuestion(t, srv, tid)
 
 	listing := func(as string) string {
 		resp := getAs(t, as, ts.URL+"/state?at=mirror.task.instance")
@@ -74,13 +74,13 @@ func TestAListingAnswersOnlyWhatMayBeRead(t *testing.T) {
 		resp.Body.Close()
 		return string(body)
 	}
-	if got := listing("bob@example.com"); strings.Contains(got, "run-1") {
+	if got := listing("bob@example.com"); strings.Contains(got, tid) {
 		t.Fatalf("bob's listing shows alice's task: %s", got)
 	}
-	if got := listing("alice@example.com"); !strings.Contains(got, "run-1") {
+	if got := listing("alice@example.com"); !strings.Contains(got, tid) {
 		t.Fatalf("alice's listing does not show her task: %s", got)
 	}
-	resp := getAs(t, "bob@example.com", ts.URL+"/entity?at="+mirror.Ref("run-1").String())
+	resp := getAs(t, "bob@example.com", ts.URL+"/entity?at="+mirror.Ref(tid).String())
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("bob read alice's task: %s", resp.Status)

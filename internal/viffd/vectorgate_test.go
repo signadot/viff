@@ -54,12 +54,13 @@ func TestARunsGateTakesAThreshold(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	resp := postTony(t, ts.URL+"/tasks", api.Spawn{ID: "voted", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: shellGate(2, nil)}})
-	resp.Body.Close()
+	resp := postTony(t, ts.URL+"/tasks", api.Spawn{Name: "voted", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: shellGate(2, nil)}})
 	if resp.StatusCode >= 300 {
+		resp.Body.Close()
 		t.Fatalf("spawn = %s", resp.Status)
 	}
-	qid := waitQuestion(t, srv, "voted")
+	voted := spawned(t, resp).ID
+	qid := waitQuestion(t, srv, voted)
 	q := questionDoc(t, srv, qid)
 	opts, _ := q["options"].([]any)
 	if len(opts) != 2 {
@@ -77,7 +78,7 @@ func TestARunsGateTakesAThreshold(t *testing.T) {
 	if q := questionDoc(t, srv, qid); q["status"] != mirror.QuestionPending {
 		t.Fatalf("one ballot settled a two-ballot question: %+v", q)
 	}
-	noTerminalWithin(t, srv, "voted", 100*time.Millisecond)
+	noTerminalWithin(t, srv, voted, 100*time.Millisecond)
 
 	two := postTony(t, ts.URL+answerPath(qid), api.Resolve{Choice: task.Proceed, By: "user:b@example.com"})
 	two.Body.Close()
@@ -87,7 +88,7 @@ func TestARunsGateTakesAThreshold(t *testing.T) {
 	if q := settledQuestion(t, srv, qid); q["verdict"] != task.Proceed {
 		t.Fatalf("two ballots settled on %v: %+v", q["verdict"], q)
 	}
-	waitTaskStatus(t, srv, "voted", string(task.Done))
+	waitTaskStatus(t, srv, voted, string(task.Done))
 }
 
 // noTerminalWithin fails if the task ends inside d — a gate that let it through early.
@@ -115,12 +116,13 @@ func TestARunsGateDeadlineAnswersTheLoop(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	resp := postTony(t, ts.URL+"/tasks", api.Spawn{ID: "unattended", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: shellGate(0, &task.Deadline{Within: "150ms", Default: task.Deny})}})
-	resp.Body.Close()
+	resp := postTony(t, ts.URL+"/tasks", api.Spawn{Name: "unattended", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: shellGate(0, &task.Deadline{Within: "150ms", Default: task.Deny})}})
 	if resp.StatusCode >= 300 {
+		resp.Body.Close()
 		t.Fatalf("spawn = %s", resp.Status)
 	}
-	qid := waitQuestion(t, srv, "unattended")
+	unattended := spawned(t, resp).ID
+	qid := waitQuestion(t, srv, unattended)
 	rec, _, _ := srv.Store.Get(mirror.QuestionRef(qid))
 	if within, dflt, _ := mirror.DeadlineOf(rec.Payload); within != "150ms" || dflt != task.Deny {
 		t.Fatalf("the record does not carry the gate's deadline: %+v", questionDoc(t, srv, qid))
@@ -132,7 +134,7 @@ func TestARunsGateDeadlineAnswersTheLoop(t *testing.T) {
 		t.Fatalf("settled by %v on %v, want the deadline on its default: %+v", q["by"], q["verdict"], q)
 	}
 	// And the loop heard it: the one action was refused, so the run ends rather than standing.
-	waitTaskEnded(t, srv, "unattended")
+	waitTaskEnded(t, srv, unattended)
 }
 
 // A gate whose question cannot be posed as written refuses the spawn, before anything runs.
@@ -143,19 +145,16 @@ func TestASpawnWithAGateThatAsksNobodyIsRefused(t *testing.T) {
 
 	gates := shellGate(2, nil)
 	gates[0].Match = nil // a row about every call before the last decides for the rows after it
-	resp := postTony(t, ts.URL+"/tasks", api.Spawn{ID: "malformed", Spawn: launch.Spec{Script: "true", Autonomy: gates}})
+	resp := postTony(t, ts.URL+"/tasks", api.Spawn{Name: "malformed", Spawn: launch.Spec{Script: "true", Autonomy: gates}})
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "spawn.autonomy[0]") {
 		t.Fatalf("spawn = %s %s, want 400 naming the gate", resp.Status, strings.TrimSpace(string(raw)))
 	}
-	if _, ok, _ := srv.Store.Get(mirror.Ref("malformed")); ok {
-		t.Fatal("a refused spawn was mirrored anyway")
-	}
+	noTaskNamed(t, srv, "malformed")
 	// The same document over the running task's dial is refused the same way.
-	ok := postTony(t, ts.URL+"/tasks", api.Spawn{ID: "running", Spawn: launch.Spec{Script: "sleep 5", Environment: openNet, Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}})
-	ok.Body.Close()
-	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/tasks/running/autonomy",
+	running := spawned(t, postTony(t, ts.URL+"/tasks", api.Spawn{Name: "running", Spawn: launch.Spec{Script: "sleep 5", Environment: openNet, Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}})).ID
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/tasks/"+running+"/autonomy",
 		strings.NewReader(`{autonomy: [{name: shell, match: {system: commands, verb: run}, then: {ask: {need: 2}}}, {then: sometimes}], by: "user:walter@example.com"}`))
 	req.Header.Set("Content-Type", "application/tony")
 	req.Header.Set(api.PrincipalHeader, tester)
@@ -166,5 +165,20 @@ func TestASpawnWithAGateThatAsksNobodyIsRefused(t *testing.T) {
 	slid.Body.Close()
 	if slid.StatusCode != http.StatusBadRequest {
 		t.Fatalf("setting a malformed gating = %s, want 400", slid.Status)
+	}
+}
+
+// noTaskNamed fails if a task record stands whose id was minted from name: what a refused spawn,
+// whose id nobody was told, must not leave.
+func noTaskNamed(t *testing.T, srv *Server, name string) {
+	t.Helper()
+	ents, err := entity.ListAtErr(srv.Store, []string{entity.ViffRoot, mirror.System, mirror.InstanceKind}, 4, nil)
+	if err != nil {
+		t.Fatalf("listing task records: %v", err)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Ref.Name(), name+"-") {
+			t.Fatalf("a refused spawn was mirrored anyway, at %s", e.Ref)
+		}
 	}
 }

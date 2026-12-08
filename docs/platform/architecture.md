@@ -90,11 +90,11 @@ status, a preview of what the task said, the last tool output, the final `result
 `cursor` to resume from, and the `runner`. It writes one way only.
 It is an index, and it does not keep the transcript.
 
-A task that a rule starts has its firing in its id, so a rule that fires again starts a task
-with a new id. A task run by hand again under one id is a new run, and the instance holds the
-latest run. Each run also writes `mirror.task.run.<id>@<occurrence>`
-([tasks](../reference/tasks.md)). Ask the instance what the work is doing now. Ask the runs what
-happened before.
+A task id names one run. A task that a rule starts has its firing in its id, so a rule that
+fires again starts a task with a new id. A task run by hand is given an id minted from its name,
+and a caller cannot choose one. The run also writes
+`mirror.task.run.<id>@<occurrence>` ([tasks](../reference/tasks.md#one-id-one-run)). Ask the
+instance what the task is doing now. Ask a subject's flow for the tasks that ran about it before.
 
 **`viffd`** assembles the parts and serves HTTP. One engine runs the rules of every charter, on the root store. At
 start it reconciles the tasks a previous run left: it resumes some and orphans the others.

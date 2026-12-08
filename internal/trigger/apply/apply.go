@@ -839,15 +839,16 @@ func (ap *Applier) Spec(a action.Action, chain string, subj entity.Ref, b launch
 	//
 	// The lookup key a resumed task's hooks are found by when it ends (hooksOf).
 	spec.Chain = chain
-	// And WHICH RUN this is. The id names the work — chain plus subject, so a re-fire is
-	// idempotent — and nothing named the occurrence, so a second run overwrote the first
-	// record: staging held one that read `ended` fifty minutes before its `started`. The
-	// causing commit is in hand here and is what an operator is holding when they ask which
-	// run they are looking at. Engine-owned, and it rides to the record only — a DERIVE that
-	// referenced its cause is the cycle deriveMayReference exists to refuse.
+	// And WHICH COMMIT this run is about. A firing's task id names one run, the firing's
+	// (obligation.Record.TaskID); when an id named the work instead, a second run overwrote the
+	// first's record, and staging held one that read `ended` fifty minutes before its
+	// `started`. The causing commit is in hand here and is what an operator is holding when
+	// they ask which run they are looking at, and it addresses the run's own record.
+	// Engine-owned, and it rides to the record only — a DERIVE that referenced its cause is the
+	// cycle deriveMayReference exists to refuse.
 	spec.Occurrence = occurrence
-	// Keyed by the SUBJECT, not the matched entity, so a re-fire about the same subject is
-	// idempotent (and, under fan-out, each member gets its own deterministic id). The action
+	// A firing's task id is keyed by the SUBJECT, not the matched entity, so under fan-out each
+	// member gets its own, and by the firing, so a re-fire is another task. The action
 	// carries its own completion hooks (onX): they ride the spawned task's flowTask and
 	// fire when it reaches a terminal status. chain is this action's kpath, so a hook's own
 	// spawn — or a sequence's next element — gets a distinct, deterministic id.

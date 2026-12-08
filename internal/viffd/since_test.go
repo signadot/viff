@@ -84,9 +84,8 @@ func TestSinceMeansTheSameOnEveryRunner(t *testing.T) {
 		srv := serverWith(t, drive, entitytest.Store(t))
 		ts := httptest.NewServer(srv.Handler())
 		defer ts.Close()
-		spawn := postTony(t, ts.URL+"/tasks", map[string]any{"id": "p", "spawn": map[string]any{"script": "work", "environment": openEnv}})
-		spawn.Body.Close()
-		assertSince(t, ts.URL+"/tasks/p/events")
+		p := spawnOK(t, ts, map[string]any{"name": "p", "spawn": map[string]any{"script": "work", "environment": openEnv}})
+		assertSince(t, ts.URL+"/tasks/"+p+"/events")
 	})
 
 	t.Run("remote", func(t *testing.T) {
@@ -100,9 +99,8 @@ func TestSinceMeansTheSameOnEveryRunner(t *testing.T) {
 		if resp := postTony(t, ts.URL+"/runners", face.reg("remote")); resp.StatusCode != http.StatusCreated {
 			t.Fatalf("registering the runner = %s: %s", resp.Status, readBody(t, resp))
 		}
-		spawn := postTony(t, ts.URL+"/tasks", map[string]any{"id": "p", "spawn": map[string]any{"script": "work", "environment": openEnv}})
-		spawn.Body.Close()
-		assertSince(t, ts.URL+"/tasks/p/events")
+		p := spawnOK(t, ts, map[string]any{"name": "p", "spawn": map[string]any{"script": "work", "environment": openEnv}})
+		assertSince(t, ts.URL+"/tasks/"+p+"/events")
 	})
 }
 
@@ -247,11 +245,11 @@ func TestAFastTaskIsStillRecordedAsFinished(t *testing.T) {
 		srv := serverWith(t, drive, entitytest.Store(t))
 		ts := httptest.NewServer(srv.Handler())
 		defer ts.Close()
-		postTony(t, ts.URL+"/tasks", map[string]any{"id": "p", "spawn": map[string]any{"script": "true", "environment": openEnv}}).Body.Close()
+		p := spawnOK(t, ts, map[string]any{"name": "p", "spawn": map[string]any{"script": "true", "environment": openEnv}})
 
 		var last string
 		for range 6000 { // over the wire, the mirror of a long run takes its time
-			e, _, _ := srv.Store.Get(mirror.Ref("p"))
+			e, _, _ := srv.Store.Get(mirror.Ref(p))
 			last = entity.Str(e.Payload, "status")
 			if task.Status(last).Terminal() {
 				break

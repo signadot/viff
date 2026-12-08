@@ -39,16 +39,16 @@ func TestAGateNamingPrincipalAsksWhoeverRanTheTask(t *testing.T) {
 	defer ts.Close()
 	gates := shellGate(0, nil)
 	gates[0].Then.Ask.Answerers = []string{task.PrincipalAnswerer}
-	resp := postTony(t, ts.URL+"/tasks", api.Spawn{ID: "mine", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: gates}})
+	resp := postTony(t, ts.URL+"/tasks", api.Spawn{Name: "mine", Spawn: launch.Spec{Script: "true", Environment: stepEnv, Autonomy: gates}})
 	if resp.StatusCode >= 300 {
 		t.Fatalf("spawn = %s: %s", resp.Status, bodyOf(t, resp))
 	}
-	resp.Body.Close()
+	mine := spawned(t, resp).ID
 	me := "user:" + tester
-	if got := waitingOn(t, srv, waitQuestion(t, srv, "mine")); !slices.Equal(got, []string{me}) {
+	if got := waitingOn(t, srv, waitQuestion(t, srv, mine)); !slices.Equal(got, []string{me}) {
 		t.Fatalf("the gate waits on %v, want %s alone", got, me)
 	}
-	if e, _, _ := srv.Store.Get(mirror.Ref("mine")); entity.Str(e.Payload, "actsFor") != me {
+	if e, _, _ := srv.Store.Get(mirror.Ref(mine)); entity.Str(e.Payload, "actsFor") != me {
 		t.Errorf("the task's record says it acts for %q, want %s", entity.Str(e.Payload, "actsFor"), me)
 	}
 }
@@ -81,7 +81,7 @@ func TestAGateNamingPrincipalIsRefusedForNobody(t *testing.T) {
 	defer ts.Close()
 	gates := shellGate(0, nil)
 	gates[0].Then.Ask.Answerers = []string{task.PrincipalAnswerer}
-	b, err := codec.Marshal(api.Spawn{ID: "nobodys", Spawn: launch.Spec{Script: "true", Autonomy: gates}}, codec.Tony)
+	b, err := codec.Marshal(api.Spawn{Name: "nobodys", Spawn: launch.Spec{Script: "true", Autonomy: gates}}, codec.Tony)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAThresholdOverTooFewAnswerersIsRefused(t *testing.T) {
 	gates := shellGate(0, nil)
 	gates[0].Then.Ask.Need = 2
 	gates[0].Then.Ask.Answerers = []string{"user:ana@example.com"}
-	b, err := codec.Marshal(api.Spawn{ID: "unreachable", Spawn: launch.Spec{Script: "true", Autonomy: gates}}, codec.Tony)
+	b, err := codec.Marshal(api.Spawn{Name: "unreachable", Spawn: launch.Spec{Script: "true", Autonomy: gates}}, codec.Tony)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,20 +122,23 @@ func TestAVectorNamingPrincipalNeedsSomebodyToAsk(t *testing.T) {
 		return sendAs(t, http.MethodPut, ts.URL+"/tasks/"+id+"/autonomy", as, tokens[as],
 			`{autonomy: [{name: shell, match: {system: commands, verb: run}, then: {ask: {answerers: [$principal]}}}, {then: allow}]}`)
 	}
-	for _, c := range []struct{ as, id string }{{runnerID, "runners"}, {tester, "testers"}} {
-		b, _ := codec.Marshal(api.Spawn{ID: c.id, Spawn: launch.Spec{Script: "sleep 5", Environment: stepEnv, Autonomy: task.Autonomy{
+	ids := map[string]string{}
+	for _, c := range []struct{ as, name string }{{runnerID, "runners"}, {tester, "testers"}} {
+		b, _ := codec.Marshal(api.Spawn{Name: c.name, Spawn: launch.Spec{Script: "sleep 5", Environment: stepEnv, Autonomy: task.Autonomy{
 			{Match: &task.Match{System: "commands", Verb: "run"}, Then: task.Then{Mode: task.ThenAllow}}, {Then: task.Then{Mode: task.ThenAllow}}}}}, codec.Tony)
-		if resp := sendAs(t, http.MethodPost, ts.URL+"/tasks", c.as, tokens[c.as], string(b)); resp.StatusCode >= 300 {
-			t.Fatalf("spawn %s: %s: %s", c.id, resp.Status, bodyOf(t, resp))
+		resp := sendAs(t, http.MethodPost, ts.URL+"/tasks", c.as, tokens[c.as], string(b))
+		if resp.StatusCode >= 300 {
+			t.Fatalf("spawn %s: %s: %s", c.name, resp.Status, bodyOf(t, resp))
 		}
-		waitField(t, srv, mirror.Ref(c.id), "status")
+		ids[c.as] = spawned(t, resp).ID
+		waitField(t, srv, mirror.Ref(ids[c.as]), "status")
 	}
-	if resp := slide(runnerID, "runners"); resp.StatusCode != http.StatusBadRequest {
+	if resp := slide(runnerID, ids[runnerID]); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("$principal onto a runner's run: %s %s, want 400", resp.Status, bodyOf(t, resp))
 	} else if msg := bodyOf(t, resp); !strings.Contains(msg, "acts for nobody") {
 		t.Errorf("$principal onto a runner's run: refused for another reason: %s", msg)
 	}
-	if resp := slide(tester, "testers"); resp.StatusCode != http.StatusNoContent {
+	if resp := slide(tester, ids[tester]); resp.StatusCode != http.StatusNoContent {
 		t.Errorf("$principal onto the tester's run: %s %s, want 204", resp.Status, bodyOf(t, resp))
 	}
 }
