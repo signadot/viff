@@ -431,8 +431,8 @@ func TestAReadsArgumentsAreNotOfItsStep(t *testing.T) {
 // to a runner reading a fake Linear, pages from past the comment `after` names, `limit` of them.
 func TestAReadsToolSendsItsArgumentsToTheRunner(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var nodes []string
-		for k := range 6 {
+		var nodes []string // newest first, as Linear lists them
+		for k := 5; k >= 0; k-- {
 			nodes = append(nodes, fmt.Sprintf(`{"id":"c%d","createdAt":"2026-10-21T10:0%d:00.000Z","body":"b%d","user":null,"parent":null}`, k, k, k))
 		}
 		fmt.Fprintf(w, `{"data":{"issue":{"identifier":"ENG-7","title":"t","url":"u","state":{"name":"Todo","type":"unstarted"},"labels":{"nodes":[]},
