@@ -188,3 +188,152 @@ func TestALinearHintLinearRefusesIsWalkedPast(t *testing.T) {
 		})
 	}
 }
+
+// eng1389 is ENG-1389's comments as Linear listed them, newest first: most written by an
+// integration in bursts, so groups of 6, 3, 3, 3, 2 and 2 share one createdAt to the second, and
+// within a group Linear listed them by id descending (observed, not documented: the read must not
+// rely on it).
+var eng1389 = [][2]string{
+	{"2026-12-03T14:24:48.000Z", "35e58246"}, {"2026-12-03T14:24:46.000Z", "e52b143e"},
+	{"2026-12-03T14:24:45.000Z", "3f12f5e3"}, {"2026-12-03T14:24:45.000Z", "38b55cc7"},
+	{"2026-12-03T14:24:44.000Z", "edb2067a"}, {"2026-12-03T14:24:44.000Z", "93a92a0c"}, {"2026-12-03T14:24:44.000Z", "156af4e1"},
+	{"2026-12-03T14:24:43.000Z", "2d5d7fea"}, {"2026-12-03T14:24:43.000Z", "19889858"}, {"2026-12-03T14:24:43.000Z", "029bd0ce"},
+	{"2026-12-03T14:24:42.000Z", "3d2022e3"},
+	{"2026-12-03T14:24:41.000Z", "58d8b660"}, {"2026-12-03T14:24:41.000Z", "496bb6db"},
+	{"2026-12-03T14:24:40.000Z", "78177ba7"},
+	{"2026-11-27T16:03:48.000Z", "ceb5884f"}, {"2026-11-27T16:03:46.000Z", "9b1d2f30"},
+	{"2026-11-27T16:03:45.000Z", "c79b7ffa"}, {"2026-11-27T16:03:42.000Z", "49e394c2"},
+	{"2026-11-27T16:03:41.000Z", "b1c0b167"}, {"2026-11-27T16:03:41.000Z", "9a379e38"}, {"2026-11-27T16:03:41.000Z", "9797bd38"},
+	{"2026-11-27T16:03:39.000Z", "e68c6d08"}, {"2026-11-27T16:03:39.000Z", "cf0ea3a0"}, {"2026-11-27T16:03:39.000Z", "6c93f360"},
+	{"2026-11-27T16:03:39.000Z", "4ec9769f"}, {"2026-11-27T16:03:39.000Z", "400b4fa4"}, {"2026-11-27T16:03:39.000Z", "10be15c1"},
+	{"2026-11-27T16:03:38.000Z", "58e72d10"}, {"2026-11-27T16:03:21.196Z", "d4d2c010"},
+}
+
+// tiedIssue is a Linear API holding ENG-1389 with eng1389's comments, listed newest first, per
+// to a page, by cursors that name the place the page starts at.
+func tiedIssue(t *testing.T, per int, body string) *httptest.Server {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		after, _ := in.Variables["after"].(string)
+		from := 0
+		if after != "" {
+			_, _ = fmt.Sscanf(after, "p%d", &from)
+		}
+		to := min(len(eng1389), from+per)
+		var nodes []string
+		for _, c := range eng1389[from:to] {
+			nodes = append(nodes, fmt.Sprintf(`{"id":%q,"createdAt":%q,"body":%q,"user":null,"botActor":{"name":"GitHub","type":"integration"},"parent":null}`, c[1], c[0], body))
+		}
+		fmt.Fprintf(w, `{"data":{"issue":{"identifier":"ENG-1389","title":"tied","url":"u","description":"d","state":{"name":"Todo","type":"unstarted"},"labels":{"nodes":[]},
+			"comments":{"pageInfo":{"hasNextPage":%v,"endCursor":"p%d"},"nodes":[%s]}}}}`, to < len(eng1389), to, strings.Join(nodes, ","))
+	}))
+	t.Cleanup(api.Close)
+	return api
+}
+
+// COMMENTS THAT SHARE A SECOND ARE READ IN ONE ORDER, every one once (live, ENG-1389): the walk of
+// every page sorted by createdAt kept Linear's order inside a tie and reversed it across them, a
+// page read on from the task's hints took Linear's listing as it is, and a walk from page to page
+// lost up to five comments and read one twice. The order is now the reverse of Linear's listing
+// everywhere. Walked from the overview's own calls and each page's `after`, at limit 3, 4 and a
+// small budget, with the task's hints kept between calls and with a fresh task each call, on one
+// page of comments and on pages of 4 that cut through the ties, every id is read once, in that
+// order; and a page past an id in the middle of a tie group begins at the one Linear lists just
+// before it.
+func TestCommentsThatShareASecondAreReadInOneOrder(t *testing.T) {
+	var want []string
+	for k := len(eng1389) - 1; k >= 0; k-- {
+		want = append(want, eng1389[k][1])
+	}
+	held := regexp.MustCompile(`\(comment ([0-9a-f]{8})\): b`)
+	readAll := regexp.MustCompile(`read them all in order with part: comments`)
+	readOn := regexp.MustCompile(`read on with part: comments, after: ([0-9a-f]{8})`)
+	for _, per := range []int{100, 4} {
+		for _, c := range []struct {
+			name   string
+			limit  string
+			budget int
+			body   string
+			warm   bool
+		}{
+			{"limit 3, hints kept", "3", 32 << 10, "b", true},
+			{"limit 3, a fresh task each call", "3", 32 << 10, "b", false},
+			{"limit 4, hints kept", "4", 32 << 10, "b", true},
+			{"limit 4, a fresh task each call", "4", 32 << 10, "b", false},
+			{"a small budget, hints kept", "", 8 << 10, "b" + strings.Repeat("x", 1500), true},
+			{"a small budget, a fresh task each call", "", 8 << 10, "b" + strings.Repeat("x", 1500), false},
+		} {
+			api := tiedIssue(t, per, c.body)
+			s := &Server{Log: io.Discard, Services: Services{LinearAuth: Holds("lin_api_x"), LinearAPI: api.URL}, Ceilings: performs("linear-issue")}
+			hints := newReadHints()
+			read := func(fields map[string]string) string {
+				if !c.warm {
+					hints = newReadHints()
+				}
+				tk := Task{ID: "l1", Workspace: &workspace.Workspace{}, Launch: within(nil, "linear-issue"), ResultBudget: c.budget, hints: hints}
+				fields["issue"] = "ENG-1389"
+				rep := s.answer(tk, frame(t, Request{Op: OpLinearIssueRead, Fields: fields}))
+				if !rep.OK {
+					t.Fatalf("pages of %d, %s, %v: %+v", per, c.name, fields, rep)
+				}
+				return rep.Out
+			}
+			overview := read(map[string]string{})
+			if per == 100 && c.limit != "" && !strings.Contains(overview, "(comment 35e58246): b") {
+				t.Errorf("pages of %d, %s: the overview holds the newest: %.400s", per, c.name, overview)
+			}
+			// An overview that holds them all holds them in the one order; one that does not names
+			// the part that reads them all, which the walk follows.
+			if !readAll.MatchString(overview) {
+				var all []string
+				for _, m := range held.FindAllStringSubmatch(overview, -1) {
+					all = append(all, m[1])
+				}
+				if strings.Join(all, " ") != strings.Join(want, " ") {
+					t.Errorf("pages of %d, %s: the overview names no part and holds\n %v", per, c.name, all)
+				}
+			}
+			fields := map[string]string{"part": "comments"}
+			var got []string
+			for range 40 {
+				if c.limit != "" {
+					fields["limit"] = c.limit
+				}
+				out := read(fields)
+				for _, m := range held.FindAllStringSubmatch(out, -1) {
+					got = append(got, m[1])
+				}
+				m := readOn.FindStringSubmatch(out)
+				if m == nil {
+					if !strings.Contains(out, "that is the last of them") && !strings.Contains(out, "that was the last of them") {
+						t.Errorf("pages of %d, %s: the walk ends with no way on: %s", per, c.name, out[max(0, len(out)-300):])
+					}
+					break
+				}
+				fields = map[string]string{"part": "comments", "after": m[1]}
+			}
+			if strings.Join(got, " ") != strings.Join(want, " ") {
+				t.Errorf("pages of %d, %s: the walk read\n %v\nwant each once in Linear's listing reversed\n %v", per, c.name, got, want)
+			}
+		}
+		// Past an id in the middle of a tie group: 4ec9769f, which Linear lists after 6c93f360,
+		// cf0ea3a0 and e68c6d08, all made at 16:03:39, so those are the three after it. With
+		// hints warm (after the overview read the pages) and cold.
+		api := tiedIssue(t, per, "b")
+		s := &Server{Log: io.Discard, Services: Services{LinearAuth: Holds("lin_api_x"), LinearAPI: api.URL}, Ceilings: performs("linear-issue")}
+		for _, hints := range []*readHints{newReadHints(), nil} {
+			tk := Task{ID: "l1", Workspace: &workspace.Workspace{}, Launch: within(nil, "linear-issue"), ResultBudget: 32 << 10, hints: hints}
+			if hints != nil {
+				s.answer(tk, frame(t, Request{Op: OpLinearIssueRead, Fields: map[string]string{"issue": "ENG-1389"}}))
+			}
+			rep := s.answer(tk, frame(t, Request{Op: OpLinearIssueRead, Fields: map[string]string{"issue": "ENG-1389", "part": "comments", "after": "4ec9769f", "limit": "3"}}))
+			if !rep.OK || !strings.Contains(rep.Out, "from past comment 4ec9769f: 3 here, comment 6c93f360 to comment e68c6d08\n") ||
+				!regexp.MustCompile(`(?s)comment 6c93f360\): b\n.*comment cf0ea3a0\): b\n.*comment e68c6d08\): b\n`).MatchString(rep.Out) {
+				t.Errorf("pages of %d, hints %v: past 4ec9769f: %+v", per, hints != nil, rep)
+			}
+		}
+	}
+}

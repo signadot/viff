@@ -32,7 +32,7 @@ type Issue struct {
 	CreatedAt  string
 	UpdatedAt  string
 	// Description and Comments are what ReadIssue reads and ListIssues does not: every comment
-	// of the issue, oldest first.
+	// of the issue, oldest first, which is the reverse of Linear's newest-first listing.
 	Description string
 	Comments    []IssueComment
 	// CommentPages is how Linear paged the comments ReadIssue read, in its order: the cursor
@@ -189,11 +189,13 @@ func (r read) issue() Issue {
 	return i
 }
 
-// oldestFirst sorts comments by when they were made. Linear's timestamps are RFC 3339 in UTC,
-// which sort as text. The order Linear lists a connection in is its own to choose, so the order
-// a task reads is made here.
+// oldestFirst puts comments, as Linear listed them newest first, oldest first: the exact reverse
+// of the listing, by its positions. It is not sorted by createdAt: comments an integration writes
+// in a burst share a second (ENG-1389), and their order among themselves is Linear's listing's,
+// which a page read on from a cursor (ReadIssueFrom) sees too. So the walk, a page read from a
+// cursor, and every count and window made from either agree on one order.
 func oldestFirst(cs []IssueComment) {
-	slices.SortStableFunc(cs, func(a, b IssueComment) int { return strings.Compare(a.At, b.At) })
+	slices.Reverse(cs)
 }
 
 // issueFields is what both reads ask of an issue; ReadIssue asks for its words beside them.
@@ -207,8 +209,8 @@ const issueFields = `identifier title url priorityLabel createdAt updatedAt
 const CommentsMost = 100
 
 // ReadIssue reads an issue a person names (`ENG-42`), with its description and every one of its
-// comments, oldest first, with their ids and the comment each replies to, as the credential
-// auth. An issue the credential cannot see is refused by name.
+// comments, oldest first (the reverse of Linear's listing, oldestFirst), with their ids and the
+// comment each replies to, as the credential auth. An issue the credential cannot see is refused by name.
 func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifier string) (Issue, error) {
 	a := newAPI(auth, base, hc)
 	identifier = strings.TrimSpace(identifier)

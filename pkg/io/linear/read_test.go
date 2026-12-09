@@ -167,9 +167,9 @@ func TestABotsCommentAndIssueNameTheBot(t *testing.T) {
 		}
 		return `{"data":{"issue":{"identifier":"ENG-1389","title":"CVEs","creator":null,"botActor":{"name":null,"type":"workflow"},
 			"comments":{"pageInfo":{"hasNextPage":false},"nodes":[
-			{"id":"c1","createdAt":"2026-10-21T10:00:00.000Z","body":"scan","user":null,"botActor":{"name":"Docker Scout","type":"integration"}},
+			{"id":"c3","createdAt":"2026-10-21T12:00:00.000Z","body":"?","user":null,"botActor":null},
 			{"id":"c2","createdAt":"2026-10-21T11:00:00.000Z","body":"ok","user":{"name":"Zed Z","displayName":"zed"},"botActor":null},
-			{"id":"c3","createdAt":"2026-10-21T12:00:00.000Z","body":"?","user":null,"botActor":null}]}}}}`
+			{"id":"c1","createdAt":"2026-10-21T10:00:00.000Z","body":"scan","user":null,"botActor":{"name":"Docker Scout","type":"integration"}}]}}}}`
 	})
 	i, err := ReadIssue(context.Background(), "k", srv.URL, nil, "ENG-1389")
 	if err != nil {

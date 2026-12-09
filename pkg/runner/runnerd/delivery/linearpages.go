@@ -14,11 +14,14 @@ import (
 // so a page cannot be found by them as GitHub's is; and a page of `part: comments` past an id
 // was made from a walk of every comment page. A task's hints (readHints) remember, for each
 // comment a read returned, the cursor its page was read from, and for each page the cursor of
-// the one Linear lists before it. Linear lists comments newest first, so those made after a
-// comment are on its page, before it, and on the pages before that: the read goes back from its
-// page towards the first until it holds enough. Every hint is checked: the comment must be on
-// the page read (or a neighbour), the page in the newest-first order, and each page reached must
-// end where the next one begins, so no comment made since falls between two of them. Where any
+// the one Linear lists before it. An issue's comments are in one order, the exact reverse of
+// Linear's listing (linear.ReadIssue), whatever their createdAt says: comments an integration
+// writes in a burst share a second, and their order among themselves is their places in the
+// listing. So those after a comment are those Linear lists before it: on its page, before it,
+// and on the pages before that, and the read goes back from its page towards the first until it
+// holds enough. Every hint is checked by places, never by timestamps, which a tie would pass:
+// the comment must be on the page read (or a neighbour), and each page reached must end where the
+// next one begins, so no comment made since falls between two of them. Where any
 // check fails the read walks every page, as it did. So does a hinted cursor Linear refuses (an
 // old cursor it no longer takes, a comment it no longer finds): a hint is a place to look first,
 // and Linear's refusal of it says nothing of the issue, which the walk answers for itself. A
@@ -41,16 +44,6 @@ func rememberLinear(h *readHints, identifier string, pages []linear.CommentPage,
 			h.put(linearKey(identifier, "before", pg.After), pages[k-1].After)
 		}
 	}
-}
-
-// newestFirst is whether comments, as Linear listed them, run from the newest.
-func newestFirst(cs []linear.IssueComment) bool {
-	for k := 1; k < len(cs); k++ {
-		if cs[k].At > cs[k-1].At {
-			return false
-		}
-	}
-	return true
 }
 
 // linearPageByHints is `part: comments` from past a.after, read from where the task's hints say
@@ -98,7 +91,7 @@ func linearPageByHints(ctx context.Context, auth, base string, hc *http.Client, 
 			h.put(linearKey(identifier, "before", pg.next), at)
 		}
 	}
-	if idx < 0 || !newestFirst(pg.i.Comments) {
+	if idx < 0 {
 		return "", false, nil
 	}
 	// Those made after it, oldest first: before it on its page, then each page before that.
@@ -117,7 +110,7 @@ func linearPageByHints(ctx context.Context, auth, base string, hc *http.Client, 
 		if err != nil {
 			return failedHint(err)
 		}
-		if prev.next != cur || !newestFirst(prev.i.Comments) {
+		if prev.next != cur {
 			// Comments made since moved the pages: what lies between them is not where it was.
 			return "", false, nil
 		}
