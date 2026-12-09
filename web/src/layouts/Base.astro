@@ -13,11 +13,11 @@ interface Props {
 }
 const {
   title,
-  description = "Viff is an open-source runtime that watches GitHub, Slack, Linear and more, and puts your agents to work: fixing failing checks, triaging issues, merging pull requests. You stay at the helm: let it run where you trust it, gate the rest.",
+  description = "Viff runs your coding agents across the tools your team already uses. Your rules decide what they do on their own; the rest waits for a named person, with proof of who approved it.",
   image = '/og.png',
   ogType = 'website',
 } = Astro.props;
-const fullTitle = title ? `${title} · viff` : 'viff · your SDLC, on rails';
+const fullTitle = title ? `${title} · viff` : 'viff · let your agents run, keep them accountable';
 
 // Absolute URLs (canonical + social need the full origin). Astro.site is set in astro.config.
 const site = Astro.site ?? new URL('https://viff.dev');
@@ -45,7 +45,7 @@ const ogImage = new URL(image, site).href;
   <meta property="og:image" content={ogImage} />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="viff · your SDLC, on rails" />
+  <meta property="og:image:alt" content="viff · let your agents run, keep them accountable" />
   <meta property="og:locale" content="en_US" />
 
   {/* Twitter */}
