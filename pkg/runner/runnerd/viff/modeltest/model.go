@@ -41,9 +41,11 @@ type ToolCall struct {
 // Request is what the driver asked: the conversation so far and the tools on offer.
 type Request struct {
 	// Provider is the wire the request came on, `openai`, `anthropic` or `bedrock`, and Key the
-	// key it was sent with (its header).
+	// key it was sent with (its header). Project is the Bedrock project a bedrock request named
+	// (anthropic-workspace-id), "" for none.
 	Provider string    `json:"-"`
 	Key      string    `json:"-"`
+	Project  string    `json:"-"`
 	Model    string    `json:"model"`
 	Messages []Message `json:"messages"`
 	Tools    []Tool    `json:"tools,omitempty"`
@@ -159,7 +161,7 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		// Bedrock's wire is Messages too, with its key as a bearer token.
 		if key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-			req.Provider, req.Key = "bedrock", key
+			req.Provider, req.Key, req.Project = "bedrock", key, r.Header.Get("anthropic-workspace-id")
 		}
 	default:
 		http.NotFound(w, r)

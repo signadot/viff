@@ -32,7 +32,8 @@ const SettingProvider = "provider"
 // it is not the provider's own endpoint, its base URL. They are the names the providers' own tools
 // read, and the ones codex (codex.EnvAPIKey) and claude (claude.EnvAPIKey) are given, so one key
 // in a runner's environment serves every agent it runs on that provider. Bedrock's are the names
-// the AWS SDKs and Anthropic's SDK read: a Bedrock API key, and Bedrock's Messages endpoint.
+// the AWS SDKs and Anthropic's SDK read: a Bedrock API key, and Bedrock's Messages endpoint; and,
+// beside them, the Bedrock project its calls run in (EnvBedrockProject).
 const (
 	EnvAnthropicKey     = "ANTHROPIC_API_KEY"
 	EnvAnthropicBaseURL = "ANTHROPIC_BASE_URL"
@@ -40,15 +41,19 @@ const (
 	EnvOpenAIBaseURL    = "OPENAI_BASE_URL"
 	EnvBedrockKey       = "AWS_BEARER_TOKEN_BEDROCK"
 	EnvBedrockBaseURL   = "ANTHROPIC_BEDROCK_MANTLE_BASE_URL"
+	// EnvBedrockProject is the Bedrock project the agent's calls on Bedrock run in, its id
+	// (proj_…), in the base URL's region; unset, the region's default project.
+	EnvBedrockProject = "ANTHROPIC_BEDROCK_MANTLE_PROJECT"
 )
 
 // Envs is every variable Key reads.
-var Envs = []string{EnvAnthropicKey, EnvAnthropicBaseURL, EnvOpenAIKey, EnvOpenAIBaseURL, EnvBedrockKey, EnvBedrockBaseURL}
+var Envs = []string{EnvAnthropicKey, EnvAnthropicBaseURL, EnvOpenAIKey, EnvOpenAIBaseURL, EnvBedrockKey, EnvBedrockBaseURL, EnvBedrockProject}
 
 // Endpoint is one provider's credential: its key, and its base URL, "" for the provider's own
-// (BaseURL).
+// (BaseURL). Project is bedrock's alone: the Bedrock project its calls run in, "" for the
+// region's default.
 type Endpoint struct {
-	APIKey, BaseURL string
+	APIKey, BaseURL, Project string
 }
 
 // Creds is what the viff agent calls its model with: an endpoint per provider, any of them
@@ -66,7 +71,7 @@ func KeyFrom(getenv func(string) string) Creds {
 	return Creds{
 		Anthropic: Endpoint{APIKey: getenv(EnvAnthropicKey), BaseURL: getenv(EnvAnthropicBaseURL)},
 		OpenAI:    Endpoint{APIKey: getenv(EnvOpenAIKey), BaseURL: getenv(EnvOpenAIBaseURL)},
-		Bedrock:   Endpoint{APIKey: getenv(EnvBedrockKey), BaseURL: getenv(EnvBedrockBaseURL)},
+		Bedrock:   Endpoint{APIKey: getenv(EnvBedrockKey), BaseURL: getenv(EnvBedrockBaseURL), Project: getenv(EnvBedrockProject)},
 	}
 }
 

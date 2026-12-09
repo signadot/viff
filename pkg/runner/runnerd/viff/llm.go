@@ -114,7 +114,7 @@ func clientFor(provider string, e Endpoint, model string) (completer, error) {
 	case ProviderAnthropic:
 		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: keyed(e.APIKey)}, nil
 	case ProviderBedrock:
-		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: bearer(e.APIKey)}, nil
+		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: bedrockAuth(e.APIKey, e.Project)}, nil
 	}
 	return &openaiClient{url: base + "/chat/completions", key: e.APIKey, model: model, http: hc}, nil
 }

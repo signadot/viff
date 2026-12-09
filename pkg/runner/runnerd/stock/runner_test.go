@@ -173,6 +173,8 @@ func anAgentLaunchRunsTheViffAgent(t *testing.T, provider string) {
 			return "k"
 		case viff.EnvAnthropicBaseURL, viff.EnvOpenAIBaseURL, viff.EnvBedrockBaseURL:
 			return model.URL
+		case viff.EnvBedrockProject:
+			return "proj_t"
 		}
 		return ""
 	}))
@@ -192,6 +194,10 @@ func anAgentLaunchRunsTheViffAgent(t *testing.T, provider string) {
 	}
 	if seen[0].Key != "k" {
 		t.Errorf("the model was called with key %q, want the runner's", seen[0].Key)
+	}
+	// The runner's Bedrock project is bedrock's: its calls run in it, and no other provider's do.
+	if want := map[bool]string{true: "proj_t"}[provider == viff.ProviderBedrock]; seen[0].Project != want {
+		t.Errorf("the model was called in project %q, want %q", seen[0].Project, want)
 	}
 	// What it ran with is the record's to say: the launch's model, and the configured one where
 	// the launch named none.

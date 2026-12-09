@@ -45,3 +45,43 @@ func TestBedrockIsMessagesWithABearerKey(t *testing.T) {
 		t.Error("bedrock with no key: built")
 	}
 }
+
+// A BEDROCK CALL RUNS IN THE PROJECT ITS ENDPOINT NAMES, by its id in anthropic-workspace-id, and
+// with none named it names none: Bedrock runs it in the region's default project.
+func TestABedrockCallNamesItsProject(t *testing.T) {
+	for _, project := range []string{"proj_abc123", ""} {
+		e := &endpoint{status: 200, answers: []string{`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`}}
+		c, err := clientFor(ProviderBedrock, Endpoint{APIKey: "bk", BaseURL: serveEndpoint(t, e), Project: project}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.complete(context.Background(), []chatMessage{{Role: "user", Content: "go"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		req := e.got[0]
+		if got := req.Header.Get("anthropic-workspace-id"); got != project {
+			t.Errorf("project %q: the call names %q", project, got)
+		}
+		if _, named := req.Header["Anthropic-Workspace-Id"]; project == "" && named {
+			t.Error("no project: the call names one, empty")
+		}
+		if req.Header.Get("Authorization") != "Bearer bk" {
+			t.Errorf("project %q: Authorization %q", project, req.Header.Get("Authorization"))
+		}
+	}
+}
+
+// The anthropic provider names no project, whatever its endpoint holds: projects are Bedrock's.
+func TestAnthropicNamesNoProject(t *testing.T) {
+	e := &endpoint{status: 200, answers: []string{`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`}}
+	c, err := clientFor(ProviderAnthropic, Endpoint{APIKey: "ak", BaseURL: serveEndpoint(t, e), Project: "proj_abc123"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.complete(context.Background(), []chatMessage{{Role: "user", Content: "go"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.got[0].Header.Get("anthropic-workspace-id"); got != "" {
+		t.Errorf("anthropic names project %q", got)
+	}
+}

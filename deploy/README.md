@@ -865,7 +865,11 @@ made for an IAM identity that may only call Bedrock, and its endpoint is `us-eas
 (`anthropic.claude-sonnet-5`). A base URL (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) points a provider
 at a gateway or a compatible endpoint instead; the runner lets each task reach the host it names. What a run may spend is the key's:
 give the deployment a key of its own, in an Anthropic workspace or an OpenAI project with a spend
-limit, rather than one it shares.
+limit, rather than one it shares. On Bedrock the same is a Bedrock project: create one for the
+deployment in the endpoint's region, name it in `ANTHROPIC_BEDROCK_MANTLE_PROJECT` (its id,
+`proj_…`), and give the key's IAM identity `bedrock-mantle:CreateInference` on that project's ARN
+alone. Bedrock's metrics then show the deployment's usage by project, and a call naming no
+project, or another, is refused.
 
 `llmProvider` and `llmModel` are set as explicit env vars, which also means they win over a value
 in the Secret — model choice is deployment config and belongs in the open, not in a store entry.

@@ -440,8 +440,9 @@ record.
 the `viff` agent reads its model and credentials from the config and the environment of the
 server. Setting it for a `task run` *client* does nothing. The variables `VIFF_LLM_PROVIDER`,
 `VIFF_LLM_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
-`AWS_BEARER_TOKEN_BEDROCK` and `ANTHROPIC_BEDROCK_MANTLE_BASE_URL` override the file (`bedrock` is
-Claude on Amazon Bedrock, with a Bedrock API key). With keys for several providers, `provider` says which one a launch naming none
+`AWS_BEARER_TOKEN_BEDROCK`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL` and `ANTHROPIC_BEDROCK_MANTLE_PROJECT`
+override the file (`bedrock` is Claude on Amazon Bedrock, with a Bedrock API key, in the Bedrock
+project `bedrock.project` names, or the region's default). With keys for several providers, `provider` says which one a launch naming none
 calls; with one, it is that one.
 
 The precedence for any value, from low to high, is
@@ -466,7 +467,7 @@ Every key, and the variable that sets it:
 | `compactionCutoff` | `VIFF_COMPACTION_CUTOFF` | `viff up` | how long the store `up` starts keeps every patch ([the store](#the-store)); `--compaction-cutoff` overrides it. `1d` by default |
 | `tripDuration` | | `viff up` | how long a firing waits when the [cycle throttle](../cycle-throttle.md) trips. A duration, `1s` by default; `0` refuses the firing |
 | `shellEnv` | | `viff up` | the variables a local task's shell passes through from the server's environment. Everything else is unset |
-| `llm: {provider, model, anthropic: {apiKey, baseURL}, openai: {apiKey, baseURL}, bedrock: {apiKey, baseURL}}` | `VIFF_LLM_PROVIDER`, `VIFF_LLM_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AWS_BEARER_TOKEN_BEDROCK`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL` | `viff up` | the provider, model and credentials the `viff` agent uses |
+| `llm: {provider, model, anthropic: {apiKey, baseURL}, openai: {apiKey, baseURL}, bedrock: {apiKey, baseURL, project}}` | `VIFF_LLM_PROVIDER`, `VIFF_LLM_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `AWS_BEARER_TOKEN_BEDROCK`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL`, `ANTHROPIC_BEDROCK_MANTLE_PROJECT` | `viff up` | the provider, model and credentials the `viff` agent uses |
 
 `viff account login` keeps its tokens in `viff-tokens.tony`, beside the per-user config, or beside
 the file `VIFF_CONFIG` names. Only its owner can read it.

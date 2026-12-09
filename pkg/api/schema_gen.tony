@@ -649,6 +649,7 @@ context:
 define:
   apiKey: .[string]
   baseURL: .[string]
+  project: .[string]
 signature:
   name: viff-llm-endpoint
 ---

@@ -247,7 +247,7 @@ func withLayers(t *testing.T, systemBase, xdgDir string) {
 		EnvConfigPath, "VIFF_ADDR", "VIFF_USER",
 		"VIFF_FORMAT", "VIFF_OUTPUT_FORMAT", "VIFF_WIRE_FORMAT",
 		"VIFF_LLM_PROVIDER", "VIFF_LLM_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL",
-		"AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
+		"AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_PROJECT",
 	} {
 		t.Setenv(k, "")
 	}
@@ -331,7 +331,7 @@ func TestTheModelFromTheEnvironment(t *testing.T) {
 // providers are.
 func TestBedrockIsConfiguredByItsKey(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "viff.tony")
-	write(t, p, `llm: { provider: bedrock, bedrock: { apiKey: file-key } }`+"\n")
+	write(t, p, `llm: { provider: bedrock, bedrock: { apiKey: file-key, project: proj_file } }`+"\n")
 	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
 	t.Setenv(EnvConfigPath, p)
 	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "bk")
@@ -340,11 +340,16 @@ func TestBedrockIsConfiguredByItsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (LLMConfig{Provider: "bedrock", Bedrock: LLMEndpoint{APIKey: "bk", BaseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic"}}); c.LLM != want {
+	if want := (LLMConfig{Provider: "bedrock", Bedrock: LLMEndpoint{APIKey: "bk", BaseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", Project: "proj_file"}}); c.LLM != want {
 		t.Errorf("llm = %+v, want %+v", c.LLM, want)
 	}
-	if st := c.LLM.Status(); !st.Available || st.Bedrock == nil || st.Bedrock.APIKey != "set" {
+	if st := c.LLM.Status(); !st.Available || st.Bedrock == nil || st.Bedrock.APIKey != "set" || st.Bedrock.Project != "proj_file" {
 		t.Errorf("status = %+v", st)
+	}
+	// The project's variable overrides the file's, as the key's does.
+	t.Setenv("ANTHROPIC_BEDROCK_MANTLE_PROJECT", "proj_env")
+	if c, err = Load(); err != nil || c.LLM.Bedrock.Project != "proj_env" {
+		t.Errorf("project = %q (%v), want the variable's", c.LLM.Bedrock.Project, err)
 	}
 }
 

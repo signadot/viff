@@ -25,7 +25,18 @@ func keyed(key string) func(*http.Request) {
 	return func(req *http.Request) { req.Header.Set("x-api-key", key) }
 }
 
-// bearer is how the bedrock client authenticates a call: with a Bedrock API key.
-func bearer(key string) func(*http.Request) {
-	return func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+key) }
+// bedrockAuth is how the bedrock client authenticates a call: with a Bedrock API key as a bearer
+// token and, where one is given, the Bedrock project the call runs in (headerBedrockProject). A
+// project lets Bedrock account the agent's calls apart, and an IAM policy limit its key to them.
+func bedrockAuth(key, project string) func(*http.Request) {
+	return func(req *http.Request) {
+		req.Header.Set("Authorization", "Bearer "+key)
+		if project != "" {
+			req.Header.Set(headerBedrockProject, project)
+		}
+	}
 }
+
+// headerBedrockProject names the Bedrock project a Messages call runs in, by its id: Bedrock's
+// projects are Anthropic's workspaces on its Messages endpoint.
+const headerBedrockProject = "anthropic-workspace-id"

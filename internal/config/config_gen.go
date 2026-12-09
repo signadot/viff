@@ -1772,6 +1772,11 @@ func (s *LLMEndpoint) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["baseURL"] = ir.FromString(string(s.BaseURL))
 	}
 
+	// Field: Project
+	if s.Project != "" {
+		irMap["project"] = ir.FromString(string(s.Project))
+	}
+
 	return ir.FromMap(irMap), nil
 }
 
@@ -1817,6 +1822,12 @@ func (s *LLMEndpoint) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error
 				return fmt.Errorf("field %q: expected string, got %v", "baseURL", fieldNodeUnwrapped.Type)
 			}
 			s.BaseURL = string(fieldNodeUnwrapped.String)
+		case "project":
+			// Field: Project
+			if fieldNodeUnwrapped.Type != ir.StringType {
+				return fmt.Errorf("field %q: expected string, got %v", "project", fieldNodeUnwrapped.Type)
+			}
+			s.Project = string(fieldNodeUnwrapped.String)
 		default:
 			if gomap.IsStrict(opts...) {
 				return fmt.Errorf("unknown field %q for LLMEndpoint", fieldName.String)

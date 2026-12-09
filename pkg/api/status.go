@@ -144,12 +144,14 @@ type LLM struct {
 	Bedrock   *LLMEndpoint `tony:"field=bedrock,omitzero"`
 }
 
-// LLMEndpoint is one provider's endpoint, its key masked.
+// LLMEndpoint is one provider's endpoint, its key masked. Project is bedrock's alone: the Bedrock
+// project its calls run in.
 //
 //tony:schemagen=viff-llm-endpoint,notag
 type LLMEndpoint struct {
 	APIKey  string `tony:"field=apiKey,omitzero"`
 	BaseURL string `tony:"field=baseURL,omitzero"`
+	Project string `tony:"field=project,omitzero"`
 }
 
 // Issuer is this viff instance as an issuer: the url every token it signs names as `iss`, and where its

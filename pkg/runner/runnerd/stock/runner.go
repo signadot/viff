@@ -37,6 +37,7 @@ type Secrets struct {
 	OpenAIBaseURL    string `tony:"field=openaiBaseUrl,omitzero"`
 	BedrockKey       string `tony:"field=bedrockKey,omitzero"`
 	BedrockBaseURL   string `tony:"field=bedrockBaseUrl,omitzero"`
+	BedrockProject   string `tony:"field=bedrockProject,omitzero"`
 	// CodexKey is the OpenAI API key, read from the runner's environment (codex.Key) where it
 	// runs codex, and written by the task process as codex's login.
 	CodexKey string `tony:"field=codexKey,omitzero"`
@@ -68,7 +69,7 @@ func (s Secrets) Model() viff.Creds {
 	return viff.Creds{
 		Anthropic: viff.Endpoint{APIKey: s.AnthropicKey, BaseURL: s.AnthropicBaseURL},
 		OpenAI:    viff.Endpoint{APIKey: s.OpenAIKey, BaseURL: s.OpenAIBaseURL},
-		Bedrock:   viff.Endpoint{APIKey: s.BedrockKey, BaseURL: s.BedrockBaseURL},
+		Bedrock:   viff.Endpoint{APIKey: s.BedrockKey, BaseURL: s.BedrockBaseURL, Project: s.BedrockProject},
 	}
 }
 
@@ -76,7 +77,7 @@ func (s Secrets) Model() viff.Creds {
 func (s Secrets) WithModel(c viff.Creds) Secrets {
 	s.AnthropicKey, s.AnthropicBaseURL = c.Anthropic.APIKey, c.Anthropic.BaseURL
 	s.OpenAIKey, s.OpenAIBaseURL = c.OpenAI.APIKey, c.OpenAI.BaseURL
-	s.BedrockKey, s.BedrockBaseURL = c.Bedrock.APIKey, c.Bedrock.BaseURL
+	s.BedrockKey, s.BedrockBaseURL, s.BedrockProject = c.Bedrock.APIKey, c.Bedrock.BaseURL, c.Bedrock.Project
 	return s
 }
 

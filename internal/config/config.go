@@ -560,17 +560,21 @@ type LLMConfig struct {
 	// OpenAI is the openai provider's, or an OpenAI-compatible endpoint's. Env: OPENAI_API_KEY,
 	// OPENAI_BASE_URL.
 	OpenAI LLMEndpoint `tony:"field=openai,omitzero"`
-	// Bedrock is Claude on Amazon Bedrock, with a Bedrock API key, at its Messages endpoint. Env:
-	// AWS_BEARER_TOKEN_BEDROCK, ANTHROPIC_BEDROCK_MANTLE_BASE_URL.
+	// Bedrock is Claude on Amazon Bedrock, with a Bedrock API key, at its Messages endpoint, in a
+	// Bedrock project where one is given. Env: AWS_BEARER_TOKEN_BEDROCK,
+	// ANTHROPIC_BEDROCK_MANTLE_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_PROJECT.
 	Bedrock LLMEndpoint `tony:"field=bedrock,omitzero"`
 }
 
 // LLMEndpoint is one provider's key, and its base URL where it is not the provider's own.
+// Project is bedrock's alone: the Bedrock project its calls run in, empty for the region's
+// default.
 //
 //tony:schemagen=viff-llm-endpoint,notag
 type LLMEndpoint struct {
 	APIKey  string `tony:"field=apiKey,omitzero"`
 	BaseURL string `tony:"field=baseURL,omitzero"`
+	Project string `tony:"field=project,omitzero"`
 }
 
 // Available reports whether the agent can call a model: a key is configured for some provider.
@@ -591,7 +595,7 @@ func (l LLMConfig) Status() *api.LLM {
 		st.OpenAI = &api.LLMEndpoint{APIKey: maskSecret(l.OpenAI.APIKey), BaseURL: l.OpenAI.BaseURL}
 	}
 	if l.Bedrock != (LLMEndpoint{}) {
-		st.Bedrock = &api.LLMEndpoint{APIKey: maskSecret(l.Bedrock.APIKey), BaseURL: l.Bedrock.BaseURL}
+		st.Bedrock = &api.LLMEndpoint{APIKey: maskSecret(l.Bedrock.APIKey), BaseURL: l.Bedrock.BaseURL, Project: l.Bedrock.Project}
 	}
 	return st
 }
@@ -809,6 +813,7 @@ func (c *Config) applyEnv() error {
 	c.LLM.OpenAI.BaseURL = envOr("OPENAI_BASE_URL", c.LLM.OpenAI.BaseURL)
 	c.LLM.Bedrock.APIKey = envOr("AWS_BEARER_TOKEN_BEDROCK", c.LLM.Bedrock.APIKey)
 	c.LLM.Bedrock.BaseURL = envOr("ANTHROPIC_BEDROCK_MANTLE_BASE_URL", c.LLM.Bedrock.BaseURL)
+	c.LLM.Bedrock.Project = envOr("ANTHROPIC_BEDROCK_MANTLE_PROJECT", c.LLM.Bedrock.Project)
 
 	var errs []error
 	for _, e := range []struct {
