@@ -2,6 +2,7 @@ package viff
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,15 +18,16 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// THIS FILE IS THE ONE PLACE VIFF STILL SPEAKS JSON, deliberately. The schema below is
-// OpenAI's, not viff's: it is what the remote endpoint accepts and returns, so it is not
-// ours to re-render. The json: tags and encoding/json calls here are correct and must stay —
-// a sweep that "finishes the tony migration" by converting them would break every model
-// call. Everything viff itself defines lives in codec.
+// THIS FILE AND anthropic.go ARE THE PLACES VIFF STILL SPEAKS JSON, deliberately. The schema below
+// is OpenAI's, not viff's: it is what the remote endpoint accepts and returns, so it is not ours to
+// re-render. The json: tags and encoding/json calls here are correct and must stay — a sweep that
+// "finishes the tony migration" by converting them would break every model call. Everything viff
+// itself defines lives in codec.
 //
-// OpenAI-compatible Chat Completions wire types. Served here through the Portkey
-// gateway, but the shape is the ubiquitous OpenAI standard — point PORTKEY_BASE_URL
-// at any compatible endpoint to swap providers without touching the loop.
+// OpenAI Chat Completions wire types: the openai provider's wire, served by OpenAI and by any
+// OpenAI-compatible endpoint (OPENAI_BASE_URL). They are also the shape the driver keeps its
+// conversation in, whichever provider it calls: the anthropic client translates them to Messages
+// and back (anthropic.go).
 
 type chatMessage struct {
 	Role       string     `json:"role"`
@@ -33,6 +35,10 @@ type chatMessage struct {
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
+	// blocks is the turn as Anthropic sent it, for an assistant turn the anthropic client
+	// answered: sent back verbatim, so what the translation does not model (a thinking block and
+	// its signature) survives the round trip. Never on the wire here.
+	blocks []json.RawMessage
 }
 
 type toolCall struct {
@@ -71,35 +77,40 @@ type chatResponse struct {
 	} `json:"error"`
 }
 
-// llmClient is a zero-dependency Chat Completions client. Credentials come from
-// the environment (PORTKEY_API_KEY / PORTKEY_VIRTUAL_KEY) — never hardcoded.
-type llmClient struct {
-	url        string
-	portkeyKey string
-	virtualKey string
-	model      string
-	http       *http.Client
+// openaiClient is a zero-dependency Chat Completions client, the openai provider's. Credentials
+// come from the caller (Build's LLM fields), never hardcoded.
+type openaiClient struct {
+	url   string
+	key   string
+	model string
+	http  *http.Client
 }
 
-// DefaultBaseURL is where the model is called when no base URL is given: Portkey's gateway.
-const DefaultBaseURL = "https://api.portkey.ai/v1"
+// DefaultModel is the model a provider is called with where the launch and the runner name none.
+func DefaultModel(provider string) string {
+	if provider == ProviderOpenAI {
+		return "gpt-4o"
+	}
+	return "claude-sonnet-5"
+}
 
-// clientFrom builds a client from explicit creds (e.g. resolved viff config),
-// applying the base-URL and model defaults for any empty value.
-func clientFrom(base, key, virtualKey, model string) *llmClient {
-	if base == "" {
-		base = DefaultBaseURL
+// clientFor builds provider's client from explicit creds (e.g. resolved viff config), applying the
+// base-URL and model defaults for any empty value. An empty key is refused here rather than sent:
+// the far side reports it as an invalid key, not as the missing configuration it is.
+func clientFor(provider, base, key, model string) (completer, error) {
+	if err := CheckProvider(provider); err != nil {
+		return nil, err
 	}
-	if model == "" {
-		model = "gpt-4o"
+	if key == "" {
+		return nil, fmt.Errorf("no %s key (%s)", provider, KeyEnv(provider))
 	}
-	return &llmClient{
-		url:        strings.TrimRight(base, "/") + "/chat/completions",
-		portkeyKey: key,
-		virtualKey: virtualKey,
-		model:      model,
-		http:       &http.Client{Timeout: modelCallTimeout},
+	base = strings.TrimRight(cmp.Or(base, DefaultBaseURL(provider)), "/")
+	model = cmp.Or(model, DefaultModel(provider))
+	hc := &http.Client{Timeout: modelCallTimeout}
+	if provider == ProviderAnthropic {
+		return &anthropicClient{url: base + "/v1/messages", key: key, model: model, http: hc}, nil
 	}
+	return &openaiClient{url: base + "/chat/completions", key: key, model: model, http: hc}, nil
 }
 
 // modelCallTimeout bounds ONE model call. It is generous because it is a backstop against a
@@ -158,17 +169,14 @@ func retryAfter(v string, now time.Time) time.Duration {
 
 const maxRetryAfter = 24 * time.Hour
 
-func (c *llmClient) complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error) {
+func (c *openaiClient) complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error) {
 	body, _ := json.Marshal(chatRequest{Model: c.model, Messages: msgs, Tools: tools, ToolChoice: "auto"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return chatMessage{}, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-portkey-api-key", c.portkeyKey)
-	if c.virtualKey != "" {
-		req.Header.Set("x-portkey-virtual-key", c.virtualKey)
-	}
+	req.Header.Set("Authorization", "Bearer "+c.key)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// Nothing came back: a timeout, a reset, a DNS failure. None of them says the request
@@ -331,7 +339,7 @@ func (d *llmDriver) completeAloud(ctx context.Context) (chatMessage, string, err
 // dispatches them FIFO and only requests the next model turn once all their
 // results are collected. A gate-DENIED action is fed back as a tool error, which
 // the model sees and re-plans around — the gate steering a real agent.
-// completer is the model-call seam (satisfied by *llmClient) — an interface so
+// completer is the model-call seam (satisfied by *openaiClient and *anthropicClient) — an interface so
 // the driver can be unit-tested with a fake.
 type completer interface {
 	complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error)

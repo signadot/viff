@@ -35,7 +35,7 @@ import (
 //
 // OPT-IN: real tokens.
 //
-//	source ~/secrets/portkey.sh && VIFF_DRIVE=1 go test ./pkg/runner/runnerd/viff/ -run Drive -v
+//	ANTHROPIC_API_KEY=… VIFF_DRIVE=1 go test ./pkg/runner/runnerd/viff/ -run Drive -v
 type driveResult struct {
 	boundaries int
 	started    []string
@@ -139,14 +139,9 @@ func drive(t *testing.T, withVerb bool) driveResult {
 		tds = keep
 	}
 
-	model := os.Getenv("OPENAI_MODEL")
-	if model == "" {
-		model = "claude-sonnet-5" // the model staging runs, so this asks staging's question
-	}
 	// Build's wiring, by hand, because an arm has to control the tool list — which Build
 	// resolves for itself, correctly, from selectTools.
-	client := clientFrom(os.Getenv("PORTKEY_BASE_URL"), os.Getenv("PORTKEY_API_KEY"),
-		os.Getenv("PORTKEY_VIRTUAL_KEY"), model)
+	client := driveClient(t)
 	vec := task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}
 	sup := systemstest.Opened(task.NewSupervisor(driveEnv, vec, task.AutoResolver{}), driveEnv)
 	contract, err := answer.ParseSource(driveContract)
@@ -239,12 +234,7 @@ func TestDriveAnImpossibleJobYieldsCannot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := os.Getenv("OPENAI_MODEL")
-	if model == "" {
-		model = "claude-sonnet-5"
-	}
-	client := clientFrom(os.Getenv("PORTKEY_BASE_URL"), os.Getenv("PORTKEY_API_KEY"),
-		os.Getenv("PORTKEY_VIRTUAL_KEY"), model)
+	client := driveClient(t)
 	vec := task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}
 	sup := systemstest.Opened(task.NewSupervisor(driveEnv, vec, task.AutoResolver{}), driveEnv)
 	d := &llmDriver{client: client, tools: tds, frame: defaultFrame(tds, vec, false, nil), log: os.Stderr,
@@ -273,9 +263,27 @@ func requireDrive(t *testing.T) {
 	if os.Getenv("VIFF_DRIVE") != "1" {
 		t.Skip("VIFF_DRIVE=1 to run: this one calls a real model")
 	}
-	if os.Getenv("PORTKEY_API_KEY") == "" {
-		t.Skip("no PORTKEY_API_KEY: source the creds first")
+	if len(Key().Held()) == 0 {
+		t.Skip("no " + EnvAnthropicKey + " or " + EnvOpenAIKey + ": source the creds first")
 	}
+}
+
+// driveClient is the model a drive calls: the provider VIFF_LLM_PROVIDER names, or the one whose key
+// is set, at VIFF_LLM_MODEL or claude-sonnet-5 on Anthropic — the model staging runs, so a drive
+// asks staging's question.
+func driveClient(t *testing.T) completer {
+	t.Helper()
+	creds := Key()
+	p, err := creds.Provider(os.Getenv("VIFF_LLM_PROVIDER"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := creds.Of(p)
+	c, err := clientFor(p, e.BaseURL, e.APIKey, os.Getenv("VIFF_LLM_MODEL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 // THE CONTROL, which does NOT currently reproduce — and that is written down rather than

@@ -29,11 +29,12 @@ import (
 )
 
 // annotations is every annotation the viff agent knows, with the type of its value. A
-// configuration may accept any of them.
-var annotations = map[string]string{viff.AnnotationVirtualKey: "string"}
+// configuration may accept any of them. It knows none today: the one it had, a Portkey virtual
+// key, went with Portkey.
+var annotations = map[string]string{}
 
 // The environment variables the runner reads the systems' credentials from; each agent's are its
-// package's (viff.EnvAPIKey, codex.EnvAPIKey, claude.EnvAPIKey). No configuration names one: a
+// package's (viff.Envs, codex.EnvAPIKey, claude.EnvAPIKey). No configuration names one: a
 // variable is read where the configuration offers what needs it.
 const (
 	// EnvGitHubToken is the runner's token for its forge: what it fetches and pushes with, and
@@ -49,8 +50,8 @@ const (
 // credentials is every variable the runner reads a credential from, its own (the performed
 // systems', by the table) and its agents'. No `shellEnv` names one: what the runner acts with
 // stays in the runner, and no task's shell, nor its process, holds it.
-var credentials = append(performedEnvs(),
-	viff.EnvAPIKey, viff.EnvBaseURL, viff.EnvVirtualKey, codex.EnvAPIKey, claude.EnvOAuthToken, claude.EnvAPIKey)
+var credentials = append(append(performedEnvs(), viff.Envs...),
+	codex.EnvAPIKey, claude.EnvOAuthToken, claude.EnvAPIKey)
 
 // A performed system is one the runner performs for its tasks over the channel, with a
 // credential of its own. THE TABLE BELOW IS EVERY ONE OF THEM, and what the runner says of a
@@ -480,12 +481,19 @@ func TokensFromEnv(c Config) Tokens {
 // still authenticate them (CheckStart).
 func (c Config) Held(getenv func(string) string) (Config, []string) {
 	var warnings []string
-	if _, ok := c.Agents[AgentName]; ok && getenv(viff.EnvAPIKey) == "" {
-		agents := maps.Clone(c.Agents)
-		delete(agents, AgentName)
-		c.Agents = agents
-		warnings = append(warnings, fmt.Sprintf("%s is not set: agents.%s is closed, since the viff agent calls its model with it; a spawn that prompts it is refused at install",
-			viff.EnvAPIKey, AgentName))
+	if a, ok := c.Agents[AgentName]; ok {
+		held := viff.KeyFrom(getenv).Held()
+		switch def := a.Settings[viff.SettingProvider].Default; {
+		case len(held) == 0:
+			agents := maps.Clone(c.Agents)
+			delete(agents, AgentName)
+			c.Agents = agents
+			warnings = append(warnings, fmt.Sprintf("neither %s nor %s is set: agents.%s is closed, since the viff agent calls its model with one; a spawn that prompts it is refused at install",
+				viff.EnvAnthropicKey, viff.EnvOpenAIKey, AgentName))
+		case def != "" && !slices.Contains(held, def):
+			warnings = append(warnings, fmt.Sprintf("%s is not set: agents.%s.settings.%s.default is %s, so a launch that names no other provider fails",
+				viff.KeyEnv(def), AgentName, viff.SettingProvider, def))
+		}
 	}
 	for _, s := range performedSystems {
 		naming := c.naming(s.system)
@@ -648,7 +656,8 @@ func (c Config) CheckStart(getenv func(string) string, lookPath func(string) (st
 		warnings = append(warnings, EnvGitHubToken+" is not set: a fetch or a push over the network is refused where it reaches for it")
 	}
 	if len(c.Agents) == 0 && c.Script == nil {
-		return nil, fmt.Errorf("the runner offers nothing it can run: agents.%s is closed, %s not being set, and nothing else is offered", AgentName, viff.EnvAPIKey)
+		return nil, fmt.Errorf("the runner offers nothing it can run: agents.%s is closed, neither %s nor %s being set, and nothing else is offered",
+			AgentName, viff.EnvAnthropicKey, viff.EnvOpenAIKey)
 	}
 	if cc := c.codexConfig(); cc != nil {
 		if _, err := lookPath(cc.Program()); err != nil {
@@ -1048,7 +1057,7 @@ func (c *Config) checkAgent(name string, a Agent) error {
 		want, ok := annotations[ann]
 		if name != AgentName || !ok {
 			return fmt.Errorf("%s.annotations.%s: %s takes no annotation %q (the viff agent takes: %s)", at, ann, name, ann,
-				strings.Join(slices.Sorted(maps.Keys(annotations)), ", "))
+				cmp.Or(strings.Join(slices.Sorted(maps.Keys(annotations)), ", "), "none"))
 		}
 		if typ := a.Annotations[ann].Type; typ != want {
 			return fmt.Errorf("%s.annotations.%s.type: %s takes a %s, not %q", at, ann, ann, want, typ)

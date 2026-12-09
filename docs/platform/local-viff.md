@@ -177,7 +177,8 @@ viff reads what it offers now.
 
 - **codex**: an `agents.codex` section, with `files`, `commands` and `question` ceilings as claude
   has, and `OPENAI_API_KEY` in `env` (or a codex login).
-- **the viff agent**: an `agents.viff` section, and `PORTKEY_API_KEY` in `env`.
+- **the viff agent**: an `agents.viff` section, and `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in
+  `env` (with both, `settings: {provider: {default: …}}` in the section).
 - **repositories**: a `repos:` section (the mirrors' directory), `git` ceilings naming the
   repositories and what may be pushed (`push: {ref: "refs/heads/viff/**"}`), and `GITHUB_TOKEN` in
   `env`. A spawn then names its checkout, `git: {repo: …, from: main, fetch: {}}`.

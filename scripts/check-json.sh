@@ -15,9 +15,12 @@ cd "$(cd "$(dirname "$0")/.." && pwd)"
 # that is not viff's to re-render, at the edge of the process that speaks it.
 #   pkg/runner/runnerd/viff/llm.go
 #                            — the OpenAI chat-completions schema.
+#   pkg/runner/runnerd/viff/anthropic.go
+#                            — Anthropic's Messages schema, translated to and from the driver's
+#                              conversation. The JSON stops at that file too.
 #   pkg/codec/codec.go       — json.Number, in AsInt64. codec is where formats live.
 #   pkg/runner/runnerd/viff/modeltest/model.go
-#                            — the same OpenAI schema, served: the scripted model tests run
+#                            — the same two schemas, served: the scripted model tests run
 #                              tasks against. The JSON stops at that file too.
 #   pkg/io/slack/*.go        — Slack's Web API and its signed event envelopes.
 #   pkg/io/linear/*.go       — Linear's GraphQL responses and its signed webhook bodies.
@@ -51,7 +54,7 @@ cd "$(cd "$(dirname "$0")/.." && pwd)"
 # The source connectors are the shape to copy: JSON stops at the
 # package boundary. What they hand back is an entity.Payload, and what they serve is rendered
 # by codec like everything else — so no viff surface acquires a second dialect from this.
-allow='pkg/runner/runnerd/viff/llm\.go|pkg/runner/runnerd/viff/modeltest/model\.go|pkg/codec/codec.go|pkg/io/slack/[a-z]+\.go|pkg/io/linear/[a-z]+\.go|pkg/io/github/[a-z]+\.go|pkg/runner/runnerd/delivery/github\.go|pkg/runner/runnerd/codex/rpc\.go|pkg/runner/runnerd/claude/wire\.go|pkg/runner/runnerd/mcpclient/[a-z]+\.go|pkg/idptest/idp\.go|internal/viffd/issuer\.go'
+allow='pkg/runner/runnerd/viff/llm\.go|pkg/runner/runnerd/viff/anthropic\.go|pkg/runner/runnerd/viff/modeltest/model\.go|pkg/codec/codec.go|pkg/io/slack/[a-z]+\.go|pkg/io/linear/[a-z]+\.go|pkg/io/github/[a-z]+\.go|pkg/runner/runnerd/delivery/github\.go|pkg/runner/runnerd/codex/rpc\.go|pkg/runner/runnerd/claude/wire\.go|pkg/runner/runnerd/mcpclient/[a-z]+\.go|pkg/idptest/idp\.go|internal/viffd/issuer\.go'
 
 # git ls-files, not a filesystem walk: the tree carries untracked worktree copies and
 # scratch dirs, and a guard that trips on those is a guard people learn to ignore.

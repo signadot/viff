@@ -14,13 +14,13 @@ import (
 func TestLayering(t *testing.T) {
 	etc := filepath.Join(t.TempDir(), "viff.tony")
 	if err := os.WriteFile(etc, []byte(`addr: "sys:1"
-llm: { model: "gpt-4o", apiKey: "sys-key", virtualKey: "sys-vk" }
+llm: { model: "gpt-4o", provider: "anthropic", anthropic: { apiKey: "sys-key", baseURL: "https://sys.example" } }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	xdg := t.TempDir()
 	if err := os.WriteFile(filepath.Join(xdg, "viff.tony"), []byte(`addr: "user:2"
-llm: { apiKey: "user-key" }
+llm: { anthropic: { apiKey: "user-key" } }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -31,18 +31,19 @@ llm: { apiKey: "user-key" }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// user patches: addr overridden, llm.apiKey overridden; system model/vk kept.
+	// user patches: addr overridden, llm.anthropic.apiKey overridden; system model, provider and
+	// base url kept.
 	if c.Addr != "user:2" {
 		t.Errorf("addr = %q, want user:2 (user patches system)", c.Addr)
 	}
-	if c.LLM.APIKey != "user-key" {
-		t.Errorf("llm.apiKey = %q, want user-key (patched)", c.LLM.APIKey)
+	if c.LLM.Anthropic.APIKey != "user-key" {
+		t.Errorf("llm.anthropic.apiKey = %q, want user-key (patched)", c.LLM.Anthropic.APIKey)
 	}
-	if c.LLM.Model != "gpt-4o" || c.LLM.VirtualKey != "sys-vk" {
-		t.Errorf("llm model/vk = %q/%q, want gpt-4o/sys-vk (from system)", c.LLM.Model, c.LLM.VirtualKey)
+	if c.LLM.Model != "gpt-4o" || c.LLM.Provider != "anthropic" || c.LLM.Anthropic.BaseURL != "https://sys.example" {
+		t.Errorf("llm = %+v, want gpt-4o, anthropic and the base url from system", c.LLM)
 	}
 	if !c.LLM.Available() {
-		t.Error("llm should be available (apiKey + virtualKey set)")
+		t.Error("llm should be available (a key set)")
 	}
 
 	// env overrides the merged file value.
@@ -75,9 +76,9 @@ func TestLayersMayBeDifferentDialects(t *testing.T) {
 	etcDir, xdg := t.TempDir(), t.TempDir()
 	// system layer in JSON…
 	write(t, filepath.Join(etcDir, "viff.json"), `{"addr": "sys:1",
-		"llm": {"model": "gpt-4o", "apiKey": "sys-key"}}`)
+		"llm": {"model": "gpt-4o", "openai": {"apiKey": "sys-key"}}}`)
 	// …patched by a user layer in YAML.
-	write(t, filepath.Join(xdg, "viff.yaml"), "addr: user:2\nllm:\n  apiKey: user-key\n")
+	write(t, filepath.Join(xdg, "viff.yaml"), "addr: user:2\nllm:\n  openai:\n    apiKey: user-key\n")
 
 	withLayers(t, filepath.Join(etcDir, "viff"), xdg)
 
@@ -91,8 +92,8 @@ func TestLayersMayBeDifferentDialects(t *testing.T) {
 	if c.LLM.Model != "gpt-4o" {
 		t.Errorf("values from the JSON layer were lost: %+v", c)
 	}
-	if c.LLM.APIKey != "user-key" {
-		t.Errorf("llm.apiKey = %q, want user-key (patched by the YAML layer)", c.LLM.APIKey)
+	if c.LLM.OpenAI.APIKey != "user-key" {
+		t.Errorf("llm.openai.apiKey = %q, want user-key (patched by the YAML layer)", c.LLM.OpenAI.APIKey)
 	}
 }
 
@@ -233,9 +234,9 @@ func write(t *testing.T, path, body string) {
 //
 // The list is every variable Load consults and has to stay that way, because one missing
 // from it turns a test of the loader into a question about the machine running it.
-// PORTKEY_VIRTUAL_KEY is the one that bites: anybody who has pointed a viff instance at a real LLM
-// has it exported, so every config they load has an LLM configured and `Available()` is true
-// with no file anywhere saying so.
+// ANTHROPIC_API_KEY and OPENAI_API_KEY are the ones that bite: anybody who uses either provider's
+// tools has one exported, so every config they load has an LLM configured and `Available()` is
+// true with no file anywhere saying so.
 func withLayers(t *testing.T, systemBase, xdgDir string) {
 	t.Helper()
 	old := SystemPath
@@ -245,7 +246,7 @@ func withLayers(t *testing.T, systemBase, xdgDir string) {
 	for _, k := range []string{
 		EnvConfigPath, "VIFF_ADDR", "VIFF_USER",
 		"VIFF_FORMAT", "VIFF_OUTPUT_FORMAT", "VIFF_WIRE_FORMAT",
-		"OPENAI_MODEL", "PORTKEY_API_KEY", "PORTKEY_VIRTUAL_KEY", "PORTKEY_BASE_URL",
+		"VIFF_LLM_PROVIDER", "VIFF_LLM_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL",
 	} {
 		t.Setenv(k, "")
 	}
@@ -297,24 +298,31 @@ func TestRepoChartersFromFile(t *testing.T) {
 	}
 }
 
-// A SPAWN'S CREDENTIAL IS THE ONE IT CARRIES, and this viff instance's only when it carries none.
-//
-// There is nothing to look up: what a spawn carries is already the key, read for it from the
-// address it named by whoever named it. This viff instance's own is the default, which is every spawn
-// written before credentials had addresses.
-func TestASpawnsCredentialBeatsTheViffsOwn(t *testing.T) {
-	llm := LLMConfig{APIKey: "pk", VirtualKey: "vk-general"}
-
-	if got := llm.VirtualKeyOr("vk-review"); got != "vk-review" {
-		t.Errorf("carried → %q, want the spawn's own", got)
+// The environment names each provider's key and base URL as the providers' own tools do, and the
+// provider and model as viff's own, and wins over the file.
+func TestTheModelFromTheEnvironment(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { provider: openai, openai: { apiKey: file-key } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	t.Setenv("VIFF_LLM_PROVIDER", "anthropic")
+	t.Setenv("VIFF_LLM_MODEL", "claude-x")
+	t.Setenv("ANTHROPIC_API_KEY", "ak")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://a.example")
+	t.Setenv("OPENAI_API_KEY", "ok")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := llm.VirtualKeyOr(""); got != "vk-general" {
-		t.Errorf("unnamed → %q, want this viff instance's", got)
+	want := LLMConfig{Provider: "anthropic", Model: "claude-x",
+		Anthropic: LLMEndpoint{APIKey: "ak", BaseURL: "https://a.example"}, OpenAI: LLMEndpoint{APIKey: "ok"}}
+	if c.LLM != want {
+		t.Errorf("llm = %+v, want %+v", c.LLM, want)
 	}
-	// A viff instance with none, asked by a spawn with none: no virtual key at all, which is the
-	// account key alone and the state every viff instance was in before this.
-	if got := (LLMConfig{APIKey: "pk"}).VirtualKeyOr(""); got != "" {
-		t.Errorf("neither → %q, want no virtual key", got)
+	st := c.LLM.Status()
+	if !st.Available || st.Provider != "anthropic" || st.Anthropic == nil || st.Anthropic.APIKey != "set" ||
+		st.OpenAI == nil || st.OpenAI.APIKey != "set" {
+		t.Errorf("status = %+v", st)
 	}
 }
 

@@ -1,0 +1,237 @@
+package viff
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+// Anthropic's Messages API, the anthropic provider's wire. Like llm.go's, the JSON here is
+// Anthropic's and not viff's to re-render: the json: tags and encoding/json calls stay.
+//
+// The driver keeps its conversation in the Chat Completions shape (chatMessage), whichever
+// provider it calls, so this client translates it on each call, both ways:
+//
+//   - system messages become the request's `system`;
+//   - an assistant turn becomes a text block and a tool_use block per call, or, where this client
+//     answered it, the blocks Anthropic sent, verbatim (chatMessage.blocks);
+//   - a tool result becomes a tool_result block in a user turn;
+//   - turns of one role in a row become one turn, which is how the tool results of one assistant
+//     turn come to answer it together, as Messages requires, and a steer folded in after them
+//     lands in the same user turn, after them.
+//
+// And back: the text blocks are the message's content, each tool_use block a tool call, and
+// stop_reason `tool_use` is finish reason `tool_calls`.
+
+// anthropicVersion is the API version every request names (the `anthropic-version` header).
+const anthropicVersion = "2023-06-01"
+
+// anthropicMaxTokens is the most a turn may say. Messages requires a number, and Chat Completions
+// had the provider's; this is room for a long answer or a large file written in one call, and a
+// turn that reaches it ends there (stop_reason max_tokens), as a turn ends on its own.
+const anthropicMaxTokens = 16000
+
+type anthropicClient struct {
+	url   string
+	key   string
+	model string
+	http  *http.Client
+}
+
+type anthropicMessage struct {
+	Role    string `json:"role"`
+	Content []any  `json:"content"`
+}
+
+// anthropicBlock is one content block, of the kinds this client writes and reads: text, tool_use,
+// tool_result. A block of another kind is carried as the raw JSON it came as.
+type anthropicBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text,omitempty"`
+	ID        string          `json:"id,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
+	ToolUseID string          `json:"tool_use_id,omitempty"`
+	Content   string          `json:"content,omitempty"`
+}
+
+type anthropicTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	InputSchema map[string]any `json:"input_schema"`
+}
+
+type anthropicRequest struct {
+	Model      string             `json:"model"`
+	MaxTokens  int                `json:"max_tokens"`
+	System     string             `json:"system,omitempty"`
+	Messages   []anthropicMessage `json:"messages"`
+	Tools      []anthropicTool    `json:"tools,omitempty"`
+	ToolChoice map[string]string  `json:"tool_choice,omitempty"`
+}
+
+type anthropicResponse struct {
+	Content    []json.RawMessage `json:"content"`
+	StopReason string            `json:"stop_reason"`
+	Error      *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func (c *anthropicClient) complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error) {
+	system, messages := toAnthropic(msgs)
+	body := anthropicRequest{Model: c.model, MaxTokens: anthropicMaxTokens, System: system, Messages: messages}
+	for _, td := range tools {
+		body.Tools = append(body.Tools, anthropicTool{
+			Name: td.Function.Name, Description: td.Function.Description, InputSchema: td.Function.Parameters,
+		})
+	}
+	if len(body.Tools) > 0 {
+		body.ToolChoice = map[string]string{"type": "auto"}
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return chatMessage{}, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(raw))
+	if err != nil {
+		return chatMessage{}, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", c.key)
+	req.Header.Set("anthropic-version", anthropicVersion)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// Nothing came back, as in the openai client: worth repeating.
+		return chatMessage{}, "", transient{err: err}
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return chatMessage{}, "", transient{err: fmt.Errorf("reading the answer (http %d): %w", resp.StatusCode, err)}
+	}
+	var out anthropicResponse
+	if err := json.Unmarshal(got, &out); err != nil {
+		return chatMessage{}, "", answered(resp,
+			fmt.Errorf("decode (http %d): %s", resp.StatusCode, truncate(string(got), 300)))
+	}
+	if out.Error != nil {
+		return chatMessage{}, "", answered(resp,
+			fmt.Errorf("api (http %d): %s: %s", resp.StatusCode, out.Error.Type, out.Error.Message))
+	}
+	if resp.StatusCode >= 300 {
+		return chatMessage{}, "", answered(resp,
+			fmt.Errorf("http %d: %s", resp.StatusCode, truncate(string(got), 300)))
+	}
+	msg, finish := fromAnthropic(out)
+	return msg, finish, nil
+}
+
+// toAnthropic is the conversation as Messages takes it: the system messages joined, and the rest
+// as turns, one role's in a row made one.
+func toAnthropic(msgs []chatMessage) (string, []anthropicMessage) {
+	var system []string
+	var out []anthropicMessage
+	add := func(role string, blocks ...any) {
+		if len(blocks) == 0 {
+			return // Messages refuses a turn with no content; a turn of nothing says nothing
+		}
+		if n := len(out); n > 0 && out[n-1].Role == role {
+			out[n-1].Content = append(out[n-1].Content, blocks...)
+			return
+		}
+		out = append(out, anthropicMessage{Role: role, Content: blocks})
+	}
+	for _, m := range msgs {
+		switch m.Role {
+		case "system":
+			if m.Content != "" {
+				system = append(system, m.Content)
+			}
+		case "tool":
+			add("user", anthropicBlock{Type: "tool_result", ToolUseID: m.ToolCallID, Content: m.Content})
+		case "assistant":
+			if m.blocks != nil {
+				blocks := make([]any, len(m.blocks))
+				for i, b := range m.blocks {
+					blocks[i] = b
+				}
+				add("assistant", blocks...)
+				continue
+			}
+			var blocks []any
+			if m.Content != "" {
+				blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
+			}
+			for _, tc := range m.ToolCalls {
+				blocks = append(blocks, anthropicBlock{Type: "tool_use", ID: tc.ID, Name: tc.Function.Name,
+					Input: toolInput(tc.Function.Arguments)})
+			}
+			add("assistant", blocks...)
+		default:
+			if m.Content != "" {
+				add("user", anthropicBlock{Type: "text", Text: m.Content})
+			}
+		}
+	}
+	return strings.Join(system, "\n\n"), out
+}
+
+// toolInput is a call's arguments as a tool_use block's input, which must be an object: arguments
+// that are none, or not JSON, are an empty one, as toToolUse reads them.
+func toolInput(args string) json.RawMessage {
+	var obj map[string]any
+	if json.Unmarshal([]byte(args), &obj) != nil || obj == nil {
+		return json.RawMessage("{}")
+	}
+	return json.RawMessage(args)
+}
+
+// fromAnthropic is an answer as the driver reads it: its text, its tool calls, and the finish
+// reason Chat Completions would have said. A turn that did not end to use its tools has its
+// tool_use blocks dropped, text and all else kept: a call cut off at max_tokens is half a call,
+// and one left in the conversation unanswered is a request Messages refuses at the next turn.
+func fromAnthropic(r anthropicResponse) (chatMessage, string) {
+	msg := chatMessage{Role: "assistant"}
+	using := r.StopReason == "tool_use"
+	var text []string
+	for _, raw := range r.Content {
+		var b anthropicBlock
+		if json.Unmarshal(raw, &b) != nil {
+			continue
+		}
+		switch b.Type {
+		case "text":
+			if b.Text != "" {
+				text = append(text, b.Text)
+			}
+		case "tool_use":
+			if !using {
+				continue
+			}
+			tc := toolCall{ID: b.ID, Type: "function"}
+			tc.Function.Name = b.Name
+			tc.Function.Arguments = string(b.Input)
+			msg.ToolCalls = append(msg.ToolCalls, tc)
+		}
+		msg.blocks = append(msg.blocks, raw)
+	}
+	msg.Content = strings.Join(text, "\n\n")
+	switch r.StopReason {
+	case "tool_use":
+		if len(msg.ToolCalls) > 0 {
+			return msg, "tool_calls"
+		}
+		return msg, "stop"
+	case "max_tokens":
+		return msg, "length"
+	case "end_turn", "stop_sequence", "":
+		return msg, "stop"
+	}
+	return msg, r.StopReason
+}

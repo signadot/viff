@@ -77,7 +77,8 @@ deploying it.
 | Claude Code | none | the MCP server `VIFF_LOCAL_MCP_NAME`, added by setup |
 
 A "none" is a part the kind leaves out, not a value: the local kind runs no iod and gives viffd no
-LLM, and a viff agent's model is reached from the runner's `env` there (`PORTKEY_API_KEY`). Every
+LLM, and a viff agent's model is reached from the runner's `env` there (`ANTHROPIC_API_KEY` or
+`OPENAI_API_KEY`). Every
 Kubernetes knob is in [deploy/README.md](../../deploy/README.md#knobs-buildtony-env-override-with--e-or-a-profile),
 and every local setting in `scripts/viff-local.env`, with its default.
 

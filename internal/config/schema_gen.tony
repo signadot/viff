@@ -79,8 +79,16 @@ context:
 define:
   apiKey: .[string]
   baseURL: .[string]
+signature:
+  name: viff-llm-endpoint
+---
+context:
+- tony-format/context
+define:
+  anthropic: !viff-llm-endpoint null
   model: .[string]
-  virtualKey: .[string]
+  openai: !viff-llm-endpoint null
+  provider: .[string]
 signature:
   name: viff-llm
 ---

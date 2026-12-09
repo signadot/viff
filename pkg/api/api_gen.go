@@ -11037,20 +11037,20 @@ func (s *LLM) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 	if s == nil {
 		return ir.Null(), nil
 	}
+	var node *ir.Node
+	var err error
+	_ = node // suppress unused variable error
+	_ = err  // suppress unused variable error
+
 	// Create IR object map
 	irMap := make(map[string]*ir.Node)
 
 	// Field: Available
 	irMap["available"] = ir.FromBool(bool(s.Available))
 
-	// Field: APIKey
-	if s.APIKey != "" {
-		irMap["apiKey"] = ir.FromString(string(s.APIKey))
-	}
-
-	// Field: VirtualKey
-	if s.VirtualKey != "" {
-		irMap["virtualKey"] = ir.FromString(string(s.VirtualKey))
+	// Field: Provider
+	if s.Provider != "" {
+		irMap["provider"] = ir.FromString(string(s.Provider))
 	}
 
 	// Field: Model
@@ -11058,9 +11058,22 @@ func (s *LLM) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["model"] = ir.FromString(string(s.Model))
 	}
 
-	// Field: BaseURL
-	if s.BaseURL != "" {
-		irMap["baseURL"] = ir.FromString(string(s.BaseURL))
+	// Field: Anthropic (optional)
+	if s.Anthropic != nil {
+		node, err = s.Anthropic.ToTonyIR(opts...)
+		if err != nil {
+			return nil, err
+		}
+		irMap["anthropic"] = node
+	}
+
+	// Field: OpenAI (optional)
+	if s.OpenAI != nil {
+		node, err = s.OpenAI.ToTonyIR(opts...)
+		if err != nil {
+			return nil, err
+		}
+		irMap["openai"] = node
 	}
 
 	return ir.FromMap(irMap), nil
@@ -11102,30 +11115,30 @@ func (s *LLM) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected bool, got %v", "available", fieldNodeUnwrapped.Type)
 			}
 			s.Available = bool(fieldNodeUnwrapped.Bool)
-		case "apiKey":
-			// Field: APIKey
+		case "provider":
+			// Field: Provider
 			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "apiKey", fieldNodeUnwrapped.Type)
+				return fmt.Errorf("field %q: expected string, got %v", "provider", fieldNodeUnwrapped.Type)
 			}
-			s.APIKey = string(fieldNodeUnwrapped.String)
-		case "virtualKey":
-			// Field: VirtualKey
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "virtualKey", fieldNodeUnwrapped.Type)
-			}
-			s.VirtualKey = string(fieldNodeUnwrapped.String)
+			s.Provider = string(fieldNodeUnwrapped.String)
 		case "model":
 			// Field: Model
 			if fieldNodeUnwrapped.Type != ir.StringType {
 				return fmt.Errorf("field %q: expected string, got %v", "model", fieldNodeUnwrapped.Type)
 			}
 			s.Model = string(fieldNodeUnwrapped.String)
-		case "baseURL":
-			// Field: BaseURL
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "baseURL", fieldNodeUnwrapped.Type)
+		case "anthropic":
+			// Field: Anthropic
+			s.Anthropic = &LLMEndpoint{}
+			if err := s.Anthropic.FromTonyIR(fieldNode, opts...); err != nil {
+				return err
 			}
-			s.BaseURL = string(fieldNodeUnwrapped.String)
+		case "openai":
+			// Field: OpenAI
+			s.OpenAI = &LLMEndpoint{}
+			if err := s.OpenAI.FromTonyIR(fieldNode, opts...); err != nil {
+				return err
+			}
 		default:
 			if gomap.IsStrict(opts...) {
 				return fmt.Errorf("unknown field %q for LLM", fieldName.String)
@@ -11151,6 +11164,101 @@ func (s *LLM) ToTony(opts ...gomap.MapOption) ([]byte, error) {
 
 // FromTony parses Tony format bytes and populates LLM.
 func (s *LLM) FromTony(data []byte, opts ...gomap.UnmapOption) error {
+	node, err := parse.Parse(data, gomap.ToParseOptions(opts...)...)
+	if err != nil {
+		return err
+	}
+	return s.FromTonyIR(node, opts...)
+}
+
+// ToTonyIR converts LLMEndpoint to a Tony IR node.
+func (s *LLMEndpoint) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
+	if s == nil {
+		return ir.Null(), nil
+	}
+	// Create IR object map
+	irMap := make(map[string]*ir.Node)
+
+	// Field: APIKey
+	if s.APIKey != "" {
+		irMap["apiKey"] = ir.FromString(string(s.APIKey))
+	}
+
+	// Field: BaseURL
+	if s.BaseURL != "" {
+		irMap["baseURL"] = ir.FromString(string(s.BaseURL))
+	}
+
+	return ir.FromMap(irMap), nil
+}
+
+// FromTonyIR populates LLMEndpoint from a Tony IR node.
+func (s *LLMEndpoint) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
+	if node == nil {
+		return nil
+	}
+
+	// Unwrap CommentType nodes to get the actual data node
+	if node.Type == ir.CommentType {
+		if len(node.Values) > 0 {
+			node = node.Values[0]
+		} else {
+			return nil
+		}
+	}
+
+	if node.Type == ir.NullType {
+		return nil
+	}
+	if node.Type != ir.ObjectType {
+		return fmt.Errorf("expected map for LLMEndpoint, got %v", node.Type)
+	}
+
+	for i, fieldName := range node.Fields {
+		fieldNode := node.Values[i]
+		// Unwrap CommentType for type checking (preserve original for *ir.Node fields)
+		fieldNodeUnwrapped := fieldNode
+		if fieldNodeUnwrapped.Type == ir.CommentType && len(fieldNodeUnwrapped.Values) > 0 {
+			fieldNodeUnwrapped = fieldNodeUnwrapped.Values[0]
+		}
+		switch fieldName.String {
+		case "apiKey":
+			// Field: APIKey
+			if fieldNodeUnwrapped.Type != ir.StringType {
+				return fmt.Errorf("field %q: expected string, got %v", "apiKey", fieldNodeUnwrapped.Type)
+			}
+			s.APIKey = string(fieldNodeUnwrapped.String)
+		case "baseURL":
+			// Field: BaseURL
+			if fieldNodeUnwrapped.Type != ir.StringType {
+				return fmt.Errorf("field %q: expected string, got %v", "baseURL", fieldNodeUnwrapped.Type)
+			}
+			s.BaseURL = string(fieldNodeUnwrapped.String)
+		default:
+			if gomap.IsStrict(opts...) {
+				return fmt.Errorf("unknown field %q for LLMEndpoint", fieldName.String)
+			}
+		}
+	}
+
+	return nil
+}
+
+// ToTony converts LLMEndpoint to Tony format bytes.
+func (s *LLMEndpoint) ToTony(opts ...gomap.MapOption) ([]byte, error) {
+	node, err := s.ToTonyIR(opts...)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := encode.Encode(node, &buf, gomap.ToEncodeOptions(opts...)...); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// FromTony parses Tony format bytes and populates LLMEndpoint.
+func (s *LLMEndpoint) FromTony(data []byte, opts ...gomap.UnmapOption) error {
 	node, err := parse.Parse(data, gomap.ToParseOptions(opts...)...)
 	if err != nil {
 		return err

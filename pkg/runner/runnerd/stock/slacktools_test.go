@@ -204,7 +204,7 @@ func TestARunnerPerformsSlackWithItsBotToken(t *testing.T) {
 		}
 	}
 	none := func(name string) string { // the viff agent's model key alone
-		if name == viff.EnvAPIKey {
+		if name == viff.EnvAnthropicKey {
 			return "k"
 		}
 		return ""

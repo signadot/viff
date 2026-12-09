@@ -40,7 +40,7 @@ func TestTheLocalRunnersTokenIsMadeOnceAndKept(t *testing.T) {
 // and moved where the port is taken.
 func TestTheLocalRunnersConfigIsOneRunnerdLoads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), localRunnerConfig)
-	c, _ := localRunnerOffers(config.LLMConfig{APIKey: "k", Model: "m"}, task.DefaultShellEnv)
+	c, _ := localRunnerOffers(config.LLMConfig{Anthropic: config.LLMEndpoint{APIKey: "k"}, Model: "m"}, task.DefaultShellEnv)
 	viff := runnerd.Viff{URL: "http://localhost:9797", Issuer: "https://viff.example.com"}
 	if err := writeLocalRunnerConfig(path, "127.0.0.1:9803", viff, c); err != nil {
 		t.Fatal(err)

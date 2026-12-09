@@ -156,7 +156,7 @@ func TestTheRunnerRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 	}
 	found := func(string) (string, error) { return "/bin/x", nil }
 	alone, _ := agentWith(AgentName, nil).Held(env())
-	if _, err := alone.CheckStart(env(), found); err == nil || !strings.Contains(err.Error(), "the runner offers nothing it can run") || !strings.Contains(err.Error(), viff.EnvAPIKey) {
+	if _, err := alone.CheckStart(env(), found); err == nil || !strings.Contains(err.Error(), "the runner offers nothing it can run") || !strings.Contains(err.Error(), viff.EnvAnthropicKey) {
 		t.Errorf("the viff agent alone, with no model key: %v", err)
 	}
 	cx := agentWith(codex.Agent, nil)
@@ -192,7 +192,7 @@ func TestASystemWithNoCredentialIsClosed(t *testing.T) {
 	}
 	// The viff agent's model key is set: only Linear's is missing.
 	none := func(name string) string {
-		if name == viff.EnvAPIKey {
+		if name == viff.EnvAnthropicKey {
 			return "k"
 		}
 		return ""
@@ -225,7 +225,7 @@ func TestASystemWithNoCredentialIsClosed(t *testing.T) {
 		t.Errorf("a launch needing linear-issue: %v, want it refused", err)
 	}
 	set := func(name string) string {
-		if name == EnvLinearAPIKey || name == viff.EnvAPIKey {
+		if name == EnvLinearAPIKey || name == viff.EnvAnthropicKey {
 			return "k"
 		}
 		return ""
@@ -245,7 +245,7 @@ func TestTheViffAgentWithNoKeyIsClosed(t *testing.T) {
 	}
 	none := func(string) string { return "" }
 	got, warnings := c.Held(none)
-	if len(warnings) != 1 || !strings.Contains(warnings[0], viff.EnvAPIKey+" is not set: agents.viff is closed") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "is set: agents.viff is closed") {
 		t.Errorf("warnings %v", warnings)
 	}
 	if _, ok := got.Agents[AgentName]; ok {
@@ -260,7 +260,7 @@ func TestTheViffAgentWithNoKeyIsClosed(t *testing.T) {
 	if _, err := got.CheckStart(none, func(string) (string, error) { return "/bin/x", nil }); err != nil {
 		t.Errorf("scripts and codex left: %v", err)
 	}
-	if s := SecretsFromEnv(got); s.PortkeyAPIKey != "" {
+	if s := SecretsFromEnv(got); len(s.Model().Held()) != 0 {
 		t.Errorf("secrets %+v", s)
 	}
 	d := got.Describe(nil)
@@ -274,7 +274,7 @@ func TestTheViffAgentWithNoKeyIsClosed(t *testing.T) {
 		t.Error("a prompt to the closed viff agent is taken")
 	}
 	key := func(name string) string {
-		if name == viff.EnvAPIKey {
+		if name == viff.EnvAnthropicKey {
 			return "k"
 		}
 		return ""

@@ -127,7 +127,7 @@ viff. What it offers depends on the model credentials.
 
 | Credentials | On offer |
 |---|---|
-| configured: an `llm` block in `~/.config/viff.tony`, or `PORTKEY_*`/`OPENAI_MODEL` in the environment | the `viff` agent, and scripts |
+| configured: an `llm` block in `~/.config/viff.tony`, or `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` in the environment | the `viff` agent, and scripts |
 | none | scripts |
 
 The **server** reads the credentials and hands them to the runner. So set them before `up`, and
@@ -244,9 +244,9 @@ A missing file is a layer that is absent. An example `~/.config/viff.tony`:
 addr:  "localhost:9797"
 user:  "you@example.com"
 llm: {
-  model:      "gpt-4o"
-  apiKey:     "pk-…"
-  virtualKey: "vk-…"
+  provider:  "anthropic"
+  model:     "claude-sonnet-5"
+  anthropic: { apiKey: "sk-ant-…" }
 }
 ```
 
@@ -438,8 +438,10 @@ record.
 
 **The `llm` block** is read by the server (`viff up`). The server hosts the task runtime, so
 the `viff` agent reads its model and credentials from the config and the environment of the
-server. Setting it for a `task run` *client* does nothing. The variables `OPENAI_MODEL`,
-`PORTKEY_API_KEY`, `PORTKEY_VIRTUAL_KEY` and `PORTKEY_BASE_URL` override the file.
+server. Setting it for a `task run` *client* does nothing. The variables `VIFF_LLM_PROVIDER`,
+`VIFF_LLM_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_BASE_URL`
+override the file. With a key for each provider, `provider` says which one a launch naming none
+calls; with one, it is that one.
 
 The precedence for any value, from low to high, is
 `/etc/viff.tony` → `~/.config/viff.tony` → environment → CLI flag.
@@ -463,7 +465,7 @@ Every key, and the variable that sets it:
 | `compactionCutoff` | `VIFF_COMPACTION_CUTOFF` | `viff up` | how long the store `up` starts keeps every patch ([the store](#the-store)); `--compaction-cutoff` overrides it. `1d` by default |
 | `tripDuration` | | `viff up` | how long a firing waits when the [cycle throttle](../cycle-throttle.md) trips. A duration, `1s` by default; `0` refuses the firing |
 | `shellEnv` | | `viff up` | the variables a local task's shell passes through from the server's environment. Everything else is unset |
-| `llm: {baseURL, apiKey, virtualKey, model}` | `PORTKEY_BASE_URL`, `PORTKEY_API_KEY`, `PORTKEY_VIRTUAL_KEY`, `OPENAI_MODEL` | `viff up` | the model and credentials the `viff` agent uses |
+| `llm: {provider, model, anthropic: {apiKey, baseURL}, openai: {apiKey, baseURL}}` | `VIFF_LLM_PROVIDER`, `VIFF_LLM_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` | `viff up` | the provider, model and credentials the `viff` agent uses |
 
 `viff account login` keeps its tokens in `viff-tokens.tony`, beside the per-user config, or beside
 the file `VIFF_CONFIG` names. Only its owner can read it.

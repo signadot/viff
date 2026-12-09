@@ -542,43 +542,50 @@ func (f FormatConfig) ResolveWire() codec.Format {
 	return f.ResolveDefault()
 }
 
-// LLMConfig configures the llm task driver. When creds are absent the driver is
-// unavailable and an llm spawn fails (that spawn, not the engine).
+// LLMConfig configures the viff agent's model on `viff up`'s local runner: a key, and a base URL
+// where it is not the provider's own, for each provider it may call (Anthropic, OpenAI), the
+// provider a launch that names none calls, and the model. With no key the agent is not offered,
+// and a spawn on it fails (that spawn, not the engine).
 //
 //tony:schemagen=viff-llm,notag
 type LLMConfig struct {
-	BaseURL    string `tony:"field=baseURL,omitzero"`
-	APIKey     string `tony:"field=apiKey,omitzero"`
-	VirtualKey string `tony:"field=virtualKey,omitzero"`
-	Model      string `tony:"field=model,omitzero"`
+	// Provider is `anthropic` or `openai`: the one a launch naming none calls. Empty is the one
+	// provider there is a key for. Env: VIFF_LLM_PROVIDER.
+	Provider string `tony:"field=provider,omitzero"`
+	// Model is the model a launch naming none runs, empty for the provider's default. Env:
+	// VIFF_LLM_MODEL.
+	Model string `tony:"field=model,omitzero"`
+	// Anthropic is the anthropic provider's endpoint. Env: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL.
+	Anthropic LLMEndpoint `tony:"field=anthropic,omitzero"`
+	// OpenAI is the openai provider's, or an OpenAI-compatible endpoint's. Env: OPENAI_API_KEY,
+	// OPENAI_BASE_URL.
+	OpenAI LLMEndpoint `tony:"field=openai,omitzero"`
 }
 
-// VirtualKeyOr is the credential a task runs under: the one its spawn named, else this viff instance's
-// own. A spawn's is already the resolved key — viffd read it from the address the spawn named,
-// as whoever named it — so there is nothing to look up here and no list to keep.
-func (l LLMConfig) VirtualKeyOr(named string) string {
-	if named != "" {
-		return named
-	}
-	return l.VirtualKey
+// LLMEndpoint is one provider's key, and its base URL where it is not the provider's own.
+//
+//tony:schemagen=viff-llm-endpoint,notag
+type LLMEndpoint struct {
+	APIKey  string `tony:"field=apiKey,omitzero"`
+	BaseURL string `tony:"field=baseURL,omitzero"`
 }
 
-// Available reports whether the llm driver can be built — an API key is configured.
-// The virtual key is optional (Portkey routing); requiring it would wrongly fall back
-// to scripted for a direct-key setup.
-func (l LLMConfig) Available() bool { return l.APIKey != "" }
+// Available reports whether the agent can call a model: a key is configured for some provider.
+func (l LLMConfig) Available() bool { return l.Anthropic.APIKey != "" || l.OpenAI.APIKey != "" }
 
-// Status is a secrets-safe summary for /status: whether the llm driver is usable, the model
-// and base URL (not secret), and MASKED key fragments — enough to tell which key is set (and
-// catch a stale/typo'd one) without exposing it. The full keys never leave the task.
+// Status is a secrets-safe summary for /status: whether the agent is usable, the provider and model
+// a launch naming none gets, and per provider its base URL (not secret) and a MASKED key fragment —
+// enough to tell which key is set (and catch a stale/typo'd one) without exposing it. The full
+// keys never leave the task.
 func (l LLMConfig) Status() *api.LLM {
-	return &api.LLM{
-		Available:  l.Available(),
-		APIKey:     maskSecret(l.APIKey),
-		VirtualKey: maskSecret(l.VirtualKey),
-		Model:      l.Model,
-		BaseURL:    l.BaseURL,
+	st := &api.LLM{Available: l.Available(), Provider: l.Provider, Model: l.Model}
+	if l.Anthropic != (LLMEndpoint{}) {
+		st.Anthropic = &api.LLMEndpoint{APIKey: maskSecret(l.Anthropic.APIKey), BaseURL: l.Anthropic.BaseURL}
 	}
+	if l.OpenAI != (LLMEndpoint{}) {
+		st.OpenAI = &api.LLMEndpoint{APIKey: maskSecret(l.OpenAI.APIKey), BaseURL: l.OpenAI.BaseURL}
+	}
+	return st
 }
 
 // maskSecret elides a secret to "unset", "set" (too short to mask safely), or a
@@ -786,10 +793,12 @@ func (c *Config) applyEnv() error {
 			}
 		}
 	}
-	c.LLM.BaseURL = envOr("PORTKEY_BASE_URL", c.LLM.BaseURL)
-	c.LLM.APIKey = envOr("PORTKEY_API_KEY", c.LLM.APIKey)
-	c.LLM.VirtualKey = envOr("PORTKEY_VIRTUAL_KEY", c.LLM.VirtualKey)
-	c.LLM.Model = envOr("OPENAI_MODEL", c.LLM.Model)
+	c.LLM.Provider = envOr("VIFF_LLM_PROVIDER", c.LLM.Provider)
+	c.LLM.Model = envOr("VIFF_LLM_MODEL", c.LLM.Model)
+	c.LLM.Anthropic.APIKey = envOr("ANTHROPIC_API_KEY", c.LLM.Anthropic.APIKey)
+	c.LLM.Anthropic.BaseURL = envOr("ANTHROPIC_BASE_URL", c.LLM.Anthropic.BaseURL)
+	c.LLM.OpenAI.APIKey = envOr("OPENAI_API_KEY", c.LLM.OpenAI.APIKey)
+	c.LLM.OpenAI.BaseURL = envOr("OPENAI_BASE_URL", c.LLM.OpenAI.BaseURL)
 
 	var errs []error
 	for _, e := range []struct {

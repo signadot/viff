@@ -178,7 +178,7 @@ func TestAnAgentsPushIsGatedAndTheRunnerMakesIt(t *testing.T) {
 			return modeltest.Say(res[len(res)-1])
 		}
 	})
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	rt.Launch(runner.Launch{ID: "t1", Prompt: "do the work", Autonomy: append(task.Autonomy{{Name: "push", Match: &task.Match{System: "git", Verb: "push", Params: map[string]*ir.Node{"ref": systems.Glob("refs/heads/viff/auto/*")}}, Then: task.Then{Mode: task.ThenAsk}}},
 		allowing("git", "commands", "files")...),
 		Agent: &runner.Agent{Name: AgentName}, Environment: giving(envOf(netOpen, []runner.Repo{{Repo: "acme/svc"}}, nil), "commands", "files")})
@@ -242,7 +242,7 @@ func TestAnAgentCommitsAsItsCheckoutAndIsBriefedSo(t *testing.T) {
 					return modeltest.Say(res[len(res)-1])
 				}
 			})
-			rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+			rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 			launch := runner.Launch{ID: "t1", Prompt: "do the work", Autonomy: append(task.Autonomy{{Name: "push", Match: &task.Match{System: "git", Verb: "push"}, Then: task.Then{Mode: task.ThenAllow}}},
 				allowing("git", "commands", "files")...),
 				Agent: &runner.Agent{Name: AgentName}, Environment: giving(envOf(netOpen, []runner.Repo{{Repo: "acme/svc"}}, nil), "commands", "files"),

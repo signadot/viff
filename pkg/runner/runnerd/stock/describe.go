@@ -7,6 +7,7 @@ import (
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd/claude"
 	"go.viff.dev/viff/pkg/runner/runnerd/codex"
+	"go.viff.dev/viff/pkg/runner/runnerd/viff"
 	"go.viff.dev/viff/pkg/systems"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -76,11 +77,12 @@ var requires = map[string][]string{
 	claude.Agent: {task.StepCommandsRun, task.StepFilesWrite},
 }
 
-// takes is the settings each agent takes, as the runner applies them: the viff agent its model;
-// Codex its model and the reasoning effort of its turns, each over Codex's own; Claude its
-// session's model and one of its efforts, each over Claude's own.
+// takes is the settings each agent takes, as the runner applies them: the viff agent its model
+// and the provider it calls it at, by default the one provider the runner holds a key for (see
+// viff.Creds.Provider); Codex its model and the reasoning effort of its turns, each over Codex's
+// own; Claude its session's model and one of its efforts, each over Claude's own.
 var takes = map[string]map[string]runner.Setting{
-	AgentName:    {runner.SettingModel: {}},
+	AgentName:    {runner.SettingModel: {}, viff.SettingProvider: {Default: true, Values: viff.Providers}},
 	codex.Agent:  {runner.SettingModel: {Default: true}, "effort": {Default: true}},
 	claude.Agent: {runner.SettingModel: {Default: true}, "effort": {Default: true, Values: claude.Efforts}},
 }

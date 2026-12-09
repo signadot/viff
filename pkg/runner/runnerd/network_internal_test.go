@@ -12,7 +12,7 @@ import (
 // them, through a proxy whose own hosts are the model's. What else the proxy lets through is the
 // environment's to say, connection by connection (connections), not a list of the runner's.
 func TestATasksNetworkIsItsLaunchsAndAnAgentsModel(t *testing.T) {
-	h := &SubprocessHandler{SubprocessConfig: SubprocessConfig{AgentHosts: []string{"api.portkey.ai"}}}
+	h := &SubprocessHandler{SubprocessConfig: SubprocessConfig{AgentHosts: []string{"api.anthropic.com"}}}
 	none, open := netEnv(runner.NetworkNone), netEnv(runner.NetworkOpen)
 	allow := netEnv(runner.NetworkAllow, "pypi.org")
 	for _, c := range []struct {
@@ -25,10 +25,10 @@ func TestATasksNetworkIsItsLaunchsAndAnAgentsModel(t *testing.T) {
 		{"a script, no network", true, systems.Environment{}, runner.NetworkNone, nil},
 		{"a script, none", true, none, runner.NetworkNone, nil},
 		{"a script, allow", true, allow, runner.NetworkAllow, nil},
-		{"an agent, no network", false, systems.Environment{}, runner.NetworkAllow, []string{"api.portkey.ai"}},
+		{"an agent, no network", false, systems.Environment{}, runner.NetworkAllow, []string{"api.anthropic.com"}},
 		{"an agent, open", false, open, runner.NetworkOpen, nil},
-		{"an agent, none", false, none, runner.NetworkAllow, []string{"api.portkey.ai"}},
-		{"an agent, allow", false, allow, runner.NetworkAllow, []string{"api.portkey.ai"}},
+		{"an agent, none", false, none, runner.NetworkAllow, []string{"api.anthropic.com"}},
+		{"an agent, allow", false, allow, runner.NetworkAllow, []string{"api.anthropic.com"}},
 	} {
 		l := &runner.Launch{Prompt: "p", Environment: c.env}
 		if c.script {

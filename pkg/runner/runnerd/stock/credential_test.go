@@ -76,7 +76,7 @@ func TestTheAgentGetsItsCredentialAsAFile(t *testing.T) {
 		}
 		return modeltest.Use("run_bash", map[string]any{"command": "cat \"$" + task.CredentialFileEnv + "\"; echo"})
 	})
-	d := New(opened(Config{}), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, t.TempDir(), io.Discard)
+	d := New(opened(Config{}), Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL}, t.TempDir(), io.Discard)
 	p := d.Build(runner.Launch{ID: "t1", Prompt: "read your credential", Autonomy: allowing("commands"),
 		Credential: token, Agent: &runner.Agent{Name: AgentName}, Environment: giving(envOf(netOpen, nil, nil), "commands")}, task.NewRegistry())
 	if _, err := p.Run(context.Background()); err != nil {
@@ -128,7 +128,7 @@ func TestASubAgentGetsTheEnvAndNotTheCredential(t *testing.T) {
 		}
 		return modeltest.Use("yield", map[string]any{"reason": "waiting"})
 	})
-	r := New(opened(Config{}), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, t.TempDir(), io.Discard)
+	r := New(opened(Config{}), Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL}, t.TempDir(), io.Discard)
 	p := r.Build(runner.Launch{ID: "t1", Prompt: "delegate", Autonomy: allowing("commands", "agent"), Credential: token,
 		Agent: &runner.Agent{Name: AgentName}, Environment: giving(withVars(envOf(netOpen, nil, nil), map[string]string{"BRANCH": "main"}), "agent", "commands")}, task.NewRegistry())
 	if _, err := p.Run(context.Background()); err != nil {

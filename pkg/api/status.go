@@ -128,17 +128,27 @@ type Docd struct {
 	Client string `tony:"field=client,omitzero"`
 }
 
-// LLM is a SECRETS-SAFE summary of the task runtime's model config: whether it is usable
-// at all, and masked keys so an operator can tell which credential is configured without the
-// credential leaving the server.
+// LLM is a SECRETS-SAFE summary of the task runtime's model config: whether it is usable at all,
+// the provider and model a launch naming none gets, and each provider's endpoint with its key
+// masked, so an operator can tell which credential is configured without the credential leaving
+// the server.
 //
 //tony:schemagen=viff-llm,notag
 type LLM struct {
-	Available  bool   `tony:"field=available"`
-	APIKey     string `tony:"field=apiKey,omitzero"`
-	VirtualKey string `tony:"field=virtualKey,omitzero"`
-	Model      string `tony:"field=model,omitzero"`
-	BaseURL    string `tony:"field=baseURL,omitzero"`
+	Available bool `tony:"field=available"`
+	// Provider is the configured default provider, empty where it is the one provider keyed.
+	Provider  string       `tony:"field=provider,omitzero"`
+	Model     string       `tony:"field=model,omitzero"`
+	Anthropic *LLMEndpoint `tony:"field=anthropic,omitzero"`
+	OpenAI    *LLMEndpoint `tony:"field=openai,omitzero"`
+}
+
+// LLMEndpoint is one provider's endpoint, its key masked.
+//
+//tony:schemagen=viff-llm-endpoint,notag
+type LLMEndpoint struct {
+	APIKey  string `tony:"field=apiKey,omitzero"`
+	BaseURL string `tony:"field=baseURL,omitzero"`
 }
 
 // Issuer is this viff instance as an issuer: the url every token it signs names as `iss`, and where its

@@ -200,12 +200,15 @@ build:
     # "" is the open viff. See the patch below for how it reaches viffd, and what changing it
     # on a running viff instance takes.
     permsAdmins: ""
-    # The model id, when the driver's default (gpt-4o) is not what the credential routes to.
-    # A Portkey virtual key resolves to ONE provider, so the model has to be one that provider
-    # serves — an Anthropic-backed key asked for gpt-4o fails on every call, and the credential
-    # cannot tell you that. Model choice is deployment config, not a secret, so it is here in
-    # the open rather than smuggled into the store entry: as an explicit env it also WINS over
-    # an OPENAI_MODEL in the Secret, which is the right way round.
+    # The provider viffd's own runner calls where a launch names none (VIFF_LLM_PROVIDER):
+    # `anthropic` or `openai`. "" is the one provider viff-llm holds a key for, which is every
+    # deployment whose Secret holds one; with both, a launch naming neither is refused.
+    llmProvider: ""
+    # The model id (VIFF_LLM_MODEL), when the provider's default is not the one wanted, and one
+    # the provider serves: asked for a model it does not have, a provider fails every call. Model
+    # choice is deployment config, not a secret, so it is here in the open rather than in the
+    # store entry: as an explicit env it also WINS over a VIFF_LLM_MODEL in the Secret, which is
+    # the right way round.
     llmModel: ""
 
     # The viff runner: a place code work RUNS (its own image, bubblewrap containment, a
@@ -684,8 +687,23 @@ build:
             containers: !key(name)
             - name: viffd
               env: !key(name)
-              - name: OPENAI_MODEL
+              - name: VIFF_LLM_MODEL
                 value: $[llmModel]
+
+  - if: '.[ llmProvider != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: viffd
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: viffd
+              env: !key(name)
+              - name: VIFF_LLM_PROVIDER
+                value: $[llmProvider]
 
   # A viffd that hosts nothing routes every spawn to a registered runner.
   - if: '.[ localRunner == false ]'

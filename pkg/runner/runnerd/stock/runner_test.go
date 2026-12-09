@@ -2,8 +2,8 @@ package stock
 
 import (
 	"context"
-	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,9 +28,9 @@ func TestCheckRefusesAnnotationsItDoesNotKnow(t *testing.T) {
 		c    Config
 		want string
 	}{
-		{viffAgent(map[string]Annotation{"viff.portkey/route": {Type: "string"}}, nil), "takes no annotation"},
-		{viffAgent(map[string]Annotation{viff.AnnotationVirtualKey: {Type: "int"}}, nil), "takes a string"},
-		{Config{Agents: map[string]Agent{"codex": {Annotations: map[string]Annotation{viff.AnnotationVirtualKey: {Type: "string"}}}}}, "codex takes no annotation"},
+		{viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "string"}}, nil), "takes no annotation"},
+		{Config{Agents: map[string]Agent{"codex": {Annotations: map[string]Annotation{"x": {Type: "string"}}}}}, "codex takes no annotation"},
+		{viffAgent(nil, map[string]Setting{viff.SettingProvider: {Default: "portkey"}}), "outside the values taken"},
 	} {
 		if err := tc.c.Check(); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%+v: got %v, want %q", tc.c, err, tc.want)
@@ -44,7 +44,7 @@ func TestDescribeOffersWhatTheConfigNames(t *testing.T) {
 	if d := (Config{Script: &Script{}}).Describe(nil); len(d.Offers) != 1 || !d.Offers[0].Script {
 		t.Fatalf("scripts alone: %+v", d)
 	}
-	c := viffAgent(map[string]Annotation{viff.AnnotationVirtualKey: {Type: "string"}}, nil)
+	c := viffAgent(nil, nil)
 	d := c.Describe(nil)
 	if len(d.Offers) != 1 || d.Offers[0].Agent == nil || d.Offers[0].Agent.Name != AgentName {
 		t.Fatalf("the viff agent alone: %+v", d)
@@ -55,9 +55,13 @@ func TestDescribeOffersWhatTheConfigNames(t *testing.T) {
 	_, commands := agent.Systems["commands"]
 	_, sub := agent.Systems["agent"]
 	model, takesModel := agent.Agent.Settings[runner.SettingModel]
-	if !takesModel || len(model.Values) != 0 || model.Default || agent.Agent.Annotations[viff.AnnotationVirtualKey] != "string" || !files || !commands || !sub ||
+	provider, takesProvider := agent.Agent.Settings[viff.SettingProvider]
+	if !takesModel || len(model.Values) != 0 || model.Default || !files || !commands || !sub ||
 		len(agent.Systems["commands"].Ceiling) != 0 {
 		t.Fatalf("agent offer: %+v", agent)
+	}
+	if !takesProvider || !provider.Default || !slices.Equal(provider.Values, viff.Providers) {
+		t.Fatalf("the provider setting: %+v", provider)
 	}
 	c.Script = &Script{}
 	if d := c.Describe(nil); len(d.Offers) != 2 || d.Offers[1].Agent != nil {
@@ -65,43 +69,53 @@ func TestDescribeOffersWhatTheConfigNames(t *testing.T) {
 	}
 }
 
-// The virtual key a launch's annotation picks is the one the model is called under; without one,
-// the configured one is.
-func TestTheVirtualKeyAnnotation(t *testing.T) {
+// THE PROVIDER A LAUNCH NAMES IS THE ONE CALLED, on its own wire and with its own key; where it
+// names none, the runner's configured default is; and with neither, the one provider the runner
+// holds a key for. Two held and none named is refused, not guessed.
+func TestTheProviderSetting(t *testing.T) {
 	model := modeltest.New(t, func(modeltest.Request) modeltest.Reply { return modeltest.Say("ok") })
-	r := New(opened(viffAgent(map[string]Annotation{viff.AnnotationVirtualKey: {Type: "string", Default: "default-vk"}}, nil)),
-		Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, t.TempDir(), io.Discard)
-	for i, picked := range []string{"picked", ""} {
-		l := runner.Launch{ID: fmt.Sprint("t", i), Prompt: "go", Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}},
+	both := Secrets{AnthropicKey: "ak", AnthropicBaseURL: model.URL, OpenAIKey: "ok", OpenAIBaseURL: model.URL}
+	run := func(cfg Config, s Secrets, named string) error {
+		l := runner.Launch{ID: "t" + named, Prompt: "go", Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}},
 			Agent: &runner.Agent{Name: AgentName}, Environment: envOf(netOpen, nil, nil)}
-		if picked != "" {
-			l.Agent.Annotations = map[string]string{viff.AnnotationVirtualKey: picked}
+		if named != "" {
+			l.Agent.Settings = map[string]string{viff.SettingProvider: named}
 		}
-		if _, err := r.Build(l, task.NewRegistry()).Run(context.Background()); err != nil {
-			t.Fatal(err)
+		_, err := New(cfg, s, t.TempDir(), io.Discard).Build(l, task.NewRegistry()).Run(context.Background())
+		return err
+	}
+	defaulted := viffAgent(nil, map[string]Setting{viff.SettingProvider: {Default: viff.ProviderOpenAI}})
+	for _, tc := range []struct {
+		cfg   Config
+		s     Secrets
+		named string
+		want  string // the provider, then the key it was called with
+	}{
+		{opened(viffAgent(nil, nil)), both, viff.ProviderAnthropic, "anthropic ak"},
+		{opened(viffAgent(nil, nil)), both, viff.ProviderOpenAI, "openai ok"},
+		{opened(defaulted), both, "", "openai ok"},
+		{opened(defaulted), both, viff.ProviderAnthropic, "anthropic ak"},
+		{opened(viffAgent(nil, nil)), Secrets{AnthropicKey: "ak", AnthropicBaseURL: model.URL}, "", "anthropic ak"},
+		{opened(viffAgent(nil, nil)), Secrets{OpenAIKey: "ok", OpenAIBaseURL: model.URL}, "", "openai ok"},
+	} {
+		before := len(model.Seen())
+		if err := run(tc.cfg, tc.s, tc.named); err != nil {
+			t.Fatalf("%q: %v", tc.want, err)
+		}
+		seen := model.Seen()
+		if len(seen) != before+1 {
+			t.Fatalf("%q: %d calls", tc.want, len(seen)-before)
+		}
+		if got := seen[before].Provider + " " + seen[before].Key; got != tc.want {
+			t.Errorf("called %q, want %q", got, tc.want)
 		}
 	}
-	seen := model.Seen()
-	if len(seen) != 2 || seen[0].VirtualKey != "picked" || seen[1].VirtualKey != "default-vk" {
-		t.Fatalf("the model was called under %+v, want picked then default-vk", seen)
+	if err := run(opened(viffAgent(nil, nil)), both, ""); err == nil || !strings.Contains(err.Error(), "names no provider") {
+		t.Errorf("two keys and no provider named: %v", err)
 	}
-}
-
-// The deployment's virtual key, read from PORTKEY_VIRTUAL_KEY beside its API key, is the one a run
-// uses when neither the launch nor the configuration names one; the configuration's comes first.
-func TestTheVirtualKeyFromTheEnvironment(t *testing.T) {
-	model := modeltest.New(t, func(modeltest.Request) modeltest.Reply { return modeltest.Say("ok") })
-	secrets := Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL, PortkeyVirtualKey: "env-vk"}
-	for i, cfg := range []Config{viffAgent(nil, nil), viffAgent(map[string]Annotation{viff.AnnotationVirtualKey: {Type: "string", Default: "config-vk"}}, nil)} {
-		l := runner.Launch{ID: fmt.Sprint("t", i), Prompt: "go", Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}},
-			Agent: &runner.Agent{Name: AgentName}, Environment: envOf(netOpen, nil, nil)}
-		if _, err := New(cfg, secrets, t.TempDir(), io.Discard).Build(l, task.NewRegistry()).Run(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	seen := model.Seen()
-	if len(seen) != 2 || seen[0].VirtualKey != "env-vk" || seen[1].VirtualKey != "config-vk" {
-		t.Fatalf("the model was called under %+v, want env-vk then config-vk", seen)
+	if err := run(opened(viffAgent(nil, nil)), Secrets{OpenAIKey: "ok", OpenAIBaseURL: model.URL}, viff.ProviderAnthropic); err == nil ||
+		!strings.Contains(err.Error(), viff.EnvAnthropicKey) {
+		t.Errorf("a provider with no key: %v", err)
 	}
 }
 
@@ -119,6 +133,13 @@ func TestWithNoKeyThereIsNoAgent(t *testing.T) {
 // launch's prompt, its `with.env` set in the agent's shell, and a policy that allows its
 // command to run unasked.
 func TestAnAgentLaunchRunsTheViffAgent(t *testing.T) {
+	for _, provider := range viff.Providers {
+		t.Run(provider, func(t *testing.T) { anAgentLaunchRunsTheViffAgent(t, provider) })
+	}
+}
+
+// anAgentLaunchRunsTheViffAgent is the launch, its model on provider's wire.
+func anAgentLaunchRunsTheViffAgent(t *testing.T, provider string) {
 	model := modeltest.New(t, func(r modeltest.Request) modeltest.Reply {
 		if res := r.Results(); len(res) > 0 {
 			out := strings.Split(strings.TrimSpace(res[0]), "\n") // run_bash's result ends with stdout
@@ -126,8 +147,15 @@ func TestAnAgentLaunchRunsTheViffAgent(t *testing.T) {
 		}
 		return modeltest.Use("run_bash", map[string]any{"command": "echo $BRANCH"})
 	})
-	d := New(opened(viffAgent(nil, map[string]Setting{runner.SettingModel: {Default: "the-default"}})), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL},
-		t.TempDir(), io.Discard)
+	d := New(opened(viffAgent(nil, map[string]Setting{runner.SettingModel: {Default: "the-default"}})), Secrets{}.WithModel(viff.KeyFrom(func(name string) string {
+		switch name {
+		case viff.KeyEnv(provider):
+			return "k"
+		case viff.EnvAnthropicBaseURL, viff.EnvOpenAIBaseURL:
+			return model.URL
+		}
+		return ""
+	})), t.TempDir(), io.Discard)
 	l := runner.Launch{ID: "t1", Prompt: "which branch?", Autonomy: allowing("commands"),
 		Agent: &runner.Agent{Name: AgentName, Settings: map[string]string{runner.SettingModel: "m-2"}}, Environment: giving(withVars(envOf(netOpen, nil, nil), map[string]string{"BRANCH": "main"}), "commands")}
 	p := d.Build(l, task.NewRegistry())
@@ -138,12 +166,12 @@ func TestAnAgentLaunchRunsTheViffAgent(t *testing.T) {
 		t.Errorf("result = %q, want the branch the launch's env set", got)
 	}
 	seen := model.Seen()
-	if len(seen) == 0 || seen[0].Model != "m-2" || seen[0].Prompt() != "which branch?" {
+	if len(seen) != 2 || seen[0].Provider != provider || seen[0].Model != "m-2" || seen[0].Prompt() != "which branch?" {
 		t.Fatalf("the model was asked %+v, want model m-2 and the launch's prompt", seen)
 	}
 	// What it ran with is the record's to say: the launch's model, and the configured one where
 	// the launch named none.
-	if name, settings := p.Agent(); name != AgentName || settings[runner.SettingModel] != "m-2" {
+	if name, settings := p.Agent(); name != AgentName || settings[runner.SettingModel] != "m-2" || settings[viff.SettingProvider] != provider {
 		t.Errorf("the task says it ran as %q with model %q, want viff with m-2", name, settings[runner.SettingModel])
 	}
 	l.ID, l.Agent = "t2", &runner.Agent{Name: AgentName}
@@ -161,7 +189,7 @@ func TestAnAgentsGatedCommandAsks(t *testing.T) {
 		}
 		return modeltest.Use("run_bash", map[string]any{"command": "git push origin main"})
 	})
-	d := New(opened(Config{}), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, t.TempDir(), io.Discard)
+	d := New(opened(Config{}), Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL}, t.TempDir(), io.Discard)
 	reg := task.NewRegistry()
 	p := d.Build(runner.Launch{ID: "t1", Prompt: "push it", Agent: &runner.Agent{Name: AgentName}, Environment: giving(envOf(netOpen, nil, nil), "commands"),
 		Autonomy: task.Autonomy{{Name: "push", Match: &task.Match{System: "commands", Verb: "run", Params: map[string]*ir.Node{"command": systems.Regexp("^git push")}}, Then: task.Then{Mode: task.ThenAsk}}, {Then: task.Then{Mode: task.ThenAllow}}}}, reg)
@@ -198,7 +226,7 @@ func TestTheLogKeepsACommandsOutputOut(t *testing.T) {
 		return modeltest.Use("run_bash", map[string]any{"command": "echo the-secret-$((40+2)) # the-secret-arg"})
 	})
 	var log strings.Builder
-	r := New(opened(Config{}), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, t.TempDir(), &log)
+	r := New(opened(Config{}), Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL}, t.TempDir(), &log)
 	p := r.Build(runner.Launch{ID: "t1", Prompt: "go", Autonomy: allowing("commands"), Agent: &runner.Agent{Name: AgentName}, Environment: giving(envOf(netOpen, nil, nil), "commands")}, task.NewRegistry())
 	if _, err := p.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -218,7 +246,7 @@ func TestUnderAskAnAgentsCommandAsks(t *testing.T) {
 		}
 		return modeltest.Use("run_bash", map[string]any{"command": "ls"})
 	})
-	r := New(opened(Config{}), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, t.TempDir(), io.Discard)
+	r := New(opened(Config{}), Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL}, t.TempDir(), io.Discard)
 	reg := task.NewRegistry()
 	p := r.Build(runner.Launch{ID: "t1", Prompt: "look", Agent: &runner.Agent{Name: AgentName},
 		Autonomy: task.Autonomy{{Match: &task.Match{System: "commands"}, Then: task.Then{Mode: task.ThenAsk}}, {Then: task.Then{Mode: task.ThenDeny}}}, Environment: giving(systems.Environment{}, "commands")}, reg)
@@ -251,9 +279,9 @@ func TestUnderAskAnAgentsCommandAsks(t *testing.T) {
 // A model base URL that names no host is refused as the runner starts: no network could let the
 // agent reach it, and the launch would otherwise be accepted and fail only once the agent called.
 func TestAHostlessModelURLIsAConfigError(t *testing.T) {
-	_, err := Standalone(opened(Config{}), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: "/v1"}, Tokens{},
+	_, err := Standalone(opened(Config{}), Secrets{OpenAIKey: "k", OpenAIBaseURL: "/v1"}, Tokens{},
 		runnerd.Unconfined{}, []string{"true"}, t.TempDir(), t.TempDir(), nil, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), viff.EnvBaseURL) {
-		t.Fatalf("Standalone with a hostless base url = %v, want it refused naming %s", err, viff.EnvBaseURL)
+	if err == nil || !strings.Contains(err.Error(), "openai base url") {
+		t.Fatalf("Standalone with a hostless base url = %v, want it refused naming the provider's", err)
 	}
 }

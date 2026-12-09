@@ -1,7 +1,6 @@
 package stock
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -30,11 +29,12 @@ import (
 // Secrets is what the runner reads from its environment. A task's process doesn't have the
 // runner's environment, so they are sent to it on its stdin.
 type Secrets struct {
-	PortkeyAPIKey  string `tony:"field=portkeyApiKey,omitzero"`
-	PortkeyBaseURL string `tony:"field=portkeyBaseUrl,omitzero"`
-	// PortkeyVirtualKey is the virtual key a run uses when neither its launch nor the
-	// configuration names one: the deployment's, beside its API key.
-	PortkeyVirtualKey string `tony:"field=portkeyVirtualKey,omitzero"`
+	// The viff agent's model credentials, a key and a base URL per provider (viff.Creds), read
+	// from the runner's environment (viff.Key) where it runs the viff agent.
+	AnthropicKey     string `tony:"field=anthropicKey,omitzero"`
+	AnthropicBaseURL string `tony:"field=anthropicBaseUrl,omitzero"`
+	OpenAIKey        string `tony:"field=openaiKey,omitzero"`
+	OpenAIBaseURL    string `tony:"field=openaiBaseUrl,omitzero"`
 	// CodexKey is the OpenAI API key, read from the runner's environment (codex.Key) where it
 	// runs codex, and written by the task process as codex's login.
 	CodexKey string `tony:"field=codexKey,omitzero"`
@@ -50,8 +50,7 @@ type Secrets struct {
 func SecretsFromEnv(c Config) Secrets {
 	var s Secrets
 	if _, ok := c.Agents[AgentName]; ok {
-		k := viff.Key()
-		s.PortkeyAPIKey, s.PortkeyBaseURL, s.PortkeyVirtualKey = k.APIKey, k.BaseURL, k.VirtualKey
+		s = s.WithModel(viff.Key())
 	}
 	if _, ok := c.Agents[codex.Agent]; ok {
 		s.CodexKey = codex.Key()
@@ -59,6 +58,21 @@ func SecretsFromEnv(c Config) Secrets {
 	if _, ok := c.Agents[claude.Agent]; ok {
 		s.ClaudeKeyEnv, s.ClaudeKey = claude.Key()
 	}
+	return s
+}
+
+// Model is the viff agent's model credentials.
+func (s Secrets) Model() viff.Creds {
+	return viff.Creds{
+		Anthropic: viff.Endpoint{APIKey: s.AnthropicKey, BaseURL: s.AnthropicBaseURL},
+		OpenAI:    viff.Endpoint{APIKey: s.OpenAIKey, BaseURL: s.OpenAIBaseURL},
+	}
+}
+
+// WithModel is s holding c as the viff agent's model credentials.
+func (s Secrets) WithModel(c viff.Creds) Secrets {
+	s.AnthropicKey, s.AnthropicBaseURL = c.Anthropic.APIKey, c.Anthropic.BaseURL
+	s.OpenAIKey, s.OpenAIBaseURL = c.OpenAI.APIKey, c.OpenAI.BaseURL
 	return s
 }
 
@@ -261,17 +275,22 @@ func Standalone(c Config, s Secrets, tokens Tokens, sb runnerd.Sandbox, command 
 }
 
 // modelHosts is where the runner's agents call their models, which they reach whatever their
-// network: the viff agent's gateway where the runner runs it, Codex's API where it runs Codex,
-// and Claude's where it runs Claude. A base URL that names no host is refused: no network could
-// let the agent reach it.
+// network: the viff agent's, each provider's it holds a key for, where the runner runs it; Codex's
+// API where it runs Codex, and Claude's where it runs Claude. A base URL that names no host is
+// refused: no network could let the agent reach it.
 func modelHosts(c Config, s Secrets) ([]string, error) {
 	var hosts []string
 	if _, ok := c.Agents[AgentName]; ok {
-		host, err := viff.ModelHost(s.PortkeyBaseURL)
-		if err != nil {
-			return nil, err
+		creds := s.Model()
+		for _, p := range creds.Held() {
+			host, err := viff.ModelHost(p, creds.Of(p).BaseURL)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.Contains(hosts, host) {
+				hosts = append(hosts, host)
+			}
 		}
-		hosts = append(hosts, host)
 	}
 	if _, ok := c.Agents[codex.Agent]; ok {
 		hosts = append(hosts, codex.ModelHost)
@@ -446,24 +465,25 @@ func (r *Runner) Build(l runner.Launch, reg *task.Registry) *task.Task {
 		}
 		return ended(p)
 	}
-	switch _, offered := r.cfg.Agents[who]; {
-	case who != AgentName || !offered:
+	if _, offered := r.cfg.Agents[who]; who != AgentName || !offered {
 		return ended(task.NewFailed(l.ID, reg, "this runner offers no agent "+who))
-	case r.secrets.PortkeyAPIKey == "":
-		return ended(task.NewFailed(l.ID, reg, "the viff agent has no model key on this runner"))
+	}
+	creds := r.secrets.Model()
+	provider, err := creds.Provider(l.AgentSettings().Settings[viff.SettingProvider])
+	if err != nil {
+		return ended(task.NewFailed(l.ID, reg, err.Error()))
 	}
 	p := viff.Build(viff.Config{
 		ID: l.ID, Prompt: prompt, Root: r.root, Resolver: reg, Log: r.log, Extra: tools,
 		Answer: l.Answer, Environment: l.Environment, Autonomy: l.Autonomy, Ceilings: r.cfg.taskCeilings(who), Env: r.cfg.shellEnv(who),
 		Set: set, ChildSet: envSet(l.Vars()),
-		LLMBaseURL: r.secrets.PortkeyBaseURL, LLMKey: r.secrets.PortkeyAPIKey,
-		LLMVirtualKey: cmp.Or(l.AgentSettings().Annotations[viff.AnnotationVirtualKey], r.secrets.PortkeyVirtualKey),
-		LLMModel:      l.AgentSettings().Model(),
-		Converse:      l.Converse,
+		LLMProvider: provider, LLMBaseURL: creds.Of(provider).BaseURL, LLMKey: creds.Of(provider).APIKey,
+		LLMModel: l.AgentSettings().Model(),
+		Converse: l.Converse,
 	})
-	// What it runs with, the configured model where the launch named none (withDefaults): the
-	// record's to say.
-	settings := map[string]string{}
+	// What it runs with, the configured model where the launch named none (withDefaults), and the
+	// provider it picked: the record's to say.
+	settings := map[string]string{viff.SettingProvider: provider}
 	if model := l.AgentSettings().Model(); model != "" {
 		settings[runner.SettingModel] = model
 	}

@@ -61,7 +61,7 @@ func TestADeniedPushSendsNothingAndTheWorkIsHeld(t *testing.T) {
 			return modeltest.Say(res[len(res)-1])
 		}
 	})
-	rt := serveReposAt(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, mirrors)
+	rt := serveReposAt(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL}, mirrors)
 	launchPusher(rt, "t1", pushGate)
 	q := pending(t, rt, "t1")
 	if err := rt.Attach("t1").(resolver).Resolve(q.ID, task.Deny, "", "user:ana"); err != nil {
@@ -104,7 +104,7 @@ func TestAnAgentsCommitAsAnotherIdentityIsRefusedAtPush(t *testing.T) {
 			return modeltest.Say(res[len(res)-1])
 		}
 	})
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	launchPusher(rt, "t1", task.Row{Name: "push", Match: &task.Match{System: "git", Verb: "push"}, Then: task.Then{Mode: task.ThenAllow}})
 	snap := ended(t, rt, "t1")
 	if snap.Status != task.Done || !strings.Contains(snap.Result, "author test <test@example.com>") ||
@@ -131,7 +131,7 @@ func TestABranchADenyRowRefusesIsRefusedWithoutAsking(t *testing.T) {
 			return modeltest.Say(res[len(res)-1])
 		}
 	})
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	launchPusher(rt, "t1", noMain, pushGate)
 	snap := ended(t, rt, "t1")
 	if snap.Status != task.Done || !strings.Contains(snap.Result, "no-main") {
@@ -165,7 +165,7 @@ func TestTheAgentFetchesWhatMovedUpstream(t *testing.T) {
 			return modeltest.Say(strings.Join(res, "\n"))
 		}
 	})
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	launchPusher(rt, "t1")
 	snap := ended(t, rt, "t1")
 	if snap.Status != task.Done || !strings.Contains(snap.Result, "fetched svc: mirror/main ") ||
@@ -184,7 +184,7 @@ func TestAPushOfNothingSaysSo(t *testing.T) {
 		}
 		return modeltest.Use("git-push", map[string]any{})
 	})
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	launchPusher(rt, "t1")
 	if snap := ended(t, rt, "t1"); snap.Status != task.Done || !strings.Contains(snap.Result, "nothing to push") {
 		t.Fatalf("task: %+v", snap)
@@ -287,7 +287,7 @@ func TestShuttingDownHoldsWhatATaskCommitted(t *testing.T) {
 		return modeltest.Use("run_bash", work)
 	})
 	h, err := Standalone(opened(Config{Repos: &Repos{Mirrors: mirrors, Forge: forge}}),
-		Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL}, Tokens{},
+		Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL}, Tokens{},
 		runnerd.Unconfined{}, []string{os.Args[0], "-test.run=^$", taskArg}, work, control, nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +334,7 @@ func TestAPushAfterARebaseOntoUpstreamLands(t *testing.T) {
 			return modeltest.Say(res[len(res)-1])
 		}
 	})
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	launchPusher(rt, "t1")
 	snap := ended(t, rt, "t1")
 	if snap.Status != task.Done || !strings.Contains(snap.Result, "pushed svc -> refs/heads/viff/auto/t1") {
@@ -400,7 +400,7 @@ func TestADenyRowHoldsAndARunsOwnBranchIsPushedAgain(t *testing.T) {
 			"git commit -qm more -m 'Viff-Task: t1'"}),
 		modeltest.Use("git-push", map[string]any{}),
 	)
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	launchWith(rt, "t1", runner.Repo{}, noMain)
 	snap := ended(t, rt, "t1")
 	parts := strings.Split(snap.Result, "\n---\n")
@@ -443,7 +443,7 @@ func TestAPushCreatesAndADeleteRemoves(t *testing.T) {
 		modeltest.Use("git-push", map[string]any{"branch": "viff/train"}),
 		modeltest.Use("git-push", map[string]any{"branch": "viff/auto/t0", "delete": true}),
 	)
-	rt := serveRepos(t, forge, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL})
+	rt := serveRepos(t, forge, Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL})
 	launchWith(rt, "t1", runner.Repo{})
 	snap := ended(t, rt, "t1")
 	parts := strings.Split(snap.Result, "\n---\n")
