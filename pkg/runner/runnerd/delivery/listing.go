@@ -8,13 +8,19 @@ import (
 )
 
 // HOW A READ FINDS ITS PLACE IN A LONG LISTING. GitHub lists an issue's comments, a pull
-// request's comments on its diff and its reviews oldest first, and their ids rise in the order
-// they were made. So a page of a part `after` an id is found by the ids alone, in about
-// log2(pages) requests, rather than by reading the listing from its first page on every call; an
-// `after` that is no longer listed (a comment deleted since) is passed by the first item made
-// after it, and nothing is lost. A task's hints (readHints) say where each item a read returned
-// was, so the next call usually goes straight to its page: a hint is where to look first, checked
-// by the ids on the page, and never what the result says.
+// request's comments on its diff and its reviews oldest first. The ids of the comments (issue
+// comments and comments on the diff) rise in the order they are listed in, so a page of those
+// `after` an id is found by the ids alone, in about log2(pages) requests, rather than by reading
+// the listing from its first page on every call; and an `after` no longer listed (a comment
+// deleted since) is passed by the first item made after it, and nothing is lost. A review's id
+// is given when it is started and its place in the listing when it is submitted, so a review
+// kept pending is listed after reviews with larger ids, more than a page after: reviews are
+// found by their place, never by comparing ids (byID false), and a review is no longer among
+// them only when every page has been looked at. Where a page of comments is found out of id
+// order all the same, the read looks for its `after` as for a review. A task's hints
+// (readHints) say where each item a read returned was, so the next call usually goes straight
+// to its page: a hint is where to look first, checked by the ids on the page, and never what
+// the result says.
 
 // readHints is where a task's reads last saw each item they returned: at GitHub, the page of
 // its listing; at Linear, the cursor its page was read from. Kept by the runner for one task
@@ -65,10 +71,19 @@ type listing[T any] struct {
 	of     func(T) item
 	hints  *readHints
 	pages  map[int][]item
+	// byID is whether the listing's ids rise in the order it lists them, so a place in it is
+	// found by comparing ids: true of comments, false of reviews.
+	byID bool
+	// disordered is whether a page read was found not to be in id order, within itself or
+	// against a page beside it: a listing taken to be byID that is not, which is then
+	// searched by place.
+	disordered bool
 }
 
-func newListing[T any](ctx context.Context, hc *http.Client, token, target string, of func(T) item, hints *readHints) *listing[T] {
-	return &listing[T]{ctx: ctx, hc: hc, token: token, target: target, of: of, hints: hints, pages: map[int][]item{}}
+// newListing is the listing at target. byID says its ids rise in the order it lists them: GitHub's
+// issue comments and comments on a diff, and not a pull request's reviews.
+func newListing[T any](ctx context.Context, hc *http.Client, token, target string, of func(T) item, hints *readHints, byID bool) *listing[T] {
+	return &listing[T]{ctx: ctx, hc: hc, token: token, target: target, of: of, hints: hints, pages: map[int][]item{}, byID: byID}
 }
 
 // page is page p of the listing, from 1.
@@ -87,10 +102,28 @@ func (l *listing[T]) page(p int) ([]item, error) {
 		l.hints.put(l.target+"\x00"+it.id, strconv.Itoa(p))
 	}
 	l.pages[p] = items
+	l.checkOrder(p)
 	if len(items) < readPage {
 		l.hints.put(l.target+"\x00end", strconv.Itoa(p))
 	}
 	return items, nil
+}
+
+// checkOrder marks the listing disordered where page p, read, is not in id order, within itself
+// or against the pages beside it read so far.
+func (l *listing[T]) checkOrder(p int) {
+	cur := l.pages[p]
+	for k := 1; k < len(cur); k++ {
+		if idOf(cur[k]) <= idOf(cur[k-1]) {
+			l.disordered = true
+		}
+	}
+	if before := l.pages[p-1]; len(before) > 0 && len(cur) > 0 && idOf(before[len(before)-1]) >= idOf(cur[0]) {
+		l.disordered = true
+	}
+	if next := l.pages[p+1]; len(next) > 0 && len(cur) > 0 && idOf(cur[len(cur)-1]) >= idOf(next[0]) {
+		l.disordered = true
+	}
 }
 
 // hint is the page the task's hints name for key, 0 for none.
@@ -173,45 +206,112 @@ func idOf(it item) int64 {
 	return n
 }
 
+// byIDs is where the items past after begin, found by the ids (first) from the page the task's
+// hints name for after: page p, from its item i. found is false for an after with no item past
+// it that is not the last of them either. Only for a listing whose ids rise in its order; where a
+// page it reads shows they do not, the listing is disordered and the caller looks by place.
+func (l *listing[T]) byIDs(after string) (p, i int, found bool, err error) {
+	a, _ := strconv.ParseInt(after, 10, 64)
+	reaches := func(p int) (bool, error) {
+		items, err := l.page(p)
+		return len(items) == 0 || idOf(items[len(items)-1]) >= a, err
+	}
+	p = 0
+	if start := l.hint(after); start > 0 {
+		// A page whose ids run from below after to after or past it is where it is.
+		hinted, err := l.page(start)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if len(hinted) > 0 && idOf(hinted[0]) <= a && idOf(hinted[len(hinted)-1]) >= a {
+			p = start
+		} else if p, err = l.first(reaches, start); err != nil {
+			return 0, 0, false, err
+		}
+	} else if p, err = l.first(reaches, 0); err != nil {
+		return 0, 0, false, err
+	}
+	// p is the first page whose last id is after or past it, so after is on it or nowhere.
+	cur := l.pages[p]
+	for i < len(cur) && idOf(cur[i]) <= a {
+		i++
+	}
+	return p, i, i < len(cur) || (i > 0 && cur[i-1].id == after), nil
+}
+
+// byPlace is where the items past after begin, found by after's place in the listing and never
+// by comparing ids: page p, from the item after it, i. It looks at the page the task's hints name
+// for after and the pages beside it first, then at every page from the first to the last (the
+// first that is not full). found is false only when every page has been looked at.
+func (l *listing[T]) byPlace(after string) (p, i int, found bool, err error) {
+	on := func(p int) (int, bool) {
+		for k, it := range l.pages[p] {
+			if it.id == after {
+				return k + 1, true
+			}
+		}
+		return 0, false
+	}
+	// The pages read already, which cost nothing, then the hinted page and its neighbours.
+	for q := range l.pages {
+		if k, ok := on(q); ok {
+			return q, k, true, nil
+		}
+	}
+	if start := l.hint(after); start > 0 {
+		for _, q := range []int{start, start - 1, start + 1} {
+			if q < 1 {
+				continue
+			}
+			if _, err := l.page(q); err != nil {
+				return 0, 0, false, err
+			}
+			if k, ok := on(q); ok {
+				return q, k, true, nil
+			}
+		}
+	}
+	for q := 1; ; q++ {
+		items, err := l.page(q)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if k, ok := on(q); ok {
+			return q, k, true, nil
+		}
+		if len(items) < readPage {
+			return 0, 0, false, nil
+		}
+	}
+}
+
 // past reads the items past the one whose id is after ("" for all of them), until enough of
 // them are read or the listing ends: what a page of a part needs. The page they begin on is
-// found by the ids (first), from the page the task's hints name for after. upTo is how many
+// found by the ids (byIDs) in a listing in id order, and by after's place (byPlace) in one that
+// is not or turns out not to be, from the page the task's hints name for after. upTo is how many
 // items come before those read; more is whether the listing goes on past what was read. gone is
-// an after that is not listed though items made after it are, which the read passes by;
-// found is false for an after with no item past it that is not the last of them either.
+// an after that is not listed though items made after it are, which the read passes by, in a
+// listing in id order only; found is false for an after with no item past it that is not the
+// last of them either, and, in a listing searched by place, for one not among them.
 func (l *listing[T]) past(after string, enough func([]item) bool) (items []item, upTo int, found, gone, more bool, err error) {
 	p, i := 1, 0
 	if after != "" {
-		a, _ := strconv.ParseInt(after, 10, 64)
-		reaches := func(p int) (bool, error) {
-			items, err := l.page(p)
-			return len(items) == 0 || idOf(items[len(items)-1]) >= a, err
-		}
-		start := l.hint(after)
-		if start > 0 {
-			// A page whose ids run from below after to after or past it is where it is.
-			hinted, err := l.page(start)
-			if err != nil {
+		if l.byID {
+			if p, i, found, err = l.byIDs(after); err != nil {
 				return nil, 0, false, false, false, err
 			}
-			if len(hinted) > 0 && idOf(hinted[0]) <= a && idOf(hinted[len(hinted)-1]) >= a {
-				p = start
-			} else if p, err = l.first(reaches, start); err != nil {
+			gone = found && (i == 0 || l.pages[p][i-1].id != after)
+		}
+		if !l.byID || l.disordered {
+			// A listing not in id order: after is found by its place, or is not among them.
+			if p, i, found, err = l.byPlace(after); err != nil || !found {
 				return nil, 0, false, false, false, err
 			}
-		} else if p, err = l.first(reaches, 0); err != nil {
-			return nil, 0, false, false, false, err
+			gone = false
 		}
-		// p is the first page whose last id is after or past it, so after is on it or nowhere.
-		cur := l.pages[p]
-		for i < len(cur) && idOf(cur[i]) <= a {
-			found = found || idOf(cur[i]) == a
-			i++
-		}
-		if !found && i == len(cur) {
+		if !found {
 			return nil, 0, false, false, false, nil
 		}
-		gone, found = !found, true
 	}
 	cur, err := l.page(p)
 	if err != nil {

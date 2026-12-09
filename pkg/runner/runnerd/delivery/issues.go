@@ -236,7 +236,7 @@ func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, re
 	target := one + "/comments"
 	comments := part{noun: "comment(s) on the issue", by: "comment", name: "comments"}
 	if a.part == "comments" {
-		items, upTo, found, gone, more, err := newListing(ctx, hc, token, target, issueComment, a.hints).past(a.after, enoughFor(a.budget, a.limit))
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, target, issueComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
 		case err != nil:
 			return "", "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
@@ -250,7 +250,7 @@ func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, re
 		}
 		return title + "\n" + comments.page(a.after, a.budget-len(title)-1, a.limit), "", nil
 	}
-	items, older, err := newListing(ctx, hc, token, target, issueComment, a.hints).newest(lastPage(i.Comments), enoughFor(a.budget, a.limit))
+	items, older, err := newListing(ctx, hc, token, target, issueComment, a.hints, true).newest(lastPage(i.Comments), enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
 	}

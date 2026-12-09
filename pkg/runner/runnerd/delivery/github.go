@@ -465,7 +465,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		out, refused := descriptionRead(title, p.Body, a)
 		return out, refused, nil
 	case a.part == "comments":
-		items, upTo, found, gone, more, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints).past(a.after, enoughFor(a.budget, a.limit))
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
 		case err != nil:
 			return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
@@ -481,7 +481,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	case a.part == "reviews":
 		// GitHub does not count a pull request's reviews: where the page is not their last, they
 		// are counted from the listing's last page, which is found as a page is.
-		l := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints)
+		l := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints, false)
 		items, upTo, found, gone, more, err := l.past(a.after, enoughFor(a.budget, a.limit))
 		total := upTo + len(items)
 		if err == nil && found && more {
@@ -491,13 +491,13 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		case err != nil:
 			return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
 		case !found:
-			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d, nor any given after it; read them from the first with part: reviews", a.after, n), nil
+			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d; read them from the first with part: reviews", a.after, n), nil
 		}
 		reviews.items, reviews.total, reviews.gone = items, total, gone
 		reviews.beyond = total - upTo - len(items)
 		return title + "\n" + reviews.page(a.after, room, a.limit), "", nil
 	case a.part == "diff-comments":
-		items, upTo, found, gone, more, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints).past(a.after, enoughFor(a.budget, a.limit))
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
 		case err != nil:
 			return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
@@ -512,7 +512,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		return title + "\n" + diff.page(a.after, room, a.limit), "", nil
 	}
 	// The reviews, which GitHub does not count, from their last page back, as the comments are.
-	rl := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints)
+	rl := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints, false)
 	last, err := rl.end()
 	var rs []item
 	var older int
@@ -523,12 +523,12 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
 	reviews.items, reviews.total, reviews.beyond = rs, older+len(rs), older
-	conv, older, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints).newest(lastPage(p.Comments), enoughFor(a.budget, a.limit))
+	conv, older, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true).newest(lastPage(p.Comments), enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
 	conversation.items, conversation.total, conversation.beyond = conv, older+len(conv), older
-	inline, older, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints).newest(lastPage(p.ReviewComments), enoughFor(a.budget, a.limit))
+	inline, older, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true).newest(lastPage(p.ReviewComments), enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
