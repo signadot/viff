@@ -19,7 +19,10 @@ import (
 // page towards the first until it holds enough. Every hint is checked: the comment must be on
 // the page read (or a neighbour), the page in the newest-first order, and each page reached must
 // end where the next one begins, so no comment made since falls between two of them. Where any
-// check fails the read walks every page, as it did.
+// check fails the read walks every page, as it did. So does a hinted cursor Linear refuses (an
+// old cursor it no longer takes, a comment it no longer finds): a hint is a place to look first,
+// and Linear's refusal of it says nothing of the issue, which the walk answers for itself. A
+// failure of the call (a 500) stays the read's error, as for any read.
 
 // linearKey is a hint's key for an issue: `at` and a comment id, the cursor of its page; `before`
 // and a cursor, the cursor of the page listed before it.
@@ -86,7 +89,7 @@ func linearPageByHints(ctx context.Context, auth, base string, hc *http.Client, 
 	idx := -1
 	for k := 0; k < len(candidates) && idx < 0; k++ {
 		if pg, err = fetch(candidates[k]); err != nil {
-			return "", false, err
+			return failedHint(err)
 		}
 		cur = candidates[k]
 		idx = slices.IndexFunc(pg.i.Comments, func(c linear.IssueComment) bool { return c.ID == a.after })
@@ -112,7 +115,7 @@ func linearPageByHints(ctx context.Context, auth, base string, hc *http.Client, 
 		}
 		prev, err := fetch(before)
 		if err != nil {
-			return "", false, err
+			return failedHint(err)
 		}
 		if prev.next != cur || !newestFirst(prev.i.Comments) {
 			// Comments made since moved the pages: what lies between them is not where it was.
@@ -129,4 +132,13 @@ func linearPageByHints(ctx context.Context, auth, base string, hc *http.Client, 
 	}
 	head := fmt.Sprintf("%s %s (%s) %s", title.Identifier, title.Title, linearState(title), title.URL)
 	return head + "\n" + comments.page(a.after, a.budget-len(head)-1, a.limit), true, nil
+}
+
+// failedHint is what a hinted fetch's error makes of the read: a Refusal is the hint's, and the
+// caller walks every page, whose own answer stands; any other error is the read's.
+func failedHint(err error) (string, bool, error) {
+	if linear.IsRefusal(err) {
+		return "", false, nil
+	}
+	return "", false, err
 }

@@ -110,3 +110,81 @@ func TestALinearPageReadsOnFromWhereTheTaskLastSawIt(t *testing.T) {
 		t.Errorf("an id never named: %+v", rep)
 	}
 }
+
+// A HINTED CURSOR LINEAR REFUSES IS A FAILED HINT, not the read's answer (review round 4): once
+// the overview has walked ENG-50's pages, Linear answers the cursor c50 the hints name for id010
+// with a request error, or `Entity not found`, and names its pages by other cursors (d150, d50)
+// since. The read walks every page, from the first, and gives the page past id010; asked again,
+// it reads on from the hints that walk made. A failure of the call (a 500) is the read's
+// error, as for any read.
+func TestALinearHintLinearRefusesIsWalkedPast(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		status       int
+		ok           bool
+	}{
+		{"a cursor Linear will not take", `{"errors":[{"message":"Argument Validation Error: invalid cursor","extensions":{"type":"invalid input","userError":true}}]}`, 200, true},
+		{"a cursor whose comment is gone", `{"errors":[{"message":"Entity not found: Comment","extensions":{"type":"invalid input","userError":true}}]}`, 200, true},
+		{"a failure of the call", `{}`, 500, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n, reject := 250, false
+			var cursors []string
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var in struct {
+					Variables map[string]any `json:"variables"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&in)
+				after, _ := in.Variables["after"].(string)
+				cursors = append(cursors, after)
+				if reject && after == "c50" {
+					w.WriteHeader(c.status)
+					fmt.Fprint(w, c.answer)
+					return
+				}
+				top := n
+				if after != "" {
+					_, _ = fmt.Sscanf(after[1:], "%d", &top)
+				}
+				prefix := "c"
+				if reject {
+					prefix = "d"
+				}
+				var nodes []string
+				for k := top - 1; k >= max(0, top-100); k-- {
+					nodes = append(nodes, fmt.Sprintf(`{"id":"id%03d","createdAt":"2026-10-21T%02d:%02d:00.000Z","body":"b%d","user":{"name":"Bo","displayName":"bo"},"parent":null}`, k, k/60, k%60, k))
+				}
+				end := max(0, top-100)
+				fmt.Fprintf(w, `{"data":{"issue":{"identifier":"ENG-50","title":"long","url":"u","description":"d","state":{"name":"Todo","type":"unstarted"},"labels":{"nodes":[]},
+			"comments":{"pageInfo":{"hasNextPage":%v,"endCursor":"%s%d"},"nodes":[%s]}}}}`, end > 0, prefix, end, strings.Join(nodes, ","))
+			}))
+			defer api.Close()
+			s := &Server{Log: io.Discard, Services: Services{LinearAuth: Holds("lin_api_x"), LinearAPI: api.URL}, Ceilings: performs("linear-issue")}
+			tk := Task{ID: "l1", Workspace: &workspace.Workspace{}, Launch: within(nil, "linear-issue"), ResultBudget: 32 << 10, hints: newReadHints()}
+			read := func(fields map[string]string) Reply {
+				fields["issue"] = "ENG-50"
+				return s.answer(tk, frame(t, Request{Op: OpLinearIssueRead, Fields: fields}))
+			}
+			if rep := read(map[string]string{}); !rep.OK {
+				t.Fatalf("the overview: %+v", rep)
+			}
+			reject = true
+			for range 2 {
+				cursors = nil
+				rep := read(map[string]string{"part": "comments", "after": "id010", "limit": "5"})
+				if !c.ok {
+					if rep.OK || rep.Refused != "" || rep.Error == "" || cursors[0] != "c50" {
+						t.Fatalf("a 500 on the hinted page, from %v: %+v", cursors, rep)
+					}
+					continue
+				}
+				if !rep.OK || rep.Refused != "" || !strings.Contains(rep.Out, "comment(s), oldest first, from past comment id010: 5 here, comment id011 to comment id015\n") {
+					t.Fatalf("from %v: %+v", cursors, rep)
+				}
+				if fmt.Sprint(cursors) != "[c50  d150 d50]" && fmt.Sprint(cursors) != "[d50 d150]" {
+					t.Errorf("the hinted page, then the walk from the first; then the hints the walk made: %v", cursors)
+				}
+			}
+		})
+	}
+}
