@@ -486,7 +486,7 @@ func linearRead(i linear.Issue, a readArgs) (out, refused string) {
 	case "comments":
 		rest, ok := itemsAfter(items, a.after)
 		if !ok {
-			return "", fmt.Sprintf("no comment %s among the comments of %s", a.after, i.Identifier)
+			return "", fmt.Sprintf("no comment %s among the comments of %s; read them from the first with part: comments", a.after, i.Identifier)
 		}
 		comments.items = rest
 		return title + "\n" + comments.page(a.after, a.budget-len(title)-1, a.limit), ""
@@ -616,11 +616,22 @@ func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, 
 				}
 				out, refused = linearComment(fields["issue"], c, read)
 			} else {
-				i, err := linear.ReadIssue(ctx, auth, base, hc, fields["issue"])
-				if err != nil {
-					return linearFailed(err)
+				// A page past an id goes first to where the task last saw it, and walks every
+				// page only where that does not hold.
+				ok := false
+				if read.part == "comments" && read.after != "" {
+					if out, ok, err = linearPageByHints(ctx, auth, base, hc, fields["issue"], read); err != nil {
+						return linearFailed(err)
+					}
 				}
-				out, refused = linearRead(i, read)
+				if !ok {
+					i, err := linear.ReadIssue(ctx, auth, base, hc, fields["issue"])
+					if err != nil {
+						return linearFailed(err)
+					}
+					rememberLinear(read.hints, fields["issue"], i.CommentPages, true)
+					out, refused = linearRead(i, read)
+				}
 			}
 			if refused != "" {
 				return Reply{Refused: refused}

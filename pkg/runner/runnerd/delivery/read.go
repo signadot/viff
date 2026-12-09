@@ -290,7 +290,9 @@ type part struct {
 	// items are those of the part the read fetched, oldest first.
 	items []item
 	// total is how many the part has; beyond is how many of them are past items, older for an
-	// overview's window (which fetches the newest) and newer for a page (which reads on).
+	// overview's window (which fetches the newest) and newer for a page (which reads on). A
+	// page that did not read its part to either end knows neither: total is -1 where it is not
+	// known, and beyond -1 where only that there are more is.
 	total, beyond int
 	// gone is a page's after that is no longer among the items (one deleted since a result
 	// named it): the page reads on from the first item made after it, and says so.
@@ -384,8 +386,11 @@ func (p part) page(after string, room, limit int) string {
 			from += ", which is no longer among them: from the first made after it"
 		}
 	}
-	fmt.Fprintf(&b, "%d %s, oldest first, %s", p.total, p.noun, from)
-	if len(p.items) == 0 {
+	if p.total >= 0 {
+		fmt.Fprintf(&b, "%d ", p.total)
+	}
+	fmt.Fprintf(&b, "%s, oldest first, %s", p.noun, from)
+	if len(p.items) == 0 && p.beyond == 0 {
 		b.WriteString(": none, that was the last of them")
 		return b.String()
 	}
@@ -395,9 +400,16 @@ func (p part) page(after string, room, limit int) string {
 		fmt.Fprintf(&b, ", %d of them too long to hold here and named with the call that reads each whole", r.stubbed)
 	}
 	b.WriteString(r.held)
-	if left := len(p.items) - r.covered() + p.beyond; left > 0 {
-		fmt.Fprintf(&b, "\n%d more past %s %s: read on with part: %s, after: %s", left, p.by, r.last, p.name, r.last)
+	if left := len(p.items) - r.covered() + max(p.beyond, 0); left > 0 || p.beyond < 0 {
+		more := strconv.Itoa(left) + " more"
+		if p.beyond < 0 {
+			more = fmt.Sprintf("more than %d", left)
+		}
+		fmt.Fprintf(&b, "\n%s past %s %s: read on with part: %s, after: %s", more, p.by, r.last, p.name, r.last)
 		b.WriteString(r.past)
+		if p.beyond < 0 {
+			b.WriteString("\nand more after those, not read here")
+		}
 	} else {
 		b.WriteString("\nthat is the last of them")
 	}

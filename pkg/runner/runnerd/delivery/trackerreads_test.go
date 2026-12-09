@@ -652,7 +652,7 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 			!strings.Contains(rep.Out, "\n20 more past comment u09: read on with part: comments, after: u09\n") || strings.Contains(rep.Out, "(comment u10): www") {
 			t.Errorf("a page past u04: %+v", rep.Refused)
 		}
-		if rep := read(map[string]string{"part": "comments", "after": "u99"}); rep.Refused != "no comment u99 among the comments of ENG-43" {
+		if rep := read(map[string]string{"part": "comments", "after": "u99"}); rep.Refused != "no comment u99 among the comments of ENG-43; read them from the first with part: comments" {
 			t.Errorf("an after that is not among them: %+v", rep)
 		}
 		// One comment by its id, whole, and on by offset where it is larger than the result.

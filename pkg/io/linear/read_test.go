@@ -107,6 +107,15 @@ func TestReadIssueWalksEveryCommentPageWithTheCursor(t *testing.T) {
 	if len(got.Comments) != 250 {
 		t.Fatalf("%d comments, want 250", len(got.Comments))
 	}
+	// How Linear paged them, so a caller reads one page of them again (ReadIssueFrom).
+	if len(got.CommentPages) != 3 || got.CommentPages[1].After != "c100" || len(got.CommentPages[2].IDs) != 50 || got.CommentPages[0].IDs[0] != "id249" {
+		t.Errorf("the pages: %d, %+v", len(got.CommentPages), got.CommentPages[1].After)
+	}
+	cursors = nil
+	one, next, err := ReadIssueFrom(context.Background(), "k", srv.URL, nil, "ENG-42", "c100")
+	if err != nil || next != "c200" || len(one.Comments) != 100 || one.Comments[0].ID != "id149" || fmt.Sprint(cursors) != "[c100]" {
+		t.Errorf("the page from c100: %v, next %q, %d comments, asked %v", err, next, len(one.Comments), cursors)
+	}
 	for k, c := range got.Comments {
 		want := IssueComment{ID: fmt.Sprintf("id%03d", k), At: fmt.Sprintf("2026-10-21T%02d:%02d:00.000Z", k/60, k%60), Body: fmt.Sprint("b", k)}
 		if k%10 == 1 {

@@ -35,6 +35,19 @@ type Issue struct {
 	// of the issue, oldest first.
 	Description string
 	Comments    []IssueComment
+	// CommentPages is how Linear paged the comments ReadIssue read, in its order: the cursor
+	// each page was read from ("" for the first) and the ids on it. ReadIssueFrom reads one
+	// of them again, so a caller that remembers where a comment was reads on from there
+	// without walking every page.
+	CommentPages []CommentPage
+}
+
+// CommentPage is one page of an issue's comments as Linear listed them.
+type CommentPage struct {
+	// After is the cursor the page was read from, "" for the first.
+	After string
+	// IDs are the comments on it, in Linear's order.
+	IDs []string
 }
 
 // IssueComment is one comment of an issue's discussion.
@@ -202,59 +215,103 @@ func ReadIssue(ctx context.Context, auth, base string, hc *http.Client, identifi
 	if identifier == "" {
 		return Issue{}, fmt.Errorf("linear: an issue identifier is required (ENG-42)")
 	}
-	var r struct {
-		Issue *read `json:"issue"`
-	}
-	const q = `query($id: String!, $comments: Int!) { issue(id: $id) {
-  ` + issueFields + `
-  description
-  comments(first: $comments) { pageInfo { hasNextPage endCursor } nodes { ` + commentFields + ` } }
-} }`
-	if err := a.lookup(ctx, q, map[string]any{"id": identifier, "comments": CommentsMost}, &r, "issue "+identifier); err != nil {
+	i, next, err := a.issueFrom(ctx, identifier, "")
+	if err != nil {
 		return Issue{}, err
 	}
-	if r.Issue == nil || r.Issue.Identifier == "" {
-		return Issue{}, noIssue(identifier)
-	}
-	if err := sameIssue(identifier, r.Issue.Identifier); err != nil {
-		return Issue{}, err
-	}
-	i := r.Issue.issue()
 	// The pages past the first, by the cursor each ends at, asking for the comments alone.
-	const more = `query($id: String!, $comments: Int!, $after: String) { issue(id: $id) {
+	const moreQ = `query($id: String!, $comments: Int!, $after: String) { issue(id: $id) {
   identifier
   comments(first: $comments, after: $after) { pageInfo { hasNextPage endCursor } nodes { ` + commentFields + ` } }
 } }`
-	for page := r.Issue.Comments.PageInfo; page.HasNextPage; {
+	for page := (pageInfo{HasNextPage: next != "", EndCursor: next}); page.HasNextPage; {
 		after := page.EndCursor
-		if after == "" {
-			return Issue{}, fmt.Errorf("linear: the comments of %s go on past a page with no cursor to read on from", identifier)
-		}
-		var next struct {
+		var more struct {
 			Issue *struct {
 				Identifier string   `json:"identifier"`
 				Comments   comments `json:"comments"`
 			} `json:"issue"`
 		}
-		if err := a.lookup(ctx, more, map[string]any{"id": identifier, "comments": CommentsMost, "after": after}, &next, "issue "+identifier); err != nil {
+		if err := a.lookup(ctx, moreQ, map[string]any{"id": identifier, "comments": CommentsMost, "after": after}, &more, "issue "+identifier); err != nil {
 			return Issue{}, err
 		}
-		if next.Issue == nil || next.Issue.Identifier == "" {
+		if more.Issue == nil || more.Issue.Identifier == "" {
 			return Issue{}, noIssue(identifier)
 		}
-		if err := sameIssue(identifier, next.Issue.Identifier); err != nil {
+		if err := sameIssue(identifier, more.Issue.Identifier); err != nil {
 			return Issue{}, err
 		}
-		for _, c := range next.Issue.Comments.Nodes {
+		listed := CommentPage{After: after}
+		for _, c := range more.Issue.Comments.Nodes {
 			i.Comments = append(i.Comments, c.comment())
+			listed.IDs = append(listed.IDs, c.ID)
 		}
-		page = next.Issue.Comments.PageInfo
+		i.CommentPages = append(i.CommentPages, listed)
+		page = more.Issue.Comments.PageInfo
+		if page.HasNextPage && page.EndCursor == "" {
+			return Issue{}, fmt.Errorf("linear: the comments of %s go on past a page with no cursor to read on from", identifier)
+		}
 		if page.HasNextPage && page.EndCursor == after {
 			return Issue{}, fmt.Errorf("linear: the comments of %s page on from %s to the same cursor", identifier, after)
 		}
 	}
 	oldestFirst(i.Comments)
 	return i, nil
+}
+
+// ReadIssueFrom reads an issue a person names, as ReadIssue does, with one page of its comments:
+// the page Linear lists from cursor after ("" for its first), as one of Issue.CommentPages names
+// it. Its comments are in Linear's order, which a caller checks before it relies on it, and next
+// is the cursor of the page past it, "" where there is none.
+func ReadIssueFrom(ctx context.Context, auth, base string, hc *http.Client, identifier, after string) (i Issue, next string, err error) {
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" {
+		return Issue{}, "", fmt.Errorf("linear: an issue identifier is required (ENG-42)")
+	}
+	return newAPI(auth, base, hc).issueFrom(ctx, identifier, after)
+}
+
+// issueFrom is the issue named identifier with the page of its comments from cursor after, in
+// Linear's order, and the cursor of the page past it.
+func (a *api) issueFrom(ctx context.Context, identifier, after string) (Issue, string, error) {
+	var r struct {
+		Issue *read `json:"issue"`
+	}
+	const q = `query($id: String!, $comments: Int!, $after: String) { issue(id: $id) {
+  ` + issueFields + `
+  description
+  comments(first: $comments, after: $after) { pageInfo { hasNextPage endCursor } nodes { ` + commentFields + ` } }
+} }`
+	vars := map[string]any{"id": identifier, "comments": CommentsMost}
+	if after != "" {
+		vars["after"] = after
+	}
+	if err := a.lookup(ctx, q, vars, &r, "issue "+identifier); err != nil {
+		return Issue{}, "", err
+	}
+	if r.Issue == nil || r.Issue.Identifier == "" {
+		return Issue{}, "", noIssue(identifier)
+	}
+	if err := sameIssue(identifier, r.Issue.Identifier); err != nil {
+		return Issue{}, "", err
+	}
+	i := r.Issue.issue()
+	listed := CommentPage{After: after}
+	for _, c := range i.Comments {
+		listed.IDs = append(listed.IDs, c.ID)
+	}
+	i.CommentPages = []CommentPage{listed}
+	page := r.Issue.Comments.PageInfo
+	if !page.HasNextPage {
+		return i, "", nil
+	}
+	switch page.EndCursor {
+	case "":
+		return Issue{}, "", fmt.Errorf("linear: the comments of %s go on past a page with no cursor to read on from", identifier)
+	case after:
+		return Issue{}, "", fmt.Errorf("linear: the comments of %s page on from %s to the same cursor", identifier, after)
+	}
+	return i, page.EndCursor, nil
 }
 
 // ReadComment reads one comment of the issue a person names (`ENG-42`), by its id, as the
