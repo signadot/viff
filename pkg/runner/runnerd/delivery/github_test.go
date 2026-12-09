@@ -144,8 +144,8 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 		pull := func(n int) map[string]any {
 			return map[string]any{
 				"number": n, "title": fmt.Sprintf("change %d", n), "state": "open", "draft": n == 2,
-				"user": map[string]any{"login": "ana"}, "base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "acme/app"}},
-				"head":       map[string]any{"ref": fmt.Sprintf("f%d", n), "repo": map[string]any{"full_name": "acme/app"}},
+				"user": map[string]any{"login": "ana"}, "base": map[string]any{"ref": "main", "sha": "b0b0", "repo": map[string]any{"full_name": "acme/app"}},
+				"head":       map[string]any{"ref": fmt.Sprintf("f%d", n), "label": fmt.Sprintf("acme:f%d", n), "repo": map[string]any{"full_name": "acme/app"}},
 				"created_at": "2026-10-20T09:00:00Z", "updated_at": "2026-10-22T09:00:00Z",
 				"html_url": fmt.Sprintf("https://github.com/acme/app/pull/%d", n), "body": "why\nand how",
 				"requested_reviewers": []map[string]any{{"login": "zed"}},
@@ -239,7 +239,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 	t.Run("one pull request with its reviews and its comments", func(t *testing.T) {
 		rep := ask(Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7"}})
 		want := "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
-			"by ana, main <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
+			"by ana, main at b0b0 <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
 			"review requested from zed, teams platform\n" +
 			"2 review(s), oldest first\n" +
 			"2026-10-21T10:00:00Z bo CHANGES_REQUESTED (review 3): one thing\n    and another\n" +
@@ -769,5 +769,28 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	}
 	if n != 0 {
 		t.Errorf("the forge was asked %d times", n)
+	}
+}
+
+// A PULL REQUEST'S OVERVIEW SAYS THE COMMIT EACH BRANCH IS AT, and a head from a fork as the
+// fork's `owner:branch` (Scott's fourth point): `main <- main` read as a branch of this
+// repository, and the checks it reports were of a commit it did not name.
+func TestAnOverviewNamesEachBranchsCommitAndAForksHead(t *testing.T) {
+	repo := func(name string) *struct {
+		FullName string `json:"full_name"`
+	} {
+		return &struct {
+			FullName string `json:"full_name"`
+		}{name}
+	}
+	base := &ghRef{Ref: "main", SHA: "1111", Label: "acme:main", Repo: repo("acme/app")}
+	for head, want := range map[*ghRef]string{
+		{Ref: "f7", SHA: "2222", Label: "acme:f7", Repo: repo("acme/app")}:           "main at 1111 <- f7 at 2222",
+		{Ref: "main", SHA: "3333", Label: "contrib:main", Repo: repo("contrib/app")}: "main at 1111 <- contrib:main at 3333, from the fork contrib/app",
+		{Ref: "fix", SHA: "4444", Label: "gone:fix"}:                                 "main at 1111 <- fix at 4444, from a repository that is gone",
+	} {
+		if got := branches(base, head); got != want {
+			t.Errorf("%+v: %q, want %q", head, got, want)
+		}
 	}
 }

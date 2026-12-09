@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -230,6 +231,34 @@ type ghUser struct {
 type ghRef struct {
 	Ref string `json:"ref"`
 	SHA string `json:"sha"`
+	// Label is the branch as `owner:branch`, and Repo the repository it is in: null where that
+	// repository is gone (a fork deleted since).
+	Label string `json:"label"`
+	Repo  *struct {
+		FullName string `json:"full_name"`
+	} `json:"repo"`
+}
+
+// branches is a pull request's base and head as its overview says them: each branch with the
+// commit it is at, and a head from another repository (a fork) as `owner:branch`, so it does not
+// read as a branch of this one, whose `mirror/*` refs do not hold it.
+func branches(base, head *ghRef) string {
+	at := func(r *ghRef, name string) string {
+		if r.SHA != "" {
+			return name + " at " + r.SHA
+		}
+		return name
+	}
+	h := head.Ref
+	from := ""
+	switch {
+	case head.Repo == nil && base.Repo != nil:
+		from = ", from a repository that is gone"
+	case head.Repo != nil && base.Repo != nil && !strings.EqualFold(head.Repo.FullName, base.Repo.FullName):
+		h = cmp.Or(head.Label, head.Repo.FullName+":"+head.Ref)
+		from = ", from the fork " + head.Repo.FullName
+	}
+	return at(base, base.Ref) + " <- " + at(head, h) + from
 }
 
 type ghPR struct {
@@ -506,7 +535,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	diff.items, diff.total, diff.beyond = inline, older+len(inline), older
 	fields := fmt.Sprintf("%s\nby %s", title, login(p.User))
 	if p.Base != nil && p.Head != nil {
-		fields += fmt.Sprintf(", %s <- %s", p.Base.Ref, p.Head.Ref)
+		fields += ", " + branches(p.Base, p.Head)
 	}
 	fields += fmt.Sprintf("; created %s, updated %s\n%s", p.CreatedAt, p.UpdatedAt, waitingOn(p))
 	checks := ""
