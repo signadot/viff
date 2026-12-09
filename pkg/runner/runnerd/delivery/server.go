@@ -175,6 +175,9 @@ type Task struct {
 	// closed as it returns, nil where the runner calls none. An op apart keeps it (apart):
 	// nothing in turn writes it, and the calls are apart.
 	mcp *mcpclient.Sessions
+	// hints is where the task's reads last saw the items they returned (readHints), made as
+	// Serve begins and gone with the task; nil reads with none.
+	hints *readHints
 
 	// created is the branches this task set out to create, by repo and ref: recorded when it
 	// stages the push that makes one, so it holds though that push failed and the sweep landed
@@ -216,6 +219,7 @@ func (tk Task) apart() Task {
 func (s *Server) Serve(tk Task, conn net.Conn) {
 	defer conn.Close()
 	tk.created, tk.pushed = map[string]bool{}, map[string]bool{}
+	tk.hints = newReadHints()
 	// The task's sessions with the MCP servers: closed once what was begun is done (after
 	// inflight), so a call in flight is given up first, and nothing is left open.
 	if len(s.Services.MCP) > 0 {

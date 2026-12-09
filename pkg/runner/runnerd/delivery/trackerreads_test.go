@@ -305,7 +305,7 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 			lines[13] != "t0051 bo (comment 3051): left out, 100 bytes; read it whole with comment: 3051" || len(lines) != 14+98 {
 			t.Errorf("past the page: %q, %q, %d lines", lines[12], lines[13], len(lines))
 		}
-		if rep := ask(read(map[string]string{"repo": "app", "issue": "15", "part": "comments", "after": "9999"})); rep.Refused != "no comment 9999 among the comments of issue #15" {
+		if rep := ask(read(map[string]string{"repo": "app", "issue": "15", "part": "comments", "after": "9999"})); rep.Refused != "no comment 9999 among the comments of issue #15, nor any made after it; read them from the first with part: comments" {
 			t.Errorf("an after that is not among them: %+v", rep)
 		}
 		// Arguments that make no read are refused before the forge is asked anything.

@@ -47,6 +47,9 @@ type readArgs struct {
 	limit, offset                int
 	// budget is the bytes the result is composed to (Task.ResultBudget).
 	budget int
+	// hints is where the task's reads last saw the items they returned (Task.hints), nil for
+	// none: where a read looks first for its place in a long listing.
+	hints *readHints
 }
 
 // ReadRefusal is why a read's arguments do not make one read, "" where they do: a part the read
@@ -289,6 +292,9 @@ type part struct {
 	// total is how many the part has; beyond is how many of them are past items, older for an
 	// overview's window (which fetches the newest) and newer for a page (which reads on).
 	total, beyond int
+	// gone is a page's after that is no longer among the items (one deleted since a result
+	// named it): the page reads on from the first item made after it, and says so.
+	gone bool
 }
 
 // window is the part as an overview holds it, within share bytes: the newest that fit, the ones
@@ -374,6 +380,9 @@ func (p part) page(after string, room, limit int) string {
 	from := "from the first"
 	if after != "" {
 		from = fmt.Sprintf("from past %s %s", p.by, after)
+		if p.gone {
+			from += ", which is no longer among them: from the first made after it"
+		}
 	}
 	fmt.Fprintf(&b, "%d %s, oldest first, %s", p.total, p.noun, from)
 	if len(p.items) == 0 {

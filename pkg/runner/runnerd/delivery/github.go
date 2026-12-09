@@ -305,6 +305,9 @@ func listingPage[T any](ctx context.Context, hc *http.Client, token, target stri
 	return batch, err
 }
 
+// lastPage is the page of a listing of count items its last is on, as an overview starts there.
+func lastPage(count int) int { return max(1, (count+readPage-1)/readPage) }
+
 // enoughFor is whether a read holds enough of a part's items for a result of budget bytes and
 // limit items: with a limit, the limit and the stubsNamed past them and one to say there are
 // more, all a page of it can use; else more than the budget holds whole, and as many again as it
@@ -319,71 +322,6 @@ func enoughFor(budget, limit int) func([]item) bool {
 			size += len(it.whole())
 		}
 		return size >= budget && len(items) > stubsNamed
-	}
-}
-
-// newestItems reads a listing of about count items from its LAST page back, the newest first,
-// until enough of them are read or the listing's first page is: what an overview's window on
-// the part needs, without reading a long thread from its start. A listing longer than its count
-// (comments made since) is read on past it. older is how many items come before those read.
-func newestItems[T any](ctx context.Context, hc *http.Client, token, target string, count int, of func(T) item, enough func([]item) bool) (items []item, older int, err error) {
-	last := max(1, (count+readPage-1)/readPage)
-	for p := last; ; p++ {
-		batch, err := listingPage[T](ctx, hc, token, target, p)
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, x := range batch {
-			items = append(items, of(x))
-		}
-		if len(batch) < readPage {
-			break
-		}
-	}
-	for p := last - 1; p >= 1 && !enough(items); p-- {
-		batch, err := listingPage[T](ctx, hc, token, target, p)
-		if err != nil {
-			return nil, 0, err
-		}
-		page := make([]item, 0, len(batch))
-		for _, x := range batch {
-			page = append(page, of(x))
-		}
-		items = append(page, items...)
-		last = p
-	}
-	return items, (last - 1) * readPage, nil
-}
-
-// itemsPast reads a listing from its first page, for the items past the one whose id is after
-// ("" for all of them), until enough of those are read or the listing ends: what a page of a
-// part needs. upTo is how many items come before those read, after among them; more is whether
-// the listing goes on past what was read. An after that is not in the listing is said by found.
-func itemsPast[T any](ctx context.Context, hc *http.Client, token, target, after string, of func(T) item, enough func([]item) bool) (items []item, upTo int, found, more bool, err error) {
-	found = after == ""
-	for p := 1; ; p++ {
-		batch, err := listingPage[T](ctx, hc, token, target, p)
-		if err != nil {
-			return nil, 0, false, false, err
-		}
-		for _, x := range batch {
-			it := of(x)
-			switch {
-			case found:
-				items = append(items, it)
-			case it.id == after:
-				found = true
-				upTo++
-			default:
-				upTo++
-			}
-		}
-		if len(batch) < readPage {
-			return items, upTo, found, false, nil
-		}
-		if found && enough(items) {
-			return items, upTo, true, true, nil
-		}
 	}
 }
 
@@ -498,57 +436,70 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		out, refused := descriptionRead(title, p.Body, a)
 		return out, refused, nil
 	case a.part == "comments":
-		items, upTo, found, more, err := itemsPast(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), a.after, issueComment, enoughFor(a.budget, a.limit))
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
 		case err != nil:
 			return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 		case !found:
-			return "", fmt.Sprintf("no comment %s among the comments of pull request #%d", a.after, n), nil
+			return "", fmt.Sprintf("no comment %s among the comments of pull request #%d, nor any made after it; read them from the first with part: comments", a.after, n), nil
 		}
-		conversation.items, conversation.total = items, upTo+len(items)
+		conversation.items, conversation.total, conversation.gone = items, upTo+len(items), gone
 		if more {
 			conversation.total = max(conversation.total+1, p.Comments)
 			conversation.beyond = conversation.total - upTo - len(items)
 		}
 		return title + "\n" + conversation.page(a.after, room, a.limit), "", nil
 	case a.part == "reviews":
-		// GitHub does not count a pull request's reviews, so they are read whole and paged here.
-		all, err := allItems(ctx, hc, token, one+"/reviews", reviewItem)
-		if err != nil {
+		// GitHub does not count a pull request's reviews: where the page is not their last, they
+		// are counted from the listing's last page, which is found as a page is.
+		l := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints)
+		items, upTo, found, gone, more, err := l.past(a.after, enoughFor(a.budget, a.limit))
+		total := upTo + len(items)
+		if err == nil && found && more {
+			total, err = l.count()
+		}
+		switch {
+		case err != nil:
 			return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d, nor any given after it; read them from the first with part: reviews", a.after, n), nil
 		}
-		rest, found := itemsAfter(all, a.after)
-		if !found {
-			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d", a.after, n), nil
-		}
-		reviews.items, reviews.total = rest, len(all)
+		reviews.items, reviews.total, reviews.gone = items, total, gone
+		reviews.beyond = total - upTo - len(items)
 		return title + "\n" + reviews.page(a.after, room, a.limit), "", nil
 	case a.part == "diff-comments":
-		items, upTo, found, more, err := itemsPast(ctx, hc, token, one+"/comments", a.after, diffComment, enoughFor(a.budget, a.limit))
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
 		case err != nil:
 			return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 		case !found:
-			return "", fmt.Sprintf("no comment %s among the comments on the diff of pull request #%d", a.after, n), nil
+			return "", fmt.Sprintf("no comment %s among the comments on the diff of pull request #%d, nor any made after it; read them from the first with part: diff-comments", a.after, n), nil
 		}
-		diff.items, diff.total = items, upTo+len(items)
+		diff.items, diff.total, diff.gone = items, upTo+len(items), gone
 		if more {
 			diff.total = max(diff.total+1, p.ReviewComments)
 			diff.beyond = diff.total - upTo - len(items)
 		}
 		return title + "\n" + diff.page(a.after, room, a.limit), "", nil
 	}
-	all, err := allItems(ctx, hc, token, one+"/reviews", reviewItem)
+	// The reviews, which GitHub does not count, from their last page back, as the comments are.
+	rl := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints)
+	last, err := rl.end()
+	var rs []item
+	var older int
+	if err == nil {
+		rs, older, err = rl.newest(last, enoughFor(a.budget, a.limit))
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	reviews.items, reviews.total = all, len(all)
-	conv, older, err := newestItems(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), p.Comments, issueComment, enoughFor(a.budget, a.limit))
+	reviews.items, reviews.total, reviews.beyond = rs, older+len(rs), older
+	conv, older, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints).newest(lastPage(p.Comments), enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
 	conversation.items, conversation.total, conversation.beyond = conv, older+len(conv), older
-	inline, older, err := newestItems(ctx, hc, token, one+"/comments", p.ReviewComments, diffComment, enoughFor(a.budget, a.limit))
+	inline, older, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints).newest(lastPage(p.ReviewComments), enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
@@ -572,24 +523,6 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		conversation.section(a.limit),
 		diff.section(a.limit),
 	}, a.budget), "", nil
-}
-
-// allItems is a listing read whole, a page at a time: a pull request's reviews, which GitHub
-// does not count on the pull request.
-func allItems[T any](ctx context.Context, hc *http.Client, token, target string, of func(T) item) ([]item, error) {
-	var items []item
-	for p := 1; ; p++ {
-		batch, err := listingPage[T](ctx, hc, token, target, p)
-		if err != nil {
-			return nil, err
-		}
-		for _, x := range batch {
-			items = append(items, of(x))
-		}
-		if len(batch) < readPage {
-			return items, nil
-		}
-	}
 }
 
 // diffComment is a comment on a line of a pull request's diff as a read's item: it names its file

@@ -236,21 +236,21 @@ func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, re
 	target := one + "/comments"
 	comments := part{noun: "comment(s) on the issue", by: "comment", name: "comments"}
 	if a.part == "comments" {
-		items, upTo, found, more, err := itemsPast(ctx, hc, token, target, a.after, issueComment, enoughFor(a.budget, a.limit))
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, target, issueComment, a.hints).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
 		case err != nil:
 			return "", "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
 		case !found:
-			return "", fmt.Sprintf("no comment %s among the comments of issue #%d", a.after, i.Number), nil
+			return "", fmt.Sprintf("no comment %s among the comments of issue #%d, nor any made after it; read them from the first with part: comments", a.after, i.Number), nil
 		}
-		comments.items, comments.total = items, upTo+len(items)
+		comments.items, comments.total, comments.gone = items, upTo+len(items), gone
 		if more {
 			comments.total = max(comments.total+1, i.Comments)
 			comments.beyond = comments.total - upTo - len(items)
 		}
 		return title + "\n" + comments.page(a.after, a.budget-len(title)-1, a.limit), "", nil
 	}
-	items, older, err := newestItems(ctx, hc, token, target, i.Comments, issueComment, enoughFor(a.budget, a.limit))
+	items, older, err := newListing(ctx, hc, token, target, issueComment, a.hints).newest(lastPage(i.Comments), enoughFor(a.budget, a.limit))
 	if err != nil {
 		return "", "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
 	}
@@ -326,7 +326,7 @@ func readRequest(tk Task, req Request) (readArgs, string) {
 		}
 	}
 	a, why := readArgsOf(req.Op, f)
-	a.budget = budgetOf(tk)
+	a.budget, a.hints = budgetOf(tk), tk.hints
 	return a, why
 }
 

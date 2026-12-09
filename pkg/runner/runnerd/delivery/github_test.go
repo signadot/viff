@@ -704,8 +704,8 @@ func TestEveryReviewAndDiffCommentIsReachedByTheCallsTheResultsName(t *testing.T
 		}
 	}
 	for p, want := range map[string]string{
-		"reviews":       "no review 99999 among the reviews of pull request #7",
-		"diff-comments": "no comment 99999 among the comments on the diff of pull request #7",
+		"reviews":       "no review 99999 among the reviews of pull request #7, nor any given after it; read them from the first with part: reviews",
+		"diff-comments": "no comment 99999 among the comments on the diff of pull request #7, nor any made after it; read them from the first with part: diff-comments",
 	} {
 		if _, refused, err := ReadGitHubPR(t.Context(), forge.Client(), "tok", forge.URL, "acme", "app", 7, readArgs{part: p, after: "99999", budget: 8 << 10}); err != nil || refused != want {
 			t.Errorf("part %s after an id not in it: %v %q", p, err, refused)
