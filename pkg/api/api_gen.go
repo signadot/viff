@@ -11076,6 +11076,15 @@ func (s *LLM) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["openai"] = node
 	}
 
+	// Field: Bedrock (optional)
+	if s.Bedrock != nil {
+		node, err = s.Bedrock.ToTonyIR(opts...)
+		if err != nil {
+			return nil, err
+		}
+		irMap["bedrock"] = node
+	}
+
 	return ir.FromMap(irMap), nil
 }
 
@@ -11137,6 +11146,12 @@ func (s *LLM) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			// Field: OpenAI
 			s.OpenAI = &LLMEndpoint{}
 			if err := s.OpenAI.FromTonyIR(fieldNode, opts...); err != nil {
+				return err
+			}
+		case "bedrock":
+			// Field: Bedrock
+			s.Bedrock = &LLMEndpoint{}
+			if err := s.Bedrock.FromTonyIR(fieldNode, opts...); err != nil {
 				return err
 			}
 		default:

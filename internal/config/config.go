@@ -543,14 +543,14 @@ func (f FormatConfig) ResolveWire() codec.Format {
 }
 
 // LLMConfig configures the viff agent's model on `viff up`'s local runner: a key, and a base URL
-// where it is not the provider's own, for each provider it may call (Anthropic, OpenAI), the
-// provider a launch that names none calls, and the model. With no key the agent is not offered,
-// and a spawn on it fails (that spawn, not the engine).
+// where it is not the provider's own, for each provider it may call (Anthropic, OpenAI, Claude on
+// Amazon Bedrock), the provider a launch that names none calls, and the model. With no key the
+// agent is not offered, and a spawn on it fails (that spawn, not the engine).
 //
 //tony:schemagen=viff-llm,notag
 type LLMConfig struct {
-	// Provider is `anthropic` or `openai`: the one a launch naming none calls. Empty is the one
-	// provider there is a key for. Env: VIFF_LLM_PROVIDER.
+	// Provider is `anthropic`, `openai` or `bedrock`: the one a launch naming none calls. Empty is
+	// the one provider configured. Env: VIFF_LLM_PROVIDER.
 	Provider string `tony:"field=provider,omitzero"`
 	// Model is the model a launch naming none runs, empty for the provider's default. Env:
 	// VIFF_LLM_MODEL.
@@ -560,6 +560,9 @@ type LLMConfig struct {
 	// OpenAI is the openai provider's, or an OpenAI-compatible endpoint's. Env: OPENAI_API_KEY,
 	// OPENAI_BASE_URL.
 	OpenAI LLMEndpoint `tony:"field=openai,omitzero"`
+	// Bedrock is Claude on Amazon Bedrock, with a Bedrock API key, at its Messages endpoint. Env:
+	// AWS_BEARER_TOKEN_BEDROCK, ANTHROPIC_BEDROCK_MANTLE_BASE_URL.
+	Bedrock LLMEndpoint `tony:"field=bedrock,omitzero"`
 }
 
 // LLMEndpoint is one provider's key, and its base URL where it is not the provider's own.
@@ -571,7 +574,9 @@ type LLMEndpoint struct {
 }
 
 // Available reports whether the agent can call a model: a key is configured for some provider.
-func (l LLMConfig) Available() bool { return l.Anthropic.APIKey != "" || l.OpenAI.APIKey != "" }
+func (l LLMConfig) Available() bool {
+	return l.Anthropic.APIKey != "" || l.OpenAI.APIKey != "" || l.Bedrock.APIKey != ""
+}
 
 // Status is a secrets-safe summary for /status: whether the agent is usable, the provider and model
 // a launch naming none gets, and per provider its base URL (not secret) and a MASKED key fragment —
@@ -584,6 +589,9 @@ func (l LLMConfig) Status() *api.LLM {
 	}
 	if l.OpenAI != (LLMEndpoint{}) {
 		st.OpenAI = &api.LLMEndpoint{APIKey: maskSecret(l.OpenAI.APIKey), BaseURL: l.OpenAI.BaseURL}
+	}
+	if l.Bedrock != (LLMEndpoint{}) {
+		st.Bedrock = &api.LLMEndpoint{APIKey: maskSecret(l.Bedrock.APIKey), BaseURL: l.Bedrock.BaseURL}
 	}
 	return st
 }
@@ -799,6 +807,8 @@ func (c *Config) applyEnv() error {
 	c.LLM.Anthropic.BaseURL = envOr("ANTHROPIC_BASE_URL", c.LLM.Anthropic.BaseURL)
 	c.LLM.OpenAI.APIKey = envOr("OPENAI_API_KEY", c.LLM.OpenAI.APIKey)
 	c.LLM.OpenAI.BaseURL = envOr("OPENAI_BASE_URL", c.LLM.OpenAI.BaseURL)
+	c.LLM.Bedrock.APIKey = envOr("AWS_BEARER_TOKEN_BEDROCK", c.LLM.Bedrock.APIKey)
+	c.LLM.Bedrock.BaseURL = envOr("ANTHROPIC_BEDROCK_MANTLE_BASE_URL", c.LLM.Bedrock.BaseURL)
 
 	var errs []error
 	for _, e := range []struct {

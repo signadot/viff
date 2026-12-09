@@ -58,6 +58,8 @@ func TestBindCarriesEveryField(t *testing.T) {
 		// `$[subject.ref]` inside a comment would be worse still.
 		"Doc":  "a comment on the rule, which describes what was written rather than what runs",
 		"Note": "a comment on the rule, which describes what was written rather than what runs",
+		// Read so a spawn naming one is not refused, and dropped: Portkey is gone.
+		"VirtualKey": "a Portkey virtual key, read and ignored",
 	}
 
 	bound, err := spec.Bind(Binding{})

@@ -88,29 +88,35 @@ type openaiClient struct {
 
 // DefaultModel is the model a provider is called with where the launch and the runner name none.
 func DefaultModel(provider string) string {
-	if provider == ProviderOpenAI {
+	switch provider {
+	case ProviderOpenAI:
 		return "gpt-4o"
+	case ProviderBedrock:
+		return DefaultBedrockModel
 	}
 	return "claude-sonnet-5"
 }
 
-// clientFor builds provider's client from explicit creds (e.g. resolved viff config), applying the
-// base-URL and model defaults for any empty value. An empty key is refused here rather than sent:
-// the far side reports it as an invalid key, not as the missing configuration it is.
-func clientFor(provider, base, key, model string) (completer, error) {
+// clientFor builds provider's client at e from explicit creds (e.g. resolved viff config), applying
+// the base-URL and model defaults for any empty value. An empty key is refused here rather than
+// sent: the far side reports it as an invalid key, not as the missing configuration it is.
+func clientFor(provider string, e Endpoint, model string) (completer, error) {
 	if err := CheckProvider(provider); err != nil {
 		return nil, err
 	}
-	if key == "" {
+	if e.APIKey == "" {
 		return nil, fmt.Errorf("no %s key (%s)", provider, KeyEnv(provider))
 	}
-	base = strings.TrimRight(cmp.Or(base, DefaultBaseURL(provider)), "/")
+	base := BaseURL(provider, e)
 	model = cmp.Or(model, DefaultModel(provider))
 	hc := &http.Client{Timeout: modelCallTimeout}
-	if provider == ProviderAnthropic {
-		return &anthropicClient{url: base + "/v1/messages", key: key, model: model, http: hc}, nil
+	switch provider {
+	case ProviderAnthropic:
+		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: keyed(e.APIKey)}, nil
+	case ProviderBedrock:
+		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: bearer(e.APIKey)}, nil
 	}
-	return &openaiClient{url: base + "/chat/completions", key: key, model: model, http: hc}, nil
+	return &openaiClient{url: base + "/chat/completions", key: e.APIKey, model: model, http: hc}, nil
 }
 
 // modelCallTimeout bounds ONE model call. It is generous because it is a backstop against a

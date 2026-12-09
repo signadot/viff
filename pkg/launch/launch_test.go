@@ -172,3 +172,12 @@ func TestASpawnWrittenByHand(t *testing.T) {
 		}
 	}
 }
+
+// A spawn that still names a Portkey virtual key is read, not refused: Portkey is gone, and the
+// key is ignored.
+func TestAPortkeyVirtualKeyIsRead(t *testing.T) {
+	var s Spec
+	if err := codec.Unmarshal([]byte("agent: {name: viff}\nvirtualKey: acme.keys.review\n"), &s, codec.Tony); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+}

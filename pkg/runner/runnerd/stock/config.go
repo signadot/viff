@@ -29,9 +29,10 @@ import (
 )
 
 // annotations is every annotation the viff agent knows, with the type of its value. A
-// configuration may accept any of them. It knows none today: the one it had, a Portkey virtual
-// key, went with Portkey.
-var annotations = map[string]string{}
+// configuration may accept any of them. The one it has, a Portkey virtual key, is accepted and
+// ignored: Portkey is gone, and a configuration or a launch that still names one runs on the
+// runner's own key rather than being refused.
+var annotations = map[string]string{"viff.portkey/virtual-key": "string"}
 
 // The environment variables the runner reads the systems' credentials from; each agent's are its
 // package's (viff.Envs, codex.EnvAPIKey, claude.EnvAPIKey). No configuration names one: a
@@ -488,8 +489,8 @@ func (c Config) Held(getenv func(string) string) (Config, []string) {
 			agents := maps.Clone(c.Agents)
 			delete(agents, AgentName)
 			c.Agents = agents
-			warnings = append(warnings, fmt.Sprintf("neither %s nor %s is set: agents.%s is closed, since the viff agent calls its model with one; a spawn that prompts it is refused at install",
-				viff.EnvAnthropicKey, viff.EnvOpenAIKey, AgentName))
+			warnings = append(warnings, fmt.Sprintf("none of %s, %s and %s is set: agents.%s is closed, since the viff agent calls its model with one; a spawn that prompts it is refused at install",
+				viff.EnvAnthropicKey, viff.EnvOpenAIKey, viff.EnvBedrockKey, AgentName))
 		case def != "" && !slices.Contains(held, def):
 			warnings = append(warnings, fmt.Sprintf("%s is not set: agents.%s.settings.%s.default is %s, so a launch that names no other provider fails",
 				viff.KeyEnv(def), AgentName, viff.SettingProvider, def))

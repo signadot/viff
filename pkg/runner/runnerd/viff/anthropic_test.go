@@ -66,7 +66,7 @@ func TestAnthropicRoundTrip(t *testing.T) {
 			`{"type":"tool_use","id":"toolu_2","name":"read_file","input":{"path":"b"}}],"stop_reason":"tool_use"}`,
 		`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`,
 	}}
-	c, err := clientFor(ProviderAnthropic, serveEndpoint(t, e)+"/", "ak", "claude-x")
+	c, err := clientFor(ProviderAnthropic, Endpoint{BaseURL: serveEndpoint(t, e) + "/", APIKey: "ak"}, "claude-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestAnthropicErrors(t *testing.T) {
 		transient bool
 	}{{529, true}, {429, true}, {400, false}, {401, false}} {
 		e := &endpoint{status: tc.status, answers: []string{`{"type":"error","error":{"type":"some_error","message":"no"}}`}}
-		c, _ := clientFor(ProviderAnthropic, serveEndpoint(t, e), "ak", "")
+		c, _ := clientFor(ProviderAnthropic, Endpoint{BaseURL: serveEndpoint(t, e), APIKey: "ak"}, "")
 		_, _, err := c.complete(context.Background(), []chatMessage{{Role: "user", Content: "go"}}, nil)
 		var tr transient
 		if err == nil || errors.As(err, &tr) != tc.transient || !strings.Contains(err.Error(), "some_error: no") {
@@ -181,7 +181,7 @@ func TestAnthropicErrors(t *testing.T) {
 // provider without a model named is called with its own default.
 func TestEachProviderIsCalledWithItsOwnKey(t *testing.T) {
 	e := &endpoint{status: 200, answers: []string{`{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`}}
-	c, err := clientFor(ProviderOpenAI, serveEndpoint(t, e), "ok", "")
+	c, err := clientFor(ProviderOpenAI, Endpoint{BaseURL: serveEndpoint(t, e), APIKey: "ok"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,10 +192,10 @@ func TestEachProviderIsCalledWithItsOwnKey(t *testing.T) {
 	if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer ok" || e.bodies[0]["model"] != DefaultModel(ProviderOpenAI) {
 		t.Errorf("request %s %v %v", r.URL.Path, r.Header, e.bodies[0])
 	}
-	if _, err := clientFor(ProviderAnthropic, "", "", ""); err == nil || !strings.Contains(err.Error(), EnvAnthropicKey) {
+	if _, err := clientFor(ProviderAnthropic, Endpoint{}, ""); err == nil || !strings.Contains(err.Error(), EnvAnthropicKey) {
 		t.Errorf("no key: %v", err)
 	}
-	if _, err := clientFor("portkey", "", "k", ""); err == nil {
+	if _, err := clientFor("portkey", Endpoint{APIKey: "k"}, ""); err == nil {
 		t.Error("a provider that is none was built")
 	}
 }
@@ -205,6 +205,7 @@ func TestEachProviderIsCalledWithItsOwnKey(t *testing.T) {
 func TestTheProviderIsPicked(t *testing.T) {
 	both := Creds{Anthropic: Endpoint{APIKey: "a"}, OpenAI: Endpoint{APIKey: "o"}}
 	anth := Creds{Anthropic: Endpoint{APIKey: "a"}}
+	bedrock := Creds{Bedrock: Endpoint{APIKey: "b"}}
 	for _, tc := range []struct {
 		c           Creds
 		named, want string
@@ -215,7 +216,10 @@ func TestTheProviderIsPicked(t *testing.T) {
 		{both, "", "error"},
 		{anth, ProviderOpenAI, "error"},
 		{Creds{}, "", "error"},
-		{both, "bedrock", "error"},
+		{both, ProviderBedrock, "error"},
+		{bedrock, "", ProviderBedrock},
+		{bedrock, ProviderAnthropic, "error"},
+		{both, "portkey", "error"},
 	} {
 		got, err := tc.c.Provider(tc.named)
 		if err != nil {

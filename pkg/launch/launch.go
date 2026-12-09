@@ -86,6 +86,9 @@ type Spec struct {
 	// Lease is how long the task runs with nobody asking after it before its runner ends it: a
 	// duration ("30m"), of a minute or more. Empty is runner.DefaultLease.
 	Lease string `tony:"field=lease,omitzero"`
+	// VirtualKey is IGNORED. It named a Portkey virtual key, and Portkey is gone: a spawn that
+	// still writes it is read, and runs on its runner's own key.
+	VirtualKey string `tony:"field=virtualKey,omitzero"`
 	// Answer is this spawn's ANSWER CONTRACT: the shape its final message must have, as a
 	// tony match pattern (a schema's `accept` clause, or a bare pattern, which is the same
 	// thing without the wrapper). nil = no contract, and the run ends wherever the doer stops.

@@ -201,7 +201,7 @@ build:
     # on a running viff instance takes.
     permsAdmins: ""
     # The provider viffd's own runner calls where a launch names none (VIFF_LLM_PROVIDER):
-    # `anthropic` or `openai`. "" is the one provider viff-llm holds a key for, which is every
+    # `anthropic`, `openai` or `bedrock`. "" is the one provider viff-llm holds a key for, which is every
     # deployment whose Secret holds one; with both, a launch naming neither is refused.
     llmProvider: ""
     # The model id (VIFF_LLM_MODEL), when the provider's default is not the one wanted, and one

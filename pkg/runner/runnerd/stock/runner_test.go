@@ -28,13 +28,33 @@ func TestCheckRefusesAnnotationsItDoesNotKnow(t *testing.T) {
 		c    Config
 		want string
 	}{
-		{viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "string"}}, nil), "takes no annotation"},
+		{viffAgent(map[string]Annotation{"x": {Type: "string"}}, nil), "takes no annotation"},
+		{viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "number"}}, nil), "takes a string"},
 		{Config{Agents: map[string]Agent{"codex": {Annotations: map[string]Annotation{"x": {Type: "string"}}}}}, "codex takes no annotation"},
 		{viffAgent(nil, map[string]Setting{viff.SettingProvider: {Default: "portkey"}}), "outside the values taken"},
 	} {
 		if err := tc.c.Check(); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%+v: got %v, want %q", tc.c, err, tc.want)
 		}
+	}
+}
+
+// A PORTKEY VIRTUAL KEY IS ACCEPTED AND IGNORED, in the configuration and in a launch: Portkey is
+// gone, and what names one still runs, on the runner's own key.
+func TestAPortkeyVirtualKeyIsIgnored(t *testing.T) {
+	c := viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "string"}}, nil)
+	if err := c.Check(); err != nil {
+		t.Fatalf("a configuration naming it: %v", err)
+	}
+	model := modeltest.New(t, func(modeltest.Request) modeltest.Reply { return modeltest.Say("done") })
+	d := New(opened(c), Secrets{AnthropicKey: "k", AnthropicBaseURL: model.URL}, t.TempDir(), io.Discard)
+	p := d.Build(runner.Launch{ID: "t1", Prompt: "go", Autonomy: allowing("commands"),
+		Agent: &runner.Agent{Name: AgentName, Annotations: map[string]string{"viff.portkey/virtual-key": "vk-old"}}}, task.NewRegistry())
+	if _, err := p.Run(context.Background()); err != nil || p.Result() != "done" {
+		t.Fatalf("a launch naming it: %q, %v", p.Result(), err)
+	}
+	if seen := model.Seen(); len(seen) != 1 || seen[0].Key != "k" {
+		t.Errorf("called with %+v, want the runner's key", seen)
 	}
 }
 
@@ -147,15 +167,16 @@ func anAgentLaunchRunsTheViffAgent(t *testing.T, provider string) {
 		}
 		return modeltest.Use("run_bash", map[string]any{"command": "echo $BRANCH"})
 	})
-	d := New(opened(viffAgent(nil, map[string]Setting{runner.SettingModel: {Default: "the-default"}})), Secrets{}.WithModel(viff.KeyFrom(func(name string) string {
+	secrets := Secrets{}.WithModel(viff.KeyFrom(func(name string) string {
 		switch name {
 		case viff.KeyEnv(provider):
 			return "k"
-		case viff.EnvAnthropicBaseURL, viff.EnvOpenAIBaseURL:
+		case viff.EnvAnthropicBaseURL, viff.EnvOpenAIBaseURL, viff.EnvBedrockBaseURL:
 			return model.URL
 		}
 		return ""
-	})), t.TempDir(), io.Discard)
+	}))
+	d := New(opened(viffAgent(nil, map[string]Setting{runner.SettingModel: {Default: "the-default"}})), secrets, t.TempDir(), io.Discard)
 	l := runner.Launch{ID: "t1", Prompt: "which branch?", Autonomy: allowing("commands"),
 		Agent: &runner.Agent{Name: AgentName, Settings: map[string]string{runner.SettingModel: "m-2"}}, Environment: giving(withVars(envOf(netOpen, nil, nil), map[string]string{"BRANCH": "main"}), "commands")}
 	p := d.Build(l, task.NewRegistry())
@@ -168,6 +189,9 @@ func anAgentLaunchRunsTheViffAgent(t *testing.T, provider string) {
 	seen := model.Seen()
 	if len(seen) != 2 || seen[0].Provider != provider || seen[0].Model != "m-2" || seen[0].Prompt() != "which branch?" {
 		t.Fatalf("the model was asked %+v, want model m-2 and the launch's prompt", seen)
+	}
+	if seen[0].Key != "k" {
+		t.Errorf("the model was called with key %q, want the runner's", seen[0].Key)
 	}
 	// What it ran with is the record's to say: the launch's model, and the configured one where
 	// the launch named none.

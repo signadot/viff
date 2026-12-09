@@ -141,6 +141,7 @@ type LLM struct {
 	Model     string       `tony:"field=model,omitzero"`
 	Anthropic *LLMEndpoint `tony:"field=anthropic,omitzero"`
 	OpenAI    *LLMEndpoint `tony:"field=openai,omitzero"`
+	Bedrock   *LLMEndpoint `tony:"field=bedrock,omitzero"`
 }
 
 // LLMEndpoint is one provider's endpoint, its key masked.

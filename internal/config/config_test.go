@@ -247,6 +247,7 @@ func withLayers(t *testing.T, systemBase, xdgDir string) {
 		EnvConfigPath, "VIFF_ADDR", "VIFF_USER",
 		"VIFF_FORMAT", "VIFF_OUTPUT_FORMAT", "VIFF_WIRE_FORMAT",
 		"VIFF_LLM_PROVIDER", "VIFF_LLM_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+		"AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
 	} {
 		t.Setenv(k, "")
 	}
@@ -322,6 +323,27 @@ func TestTheModelFromTheEnvironment(t *testing.T) {
 	st := c.LLM.Status()
 	if !st.Available || st.Provider != "anthropic" || st.Anthropic == nil || st.Anthropic.APIKey != "set" ||
 		st.OpenAI == nil || st.OpenAI.APIKey != "set" {
+		t.Errorf("status = %+v", st)
+	}
+}
+
+// Claude on Bedrock is configured by its key, from the file or the environment, as the other
+// providers are.
+func TestBedrockIsConfiguredByItsKey(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { provider: bedrock, bedrock: { apiKey: file-key } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "bk")
+	t.Setenv("ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "https://bedrock-mantle.us-west-2.api.aws/anthropic")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (LLMConfig{Provider: "bedrock", Bedrock: LLMEndpoint{APIKey: "bk", BaseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic"}}); c.LLM != want {
+		t.Errorf("llm = %+v, want %+v", c.LLM, want)
+	}
+	if st := c.LLM.Status(); !st.Available || st.Bedrock == nil || st.Bedrock.APIKey != "set" {
 		t.Errorf("status = %+v", st)
 	}
 }

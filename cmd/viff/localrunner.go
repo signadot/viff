@@ -378,6 +378,7 @@ func localRunnerEnv(s stock.Secrets) []string {
 	for _, kv := range [][2]string{
 		{viffagent.EnvAnthropicKey, m.Anthropic.APIKey}, {viffagent.EnvAnthropicBaseURL, m.Anthropic.BaseURL},
 		{viffagent.EnvOpenAIKey, m.OpenAI.APIKey}, {viffagent.EnvOpenAIBaseURL, m.OpenAI.BaseURL},
+		{viffagent.EnvBedrockKey, m.Bedrock.APIKey}, {viffagent.EnvBedrockBaseURL, m.Bedrock.BaseURL},
 	} {
 		if kv[1] != "" {
 			env = append(env, kv[0]+"="+kv[1])

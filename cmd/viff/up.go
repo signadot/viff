@@ -516,6 +516,7 @@ func localRunnerOffers(llm config.LLMConfig, shellEnv []string) (stock.Config, s
 	return c, stock.Secrets{}.WithModel(viffagent.Creds{
 		Anthropic: viffagent.Endpoint{APIKey: llm.Anthropic.APIKey, BaseURL: llm.Anthropic.BaseURL},
 		OpenAI:    viffagent.Endpoint{APIKey: llm.OpenAI.APIKey, BaseURL: llm.OpenAI.BaseURL},
+		Bedrock:   viffagent.Endpoint{APIKey: llm.Bedrock.APIKey, BaseURL: llm.Bedrock.BaseURL},
 	})
 }
 

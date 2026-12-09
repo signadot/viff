@@ -86,6 +86,7 @@ context:
 - tony-format/context
 define:
   anthropic: !viff-llm-endpoint null
+  bedrock: !viff-llm-endpoint null
   model: .[string]
   openai: !viff-llm-endpoint null
   provider: .[string]

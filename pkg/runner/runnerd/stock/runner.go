@@ -35,6 +35,8 @@ type Secrets struct {
 	AnthropicBaseURL string `tony:"field=anthropicBaseUrl,omitzero"`
 	OpenAIKey        string `tony:"field=openaiKey,omitzero"`
 	OpenAIBaseURL    string `tony:"field=openaiBaseUrl,omitzero"`
+	BedrockKey       string `tony:"field=bedrockKey,omitzero"`
+	BedrockBaseURL   string `tony:"field=bedrockBaseUrl,omitzero"`
 	// CodexKey is the OpenAI API key, read from the runner's environment (codex.Key) where it
 	// runs codex, and written by the task process as codex's login.
 	CodexKey string `tony:"field=codexKey,omitzero"`
@@ -66,6 +68,7 @@ func (s Secrets) Model() viff.Creds {
 	return viff.Creds{
 		Anthropic: viff.Endpoint{APIKey: s.AnthropicKey, BaseURL: s.AnthropicBaseURL},
 		OpenAI:    viff.Endpoint{APIKey: s.OpenAIKey, BaseURL: s.OpenAIBaseURL},
+		Bedrock:   viff.Endpoint{APIKey: s.BedrockKey, BaseURL: s.BedrockBaseURL},
 	}
 }
 
@@ -73,6 +76,7 @@ func (s Secrets) Model() viff.Creds {
 func (s Secrets) WithModel(c viff.Creds) Secrets {
 	s.AnthropicKey, s.AnthropicBaseURL = c.Anthropic.APIKey, c.Anthropic.BaseURL
 	s.OpenAIKey, s.OpenAIBaseURL = c.OpenAI.APIKey, c.OpenAI.BaseURL
+	s.BedrockKey, s.BedrockBaseURL = c.Bedrock.APIKey, c.Bedrock.BaseURL
 	return s
 }
 
@@ -283,7 +287,7 @@ func modelHosts(c Config, s Secrets) ([]string, error) {
 	if _, ok := c.Agents[AgentName]; ok {
 		creds := s.Model()
 		for _, p := range creds.Held() {
-			host, err := viff.ModelHost(p, creds.Of(p).BaseURL)
+			host, err := viff.ModelHost(p, creds.Of(p))
 			if err != nil {
 				return nil, err
 			}
@@ -477,8 +481,7 @@ func (r *Runner) Build(l runner.Launch, reg *task.Registry) *task.Task {
 		ID: l.ID, Prompt: prompt, Root: r.root, Resolver: reg, Log: r.log, Extra: tools,
 		Answer: l.Answer, Environment: l.Environment, Autonomy: l.Autonomy, Ceilings: r.cfg.taskCeilings(who), Env: r.cfg.shellEnv(who),
 		Set: set, ChildSet: envSet(l.Vars()),
-		LLMProvider: provider, LLMBaseURL: creds.Of(provider).BaseURL, LLMKey: creds.Of(provider).APIKey,
-		LLMModel: l.AgentSettings().Model(),
+		LLMProvider: provider, LLMEndpoint: creds.Of(provider), LLMModel: l.AgentSettings().Model(),
 		Converse: l.Converse,
 	})
 	// What it runs with, the configured model where the launch named none (withDefaults), and the

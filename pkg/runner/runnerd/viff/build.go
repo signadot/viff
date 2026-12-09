@@ -291,15 +291,14 @@ type Config struct {
 
 	// LLM creds for the model client, RESOLVED BY THE CALLER — the runner reads them from its
 	// environment and picks the provider (Creds.Provider) — and passed here. Empty base URL and
-	// model take the provider's defaults (DefaultBaseURL, DefaultModel); an empty key fails the
-	// task, as a key the far side would only call invalid.
+	// model take the provider's defaults (BaseURL, DefaultModel); an empty key fails the task, as
+	// a key the far side would only call invalid.
 	//
 	// Nothing falls back to the environment: clientFor defaults only the fields that have a
 	// sensible default. A local caller that set LLMModel and left the keys empty spent a while
 	// being told its key was invalid.
 	LLMProvider string
-	LLMBaseURL  string
-	LLMKey      string
+	LLMEndpoint Endpoint
 	LLMModel    string
 }
 
@@ -357,7 +356,7 @@ func Build(cfg Config) *task.Task {
 	// The model last, so a launch that asked for what this build cannot give fails on that, which
 	// is the charter's to fix, before it fails on the runner's credentials.
 	if cfg.Client == nil {
-		c, err := clientFor(cfg.LLMProvider, cfg.LLMBaseURL, cfg.LLMKey, cfg.LLMModel)
+		c, err := clientFor(cfg.LLMProvider, cfg.LLMEndpoint, cfg.LLMModel)
 		if err != nil {
 			return task.NewFailed(cfg.ID, cfg.Resolver, "the model: "+err.Error())
 		}

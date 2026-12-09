@@ -326,7 +326,7 @@ should be passed the Service name directly rather than discovering it.
 | `secretStore` | `aws-secretsmanager` | the `ClusterSecretStore` every entry below comes from |
 | `llmSecretKey` | `""` | entry for `viff-llm`; `""` emits no `ExternalSecret` |
 | `gitSecretKey` / `slackSecretKey` / `linearSecretKey` / `githubSecretKey` / `runnerSecretKey` / `codexSecretKey` / `claudeSecretKey` / `issuerSecretKey` / `runnerStoreKey` | `""` | the same, one per credential |
-| `llmProvider` | `""` | `VIFF_LLM_PROVIDER` for viffd: `anthropic` or `openai`; `""` is the one provider `viff-llm` holds a key for |
+| `llmProvider` | `""` | `VIFF_LLM_PROVIDER` for viffd: `anthropic`, `openai` or `bedrock`; `""` is the one provider `viff-llm` holds a key for |
 | `llmModel` | `""` | `VIFF_LLM_MODEL` for viffd; `""` leaves the provider's default |
 | `systemCharter` | `""` | a charter, by path (relative to `deploy/`, or absolute), mounted into viffd and installed at start as the system (`VIFF_SYSTEM_CHARTER`); read at start, so a change takes a restart. The example a deployment copies under `deploy/` is [gate-ask](../docs/reference/examples/gate-ask/gate-ask.tony), with its Slack place filled in |
 | `authConfig` | `""` | viff's `auth` block, a file by path (relative to `deploy/`, or absolute), mounted into viffd as its config (`VIFF_CONFIG`): who verifies people, which iods are trusted for whose accounts, how the iods prove themselves ([Who a request is from](#who-a-request-is-from-authconfig-iodtokens-runnertokens)). eks: `auth/eks.tony` |
@@ -843,7 +843,7 @@ credential-free `scripted` driver without it. For the viff agent, either make on
 
 ```sh
 kubectl -n viff create secret generic viff-llm \
-  --from-literal=ANTHROPIC_API_KEY=...        # and/or OPENAI_API_KEY=...
+  --from-literal=ANTHROPIC_API_KEY=...        # and/or OPENAI_API_KEY=..., AWS_BEARER_TOKEN_BEDROCK=...
 ```
 
 or have a profile name the entry:
@@ -858,9 +858,12 @@ A console is where a key is **issued**; a secret store is how it reaches a clust
 log into that console. So a provider key belongs in both.
 
 The viff agent calls each provider directly: Anthropic on its Messages API, OpenAI on Chat
-Completions, each with its own key, under the names the providers' own tools read. A base URL
-(`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) points a provider at a gateway or a compatible endpoint
-instead; the runner lets each task reach the host it names. What a run may spend is the key's:
+Completions, Claude on Amazon Bedrock on Bedrock's Messages endpoint, each with its own key, under
+the names the providers' own tools read. Bedrock's is a Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`),
+made for an IAM identity that may only call Bedrock, and its endpoint is `us-east-1`'s unless
+`ANTHROPIC_BEDROCK_MANTLE_BASE_URL` names another; its models are Bedrock's ids
+(`anthropic.claude-sonnet-5`). A base URL (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) points a provider
+at a gateway or a compatible endpoint instead; the runner lets each task reach the host it names. What a run may spend is the key's:
 give the deployment a key of its own, in an Anthropic workspace or an OpenAI project with a spend
 limit, rather than one it shares.
 

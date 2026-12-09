@@ -37,9 +37,11 @@ const anthropicMaxTokens = 16000
 
 type anthropicClient struct {
 	url   string
-	key   string
 	model string
 	http  *http.Client
+	// auth authenticates a call: Anthropic's key as x-api-key (keyed), a Bedrock API key as a
+	// bearer token (bearer).
+	auth func(*http.Request)
 }
 
 type anthropicMessage struct {
@@ -103,8 +105,8 @@ func (c *anthropicClient) complete(ctx context.Context, msgs []chatMessage, tool
 		return chatMessage{}, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", c.key)
 	req.Header.Set("anthropic-version", anthropicVersion)
+	c.auth(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// Nothing came back, as in the openai client: worth repeating.

@@ -279,7 +279,7 @@ func driveClient(t *testing.T) completer {
 		t.Fatal(err)
 	}
 	e := creds.Of(p)
-	c, err := clientFor(p, e.BaseURL, e.APIKey, os.Getenv("VIFF_LLM_MODEL"))
+	c, err := clientFor(p, e, os.Getenv("VIFF_LLM_MODEL"))
 	if err != nil {
 		t.Fatal(err)
 	}

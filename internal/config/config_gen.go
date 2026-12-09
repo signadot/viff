@@ -1653,6 +1653,15 @@ func (s *LLMConfig) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["openai"] = node
 	}
 
+	// Field: Bedrock (optional)
+	if !isZeroValue_LLMConfig_Bedrock(s.Bedrock) {
+		node, err = s.Bedrock.ToTonyIR(opts...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to convert field %q: %w", "Bedrock", err)
+		}
+		irMap["bedrock"] = node
+	}
+
 	return ir.FromMap(irMap), nil
 }
 
@@ -1707,6 +1716,11 @@ func (s *LLMConfig) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			// Field: OpenAI
 			if err := s.OpenAI.FromTonyIR(fieldNode, opts...); err != nil {
 				return fmt.Errorf("field %q: %w", "openai", err)
+			}
+		case "bedrock":
+			// Field: Bedrock
+			if err := s.Bedrock.FromTonyIR(fieldNode, opts...); err != nil {
+				return fmt.Errorf("field %q: %w", "bedrock", err)
 			}
 		default:
 			if gomap.IsStrict(opts...) {
@@ -2182,6 +2196,10 @@ func isZeroValue_LLMConfig_Anthropic(v LLMEndpoint) bool {
 }
 
 func isZeroValue_LLMConfig_OpenAI(v LLMEndpoint) bool {
+	return reflect.ValueOf(v).IsZero()
+}
+
+func isZeroValue_LLMConfig_Bedrock(v LLMEndpoint) bool {
 	return reflect.ValueOf(v).IsZero()
 }
 
