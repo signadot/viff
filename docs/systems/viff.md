@@ -48,7 +48,7 @@ spawn:
 The ask is the person's, not the task's. Its `from` names them, with the task beside them, and
 nothing waits on it. Its rows run as that person when it settles. A spawn in any of them
 is held within the task when the ask is raised: an environment no wider than the task's, less
-`viff.charter-install`, an autonomy no looser, and the task's credential where it spends one, and it runs on the task's runner. An answer in any of them is refused,
+`viff.charter-install` and an autonomy no looser, and it runs on the task's runner. An answer in any of them is refused,
 since it would be the person's, on any ask that waits on them, another task's gate among them. A task that needs the answer to
 go on uses `question-ask`. One that looks again later reads the ask back with `viff-ask-get`,
 which says whether it was answered.
@@ -90,7 +90,7 @@ A task reads the charters with `viff-charter-get`, asks whether its own would in
 `viff-charter-check`, and installs and removes them with `viff-charter-install` and
 `-remove`, all as the person. A charter the task installs stands after the task ends, and every
 spawn among its rules is held within the task: an environment no wider than the task's, less
-`viff.charter-install`, an autonomy no looser, and the task's credential where it spends one, on whichever runner viff routes it to. The
+`viff.charter-install` and an autonomy no looser, on whichever runner viff routes it to. The
 install refuses a spawn beyond the task, and each firing is held to the task's environment again,
 bound ([a charter a task installs](../reference/charter.md)). So neither what a task installs nor
 what follows its asks can install charters. The hold is on spawns: a rule's `patch` and `derive`,

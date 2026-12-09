@@ -96,7 +96,7 @@ type Gate struct {
 	//
 	// A field and not an expression, deliberately: who gets asked is adjacent to authority, and
 	// the expression language that words a `pose` is not what should decide it — the same line
-	// a spawn's `tools` and `virtualKey` hold, which are never expanded.
+	// a spawn's `tools` hold, which are never expanded.
 	AnswerersFrom string `tony:"field=answerersFrom,omitzero"`
 	// Labels ride on the gate's question — `team: payments` — for whoever watches asks to match
 	// on. Words the charter's author and the resolvers agree on; viff routes nothing by one.

@@ -209,18 +209,14 @@ on both ways.
    [`since` semantics](../task-control.md#since-semantics-and-the-two-restarts) has the detail.
 5. **A control call says what became of it.** It answers `204` when the runner applied it,
    and `404` for a task that the runner does not host.
-6. **The agent's annotation `viff.portkey/virtual-key` is the model credential itself.** In
-   the `spawn` of a rule, `virtualKey` holds an address. In the launch that a runner receives,
-   the annotation holds what the address resolved to. Use it for that task only, and do not
-   write it to a log.
-7. **`credential` is a token for the task, and the runner hands it over as a file.** Viff
+6. **`credential` is a token for the task, and the runner hands it over as a file.** Viff
    signed it for this task when the rule's gate passed
    ([a credential for what a gate let through](../reference/gates.md#a-credential-for-what-a-gate-let-through)).
    Write it to a file outside the task's workspace, readable by the task's user alone, and set
    `VIFF_CREDENTIAL_FILE` in the task's shell to the file's path. Do not put the token in the
    environment or in a log, and remove the file when the task ends. A runner that drops the
    field runs the task without its credential, and the task's promotion is refused.
-8. **The runner enforces an answer contract, or it refuses the spawn.** `answer` is the
+7. **The runner enforces an answer contract, or it refuses the spawn.** `answer` is the
    shape that the last message of the task must have
    ([the answer contract](../reference/action.md#the-answer-contract)).
 8. **The runner refuses a spawn that names what it does not have.** An agent it does not

@@ -51,7 +51,7 @@ func TestTheViffSystemsExampleOnHoldsWithinItsTask(t *testing.T) {
 	}
 	task, follows := spec("the task", parse("the task", block)), spec("the row", entity.Get(rows.Values[0], "then"))
 	bound := &taskBound{
-		launched: &launched{task.Environment, "mirror.runners.viff-runner", task.VirtualKey},
+		launched: &launched{task.Environment, "mirror.runners.viff-runner"},
 		autonomy: task.Autonomy,
 	}
 	if err := bound.holds(follows); err != nil {

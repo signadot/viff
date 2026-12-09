@@ -641,11 +641,6 @@ func (s *Server) followAsk(ref entity.Ref) {
 func (s *Server) runThen(id string, ref entity.Ref, asker string, spec launch.Spec, on *string) error {
 	store := entity.As(s.Store, asker)
 	spec = s.withDefaultAgent(spec)
-	var err error
-	named := spec.VirtualKey // the address the launch is held to, before it is resolved
-	if spec.VirtualKey, err = credentialAt(store, asker, spec.VirtualKey); err != nil {
-		return err
-	}
 	l, err := launchOf(id, spec, asker)
 	if err != nil {
 		return err
@@ -663,10 +658,10 @@ func (s *Server) runThen(id string, ref entity.Ref, asker string, spec launch.Sp
 		answerers = []string{task.PrincipalAnswerer}
 	}
 	l.Provenance.Subject = ref.String()
-	h := s.launch(store, id, hostedTask{subject: ref.String(), principal: asker, answerers: answerers, autonomy: l.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, mirror.Meta{
+	h := s.launch(store, id, hostedTask{subject: ref.String(), principal: asker, answerers: answerers, autonomy: l.Autonomy, launched: &launched{spec.Environment, place.name}}, place, l, mirror.Meta{
 		Subject: ref.String(), Prompt: l.Prompt,
 		Agent: recordAgent(l.Agent), Script: l.Script != "", Autonomy: l.Autonomy, ActsFor: actsFor, Answerers: answerers,
-		Environment: &spec.Environment, VirtualKey: named, Lease: l.Lease,
+		Environment: &spec.Environment, Lease: l.Lease,
 		HeldBy: func() []string { return s.bareTaskHeldBy(id) },
 	})
 	s.startBare(id, h) // a task no rule started (bare.go)

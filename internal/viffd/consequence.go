@@ -1,7 +1,6 @@
 package viffd
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -162,11 +161,6 @@ func (b *taskBound) holds(spec launch.Spec) error {
 	}
 	if err := spec.Autonomy.Within(b.autonomy, spec.Environment); err != nil {
 		return fmt.Errorf(".autonomy%w", err)
-	}
-	if !spendsWithin(spec, b.launched.virtualKey) {
-		return fmt.Errorf(".virtualKey: %s, and the raising task spends %s: a then's spawn spends the "+
-			"task's credential, named as the task's spawn named it", cmp.Or(spec.VirtualKey, "the runtime's default"),
-			cmp.Or(b.launched.virtualKey, "the runtime's default"))
 	}
 	return nil
 }

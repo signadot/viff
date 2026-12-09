@@ -1,7 +1,6 @@
 package viffd
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -47,7 +46,6 @@ type taskCharter struct {
 	task        string
 	environment systems.Environment
 	autonomy    task.Autonomy
-	virtualKey  string
 }
 
 // taskCharterOf is the hold on a charter the request installs or checks: nil for a request no
@@ -71,7 +69,6 @@ func (s *Server) taskCharterFor(id string) (*taskCharter, error) {
 		task:        id,
 		environment: ht.launched.handsOn(),
 		autonomy:    ht.autonomy,
-		virtualKey:  ht.launched.virtualKey,
 	}, nil
 }
 
@@ -83,16 +80,9 @@ func (l *launched) handsOn() systems.Environment {
 	return l.environment.Without(system, verb)
 }
 
-// spendsWithin is whether a spawn's credential is the task's: a spawn with a prompt spends the
-// one it names, the runtime's default where it names none, so it names the task's as the task's
-// spawn named it; a script spends none, so it may name none.
-func spendsWithin(spec launch.Spec, key string) bool {
-	return spec.VirtualKey == key || (spec.Script != "" && spec.VirtualKey == "")
-}
-
 // holds is why a rule would launch beyond the task installing it, or nil: each spawn's
 // environment, as written, within the task's less charter-install, its autonomy no looser than
-// the task's, and naming the task's credential. Nil for a request that is no task's.
+// the task's. Nil for a request that is no task's.
 func (h *taskCharter) holds(t rules.Trigger) error {
 	if h == nil {
 		return nil
@@ -111,13 +101,6 @@ func (h *taskCharter) holds(t rules.Trigger) error {
 		if aerr := spec.Autonomy.Within(h.autonomy, spec.Environment); aerr != nil {
 			err = fmt.Errorf("%s.autonomy%w — a charter task %s installs launches under autonomy no "+
 				"looser than the task's", at, aerr, h.task)
-			return
-		}
-		if !spendsWithin(*spec, h.virtualKey) {
-			err = fmt.Errorf("%s.virtualKey: %s, and task %s spends %s: a charter a task installs "+
-				"spends the task's credential, named as the task's spawn named it", at,
-				cmp.Or(spec.VirtualKey, "the runtime's default"), h.task,
-				cmp.Or(h.virtualKey, "the runtime's default"))
 		}
 	})
 	return err

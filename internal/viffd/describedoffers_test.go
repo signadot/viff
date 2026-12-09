@@ -158,11 +158,10 @@ func TestATasksAgentIsOnItsRecord(t *testing.T) {
 	}
 }
 
-// A SPAWN'S AGENT GOES ON THE RECORD WITHOUT ITS ANNOTATIONS: they are the runner's plumbing, the
-// virtual key's name among them, and the record says the credential apart.
+// A SPAWN'S AGENT GOES ON THE RECORD WITHOUT ITS ANNOTATIONS: they are the runner's plumbing.
 func TestARecordsAgentHasNoAnnotations(t *testing.T) {
 	a := recordAgent(&runner.Agent{Name: "viff", Settings: map[string]string{"model": "m"},
-		Annotations: map[string]string{AnnotationVirtualKey: "vk-review"}})
+		Annotations: map[string]string{"example.com/route": "r"}})
 	if a.Name != "viff" || a.Settings["model"] != "m" || a.Annotations != nil {
 		t.Fatalf("recorded as %+v, want the name and the settings alone", a)
 	}

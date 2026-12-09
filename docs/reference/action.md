@@ -216,9 +216,9 @@ under bash, and takes no `agent`. A spawn with both, or neither, is refused.
 An agent's settings are written beside its name: `agent: {name: codex, model: gpt-5-codex,
 effort: high}`. Each is one the runner's offer declares, with a value it takes; one it does not
 declare is refused. They take expressions, so a charter can write `model: $[subject.value.model]`.
-`agent.annotations` are settings for the runner, such as `viff.portkey/virtual-key`. Viff
-writes that one itself from `virtualKey`, the address of the model credential the run spends
-([virtual key](../glossary.md#virtual-key)), and refuses it written in `annotations`.
+`agent.annotations` are settings for the runner, which viff or the runner write; a runner refuses
+one it does not know. The model credential is not one: the runner holds its keys, and a launch picks
+among them with the agent's settings (the viff agent's `provider`).
 
 **The environment.** `environment` is what the run works in. `vars` are variables set in the
 task's shell, by name: how a script gets data from the subject without splicing it into its
@@ -306,7 +306,6 @@ Viff does not fall back to a default, and it drops nothing.
 | `timeout` | how long the run may take, as a duration. Viff cancels it after that, on every runner. |
 | `lease` | how long the task runs on with viff out of reach, as a duration of `1m` or more. Absent is `4m`. Viff asks the runner for the task's events four times within it. A runner that has gone that long unasked stops the task and ends it `failed` with `orphaned: true`, and a minute after that viff ends the task's record the same way where the runner has not said so ([a task's lease](../runners.md#a-tasks-lease)). A longer lease rides out a longer outage, and holds the subject that much longer when the runner is really gone. |
 | `credential` | `{audience: <name>}` asks viff for a token that vouches for the task to a system outside viff: the rule's gate let this work through. It is for a rule's own spawn, of a rule that writes a gate, `mode: auto` included. See [a credential for what a gate let through](gates.md#a-credential-for-what-a-gate-let-through). |
-| `virtualKey` | the address of the model credential the run spends, such as `acme.keys.review`. Viff reads it as whoever installed the rule, so a rule cannot name a key its owner may not read. Absent is the runner's default ([virtual key](../glossary.md#virtual-key)). |
 | `retain` | how many of the task's events viff keeps for a reader who attaches late. Absent is the default. |
 
 A spawn names no resolver. A question goes to the people a row or a gate names, and each of

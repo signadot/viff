@@ -24,7 +24,7 @@ offers:
     settings:
       model: {values: ["claude-*"], default: true}
       temperature: {form: number}
-    annotations: {viff.portkey/virtual-key: string}
+    annotations: {example.com/route: string}
   converse: true
   systems:
     network: {builds: {mode: !or [none, open, allow]}, ceiling: {mode: !or [none, allow], tcp-client: {host: !glob "*.github.com"}}}
@@ -47,7 +47,7 @@ offers:
 					"model":       {Values: []string{"claude-*"}, Default: true},
 					"temperature": {Form: FormNumber},
 				},
-				Annotations: map[string]string{"viff.portkey/virtual-key": "string"},
+				Annotations: map[string]string{"example.com/route": "string"},
 			},
 			Converse: true,
 			Systems: map[string]System{
@@ -103,12 +103,12 @@ func wire(t *testing.T, d Description) string {
 // spelled, and its annotations nested; and it is written back so.
 func TestAnAgentIsWrittenFlat(t *testing.T) {
 	var a Agent
-	if err := codec.Unmarshal([]byte(`{name: codex, model: gpt-5-codex, effort: high, temperature: 0.2, stream: true, annotations: {viff.portkey/virtual-key: vk}}`), &a, codec.Tony); err != nil {
+	if err := codec.Unmarshal([]byte(`{name: codex, model: gpt-5-codex, effort: high, temperature: 0.2, stream: true, annotations: {example.com/route: vk}}`), &a, codec.Tony); err != nil {
 		t.Fatal(err)
 	}
 	want := Agent{Name: "codex",
 		Settings:    map[string]string{"model": "gpt-5-codex", "effort": "high", "temperature": "0.2", "stream": "true"},
-		Annotations: map[string]string{"viff.portkey/virtual-key": "vk"}}
+		Annotations: map[string]string{"example.com/route": "vk"}}
 	if !reflect.DeepEqual(a, want) {
 		t.Fatalf("read %+v, want %+v", a, want)
 	}

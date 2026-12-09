@@ -69,7 +69,7 @@ func TestBindReadsAWholeName(t *testing.T) {
 func TestBindLeavesTheScriptAndTheWordsAndBindsTheEnvironment(t *testing.T) {
 	const script = `for b in x; do viff-call-tool git-push -branch "$BRANCH"; echo "$b"; done`
 	s := Spec{Script: script,
-		Agent: &runner.Agent{Name: "viff", Settings: map[string]string{"model": "$[model]"}, Annotations: map[string]string{"viff.portkey/virtual-key": "$[sneaky]"}},
+		Agent: &runner.Agent{Name: "viff", Settings: map[string]string{"model": "$[model]"}, Annotations: map[string]string{"example.com/route": "$[sneaky]"}},
 		Environment: systems.Environment{
 			Vars: map[string]string{"BRANCH": "$[subject.head]"},
 			Systems: systems.Systems{
@@ -89,14 +89,14 @@ func TestBindLeavesTheScriptAndTheWordsAndBindsTheEnvironment(t *testing.T) {
 		t.Fatalf("model = %q, want it bound", got.Agent.Model())
 	}
 	net := got.Environment.Systems["network"][0]
-	if got.Agent.Annotations["viff.portkey/virtual-key"] != "$[sneaky]" || systems.Words(got.Autonomy[0].Match.Params["ref"]) != "$[sneaky]" ||
+	if got.Agent.Annotations["example.com/route"] != "$[sneaky]" || systems.Words(got.Autonomy[0].Match.Params["ref"]) != "$[sneaky]" ||
 		got.Autonomy[0].Then.Ask.Answerers[0] != "$[sneaky]" || systems.Words(got.Environment.Systems["git"][0].Verbs["push"][0]["ref"]) != "refs/heads/$[sneaky]" ||
 		net.Attributes["mode"] != "$[sneaky]" || systems.Words(net.Verbs["tcp-client"][0]["host"]) != "$[sneaky]" {
 		t.Fatalf("a word was expanded: %+v", got)
 	}
-	got.Agent.Annotations["viff.portkey/virtual-key"] = "changed"
+	got.Agent.Annotations["example.com/route"] = "changed"
 	got.Environment.Systems["git"][0].Verbs["push"][0]["ref"] = ir.FromString("changed")
-	if s.Agent.Annotations["viff.portkey/virtual-key"] != "$[sneaky]" || systems.Words(s.Environment.Systems["git"][0].Verbs["push"][0]["ref"]) != "refs/heads/$[sneaky]" {
+	if s.Agent.Annotations["example.com/route"] != "$[sneaky]" || systems.Words(s.Environment.Systems["git"][0].Verbs["push"][0]["ref"]) != "refs/heads/$[sneaky]" {
 		t.Fatal("Bind aliased the receiver's annotations or shapes")
 	}
 }

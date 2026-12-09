@@ -422,7 +422,7 @@ func recordOf(t *testing.T, store entity.Store, id string, ok func(map[string]an
 func TestTheRecordSaysWhoRanTheTask(t *testing.T) {
 	store := entitytest.Store(t)
 	h := &agentHandle{fakeHandle: fakeHandle{ch: make(chan task.Event, 2)}, name: "viff", settings: map[string]string{"model": "claude-sonnet-5"}}
-	asked := &runner.Agent{Settings: map[string]string{"effort": "high"}, Annotations: map[string]string{"viff.portkey/virtual-key": "vk"}}
+	asked := &runner.Agent{Settings: map[string]string{"effort": "high"}, Annotations: map[string]string{"example.com/route": "vk"}}
 	go Reflect(store, "a1", h, Meta{Runner: "local", Agent: asked})
 	first := recordOf(t, store, "a1", func(f map[string]any) bool { return f["agent"] != nil })
 	agent, _ := first["agent"].(map[string]any)

@@ -439,10 +439,9 @@ ask's `from` is `{principal: <them>, task: <this task>}`, and it stands after th
 rows run as them when it settles, and the task reads it back with `viff-ask-get` to see
 whether it was answered. A spawn in any of its rows is held within the task:
 an environment no wider than the task's, less `viff.charter-install`, an autonomy no looser, the task's runner (`runner:`
-names it) and the task's credential where it spends one. An answer in any of its rows is
+names it). An answer in any of its rows is
 refused, at any depth: it would be theirs, on any ask that waits on them. Once raised, the ask is theirs, and they change it as any
-of their own. The task's record carries its launch, `environment` and `virtualKey` (the address
-its spawn named, never the key), so a restart that resumes the task holds a row's spawn within
+of their own. The task's record carries its launch, `environment`, so a restart that resumes the task holds a row's spawn within
 it as before.
 
 A task may also install charters as that person, with `viff-charter-install`. A spawn among

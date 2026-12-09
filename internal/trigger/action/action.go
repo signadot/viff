@@ -699,9 +699,6 @@ func (a Action) Validate() error {
 		if l, _ := InstallLaunch(*a.Spawn); l.Check() != nil {
 			return fmt.Errorf("spawn: %w", l.Check())
 		}
-		if err := launch.CheckAnnotations(a.Spawn.Agent); err != nil {
-			return fmt.Errorf("spawn.%w", err)
-		}
 	}
 	for i, el := range a.Seq {
 		// The sequence owns each element's done slot — the list already says what comes
@@ -813,16 +810,6 @@ func InstallLaunch(spec launch.Spec) (l runner.Launch, known bool) {
 		a.Settings = maps.Clone(spec.Agent.Settings)
 		maps.DeleteFunc(a.Settings, func(_, v string) bool { return exprs.Templated(v) })
 		l.Agent = &a
-	}
-	if spec.VirtualKey != "" {
-		// The firing carries the key's name as an annotation, which the runner's offer must take.
-		if l.Agent == nil {
-			l.Agent = &runner.Agent{}
-		}
-		if l.Agent.Annotations == nil {
-			l.Agent.Annotations = map[string]string{}
-		}
-		l.Agent.Annotations[launch.AnnotationVirtualKey] = "install"
 	}
 	return l, known
 }

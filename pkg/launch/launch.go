@@ -86,18 +86,6 @@ type Spec struct {
 	// Lease is how long the task runs with nobody asking after it before its runner ends it: a
 	// duration ("30m"), of a minute or more. Empty is runner.DefaultLease.
 	Lease string `tony:"field=lease,omitzero"`
-	// VirtualKey is the ADDRESS of the model credential this work runs under —
-	// `acme.keys.review` — and the node standing there holds the key's name.
-	//
-	// AN ADDRESS RATHER THAN A NAME, because viff already has one namespace and it is the
-	// tree. THE READ IS THE AUTHORITY: viffd resolves this as WHOEVER NAMED IT
-	// (viffd.credentialAt) before the task starts, so a charter naming an address its own
-	// owner may not read is refused rather than run; what reaches the runner is the key's
-	// name, as the doer's `viff.portkey/virtual-key` annotation. THE NODE HOLDS THE NAME, so
-	// re-pointing a budget is a write and every charter naming that address follows.
-	//
-	// Empty = the runner's default credential.
-	VirtualKey string `tony:"field=virtualKey,omitzero"`
 	// Answer is this spawn's ANSWER CONTRACT: the shape its final message must have, as a
 	// tony match pattern (a schema's `accept` clause, or a bare pattern, which is the same
 	// thing without the wrapper). nil = no contract, and the run ends wherever the doer stops.
@@ -319,11 +307,6 @@ func (s Spec) Bind(b Binding) (Spec, error) {
 	// The contract is a pattern a reader of the result applies, not text about the thing the
 	// firing is about: it is carried across as it was written.
 	out.Answer = s.Answer
-	// VirtualKey is carried and NOT expanded: it names a credential drawn from a fixed set, so a
-	// expression in one could only name a key that does not exist — or one chosen by whoever last
-	// wrote the entity being matched, which would let payload text decide whose budget this
-	// firing spends.
-	out.VirtualKey = s.VirtualKey
 	// The autonomy is copied and not expanded: a row's match is a pattern over what the task
 	// does, and its answerers are names the question is held out to.
 	out.Autonomy = s.Autonomy.Clone()
@@ -331,8 +314,8 @@ func (s Spec) Bind(b Binding) (Spec, error) {
 	// whose authority a task runs with is the thing it exists to prevent. ActsFor is NOT carried —
 	// it is the engine's answer to As, set after binding (trigger.launch).
 	out.As = s.As
-	// Credential is carried and not expanded, for VirtualKey's reason: payload text deciding
-	// which system a token is good for is what declaring it exists to prevent. Passed is NOT
+	// Credential is carried and not expanded: payload text deciding which system a token is good
+	// for is what declaring it exists to prevent. Passed is NOT
 	// carried, as ActsFor is not: it is the engine's account of the firing's gates.
 	if s.Credential != nil {
 		c := *s.Credential
@@ -456,22 +439,4 @@ func (x *binder) environment(e systems.Environment) systems.Environment {
 		}
 	}
 	return out
-}
-
-// AnnotationVirtualKey is the agent annotation the viff runner reads its Portkey virtual key
-// from: the name viff resolved a spawn's `virtualKey` address to.
-const AnnotationVirtualKey = "viff.portkey/virtual-key"
-
-// CheckAnnotations refuses an agent whose annotations name the virtual key. Viff writes that one
-// itself, from `virtualKey`, once whoever named the address may read it (viffd.credentialAt):
-// a key written straight into the annotations would be spent without that read.
-func CheckAnnotations(a *runner.Agent) error {
-	if a == nil {
-		return nil
-	}
-	if _, ok := a.Annotations[AnnotationVirtualKey]; ok {
-		return fmt.Errorf("agent.annotations: %s is viff's to write: name the credential's address "+
-			"as `virtualKey`, and viff resolves it as whoever named it", AnnotationVirtualKey)
-	}
-	return nil
 }
