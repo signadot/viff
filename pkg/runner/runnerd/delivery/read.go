@@ -11,10 +11,11 @@ import (
 )
 
 // THE READS OF A PULL REQUEST, A GITHUB ISSUE AND A LINEAR ISSUE are composed here, under one
-// rule: A RESULT NAMES EVERY ITEM IT DOES NOT HOLD, BY ID, AND EVERY CUT SAYS THE CALL THAT
+// rule: A RESULT NAMES OR COUNTS EVERY ITEM IT DOES NOT HOLD, AND EVERY CUT SAYS THE CALL THAT
 // RETURNS THE REST. A read is composed to its doer's budget (Task.ResultBudget), and what does
 // not fit is a stub line, the item's id and size and the call that reads it whole, never a body
-// cut in place. Each read takes the same arguments beside its step's, none of them a step
+// cut in place; past stubsNamed stub lines, or what the budget leaves room for, the rest are
+// counted, and the part's call reads them. Each read takes the same arguments beside its step's, none of them a step
 // field, so what gives a task the read gives it every part:
 //
 //   - `part`: omitted, the overview (the fields, then each part, as much of it as fits, the newest
@@ -302,24 +303,24 @@ func (p part) window(share, limit int) (string, bool) {
 	if r.whole == p.total {
 		return fmt.Sprintf("\n%d %s, oldest first", p.total, p.noun) + r.held, true
 	}
+	// One breakdown of them all: those here, those named, those counted, and the call for each.
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n%d %s, oldest first", p.total, p.noun)
+	fmt.Fprintf(&b, "\n%d %s, oldest first: ", p.total, p.noun)
 	if r.covered() > 0 {
-		fmt.Fprintf(&b, "; this read covers the newest %d, from %s %s", r.covered(), p.by, r.last)
+		fmt.Fprintf(&b, "the newest %d here, from %s %s", r.covered(), p.by, r.last)
+		if r.stubbed > 0 {
+			fmt.Fprintf(&b, " (%d of them too long to hold here, each named with the call that reads it whole)", r.stubbed)
+		}
 	} else {
-		b.WriteString("; this read holds none of them, for its size")
+		b.WriteString("none here, for this read's size")
 	}
-	if r.stubbed > 0 {
-		fmt.Fprintf(&b, ", %d of them too long to hold here and named with the call that reads each whole", r.stubbed)
+	if r.named > 0 {
+		fmt.Fprintf(&b, ", %d before them named", r.named)
 	}
-	if before := p.total - r.covered(); before > 0 && r.covered() > 0 {
-		fmt.Fprintf(&b, "; the %d before them are left out", before)
-	} else if before > 0 {
-		fmt.Fprintf(&b, "; the %d are left out", before)
+	if r.unnamed > 0 {
+		fmt.Fprintf(&b, ", %d older counted", r.unnamed)
 	}
-	if p.total != r.covered() {
-		fmt.Fprintf(&b, ": read them in order with part: %s, or from past one named here with after: its id", p.name)
-	}
+	fmt.Fprintf(&b, "; read them all in order with part: %s, or on from one named here with part: %s, after: its id", p.name, p.name)
 	b.WriteString(r.past + r.held)
 	return b.String(), false
 }

@@ -110,13 +110,15 @@ line that says whose it is, so none of it reads as a line of the read's own.
 A read is composed to what its doer keeps of a tool's result whole: its result budget, a size per
 doer in the runner's configuration (`agents.<name>.resultBudget`, `script.resultBudget`;
 [runnerd](../reference/runnerd.md)), 128 KiB for the viff agent by default. Nothing is cut in
-place, and A READ NAMES EVERY ITEM IT DOES NOT HOLD, BY ID, WITH THE CALL THAT READS IT. With no
+place, and A READ NAMES OR COUNTS EVERY ITEM IT DOES NOT HOLD, AND SAYS THE CALL THAT READS IT. With no
 `part`, a pull request's read is its overview: its fields and checks, then its reviews, its
 description, and its comments of each kind, sharing what is left of the budget fairly, each
 holding as much as fits of its newest. A review or a comment not held is a line with its id, its
 size and the call that reads it whole (`review: 5`, `comment: 900`), up to 100 of them for each
 part, and the rest counted with the `part` that pages them (`reviews`, `comments`,
-`diff-comments`), so every one is reached by a call the read names; one too long for its share is
+`diff-comments`), so every one is reached by a call the read names. Each part's heading gives
+one breakdown of them all: `29 comment(s) on the issue, oldest first: the newest 11 here, from
+comment 8105, 3 before them named, 15 older counted; read them all in order with part: comments`; one too long for its share is
 named so and the read goes on past it, so one long comment does not hide those beside it. A
 description that does not fit is named with `part: description`. Failing and unfinished checks
 are named up to 50, and the rest counted.

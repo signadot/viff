@@ -131,7 +131,7 @@ func TestAnOverviewSharesItsBudgetFairly(t *testing.T) {
 		if len(text) < 4000 || len(text) > 6000 || held < 3 || held > 5 {
 			t.Errorf("part %s: %d bytes, %d held whole, want about 5000:\n%.300s", name, len(text), held, text)
 		}
-		if !strings.Contains(text, "read them in order with part: comments") {
+		if !strings.Contains(text, "read them all in order with part: comments") {
 			t.Errorf("part %s does not say what reads the rest: %.300s", name, text)
 		}
 	}

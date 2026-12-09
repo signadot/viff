@@ -618,11 +618,11 @@ func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t 
 		t.Errorf("a read of %d bytes, over its budget of 128 KiB", len(out))
 	}
 	for _, want := range []string{
-		"\n40 review(s), oldest first; this read covers the newest ",
+		"\n40 review(s), oldest first: the newest ",
 		"\n  failing: job 49 ", "\n  and 30 more, failing or not done, not named here",
 		"\nThe description: left out, 49152 bytes; read it with part: description",
-		"\n40 comment(s) on the conversation, oldest first; this read covers the newest ",
-		"\n40 comment(s) on the diff, oldest first; this read covers the newest ",
+		"\n40 comment(s) on the conversation, oldest first: the newest ",
+		"\n40 comment(s) on the diff, oldest first: the newest ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the read lacks %q", want)
@@ -653,7 +653,7 @@ func TestEveryReviewAndDiffCommentIsReachedByTheCallsTheResultsName(t *testing.T
 	var n int
 	forge := prForge(t, "why", 140, 3, 130, 1500, 0, func(size int) string { return strings.Repeat("w", size) }, &n)
 	ids := regexp.MustCompile(`\((review|comment) (\d+)`)
-	inOrder := regexp.MustCompile(`read them in order with part: ([a-z-]+)`)
+	inOrder := regexp.MustCompile(`read them all in order with part: ([a-z-]+)`)
 	readOn := regexp.MustCompile(`read on with part: ([a-z-]+), after: (\d+)`)
 	for _, limit := range []int{0, 7} {
 		seen := map[string]bool{}

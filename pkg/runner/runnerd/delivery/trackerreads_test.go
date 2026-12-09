@@ -253,7 +253,7 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 			t.Errorf("the description: %.200q", lines[3])
 		}
 		// The newest comments that fit are whole; those before them named, with id and size.
-		if !strings.HasPrefix(lines[4], "240 comment(s) on the issue, oldest first; this read covers the newest 5, from comment 1235; the 235 before them are left out: read them in order with part: comments") {
+		if !strings.HasPrefix(lines[4], "240 comment(s) on the issue, oldest first: the newest 5 here, from comment 1235, ") {
 			t.Errorf("the count line: %q", lines[4])
 		}
 		for _, id := range []int{1235, 1239} {
@@ -341,7 +341,7 @@ func TestATaskReadsAndUpdatesIssuesThroughTheRunner(t *testing.T) {
 		// the last is asked for comments made since the count).
 		shortPages = nil
 		if rep := ask(read(map[string]string{"repo": "app", "issue": "16", "limit": "10"})); !rep.OK ||
-			!strings.Contains(rep.Out, "1000 comment(s) on the issue, oldest first; this read covers the newest 10, from comment 5990") {
+			!strings.Contains(rep.Out, "1000 comment(s) on the issue, oldest first: the newest 10 here, from comment 5990, ") {
 			t.Errorf("the overview: %.400q", rep.Out)
 		}
 		if fmt.Sprint(shortPages) != "[20 21 19 18]" {
@@ -636,7 +636,7 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 		}
 		// The newest that fit are whole, the rest named by their ids; a reply says to which.
 		for _, want := range []string{
-			"30 comment(s), oldest first; this read covers the newest 7, from comment u23; the 23 before them are left out: read them in order with part: comments",
+			"30 comment(s), oldest first: the newest 7 here, from comment u23, 23 before them named; read them all in order with part: comments",
 			"\n2026-10-21T10:00:00.000Z bo (comment u00): left out, 4096 bytes; read it whole with comment: u00\n",
 			"\n2026-10-21T10:11:00.000Z bo (comment u11, in reply to u10): left out, 4096 bytes; read it whole with comment: u11\n",
 			"\n2026-10-21T10:27:00.000Z bo (comment u27, in reply to u26): www",
