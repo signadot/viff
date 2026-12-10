@@ -14,13 +14,13 @@ import (
 func TestLayering(t *testing.T) {
 	etc := filepath.Join(t.TempDir(), "viff.tony")
 	if err := os.WriteFile(etc, []byte(`addr: "sys:1"
-llm: { model: "gpt-4o", apiKey: "sys-key", virtualKey: "sys-vk" }
+llm: { model: "gpt-4o", provider: "anthropic", anthropic: { apiKey: "sys-key", baseURL: "https://sys.example" } }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	xdg := t.TempDir()
 	if err := os.WriteFile(filepath.Join(xdg, "viff.tony"), []byte(`addr: "user:2"
-llm: { apiKey: "user-key" }
+llm: { anthropic: { apiKey: "user-key" } }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -31,18 +31,19 @@ llm: { apiKey: "user-key" }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// user patches: addr overridden, llm.apiKey overridden; system model/vk kept.
+	// user patches: addr overridden, llm.anthropic.apiKey overridden; system model, provider and
+	// base url kept.
 	if c.Addr != "user:2" {
 		t.Errorf("addr = %q, want user:2 (user patches system)", c.Addr)
 	}
-	if c.LLM.APIKey != "user-key" {
-		t.Errorf("llm.apiKey = %q, want user-key (patched)", c.LLM.APIKey)
+	if c.LLM.Anthropic.APIKey != "user-key" {
+		t.Errorf("llm.anthropic.apiKey = %q, want user-key (patched)", c.LLM.Anthropic.APIKey)
 	}
-	if c.LLM.Model != "gpt-4o" || c.LLM.VirtualKey != "sys-vk" {
-		t.Errorf("llm model/vk = %q/%q, want gpt-4o/sys-vk (from system)", c.LLM.Model, c.LLM.VirtualKey)
+	if c.LLM.Model != "gpt-4o" || c.LLM.Provider != "anthropic" || c.LLM.Anthropic.BaseURL != "https://sys.example" {
+		t.Errorf("llm = %+v, want gpt-4o, anthropic and the base url from system", c.LLM)
 	}
 	if !c.LLM.Available() {
-		t.Error("llm should be available (apiKey + virtualKey set)")
+		t.Error("llm should be available (a key set)")
 	}
 
 	// env overrides the merged file value.
@@ -75,9 +76,9 @@ func TestLayersMayBeDifferentDialects(t *testing.T) {
 	etcDir, xdg := t.TempDir(), t.TempDir()
 	// system layer in JSON…
 	write(t, filepath.Join(etcDir, "viff.json"), `{"addr": "sys:1",
-		"llm": {"model": "gpt-4o", "apiKey": "sys-key"}}`)
+		"llm": {"model": "gpt-4o", "openai": {"apiKey": "sys-key"}}}`)
 	// …patched by a user layer in YAML.
-	write(t, filepath.Join(xdg, "viff.yaml"), "addr: user:2\nllm:\n  apiKey: user-key\n")
+	write(t, filepath.Join(xdg, "viff.yaml"), "addr: user:2\nllm:\n  openai:\n    apiKey: user-key\n")
 
 	withLayers(t, filepath.Join(etcDir, "viff"), xdg)
 
@@ -91,8 +92,8 @@ func TestLayersMayBeDifferentDialects(t *testing.T) {
 	if c.LLM.Model != "gpt-4o" {
 		t.Errorf("values from the JSON layer were lost: %+v", c)
 	}
-	if c.LLM.APIKey != "user-key" {
-		t.Errorf("llm.apiKey = %q, want user-key (patched by the YAML layer)", c.LLM.APIKey)
+	if c.LLM.OpenAI.APIKey != "user-key" {
+		t.Errorf("llm.openai.apiKey = %q, want user-key (patched by the YAML layer)", c.LLM.OpenAI.APIKey)
 	}
 }
 
@@ -233,9 +234,9 @@ func write(t *testing.T, path, body string) {
 //
 // The list is every variable Load consults and has to stay that way, because one missing
 // from it turns a test of the loader into a question about the machine running it.
-// PORTKEY_VIRTUAL_KEY is the one that bites: anybody who has pointed a viff instance at a real LLM
-// has it exported, so every config they load has an LLM configured and `Available()` is true
-// with no file anywhere saying so.
+// ANTHROPIC_API_KEY and OPENAI_API_KEY are the ones that bite: anybody who uses either provider's
+// tools has one exported, so every config they load has an LLM configured and `Available()` is
+// true with no file anywhere saying so.
 func withLayers(t *testing.T, systemBase, xdgDir string) {
 	t.Helper()
 	old := SystemPath
@@ -245,7 +246,8 @@ func withLayers(t *testing.T, systemBase, xdgDir string) {
 	for _, k := range []string{
 		EnvConfigPath, "VIFF_ADDR", "VIFF_USER",
 		"VIFF_FORMAT", "VIFF_OUTPUT_FORMAT", "VIFF_WIRE_FORMAT",
-		"OPENAI_MODEL", "PORTKEY_API_KEY", "PORTKEY_VIRTUAL_KEY", "PORTKEY_BASE_URL",
+		"VIFF_LLM_PROVIDER", "VIFF_LLM_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+		"AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_PROJECT",
 	} {
 		t.Setenv(k, "")
 	}
@@ -297,24 +299,105 @@ func TestRepoChartersFromFile(t *testing.T) {
 	}
 }
 
-// A SPAWN'S CREDENTIAL IS THE ONE IT CARRIES, and this viff instance's only when it carries none.
-//
-// There is nothing to look up: what a spawn carries is already the key, read for it from the
-// address it named by whoever named it. This viff instance's own is the default, which is every spawn
-// written before credentials had addresses.
-func TestASpawnsCredentialBeatsTheViffsOwn(t *testing.T) {
-	llm := LLMConfig{APIKey: "pk", VirtualKey: "vk-general"}
+// The environment names each provider's key and base URL as the providers' own tools do, and the
+// provider and model as viff's own, and wins over the file.
+func TestTheModelFromTheEnvironment(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { provider: openai, openai: { apiKey: file-key } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	t.Setenv("VIFF_LLM_PROVIDER", "anthropic")
+	t.Setenv("VIFF_LLM_MODEL", "claude-x")
+	t.Setenv("ANTHROPIC_API_KEY", "ak")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://a.example")
+	t.Setenv("OPENAI_API_KEY", "ok")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := LLMConfig{Provider: "anthropic", Model: "claude-x",
+		Anthropic: LLMEndpoint{APIKey: "ak", BaseURL: "https://a.example"}, OpenAI: LLMEndpoint{APIKey: "ok"}}
+	if c.LLM != want {
+		t.Errorf("llm = %+v, want %+v", c.LLM, want)
+	}
+	st := c.LLM.Status()
+	if !st.Available || st.Provider != "anthropic" || st.Anthropic == nil || st.Anthropic.APIKey != "set" ||
+		st.OpenAI == nil || st.OpenAI.APIKey != "set" {
+		t.Errorf("status = %+v", st)
+	}
+}
 
-	if got := llm.VirtualKeyOr("vk-review"); got != "vk-review" {
-		t.Errorf("carried → %q, want the spawn's own", got)
+// Claude on Bedrock is configured by its key, from the file or the environment, as the other
+// providers are.
+func TestBedrockIsConfiguredByItsKey(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { provider: bedrock, bedrock: { apiKey: bk, baseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", project: proj_file } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := llm.VirtualKeyOr(""); got != "vk-general" {
-		t.Errorf("unnamed → %q, want this viff instance's", got)
+	if want := (LLMConfig{Provider: "bedrock", Bedrock: LLMEndpoint{APIKey: "bk", BaseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", Project: "proj_file"}}); c.LLM != want {
+		t.Errorf("llm = %+v, want %+v", c.LLM, want)
 	}
-	// A viff instance with none, asked by a spawn with none: no virtual key at all, which is the
-	// account key alone and the state every viff instance was in before this.
-	if got := (LLMConfig{APIKey: "pk"}).VirtualKeyOr(""); got != "" {
-		t.Errorf("neither → %q, want no virtual key", got)
+	if st := c.LLM.Status(); !st.Available || st.Bedrock == nil || st.Bedrock.APIKey != "set" || st.Bedrock.Project != "proj_file" {
+		t.Errorf("status = %+v", st)
+	}
+	// The project's variable overrides the file's; the file's key and region stay, since the
+	// environment names neither.
+	t.Setenv("ANTHROPIC_BEDROCK_MANTLE_PROJECT", "proj_env")
+	if c, err = Load(); err != nil || c.LLM.Bedrock != (LLMEndpoint{APIKey: "bk", BaseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", Project: "proj_env"}) {
+		t.Errorf("bedrock = %+v (%v), want the file's key and region, the variable's project", c.LLM.Bedrock, err)
+	}
+}
+
+// A PROVIDER'S KEY AND BASE URL ARE A PAIR: the environment, setting either, replaces both. A key
+// in the shell (one Claude Code reads too) is never sent to a gateway a file names, nor a file's
+// key to a host the shell names.
+func TestTheEnvironmentSetsAKeyAndItsBaseURLTogether(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { anthropic: { apiKey: gw-key, baseURL: "https://gateway.internal" }, openai: { apiKey: file-key } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (LLMEndpoint{APIKey: "gw-key", BaseURL: "https://gateway.internal"}); c.LLM.Anthropic != want {
+		t.Errorf("no variables: %+v, want the file's", c.LLM.Anthropic)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "sk-shell")
+	t.Setenv("OPENAI_BASE_URL", "https://elsewhere.example")
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if want := (LLMEndpoint{APIKey: "sk-shell"}); c.LLM.Anthropic != want {
+		t.Errorf("the shell's key: %+v, want it at the provider's own API, not the file's gateway", c.LLM.Anthropic)
+	}
+	if want := (LLMEndpoint{BaseURL: "https://elsewhere.example"}); c.LLM.OpenAI != want {
+		t.Errorf("the shell's base URL: %+v, want it with no key of the file's", c.LLM.OpenAI)
+	}
+}
+
+// A BEDROCK PROJECT GOES WITH ITS KEY AND REGION: the environment replacing the key or the base
+// URL drops the file's project, and its own project, where set, is the one taken.
+func TestTheEnvironmentsBedrockKeyDropsTheFilesProject(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { bedrock: { apiKey: file-key, baseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", project: proj_west } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "shell-key")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (LLMEndpoint{APIKey: "shell-key"}); c.LLM.Bedrock != want {
+		t.Errorf("the shell's key: %+v, want it with no project or region of the file's", c.LLM.Bedrock)
+	}
+	t.Setenv("ANTHROPIC_BEDROCK_MANTLE_PROJECT", "proj_east")
+	if c, err = Load(); err != nil || c.LLM.Bedrock != (LLMEndpoint{APIKey: "shell-key", Project: "proj_east"}) {
+		t.Errorf("the shell's key and project: %+v (%v)", c.LLM.Bedrock, err)
 	}
 }
 
@@ -423,5 +506,28 @@ func TestAuthPrincipalIsReadAndChecked(t *testing.T) {
 		if _, err := load(bad.body); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("%s: err = %v, want one saying %q", bad.what, err, bad.want)
 		}
+	}
+}
+
+// A PROVIDER THAT IS NONE IS REFUSED AT LOAD, naming the setting: the local runner would refuse
+// it only later, where nothing says which setting named it.
+func TestAProviderThatIsNoneIsRefusedAtLoad(t *testing.T) {
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv("VIFF_LLM_PROVIDER", "Anthropic")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "llm.provider") || !strings.Contains(err.Error(), "VIFF_LLM_PROVIDER") {
+		t.Errorf("VIFF_LLM_PROVIDER=Anthropic: %v, want it refused, naming the setting", err)
+	}
+	t.Setenv("VIFF_LLM_PROVIDER", "anthropic")
+	if _, err := Load(); err != nil {
+		t.Errorf("VIFF_LLM_PROVIDER=anthropic: %v", err)
+	}
+}
+
+// /status shows a provider's base URL without the user or password it may carry.
+func TestStatusShowsNoCredentialInABaseURL(t *testing.T) {
+	st := LLMConfig{OpenAI: LLMEndpoint{APIKey: "sk-0123456789", BaseURL: "https://user:tok@gateway.example/v1"},
+		Anthropic: LLMEndpoint{APIKey: "sk-0123456789"}}.Status()
+	if st.OpenAI.BaseURL != "https://redacted@gateway.example/v1" || st.Anthropic.BaseURL != "" {
+		t.Errorf("base urls %q and %q", st.OpenAI.BaseURL, st.Anthropic.BaseURL)
 	}
 }

@@ -648,10 +648,20 @@ context:
 - tony-format/context
 define:
   apiKey: .[string]
-  available: .[bool]
   baseURL: .[string]
+  project: .[string]
+signature:
+  name: viff-llm-endpoint
+---
+context:
+- tony-format/context
+define:
+  anthropic: .[nullable(viff-llm-endpoint)]
+  available: .[bool]
+  bedrock: .[nullable(viff-llm-endpoint)]
   model: .[string]
-  virtualKey: .[string]
+  openai: .[nullable(viff-llm-endpoint)]
+  provider: .[string]
 signature:
   name: viff-llm
 ---

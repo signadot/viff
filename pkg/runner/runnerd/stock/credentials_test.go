@@ -156,7 +156,7 @@ func TestTheRunnerRefusesToStartWithoutWhatItNeeds(t *testing.T) {
 	}
 	found := func(string) (string, error) { return "/bin/x", nil }
 	alone, _ := agentWith(AgentName, nil).Held(env())
-	if _, err := alone.CheckStart(env(), found); err == nil || !strings.Contains(err.Error(), "the runner offers nothing it can run") || !strings.Contains(err.Error(), viff.EnvAPIKey) {
+	if _, err := alone.CheckStart(env(), found); err == nil || !strings.Contains(err.Error(), "the runner offers nothing it can run") || !strings.Contains(err.Error(), viff.EnvAnthropicKey) {
 		t.Errorf("the viff agent alone, with no model key: %v", err)
 	}
 	cx := agentWith(codex.Agent, nil)
@@ -192,7 +192,7 @@ func TestASystemWithNoCredentialIsClosed(t *testing.T) {
 	}
 	// The viff agent's model key is set: only Linear's is missing.
 	none := func(name string) string {
-		if name == viff.EnvAPIKey {
+		if name == viff.EnvAnthropicKey {
 			return "k"
 		}
 		return ""
@@ -225,7 +225,7 @@ func TestASystemWithNoCredentialIsClosed(t *testing.T) {
 		t.Errorf("a launch needing linear-issue: %v, want it refused", err)
 	}
 	set := func(name string) string {
-		if name == EnvLinearAPIKey || name == viff.EnvAPIKey {
+		if name == EnvLinearAPIKey || name == viff.EnvAnthropicKey {
 			return "k"
 		}
 		return ""
@@ -245,7 +245,7 @@ func TestTheViffAgentWithNoKeyIsClosed(t *testing.T) {
 	}
 	none := func(string) string { return "" }
 	got, warnings := c.Held(none)
-	if len(warnings) != 1 || !strings.Contains(warnings[0], viff.EnvAPIKey+" is not set: agents.viff is closed") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "is set: agents.viff is closed") {
 		t.Errorf("warnings %v", warnings)
 	}
 	if _, ok := got.Agents[AgentName]; ok {
@@ -260,7 +260,7 @@ func TestTheViffAgentWithNoKeyIsClosed(t *testing.T) {
 	if _, err := got.CheckStart(none, func(string) (string, error) { return "/bin/x", nil }); err != nil {
 		t.Errorf("scripts and codex left: %v", err)
 	}
-	if s := SecretsFromEnv(got); s.PortkeyAPIKey != "" {
+	if s := SecretsFromEnv(got); len(s.Model().Held()) != 0 {
 		t.Errorf("secrets %+v", s)
 	}
 	d := got.Describe(nil)
@@ -274,7 +274,7 @@ func TestTheViffAgentWithNoKeyIsClosed(t *testing.T) {
 		t.Error("a prompt to the closed viff agent is taken")
 	}
 	key := func(name string) string {
-		if name == viff.EnvAPIKey {
+		if name == viff.EnvAnthropicKey {
 			return "k"
 		}
 		return ""
@@ -361,12 +361,18 @@ func TestTheConfigShapeIsChecked(t *testing.T) {
 		"script: {shellEnv: []}\n":                                                    "script.shellEnv: an empty list gives the shell nothing; leave it out for the default (PATH",
 		"script: {shellEnv: [PATH, GITHUB_TOKEN]}\n":                                  "script.shellEnv: GITHUB_TOKEN is a credential the runner acts with",
 		"agents: {claude: {shellEnv: [ANTHROPIC_API_KEY]}}\n":                         "agents.claude.shellEnv: ANTHROPIC_API_KEY is a credential",
+		"script: {shellEnv: [PATH, AWS_BEARER_TOKEN_BEDROCK]}\n":                      "script.shellEnv: AWS_BEARER_TOKEN_BEDROCK is a credential",
+		"script: {shellEnv: [PATH, PORTKEY_API_KEY]}\n":                               "script.shellEnv: PORTKEY_API_KEY is a credential",
 		"agents: {claude: {resultBudget: 4Ki}}\n":                                     "agents.claude.resultBudget: 4Ki is outside what a read is composed to",
 		"script: {resultBudget: lots}\n":                                              `script.resultBudget: "lots" is no size`,
 	} {
 		if _, _, err := Load(write(body)); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%q: %v, want %q", body, err, says)
 		}
+	}
+	// A provider's base URL, and the Bedrock project, are no secret: a shell may be given them.
+	if _, _, err := Load(write("script: {shellEnv: [PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_PROJECT]}\n")); err != nil {
+		t.Errorf("a shell given the base URLs: %v", err)
 	}
 	_, c, err := Load(write("script: {}\n"))
 	if err != nil {
@@ -533,12 +539,12 @@ func TestDescribePublishesBuildsAndSettings(t *testing.T) {
 		t.Errorf("with no viff agent, codex is the default: %s", d.Offers[0].Name())
 	}
 	// A launch naming no setting runs the configured default, and the record says so.
-	l := c.withDefaults(runner.Launch{Prompt: "p"}, AgentName)
+	l := c.withDefaults(runner.Launch{Prompt: "p"}, AgentName, nil)
 	if l.AgentSettings().Name != AgentName || l.AgentSettings().Model() != "claude-sonnet-5" {
 		t.Errorf("the default filled in: %+v", l.Agent)
 	}
 	named := runner.Launch{Prompt: "p", Agent: &runner.Agent{Name: AgentName, Settings: map[string]string{runner.SettingModel: "claude-opus"}}}
-	if l := c.withDefaults(named, AgentName); l.AgentSettings().Model() != "claude-opus" {
+	if l := c.withDefaults(named, AgentName, nil); l.AgentSettings().Model() != "claude-opus" {
 		t.Errorf("a named model is the launch's: %+v", l.Agent)
 	}
 }

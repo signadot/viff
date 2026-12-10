@@ -210,13 +210,11 @@ type Meta struct {
 	// Posed is told each question a frame posed, or posed again: the server delivers there an
 	// answer decided and not yet heard, a claim a crash left (viffd finishSettle).
 	Posed func(questionID string)
-	// Environment is the launch's environment, what the task may do (its systems; never its vars),
-	// and VirtualKey the model credential it spends, as the ADDRESS its spawn named (never the
-	// key): the task's launch, on the record so a restart still knows what the task was given
+	// Environment is the launch's environment, what the task may do (its systems; never its vars):
+	// the task's launch, on the record so a restart still knows what the task was given
 	// (EnvironmentOf), which is what a `then` it raises is held within. Environment nil writes
 	// none.
 	Environment *systems.Environment
-	VirtualKey  string
 	// Ended is called once the task has ended and its record says so, where set.
 	Ended func()
 	// Credential is the credential viff minted for the task, where it minted one: what it is
@@ -263,7 +261,7 @@ var RecordFields = map[string]bool{
 	"environment": true, "lastAction": true, "lease": true, "lastOutput": true, "observed": true, "occurrence": true, OrphanedField: true,
 	"paused": true, "pending": true, "autonomy": true, "autonomyBy": true, "prompt": true, "refused": true, "result": true, "script": true,
 	"runner": true, "runnerName": true, "runnerSubject": true, "say": true, "started": true, "startedAt": true,
-	"status": true, "trigger": true, "virtualKey": true,
+	"status": true, "trigger": true,
 	HeldByField: true,
 }
 
@@ -450,9 +448,6 @@ func opening(m Meta) entity.Obj {
 	// script, and the record is no place to keep them.
 	if m.Environment != nil {
 		st["environment"] = systems.Environment{Systems: m.Environment.Systems}
-	}
-	if m.VirtualKey != "" {
-		st["virtualKey"] = m.VirtualKey
 	}
 	// The task's autonomy, viff's part with it (what silence settles on, the labels): on the
 	// record so that a viff instance that restarts while the task runs elsewhere still poses its

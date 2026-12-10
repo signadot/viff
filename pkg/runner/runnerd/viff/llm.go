@@ -2,6 +2,7 @@ package viff
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,15 +18,16 @@ import (
 	"go.viff.dev/viff/pkg/task"
 )
 
-// THIS FILE IS THE ONE PLACE VIFF STILL SPEAKS JSON, deliberately. The schema below is
-// OpenAI's, not viff's: it is what the remote endpoint accepts and returns, so it is not
-// ours to re-render. The json: tags and encoding/json calls here are correct and must stay —
-// a sweep that "finishes the tony migration" by converting them would break every model
-// call. Everything viff itself defines lives in codec.
+// THIS FILE AND anthropic.go ARE THE PLACES VIFF STILL SPEAKS JSON, deliberately. The schema below
+// is OpenAI's, not viff's: it is what the remote endpoint accepts and returns, so it is not ours to
+// re-render. The json: tags and encoding/json calls here are correct and must stay — a sweep that
+// "finishes the tony migration" by converting them would break every model call. Everything viff
+// itself defines lives in codec.
 //
-// OpenAI-compatible Chat Completions wire types. Served here through the Portkey
-// gateway, but the shape is the ubiquitous OpenAI standard — point PORTKEY_BASE_URL
-// at any compatible endpoint to swap providers without touching the loop.
+// OpenAI Chat Completions wire types: the openai provider's wire, served by OpenAI and by any
+// OpenAI-compatible endpoint (OPENAI_BASE_URL). They are also the shape the driver keeps its
+// conversation in, whichever provider it calls: the anthropic client translates them to Messages
+// and back (anthropic.go).
 
 type chatMessage struct {
 	Role       string     `json:"role"`
@@ -33,6 +35,13 @@ type chatMessage struct {
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
+	// blocks is the turn as Anthropic sent it, for an assistant turn the anthropic client
+	// answered: sent back verbatim, so what the translation does not model (a thinking block and
+	// its signature) survives the round trip. Never on the wire here.
+	blocks []json.RawMessage
+	// cut is whether a tool call of the turn was dropped, the turn having ended at its output
+	// limit mid-call (the anthropic client's, fromAnthropic). Never on the wire.
+	cut bool
 }
 
 type toolCall struct {
@@ -71,35 +80,49 @@ type chatResponse struct {
 	} `json:"error"`
 }
 
-// llmClient is a zero-dependency Chat Completions client. Credentials come from
-// the environment (PORTKEY_API_KEY / PORTKEY_VIRTUAL_KEY) — never hardcoded.
-type llmClient struct {
-	url        string
-	portkeyKey string
-	virtualKey string
-	model      string
-	http       *http.Client
+// openaiClient is a zero-dependency Chat Completions client, the openai provider's. Credentials
+// come from the caller (Build's LLM fields), never hardcoded.
+type openaiClient struct {
+	url   string
+	key   string
+	model string
+	http  *http.Client
 }
 
-// DefaultBaseURL is where the model is called when no base URL is given: Portkey's gateway.
-const DefaultBaseURL = "https://api.portkey.ai/v1"
+// DefaultModel is the model a provider is called with where the launch and the runner name none.
+func DefaultModel(provider string) string {
+	switch provider {
+	case ProviderOpenAI:
+		return "gpt-4o"
+	case ProviderBedrock:
+		return DefaultBedrockModel
+	}
+	return "claude-sonnet-5"
+}
 
-// clientFrom builds a client from explicit creds (e.g. resolved viff config),
-// applying the base-URL and model defaults for any empty value.
-func clientFrom(base, key, virtualKey, model string) *llmClient {
-	if base == "" {
-		base = DefaultBaseURL
+// clientFor builds provider's client at e from explicit creds (e.g. resolved viff config), applying
+// the base-URL and model defaults for any empty value. An empty key is refused here rather than
+// sent: the far side reports it as an invalid key, not as the missing configuration it is.
+func clientFor(provider string, e Endpoint, model string) (completer, error) {
+	if err := CheckProvider(provider); err != nil {
+		return nil, err
 	}
-	if model == "" {
-		model = "gpt-4o"
+	if e.APIKey == "" {
+		return nil, fmt.Errorf("no %s key (%s)", provider, KeyEnv(provider))
 	}
-	return &llmClient{
-		url:        strings.TrimRight(base, "/") + "/chat/completions",
-		portkeyKey: key,
-		virtualKey: virtualKey,
-		model:      model,
-		http:       &http.Client{Timeout: modelCallTimeout},
+	base := BaseURL(provider, e)
+	model = cmp.Or(model, DefaultModel(provider))
+	hc := &http.Client{Timeout: modelCallTimeout}
+	if provider != ProviderOpenAI {
+		hc.Timeout = messagesCallTimeout
 	}
+	switch provider {
+	case ProviderAnthropic:
+		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: keyed(e.APIKey)}, nil
+	case ProviderBedrock:
+		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: bedrockAuth(e.APIKey, e.Project)}, nil
+	}
+	return &openaiClient{url: base + "/chat/completions", key: e.APIKey, model: model, http: hc}, nil
 }
 
 // modelCallTimeout bounds ONE model call. It is generous because it is a backstop against a
@@ -108,6 +131,14 @@ func clientFrom(base, key, virtualKey, model string) *llmClient {
 // work, on one slow response. Without streaming there is no way to tell slow from stuck, so the
 // number errs toward slow and the retry below covers stuck.
 const modelCallTimeout = 5 * time.Minute
+
+// messagesCallTimeout is modelCallTimeout for a Messages call (anthropic, bedrock), which is
+// asked for up to anthropicMaxTokens and answers only when the whole turn is written: a turn near
+// that cap, a large file written in one call, takes minutes at a model's pace (16,000 tokens at
+// 30 a second is nine), and one cut off by the timeout would be asked again for the same turn and
+// cut off again. The retried sequence's budget is longer by as much (retryBudget), so one call
+// that stalls to this timeout is still asked again, as one on Chat Completions is.
+const messagesCallTimeout = 10 * time.Minute
 
 // transient marks a failure worth trying again: the request did not reach a decision, or the far
 // side said "not now". The distinction is the whole of the retry policy — a bad key, a malformed
@@ -158,17 +189,14 @@ func retryAfter(v string, now time.Time) time.Duration {
 
 const maxRetryAfter = 24 * time.Hour
 
-func (c *llmClient) complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error) {
+func (c *openaiClient) complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error) {
 	body, _ := json.Marshal(chatRequest{Model: c.model, Messages: msgs, Tools: tools, ToolChoice: "auto"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return chatMessage{}, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-portkey-api-key", c.portkeyKey)
-	if c.virtualKey != "" {
-		req.Header.Set("x-portkey-virtual-key", c.virtualKey)
-	}
+	req.Header.Set("Authorization", "Bearer "+c.key)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// Nothing came back: a timeout, a reset, a DNS failure. None of them says the request
@@ -238,6 +266,20 @@ var (
 	modelTotalBudget = 8 * time.Minute
 )
 
+// retryBudget is modelTotalBudget for this driver's client: longer by as much as one call of
+// the client's may run past modelCallTimeout (a Messages client's, messagesCallTimeout). The
+// budget is sized so that one call stalled to its timeout is asked again, and a timeout longer
+// than the budget would end the task on the first stall, unretried.
+func (d *llmDriver) retryBudget() time.Duration {
+	budget := modelTotalBudget
+	if c, ok := d.client.(interface{ callTimeout() time.Duration }); ok {
+		if extra := c.callTimeout() - modelCallTimeout; extra > 0 {
+			budget += extra
+		}
+	}
+	return budget
+}
+
 // completeWithRetry is the model call, repeated when the failure says nothing about the request.
 //
 // It exists because one slow response used to be terminal for the whole task. Forty-three
@@ -264,7 +306,7 @@ func (d *llmDriver) completeWithRetry(ctx context.Context) (chatMessage, string,
 		}
 		// A wait the budget cannot cover is not begun: the sequence would end in it anyway.
 		wait := modelWait(attempt, t.after)
-		if spent := time.Since(started); spent+wait > modelTotalBudget {
+		if spent := time.Since(started); spent+wait > d.retryBudget() {
 			last = fmt.Errorf("%w (giving up after %s of retrying, with the next attempt %s away: "+
 				"this is not a hiccup)", err, spent.Round(time.Second), wait.Round(time.Second))
 			break
@@ -331,13 +373,23 @@ func (d *llmDriver) completeAloud(ctx context.Context) (chatMessage, string, err
 // dispatches them FIFO and only requests the next model turn once all their
 // results are collected. A gate-DENIED action is fed back as a tool error, which
 // the model sees and re-plans around — the gate steering a real agent.
-// completer is the model-call seam (satisfied by *llmClient) — an interface so
+// completer is the model-call seam (satisfied by *openaiClient and *anthropicClient) — an interface so
 // the driver can be unit-tested with a fake.
 type completer interface {
 	complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error)
 }
 
+// maxCutTurns is how many turns running may end at the output limit mid-call before the task
+// fails; cutNotice is what the model is told of one.
+const (
+	maxCutTurns = 3
+	cutNotice   = "Your last turn reached its output limit in the middle of a tool call, so that call was NOT run. " +
+		"Make the call again in smaller parts: write a large file in several calls, each well under the limit."
+)
+
 type llmDriver struct {
+	// cuts is how many turns running ended at the output limit mid-call (maxCutTurns).
+	cuts     int
 	client   completer
 	tools    []toolDef
 	messages []chatMessage
@@ -423,6 +475,24 @@ func (d *llmDriver) Next(ctx context.Context, prev task.StepResult) (task.ToolUs
 				d.emit(task.Event{Kind: task.EventSay, Text: c})
 			}
 		}
+		// A TURN CUT OFF MID-CALL IS NOT THE MODEL STOPPING. The turn reached its output limit
+		// with a tool call half written (a large file, say): the call is not run, and to end
+		// here would report a task done whose work was never done. The model is told, and
+		// asked again; one that keeps running into the limit fails the task.
+		if finish == "length" && (msg.cut || len(msg.ToolCalls) > 0) {
+			if d.cuts++; d.cuts > maxCutTurns {
+				return task.ToolUse{}, false, fmt.Errorf("the model's turn ended at its output limit in the middle of a tool call, %d times running: the call is too large for one turn", d.cuts)
+			}
+			last := &d.messages[len(d.messages)-1]
+			last.ToolCalls = nil // half a call, and one left unanswered is refused at the next turn
+			if strings.TrimSpace(last.Content) == "" && len(last.blocks) == 0 {
+				d.messages = d.messages[:len(d.messages)-1] // a turn of nothing is not sent back
+			}
+			d.messages = append(d.messages, chatMessage{Role: "user", Content: cutNotice})
+			fmt.Fprintf(d.log, "\n✂️  the turn ended at its output limit mid-call; asked again\n")
+			continue
+		}
+		d.cuts = 0
 		if finish != "tool_calls" || len(msg.ToolCalls) == 0 {
 			// The model has stopped talking, which is the only way it can stop, and that is
 			// ALL this reports. Whether the TASK is finished is a different question, and it

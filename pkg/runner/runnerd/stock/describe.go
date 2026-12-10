@@ -1,12 +1,14 @@
 package stock
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/signadot/tony-format/go-tony/ir"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd/claude"
 	"go.viff.dev/viff/pkg/runner/runnerd/codex"
+	"go.viff.dev/viff/pkg/runner/runnerd/viff"
 	"go.viff.dev/viff/pkg/systems"
 	"go.viff.dev/viff/pkg/task"
 )
@@ -25,6 +27,9 @@ func (c Config) Describe(networks []string) runner.Description {
 	d := runner.Description{Version: runner.DescriptionVersion}
 	for _, name := range c.agents() {
 		o := runner.Offer{Agent: &runner.AgentOffer{Name: name, Settings: c.settings(name)}, Systems: c.intercepted(name), Converse: true}
+		if name == AgentName {
+			o.Agent.Annotations = maps.Clone(retiredAnnotations)
+		}
 		for ann, a := range c.Agents[name].Annotations {
 			if o.Agent.Annotations == nil {
 				o.Agent.Annotations = map[string]string{}
@@ -76,11 +81,12 @@ var requires = map[string][]string{
 	claude.Agent: {task.StepCommandsRun, task.StepFilesWrite},
 }
 
-// takes is the settings each agent takes, as the runner applies them: the viff agent its model;
-// Codex its model and the reasoning effort of its turns, each over Codex's own; Claude its
-// session's model and one of its efforts, each over Claude's own.
+// takes is the settings each agent takes, as the runner applies them: the viff agent its model
+// and the provider it calls it at, by default the one provider the runner holds a key for (see
+// viff.Creds.Provider); Codex its model and the reasoning effort of its turns, each over Codex's
+// own; Claude its session's model and one of its efforts, each over Claude's own.
 var takes = map[string]map[string]runner.Setting{
-	AgentName:    {runner.SettingModel: {}},
+	AgentName:    {runner.SettingModel: {}, viff.SettingProvider: {Default: true, Values: viff.Providers}},
 	codex.Agent:  {runner.SettingModel: {Default: true}, "effort": {Default: true}},
 	claude.Agent: {runner.SettingModel: {Default: true}, "effort": {Default: true, Values: claude.Efforts}},
 }
@@ -101,15 +107,26 @@ func (c Config) settings(agent string) map[string]runner.Setting {
 }
 
 // withDefaults is l with the configured defaults of its agent's settings and annotations filled
-// in where l sets none: what the agent runs with, and what the record says it ran with.
-func (c Config) withDefaults(l runner.Launch, agent string) runner.Launch {
+// in where l sets none: what the agent runs with, and what the record says it ran with. held is
+// the providers the runner holds a key for (viff.Creds.Held), which says whose the viff agent's
+// configured model is where no provider is configured.
+func (c Config) withDefaults(l runner.Launch, agent string, held []string) runner.Launch {
 	a, ok := c.Agents[agent]
 	if !ok {
 		return l
 	}
 	out := l.AgentSettings()
 	out.Name = agent
-	out.Settings = fill(out.Settings, a.Settings, func(s Setting) string { return s.Default })
+	defaults := a.Settings
+	// The viff agent's configured model is one provider's: the configured provider's, or, with
+	// none configured, the one provider keyed. A launch naming another provider, or naming one
+	// where neither says whose the model is (several keyed, none configured), runs that
+	// provider's own default model, not one it may not serve.
+	if named := out.Settings[viff.SettingProvider]; agent == AgentName && named != "" && named != modelsProvider(a, held) {
+		defaults = maps.Clone(defaults)
+		delete(defaults, runner.SettingModel)
+	}
+	out.Settings = fill(out.Settings, defaults, func(s Setting) string { return s.Default })
 	out.Annotations = fill(out.Annotations, a.Annotations, func(a Annotation) string { return a.Default })
 	l.Agent = &out
 	return l
@@ -135,4 +152,17 @@ func fill[T any](set map[string]string, from map[string]T, def func(T) string) m
 		return set
 	}
 	return out
+}
+
+// modelsProvider is the provider the viff agent's configured model is for: the configured default
+// provider, or, with none, the one provider held (a launch can then run on no other); "" where
+// neither says.
+func modelsProvider(a Agent, held []string) string {
+	if def := a.Settings[viff.SettingProvider].Default; def != "" {
+		return def
+	}
+	if len(held) == 1 {
+		return held[0]
+	}
+	return ""
 }

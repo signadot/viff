@@ -158,8 +158,6 @@ ends. Every spawn among its rules is held within the task:
 - its environment no wider than the task's, less `viff.charter-install`, so nothing a task
   installs installs charters;
 - its autonomy no looser than the task's when it installs;
-- the task's credential, named as the task's spawn named it, where the spawn spends one: a
-  script spends none, and may name none;
 - any runner.
 
 The hold is on spawns. A rule's `patch` and `derive`, a write into an outbox among them, are the

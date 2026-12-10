@@ -1,7 +1,6 @@
 package viffd
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -149,7 +148,7 @@ func (s *Server) boundOf(id string) *taskBound {
 // environment within what the task hands on (systems.Environment.Within, launched.handsOn), so
 // what follows a task's ask installs no charter, as what a task's charter spawns does not
 // (chartertask.go); its autonomy no looser
-// (task.Autonomy.Within), and naming the task's credential where it spends one (spendsWithin).
+// (task.Autonomy.Within), and its agent naming no model provider but the task's (spendsWithin).
 // That it runs on the task's runner is the routing's to hold (route, with on).
 func (b *taskBound) holds(spec launch.Spec) error {
 	if b.launched == nil {
@@ -163,10 +162,8 @@ func (b *taskBound) holds(spec launch.Spec) error {
 	if err := spec.Autonomy.Within(b.autonomy, spec.Environment); err != nil {
 		return fmt.Errorf(".autonomy%w", err)
 	}
-	if !spendsWithin(spec, b.launched.virtualKey) {
-		return fmt.Errorf(".virtualKey: %s, and the raising task spends %s: a then's spawn spends the "+
-			"task's credential, named as the task's spawn named it", cmp.Or(spec.VirtualKey, "the runtime's default"),
-			cmp.Or(b.launched.virtualKey, "the runtime's default"))
+	if why := spendsWithin(spec, b.launched.provider); why != "" {
+		return errors.New(why)
 	}
 	return nil
 }

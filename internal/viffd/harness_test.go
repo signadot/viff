@@ -20,7 +20,7 @@ func harnessServer(t *testing.T, modelURL string) *Server {
 	t.Helper()
 	s := stock.Secrets{}
 	if modelURL != "" {
-		s = stock.Secrets{PortkeyAPIKey: "test-key", PortkeyBaseURL: modelURL}
+		s = stock.Secrets{AnthropicKey: "test-key", AnthropicBaseURL: modelURL}
 	}
 	h := stock.New(stock.Open(stock.AgentName), s, t.TempDir(), io.Discard)
 	srv := serverWith(t, h.Build, entitytest.Store(t))

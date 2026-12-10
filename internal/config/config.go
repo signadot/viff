@@ -21,6 +21,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	viffagent "go.viff.dev/viff/pkg/runner/runnerd/viff"
 	"io/fs"
 	"net/url"
 	"os"
@@ -542,43 +543,71 @@ func (f FormatConfig) ResolveWire() codec.Format {
 	return f.ResolveDefault()
 }
 
-// LLMConfig configures the llm task driver. When creds are absent the driver is
-// unavailable and an llm spawn fails (that spawn, not the engine).
+// LLMConfig configures the viff agent's model on `viff up`'s local runner: a key, and a base URL
+// where it is not the provider's own, for each provider it may call (Anthropic, OpenAI, Claude on
+// Amazon Bedrock), the provider a launch that names none calls, and the model. With no key the
+// agent is not offered, and a spawn on it fails (that spawn, not the engine).
 //
 //tony:schemagen=viff-llm,notag
 type LLMConfig struct {
-	BaseURL    string `tony:"field=baseURL,omitzero"`
-	APIKey     string `tony:"field=apiKey,omitzero"`
-	VirtualKey string `tony:"field=virtualKey,omitzero"`
-	Model      string `tony:"field=model,omitzero"`
+	// Provider is `anthropic`, `openai` or `bedrock`: the one a launch naming none calls. Empty is
+	// the one provider configured. Env: VIFF_LLM_PROVIDER.
+	Provider string `tony:"field=provider,omitzero"`
+	// Model is the model a launch naming none runs, empty for the provider's default. Env:
+	// VIFF_LLM_MODEL.
+	Model string `tony:"field=model,omitzero"`
+	// Anthropic is the anthropic provider's endpoint. Env: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL.
+	Anthropic LLMEndpoint `tony:"field=anthropic,omitzero"`
+	// OpenAI is the openai provider's, or an OpenAI-compatible endpoint's. Env: OPENAI_API_KEY,
+	// OPENAI_BASE_URL.
+	OpenAI LLMEndpoint `tony:"field=openai,omitzero"`
+	// Bedrock is Claude on Amazon Bedrock, with a Bedrock API key, at its Messages endpoint, in a
+	// Bedrock project where one is given. Env: AWS_BEARER_TOKEN_BEDROCK,
+	// ANTHROPIC_BEDROCK_MANTLE_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_PROJECT.
+	Bedrock LLMEndpoint `tony:"field=bedrock,omitzero"`
 }
 
-// VirtualKeyOr is the credential a task runs under: the one its spawn named, else this viff instance's
-// own. A spawn's is already the resolved key — viffd read it from the address the spawn named,
-// as whoever named it — so there is nothing to look up here and no list to keep.
-func (l LLMConfig) VirtualKeyOr(named string) string {
-	if named != "" {
-		return named
-	}
-	return l.VirtualKey
+// LLMEndpoint is one provider's key, and its base URL where it is not the provider's own. The
+// environment sets the key and the base URL as a pair: either variable set replaces both.
+// Project is bedrock's alone: the Bedrock project its calls run in, empty for the region's
+// default.
+//
+//tony:schemagen=viff-llm-endpoint,notag
+type LLMEndpoint struct {
+	APIKey  string `tony:"field=apiKey,omitzero"`
+	BaseURL string `tony:"field=baseURL,omitzero"`
+	Project string `tony:"field=project,omitzero"`
 }
 
-// Available reports whether the llm driver can be built — an API key is configured.
-// The virtual key is optional (Portkey routing); requiring it would wrongly fall back
-// to scripted for a direct-key setup.
-func (l LLMConfig) Available() bool { return l.APIKey != "" }
+// Available reports whether the agent can call a model: a key is configured for some provider.
+func (l LLMConfig) Available() bool {
+	return l.Anthropic.APIKey != "" || l.OpenAI.APIKey != "" || l.Bedrock.APIKey != ""
+}
 
-// Status is a secrets-safe summary for /status: whether the llm driver is usable, the model
-// and base URL (not secret), and MASKED key fragments — enough to tell which key is set (and
-// catch a stale/typo'd one) without exposing it. The full keys never leave the task.
+// Status is a secrets-safe summary for /status: whether the agent is usable, the provider and model
+// a launch naming none gets, and per provider its base URL (not secret) and a MASKED key fragment —
+// enough to tell which key is set (and catch a stale/typo'd one) without exposing it. The full
+// keys never leave the task.
 func (l LLMConfig) Status() *api.LLM {
-	return &api.LLM{
-		Available:  l.Available(),
-		APIKey:     maskSecret(l.APIKey),
-		VirtualKey: maskSecret(l.VirtualKey),
-		Model:      l.Model,
-		BaseURL:    l.BaseURL,
+	st := &api.LLM{Available: l.Available(), Provider: l.Provider, Model: l.Model}
+	if l.Anthropic != (LLMEndpoint{}) {
+		st.Anthropic = &api.LLMEndpoint{APIKey: maskSecret(l.Anthropic.APIKey), BaseURL: redactBaseURL(l.Anthropic.BaseURL)}
 	}
+	if l.OpenAI != (LLMEndpoint{}) {
+		st.OpenAI = &api.LLMEndpoint{APIKey: maskSecret(l.OpenAI.APIKey), BaseURL: redactBaseURL(l.OpenAI.BaseURL)}
+	}
+	if l.Bedrock != (LLMEndpoint{}) {
+		st.Bedrock = &api.LLMEndpoint{APIKey: maskSecret(l.Bedrock.APIKey), BaseURL: redactBaseURL(l.Bedrock.BaseURL), Project: l.Bedrock.Project}
+	}
+	return st
+}
+
+// redactBaseURL is a base URL as /status shows it: without a user or password it may carry.
+func redactBaseURL(base string) string {
+	if base == "" {
+		return ""
+	}
+	return viffagent.RedactURL(base)
 }
 
 // maskSecret elides a secret to "unset", "set" (too short to mask safely), or a
@@ -786,12 +815,21 @@ func (c *Config) applyEnv() error {
 			}
 		}
 	}
-	c.LLM.BaseURL = envOr("PORTKEY_BASE_URL", c.LLM.BaseURL)
-	c.LLM.APIKey = envOr("PORTKEY_API_KEY", c.LLM.APIKey)
-	c.LLM.VirtualKey = envOr("PORTKEY_VIRTUAL_KEY", c.LLM.VirtualKey)
-	c.LLM.Model = envOr("OPENAI_MODEL", c.LLM.Model)
+	c.LLM.Provider = envOr("VIFF_LLM_PROVIDER", c.LLM.Provider)
+	c.LLM.Model = envOr("VIFF_LLM_MODEL", c.LLM.Model)
+	c.LLM.Anthropic = envEndpoint(c.LLM.Anthropic, "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL")
+	c.LLM.OpenAI = envEndpoint(c.LLM.OpenAI, "OPENAI_API_KEY", "OPENAI_BASE_URL")
+	c.LLM.Bedrock = envEndpoint(c.LLM.Bedrock, "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL")
+	c.LLM.Bedrock.Project = envOr("ANTHROPIC_BEDROCK_MANTLE_PROJECT", c.LLM.Bedrock.Project)
 
 	var errs []error
+	// A provider that is none is said here, at load: the local runner would refuse it later, where
+	// nothing says which setting named it.
+	if c.LLM.Provider != "" {
+		if err := viffagent.CheckProvider(c.LLM.Provider); err != nil {
+			errs = append(errs, fmt.Errorf("llm.provider (VIFF_LLM_PROVIDER): %w", err))
+		}
+	}
 	for _, e := range []struct {
 		name string
 		dst  **codec.Format
@@ -812,6 +850,21 @@ func (c *Config) applyEnv() error {
 		*e.dst = &f
 	}
 	return errors.Join(errs...)
+}
+
+// envEndpoint is e, a provider's endpoint from the files, replaced by the environment's key and
+// base URL (keyEnv, urlEnv) where it sets either: the two as a pair, the one it does not set
+// empty, and the files' Bedrock project with them, since a project belongs to one account and
+// one region (the environment's own, ANTHROPIC_BEDROCK_MANTLE_PROJECT, is applied after). Never
+// the files' key with the environment's base URL, or the other way round: these are the names
+// other tools read too (Claude Code, codex), so a shell's key would otherwise be sent to a gateway
+// a file names, or a file's key to a host the shell names, a pairing nobody made.
+func envEndpoint(e LLMEndpoint, keyEnv, urlEnv string) LLMEndpoint {
+	key, url := os.Getenv(keyEnv), os.Getenv(urlEnv)
+	if key == "" && url == "" {
+		return e
+	}
+	return LLMEndpoint{APIKey: key, BaseURL: url}
 }
 
 func envOr(k, def string) string {

@@ -60,13 +60,13 @@ func netEnv(mode string, hosts ...string) systems.Environment {
 }
 
 // offering is a handler that offers the viff agent (with a model, a conversation, the steps it
-// intercepts and the virtual-key annotation) and scripts, as viff-runner does.
+// intercepts and an annotation) and scripts, as viff-runner does.
 func offering(t *testing.T) *httptest.Server {
 	t.Helper()
 	d := NewInProcessHandler(fakeBuild)
 	d.Describe(runner.Description{Version: runner.DescriptionVersion, Offers: []runner.Offer{
 		{Agent: &runner.AgentOffer{Name: "viff", Settings: map[string]runner.Setting{"model": {}},
-			Annotations: map[string]string{"viff.portkey/virtual-key": "string"}}, Converse: true,
+			Annotations: map[string]string{"example.com/route": "string"}}, Converse: true,
 			Systems: withNet(intercepted("files", "commands", "agent"))},
 		{Script: true, Systems: withNet(nil)},
 	}})
@@ -144,7 +144,7 @@ func postLaunch(t *testing.T, url, body string) (int, string) {
 func TestALaunchItOffersRuns(t *testing.T) {
 	srv := offering(t)
 	for _, body := range []string{
-		`{id: a1, agent: {name: viff, model: m, annotations: {viff.portkey/virtual-key: k}}, environment: {vars: {BRANCH: main}}, prompt: go, autonomy: [{then: allow}], converse: true}`,
+		`{id: a1, agent: {name: viff, model: m, annotations: {example.com/route: k}}, environment: {vars: {BRANCH: main}}, prompt: go, autonomy: [{then: allow}], converse: true}`,
 		`{id: s1, script: "echo hi"}`,
 		`{id: a2, agent: {name: viff}, prompt: go, environment: {systems: {files: {write: {}}, commands: {run: {}}, agent: {call-sub-agent: {}}}}, autonomy: [{name: m, match: {system: files, verb: write, path: !regexp "^db/"}, then: ask}, {name: c, match: {system: commands, verb: run, command: !regexp "^git push"}, then: deny}, {name: d, match: {system: agent, verb: call-sub-agent}, then: ask}, {then: allow}]}`,
 	} {
@@ -500,7 +500,7 @@ func TestAnAgentsSettingsAreTheOffers(t *testing.T) {
 		"model":       {Values: []string{"claude-*"}, Default: true},
 		"temperature": {Form: runner.FormNumber},
 	}
-	o.Agent.Annotations = map[string]string{"viff.portkey/virtual-key": "string"}
+	o.Agent.Annotations = map[string]string{"example.com/route": "string"}
 	desc := described(o)
 	for _, c := range []struct {
 		settings, annotations map[string]string
@@ -512,7 +512,7 @@ func TestAnAgentsSettingsAreTheOffers(t *testing.T) {
 		{map[string]string{"effort": "high"}, nil, "agent.effort: viff on this runner takes no `effort` (it takes: model, temperature)"},
 		{map[string]string{"model": "gpt-5"}, nil, `agent.model: viff on this runner takes no such model: "gpt-5" is none of claude-*`},
 		{map[string]string{"temperature": "warm"}, nil, `"warm" is not a number`},
-		{nil, map[string]string{"viff.portkey/virtual-key": "k"}, ""},
+		{nil, map[string]string{"example.com/route": "k"}, ""},
 		{nil, map[string]string{"other": "x"}, `takes no "other"`},
 	} {
 		l := &runner.Launch{ID: "x", Prompt: "go", Agent: &runner.Agent{Name: "viff", Settings: c.settings, Annotations: c.annotations},

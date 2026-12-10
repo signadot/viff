@@ -39,7 +39,7 @@ retry = 3
 stop_signal = { signal = "SIGTERM", timeout = "30s" }
 
 # The runner: scripts, and the agents its runner.tony names (claude; codex where OPENAI_API_KEY or a
-# codex login is there; the viff agent with PORTKEY_API_KEY). Each task runs in a bubblewrap sandbox
+# codex login is there; the viff agent with ANTHROPIC_API_KEY or OPENAI_API_KEY). Each task runs in a bubblewrap sandbox
 # on Linux, and unconfined, as you, on macOS, which has none; VIFF_SANDBOX (bwrap or none) says
 # otherwise, in the runner dir's env. Its credentials are in that env, 0600, read into its
 # environment alone. It proves itself to viffd with its token; registered once (setup), it says

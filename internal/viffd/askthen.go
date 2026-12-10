@@ -170,19 +170,14 @@ func (s *Server) checkThenSpawn(asker string, n entity.Payload, within *taskBoun
 	if err := vet.AutonomyAnswerers(s.Store, spec.Autonomy); err != nil {
 		return http.StatusBadRequest, fmt.Errorf("spawn.autonomy: %w", err)
 	}
-	store := entity.As(s.Store, asker)
 	// WITHIN THE TASK THAT RAISED IT, where a task did: a task hands what follows its ask no more
-	// reach, no looser a dial, no other runtime and no other credential than it has itself
-	// (taskBound). Before the credential is resolved: the task's is held to by its address.
+	// reach, no looser a dial and no other runtime than it has itself (taskBound).
 	var on *string
 	if within != nil {
 		if err := within.holds(spec); err != nil {
 			return http.StatusBadRequest, fmt.Errorf("spawn%w", err)
 		}
 		on = &within.launched.runner
-	}
-	if spec.VirtualKey, err = credentialAt(store, asker, spec.VirtualKey); err != nil {
-		return http.StatusBadRequest, fmt.Errorf("spawn.virtualKey: %w", err)
 	}
 	l, err := launchOf("then", spec, asker)
 	if err == nil {

@@ -761,14 +761,6 @@ or `script: true`.
 
 See [Tasks](reference/tasks.md#the-doer).
 
-### virtual key
-
-A virtual key is the model credential that a task runs under. A spawn names it by address, as
-`virtualKey: acme.keys.review`; viff reads the address as whoever named it, and the runner
-gets it as the annotation `viff.portkey/virtual-key`.
-
-See [the spawn](reference/action.md#action-what-fires).
-
 ## Iods
 
 ### iod
@@ -1357,8 +1349,6 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 + [trusted iod](#trusted-iod)
 
 + [viff's own half](#viffs-own-half)
-
-+ [virtual key](#virtual-key)
 
 + [when](#when)
 

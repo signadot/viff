@@ -134,14 +134,19 @@ issuer="auth:
 if [[ ! -e "$CONFIG" ]]; then
 	[[ -n "$user" ]] || die "no git user.email to name you by; set it, or write $CONFIG yourself"
 fi
+# addr is quoted: bare, an IP address and its port (127.0.0.1:9797) reads as a key and a value,
+# and viff then ignores the field and dials its default.
 write_once "$CONFIG" 644 "user: $user
-addr: $ADDR
+addr: \"$ADDR\"
 $issuer"
 # The config is yours once written, so a setting it carries is checked, not rewritten.
 grep -q 'issuer:' "$CONFIG" ||
 	die "$CONFIG names no issuer, and this viff instance signs its runner's tokens as one; add to its auth block: issuer: {url: \"http://$ADDR\", key: \"$DATA/issuer.pem\"}"
 grep -Eq "^addr: *\"?$ADDR\"? *$" "$CONFIG" ||
 	die "$CONFIG does not say addr: $ADDR, which VIFF_LOCAL_ADDR does; make them agree"
+if grep -Eq '^addr: *[0-9]' "$CONFIG"; then
+	die "$CONFIG says addr: $ADDR unquoted, which viff reads as a key and a value, not an address, and so dials its default instead; quote it: addr: \"$ADDR\""
+fi
 grep -q "url: \"http://$ADDR\"" "$CONFIG" ||
 	die "$CONFIG's issuer url is not \"http://$ADDR\", which VIFF_LOCAL_ADDR makes it; make them agree"
 grep -q "key: \"$DATA/issuer.pem\"" "$CONFIG" ||

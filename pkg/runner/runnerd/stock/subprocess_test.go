@@ -79,8 +79,8 @@ func script(t *testing.T, rt client.Launcher, id, src string) task.Snapshot {
 // process has none of the runner's secrets: not in its environment, though the runner's has them.
 func TestATaskRunsInAProcessOfItsOwn(t *testing.T) {
 	const key = "pk-test-secret"
-	t.Setenv(viff.EnvAPIKey, key)
-	rt, work := serve(t, Secrets{PortkeyAPIKey: key}, runnerd.Unconfined{})
+	t.Setenv(viff.EnvAnthropicKey, key)
+	rt, work := serve(t, Secrets{AnthropicKey: key}, runnerd.Unconfined{})
 	in := script(t, rt, "t1", "#!/bin/sh\necho $$ $PWD $HOME\nenv | grep -c "+key+" || true")
 	if in.Status != task.Done {
 		t.Fatalf("task: %+v", in)
@@ -109,7 +109,7 @@ func TestATaskCantReadItsProcess(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("procfs and prctl are Linux's")
 	}
-	rt, _ := serve(t, Secrets{PortkeyAPIKey: "pk-test-secret"}, runnerd.Unconfined{})
+	rt, _ := serve(t, Secrets{OpenAIKey: "pk-test-secret"}, runnerd.Unconfined{})
 	in := script(t, rt, "t1", `#!/bin/sh
 for f in environ mem; do
   if (exec 3</proc/$PPID/$f) 2>/dev/null; then echo "$f: open"; else echo "$f: refused"; fi

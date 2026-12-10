@@ -58,21 +58,15 @@ data:
     agents:
       viff:
         # The model credentials are read from the runner's environment, by the names viffd
-        # uses too: PORTKEY_API_KEY, PORTKEY_VIRTUAL_KEY, PORTKEY_BASE_URL (envFrom the viff-llm
-        # Secret, below). Without PORTKEY_API_KEY the runner starts with this agent closed, and
-        # says so. The gateway is reachable from a task whatever its
-        # network, since the viff agent makes the call.
+        # uses too: ANTHROPIC_API_KEY, OPENAI_API_KEY and AWS_BEARER_TOKEN_BEDROCK, each with its
+        # optional base URL (envFrom the viff-llm Secret, below). With no key the runner starts
+        # with this agent closed, and says so. Each keyed provider's API is reachable from a task
+        # whatever its network, since the viff agent makes the call.
         shellEnv: [PATH, HOME, USER, LANG]
-        settings:
-          # A model the virtual key's provider serves, and the same one viffd is given
-          # (a profile): one credential, one provider, one answer about
-          # which model this deployment runs.
-          model: {default: claude-sonnet-5}
-        # A spawn that names a virtual key of its own runs under it: viff read it from the
-        # address the spawn named, as whoever named it, and refused there if that read was not
-        # theirs.
-        annotations:
-          viff.portkey/virtual-key: {type: string}
+        # No provider or model here: the one key's provider, and its default model, unless the
+        # deployment names them (llmProvider, llmModel: VIFF_LLM_PROVIDER and VIFF_LLM_MODEL,
+        # set on viffd and this runner alike). A deployment's own config that sets
+        # `settings: {provider: {default: …}, model: {default: …}}` here wins over those.
         systems:
           git:
             ceiling:
@@ -185,7 +179,7 @@ spec:
         # readable by anyone who can read the deployment.
         #
         # envFrom takes the Secret's own key names as variable names — viff-llm, the one
-        # viffd uses, whose keys ARE those names (PORTKEY_API_KEY, PORTKEY_VIRTUAL_KEY). This
+        # viffd uses, whose keys ARE those names (ANTHROPIC_API_KEY, OPENAI_API_KEY). This
         # named two keys explicitly before, and named ones that Secret does not have: a
         # secretKeyRef with optional: true is SILENT about a key that is not there, so the pod
         # came up with no credential and every task would have died at the model call. Taking

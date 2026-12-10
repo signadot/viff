@@ -326,7 +326,8 @@ should be passed the Service name directly rather than discovering it.
 | `secretStore` | `aws-secretsmanager` | the `ClusterSecretStore` every entry below comes from |
 | `llmSecretKey` | `""` | entry for `viff-llm`; `""` emits no `ExternalSecret` |
 | `gitSecretKey` / `slackSecretKey` / `linearSecretKey` / `githubSecretKey` / `runnerSecretKey` / `codexSecretKey` / `claudeSecretKey` / `issuerSecretKey` / `runnerStoreKey` | `""` | the same, one per credential |
-| `llmModel` | `""` | `OPENAI_MODEL` for viffd; `""` leaves the driver's `gpt-4o` |
+| `llmProvider` | `""` | `VIFF_LLM_PROVIDER` for viffd and `viff-runner`: `anthropic`, `openai` or `bedrock`; `""` is the one provider `viff-llm` holds a key for |
+| `llmModel` | `""` | `VIFF_LLM_MODEL` for viffd and `viff-runner`; `""` leaves the provider's default |
 | `systemCharter` | `""` | a charter, by path (relative to `deploy/`, or absolute), mounted into viffd and installed at start as the system (`VIFF_SYSTEM_CHARTER`); read at start, so a change takes a restart. The example a deployment copies under `deploy/` is [gate-ask](../docs/reference/examples/gate-ask/gate-ask.tony), with its Slack place filled in |
 | `authConfig` | `""` | viff's `auth` block, a file by path (relative to `deploy/`, or absolute), mounted into viffd as its config (`VIFF_CONFIG`): who verifies people, which iods are trusted for whose accounts, how the iods prove themselves ([Who a request is from](#who-a-request-is-from-authconfig-iodtokens-runnertokens)). eks: `auth/eks.tony` |
 | `iodTokens` | `false` | give the slack, github and git iods a ServiceAccount each and a projected token, so each proves it is the iod (eks and minikube: on) |
@@ -651,7 +652,7 @@ are the names each consumer reads:
 
 | knob | Secret | keys the entry must have | read as |
 |---|---|---|---|
-| `llmSecretKey` | `viff-llm` | `PORTKEY_API_KEY`, `PORTKEY_VIRTUAL_KEY` (`PORTKEY_BASE_URL`, `OPENAI_MODEL` optional) | env, by viffd **and** the viff runner, which without `PORTKEY_API_KEY` starts with the viff agent closed, offering scripts alone, and says so |
+| `llmSecretKey` | `viff-llm` | `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` optional) | env, by viffd **and** the viff runner, which without either key starts with the viff agent closed, offering scripts alone, and says so |
 | `gitSecretKey` | `viff-git` | `credential` — the value being `username=x-access-token\npassword=<PAT>\n` | a **file** at `/git-credentials/credential` |
 | `slackSecretKey` | `viff-slack` | `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` | env; **not** optional — no token, no start. `SLACK_BOT_TOKEN` also in the runners, `optional: true` in the pod spec, and as the **file** `slack-bot` in [their secret store](#the-runners-secret-store): a runner without it starts with `slack` closed, and says so |
 | `linearSecretKey` | `viff-linear` | `LINEAR_API_KEY` (the `Authorization` header verbatim), `LINEAR_WEBHOOK_SECRET` | env; `LINEAR_API_KEY` also in the runners, `optional: true` in the pod spec, and as the **file** `linear` in their secret store: a runner without it starts with `linear-issue` closed, and says so |
@@ -673,7 +674,7 @@ are a convention, `<deployment>/viff/<name>`; the knob is what ties a name to it
 ```sh
 put() { aws secretsmanager create-secret --region <region> --name "$1" --secret-string file://"$2"; }
 
-printf '{"PORTKEY_API_KEY":"%s","PORTKEY_VIRTUAL_KEY":"%s"}' "$pk" "$vk" > /tmp/e.json
+printf '{"ANTHROPIC_API_KEY":"%s"}' "$key" > /tmp/e.json
 put <deployment>/viff/llm /tmp/e.json
 
 # `credential` is a FILE git's helper cats, so its value carries real newlines — a \n inside a
@@ -838,35 +839,42 @@ Changing the app's permissions makes the org owner approve the installation agai
 ### The model credential (`llmSecretKey`)
 
 viffd does `envFrom` a `viff-llm` Secret (`optional: true`), so it deploys and runs on the
-credential-free `scripted` driver without it. For `llm`-driver agents, either make one:
+credential-free `scripted` driver without it. For the viff agent, either make one:
 
 ```sh
 kubectl -n viff create secret generic viff-llm \
-  --from-literal=PORTKEY_API_KEY=... \
-  --from-literal=PORTKEY_VIRTUAL_KEY=... \
-  --from-literal=OPENAI_MODEL=gpt-4o          # optional; the driver defaults to gpt-4o
+  --from-literal=ANTHROPIC_API_KEY=...        # and/or OPENAI_API_KEY=..., AWS_BEARER_TOKEN_BEDROCK=...
 ```
 
 or have a profile name the entry:
 
 ```
 llmSecretKey: "<deployment>/viff/llm"
-llmModel: "claude-sonnet-5"     # what that credential routes to; "" = the driver's gpt-4o
+llmProvider: "anthropic"        # needed where the entry holds both keys
+llmModel: "claude-sonnet-5"     # one that provider serves; "" = the provider's default
 ```
 
 A console is where a key is **issued**; a secret store is how it reaches a cluster that cannot
-log into that console. So a Portkey key belongs in both.
+log into that console. So a provider key belongs in both.
 
-Two values, not three: viff sends `x-portkey-api-key` and `x-portkey-virtual-key` to Portkey's
-gateway and nothing else. **The provider key the virtual key resolves to — an Anthropic key,
-say — stays in Portkey.** viff never sees it and has nowhere to put it.
+The viff agent calls each provider directly: Anthropic on its Messages API, OpenAI on Chat
+Completions, Claude on Amazon Bedrock on Bedrock's Messages endpoint, each with its own key, under
+the names the providers' own tools read. Bedrock's is a Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`),
+made for an IAM identity that may only call Bedrock, and its endpoint is `us-east-1`'s unless
+`ANTHROPIC_BEDROCK_MANTLE_BASE_URL` names another; its models are Bedrock's ids
+(`anthropic.claude-sonnet-5`). A base URL (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) points a provider
+at a gateway or a compatible endpoint instead; the runner lets each task reach the host it names. What a run may spend is the key's:
+give the deployment a key of its own, in an Anthropic workspace or an OpenAI project with a spend
+limit, rather than one it shares. On Bedrock the same is a Bedrock project: create one for the
+deployment in the endpoint's region, name it in `ANTHROPIC_BEDROCK_MANTLE_PROJECT` (its id,
+`proj_…`), and give the key's IAM identity `bedrock-mantle:CreateInference` on that project's ARN
+alone. Bedrock's metrics then show the deployment's usage by project, and a call naming no
+project, or another, is refused.
 
-That indirection is also why `llmModel` exists. A virtual key resolves to one provider, so the
-model has to be one *that* provider serves: an Anthropic-backed key asked for the driver's
-`gpt-4o` default fails on every call, and nothing about the credential can warn you. It is set
-as an explicit env var, which also means it wins over an `OPENAI_MODEL` in the Secret — model
-choice is deployment config and belongs in the open, not smuggled into a store entry.
-`viff status` is the check: it reports `llm.available` and a masked key.
+`llmProvider` and `llmModel` are set as explicit env vars, which also means they win over a value
+in the Secret — model choice is deployment config and belongs in the open, not in a store entry.
+A model the provider does not serve fails on every call, and nothing about the credential can
+warn you. `viff status` is the check: it reports `llm.available` and a masked key.
 - **`envFrom` is read when the pod starts.** A Secret that lands after viffd does nothing
   until it restarts — `kubectl -n viff rollout restart deploy/viffd`.
 
@@ -912,9 +920,20 @@ repositories. A tag in the existing one is a repository you do not have to creat
 credential you do not have to re-grant. It needs no `imagePullSecrets` of its own either way:
 it runs as the namespace's `default` ServiceAccount like everything else here.
 
-⚠️ **One thing it shares with viffd has to agree, and nothing checks that it does.** The
-`ConfigMap`'s `agents.viff.settings.model.default` must be a model the `viff-llm` credential's
-provider serves — the same value as `llmModel`. It fails at the first spawn rather than at deploy.
+**Its provider and model are viffd's.** `llmProvider` and `llmModel` reach this runner too
+(`VIFF_LLM_PROVIDER`, `VIFF_LLM_MODEL`), as the viff agent's defaults, so one setting answers
+which model the deployment runs. A `runnerConfig` that sets `agents.viff.settings.provider` or
+`model` itself wins over them, and must then agree with them: nothing checks that it does, and a
+provider `viff-llm` holds no key for, or a model it does not serve, fails at the first spawn
+rather than at deploy. The two go together: a `runnerConfig` naming either setting takes neither
+`llmProvider` nor `llmModel`, and the runner says so when it starts.
+
+⚠️ **Upgrading with keys for several providers: set `llmProvider` first.** This runner's stock
+config once defaulted the provider to `anthropic`. It names none now, so with one key in `viff-llm`
+nothing changes, but with several (say `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`) and no
+`llmProvider`, the runner closes its viff agent and says so when it starts, and a spawn that
+prompts the agent is refused at install. Set
+`llmProvider` (`anthropic` keeps what such a deployment ran on) before rolling the runner.
 
 **The codex runner** (`codex-runner`) is the same runner in an image with Codex pinned in it
 (`deploy/codex-runner`), offering the codex agent and no scripts (its config has no `script:`). Its key is the `viff-codex` Secret, from

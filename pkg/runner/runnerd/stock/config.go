@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,11 +30,18 @@ import (
 )
 
 // annotations is every annotation the viff agent knows, with the type of its value. A
-// configuration may accept any of them.
-var annotations = map[string]string{viff.AnnotationVirtualKey: "string"}
+// configuration may accept any of them. The one it has, a Portkey virtual key, is accepted and
+// ignored: Portkey is gone, and a configuration or a launch that still names one runs on the
+// runner's own key rather than being refused.
+var annotations = map[string]string{"viff.portkey/virtual-key": "string"}
+
+// retiredAnnotations are the annotations the viff agent once acted on and now accepts and
+// ignores. Its offer holds them whatever the configuration lists (Describe), so a viff instance
+// older than the runner, still setting one, is not refused: neither has to ship first.
+var retiredAnnotations = map[string]string{"viff.portkey/virtual-key": "string"}
 
 // The environment variables the runner reads the systems' credentials from; each agent's are its
-// package's (viff.EnvAPIKey, codex.EnvAPIKey, claude.EnvAPIKey). No configuration names one: a
+// package's (viff.Envs, codex.EnvAPIKey, claude.EnvAPIKey). No configuration names one: a
 // variable is read where the configuration offers what needs it.
 const (
 	// EnvGitHubToken is the runner's token for its forge: what it fetches and pushes with, and
@@ -48,9 +56,16 @@ const (
 
 // credentials is every variable the runner reads a credential from, its own (the performed
 // systems', by the table) and its agents'. No `shellEnv` names one: what the runner acts with
-// stays in the runner, and no task's shell, nor its process, holds it.
-var credentials = append(performedEnvs(),
-	viff.EnvAPIKey, viff.EnvBaseURL, viff.EnvVirtualKey, codex.EnvAPIKey, claude.EnvOAuthToken, claude.EnvAPIKey)
+// stays in the runner, and no task's shell, nor its process, holds it. The viff agent's are its
+// keys (viff.KeyEnvs), not the base URLs or the Bedrock project beside them, which are no
+// secret; and the Portkey ones it no longer reads, which an environment may still hold.
+var credentials = append(append(append(performedEnvs(), viff.KeyEnvs...), retiredCredentials...),
+	codex.EnvAPIKey, claude.EnvOAuthToken, claude.EnvAPIKey)
+
+// retiredCredentials are variables the viff agent once read a credential from. It reads them no
+// more, but a runner's environment may still hold them (a Secret not yet emptied), so no
+// `shellEnv` may name them either.
+var retiredCredentials = []string{"PORTKEY_API_KEY", "PORTKEY_VIRTUAL_KEY"}
 
 // A performed system is one the runner performs for its tasks over the channel, with a
 // credential of its own. THE TABLE BELOW IS EVERY ONE OF THEM, and what the runner says of a
@@ -471,21 +486,106 @@ func TokensFromEnv(c Config) Tokens {
 	return t
 }
 
+// envDefaults is a, the viff agent's section, with the provider and model a launch naming none
+// gets taken from the environment (viff.EnvProvider, viff.EnvModel): the deployment's one
+// setting, which viffd reads too. THE TWO ARE A PAIR, since a model is one provider's: they are
+// taken only where the configuration names neither setting, with values or a default, and
+// together. Where it names either, both are the configuration's, and the environment's, where
+// they differ, are said and not taken: never its model beside a provider the configuration chose, which may not serve
+// it. A provider that is none is said, and neither is taken.
+func envDefaults(a Agent, getenv func(string) string) (Agent, []string) {
+	provider, model := getenv(viff.EnvProvider), getenv(viff.EnvModel)
+	if provider == "" && model == "" {
+		return a, nil
+	}
+	set := strings.Join(slices.DeleteFunc([]string{viff.EnvProvider, viff.EnvModel}, func(name string) bool { return getenv(name) == "" }), " and ")
+	_, namesProvider := a.Settings[viff.SettingProvider]
+	_, namesModel := a.Settings[runner.SettingModel]
+	if namesProvider || namesModel {
+		// Nothing to say where they agree with the configuration, as `viff up`'s local runner's
+		// do: its configuration is written from the same two variables.
+		if (provider == "" || provider == a.Settings[viff.SettingProvider].Default) && (model == "" || model == a.Settings[runner.SettingModel].Default) {
+			return a, nil
+		}
+		return a, []string{fmt.Sprintf("%s: not taken, since agents.%s.settings names its own provider or model, and the two are set together: "+
+			"the configuration's are used", set, AgentName)}
+	}
+	if provider != "" {
+		if err := viff.CheckProvider(provider); err != nil {
+			return a, []string{fmt.Sprintf("%s: %v; %s is not taken, and agents.%s has no default provider or model", viff.EnvProvider, err, set, AgentName)}
+		}
+	}
+	settings := map[string]Setting{}
+	if provider != "" {
+		settings[viff.SettingProvider] = Setting{Default: provider}
+	}
+	if model != "" {
+		settings[runner.SettingModel] = Setting{Default: model}
+	}
+	a.Settings = settings
+	return a, nil
+}
+
 // Held is the configuration the runner runs with in the environment it starts in (getenv): c,
 // with each system whose credential is not there (performed.own) left out of every doer's section, and the
-// viff agent left out where its model key is not set. The runner then does not perform the
+// viff agent left out where its model key is not set, or where a launch naming no provider would
+// have none to run on (keys for several and no default, or a default with no key). The runner then does not perform the
 // system, or run the agent, and no offer holds it, so a spawn that needs it is refused at
 // install, where it is written, rather than the runner not starting or the act failing at the
 // service. It says what it closed. Codex and claude are not closed: without a key, a login may
 // still authenticate them (CheckStart).
 func (c Config) Held(getenv func(string) string) (Config, []string) {
 	var warnings []string
-	if _, ok := c.Agents[AgentName]; ok && getenv(viff.EnvAPIKey) == "" {
+	if a, ok := c.Agents[AgentName]; ok {
+		var said []string
+		a, said = envDefaults(a, getenv)
+		warnings = append(warnings, said...)
 		agents := maps.Clone(c.Agents)
-		delete(agents, AgentName)
+		agents[AgentName] = a
 		c.Agents = agents
-		warnings = append(warnings, fmt.Sprintf("%s is not set: agents.%s is closed, since the viff agent calls its model with it; a spawn that prompts it is refused at install",
-			viff.EnvAPIKey, AgentName))
+		// What the agent may call: the providers a key is held for, among those the configuration
+		// takes (settings.provider.values). It is offered only where a launch naming no provider
+		// has one to run on, the default named, or the one usable: a runner that offered it
+		// otherwise would take launches it can only fail.
+		held := viff.KeyFrom(getenv).Held()
+		named := a.Settings[viff.SettingProvider]
+		usable := slices.DeleteFunc(slices.Clone(held), func(p string) bool {
+			return (runner.Setting{Values: named.Values}).Takes(p) != nil
+		})
+		var closed string
+		switch {
+		case len(held) == 0:
+			closed = fmt.Sprintf("none of %s, %s and %s is set: agents.%s is closed, since the viff agent calls its model with one",
+				viff.EnvAnthropicKey, viff.EnvOpenAIKey, viff.EnvBedrockKey, AgentName)
+		case len(usable) == 0:
+			closed = fmt.Sprintf("a key is held for %s, and agents.%s.settings.%s.values takes no such provider: agents.%s is closed",
+				strings.Join(held, " and "), AgentName, viff.SettingProvider, AgentName)
+		case named.Default != "" && !slices.Contains(usable, named.Default):
+			closed = fmt.Sprintf("%s is not set, and the viff agent's default provider is %s: agents.%s is closed",
+				viff.KeyEnv(named.Default), named.Default, AgentName)
+		case named.Default == "" && len(usable) > 1:
+			closed = fmt.Sprintf("agents.%s is closed: %s", AgentName, viff.NoDefaultProvider(usable))
+		}
+		agents = maps.Clone(c.Agents)
+		if closed != "" {
+			delete(agents, AgentName)
+			warnings = append(warnings, closed+"; a spawn that prompts it is refused at install")
+		} else {
+			// The offer names the providers it can call and no other, and the one usable is the
+			// default where none is named: whose the configured model is, too (withDefaults).
+			named.Values = usable
+			if named.Default == "" {
+				named.Default = usable[0]
+			}
+			settings := maps.Clone(a.Settings)
+			if settings == nil {
+				settings = map[string]Setting{}
+			}
+			settings[viff.SettingProvider] = named
+			a.Settings = settings
+			agents[AgentName] = a
+		}
+		c.Agents = agents
 	}
 	for _, s := range performedSystems {
 		naming := c.naming(s.system)
@@ -647,8 +747,23 @@ func (c Config) CheckStart(getenv func(string) string, lookPath func(string) (st
 	if c.Repos != nil && getenv(EnvGitHubToken) == "" {
 		warnings = append(warnings, EnvGitHubToken+" is not set: a fetch or a push over the network is refused where it reaches for it")
 	}
+	// A provider's base URL is no secret, so a shell may be given it (credentials), unless the
+	// URL itself carries a credential: a user or a password. That one stays in the runner.
+	for _, doer := range c.doers() {
+		for _, name := range c.shellEnv(doer) {
+			if !slices.Contains(viff.BaseURLEnvs, name) || getenv(name) == "" {
+				continue
+			}
+			if u, err := url.Parse(getenv(name)); err != nil || u.User != nil {
+				return nil, fmt.Errorf("%s.shellEnv: %s holds a URL with a user or password in it (or none that parses), "+
+					"a credential the runner acts with, and no task's shell holds one: take it out of shellEnv, or the credential out of the URL",
+					sectionOf(doer), name)
+			}
+		}
+	}
 	if len(c.Agents) == 0 && c.Script == nil {
-		return nil, fmt.Errorf("the runner offers nothing it can run: agents.%s is closed, %s not being set, and nothing else is offered", AgentName, viff.EnvAPIKey)
+		return nil, fmt.Errorf("the runner offers nothing it can run: agents.%s is closed, neither %s nor %s being set, and nothing else is offered",
+			AgentName, viff.EnvAnthropicKey, viff.EnvOpenAIKey)
 	}
 	if cc := c.codexConfig(); cc != nil {
 		if _, err := lookPath(cc.Program()); err != nil {
@@ -1048,7 +1163,7 @@ func (c *Config) checkAgent(name string, a Agent) error {
 		want, ok := annotations[ann]
 		if name != AgentName || !ok {
 			return fmt.Errorf("%s.annotations.%s: %s takes no annotation %q (the viff agent takes: %s)", at, ann, name, ann,
-				strings.Join(slices.Sorted(maps.Keys(annotations)), ", "))
+				cmp.Or(strings.Join(slices.Sorted(maps.Keys(annotations)), ", "), "none"))
 		}
 		if typ := a.Annotations[ann].Type; typ != want {
 			return fmt.Errorf("%s.annotations.%s.type: %s takes a %s, not %q", at, ann, ann, want, typ)

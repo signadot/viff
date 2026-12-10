@@ -1,5 +1,5 @@
 // Package viff is the viff agent, viff's own: an LLM agent on top of the viff task loop, an
-// OpenAI-compatible Chat Completions driver (served via Portkey), a filesystem
+// LLM driver that calls Anthropic (Messages) or OpenAI (Chat Completions) directly, a filesystem
 // executor confined to a working directory, under the launch's gates. Build wires them into a Task
 // with a call_agent DelegateFunc.
 //
@@ -289,27 +289,23 @@ type Config struct {
 	// is handed the turn whenever the model stops, and `question-ask` is not how to hand it over.
 	Converse bool
 
-	// LLM creds for the model client, RESOLVED BY THE CALLER — viffd reads them from viff
-	// config (file ← env) and passes them here. Empty base URL and model take package
-	// defaults; an empty key or virtual key is sent as an empty header, which the gateway
-	// reports as "Invalid API Key" rather than as the missing configuration it is.
+	// LLM creds for the model client, RESOLVED BY THE CALLER — the runner reads them from its
+	// environment and picks the provider (Creds.Provider) — and passed here. Empty base URL and
+	// model take the provider's defaults (BaseURL, DefaultModel); an empty key fails the task, as
+	// a key the far side would only call invalid.
 	//
-	// Nothing falls back to the environment: clientFrom defaults only the two fields that have a
+	// Nothing falls back to the environment: clientFor defaults only the fields that have a
 	// sensible default. A local caller that set LLMModel and left the keys empty spent a while
 	// being told its key was invalid.
-	LLMBaseURL    string
-	LLMKey        string
-	LLMVirtualKey string
-	LLMModel      string
+	LLMProvider string
+	LLMEndpoint Endpoint
+	LLMModel    string
 }
 
 // Build assembles a Task (real LLM driver + filesystem executor, under the launch's autonomy). A
 // call_agent action starts a concurrent sub-agent built the same way, under the same autonomy
 // (NewChild).
 func Build(cfg Config) *task.Task {
-	if cfg.Client == nil {
-		cfg.Client = clientFrom(cfg.LLMBaseURL, cfg.LLMKey, cfg.LLMVirtualKey, cfg.LLMModel)
-	}
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
 	}
@@ -357,6 +353,15 @@ func Build(cfg Config) *task.Task {
 		frame = strings.TrimRight(frame, "\n") + "\n\n" + contractClause(contract)
 	}
 
+	// The model last, so a launch that asked for what this build cannot give fails on that, which
+	// is the charter's to fix, before it fails on the runner's credentials.
+	if cfg.Client == nil {
+		c, err := clientFor(cfg.LLMProvider, cfg.LLMEndpoint, cfg.LLMModel)
+		if err != nil {
+			return task.NewFailed(cfg.ID, cfg.Resolver, "the model: "+err.Error())
+		}
+		cfg.Client = c
+	}
 	driver := &llmDriver{client: cfg.Client, tools: tools, frame: frame, prompt: cfg.Prompt,
 		log: cfg.Log}
 	ex := &fsExec{root: cfg.Root, log: cfg.Log, extra: extra, env: cfg.Env, set: cfg.Set}

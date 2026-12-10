@@ -64,7 +64,7 @@ func TestALaunchReachesARemoteRunnerWhole(t *testing.T) {
 	sent := runner.Launch{
 		ID: "review@demo.pr.1",
 		Agent: &runner.Agent{Name: "viff", Settings: map[string]string{"model": "m-1"},
-			Annotations: map[string]string{"viff.portkey/virtual-key": "route-a"}},
+			Annotations: map[string]string{"example.com/route": "route-a"}},
 		Environment: systems.Environment{Vars: map[string]string{"BRANCH": "main"}, Systems: systems.Systems{
 			// As the environment reads back: a block's attributes and verbs are maps, if empty.
 			"slack":   {{Attributes: map[string]string{}, Verbs: map[string][]systems.Shape{"post": {{"channel": ir.FromString("deploys")}}}}},

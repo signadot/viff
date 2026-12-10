@@ -393,8 +393,8 @@ What follows runs before your wait is released, and a spawn has run once it is l
 
 A task's `viff-ask-create` is your ask too, when the task runs for you. Its rows run with your
 authority, so a spawn in any of them is held within the task: its environment no wider than the
-task's, less installing charters (`viff.charter-install`), its autonomy no looser, on the
-task's runner, spending the task's credential where it spends one (a script spends none). The
+task's, less installing charters (`viff.charter-install`), its autonomy no looser, its agent naming the model provider the task's own agent named (none, where that named none; a
+script names none), on the task's runner. The
 same holds for an ask a row raises, and for its rows. An answer in any of them is refused: it
 would be yours, on any ask that waits on you, another task's gate among them. A task cannot
 raise past what you let it do. Once raised, the ask is yours to change as any of yours.

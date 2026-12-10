@@ -53,11 +53,11 @@ func TestASubstitutedValueIsNotExpandedAgain(t *testing.T) {
 }
 
 // A REFUSAL NAMES EVERY FIELD BIND EXPANDS, and nothing Bind leaves alone: a script's text, the
-// person, the virtual key, the annotations and the network are carried as written.
+// person, the annotations and the network are carried as written.
 func TestARefusalNamesTheFieldsBindExpands(t *testing.T) {
 	const ref = "$[a.b]"
 	s := Spec{
-		Prompt: ref, Subject: ref, Script: ref, Person: ref, VirtualKey: ref,
+		Prompt: ref, Subject: ref, Script: ref, Person: ref,
 		Agent: &runner.Agent{Name: ref, Settings: map[string]string{"model": ref}, Annotations: map[string]string{"x": ref}},
 		Environment: systems.Environment{
 			Vars: map[string]string{"V": ref},
@@ -91,7 +91,7 @@ func TestARefusalNamesTheFieldsBindExpands(t *testing.T) {
 			t.Errorf("%s = %q, want it expanded", field, v)
 		}
 	}
-	if bound.Script != ref || bound.Person != ref || bound.VirtualKey != ref || bound.Agent.Annotations["x"] != ref ||
+	if bound.Script != ref || bound.Person != ref || bound.Agent.Annotations["x"] != ref ||
 		bound.Environment.Systems["network"][0].Attributes["mode"] != ref {
 		t.Errorf("Bind expanded a field it carries as written: %+v", bound)
 	}

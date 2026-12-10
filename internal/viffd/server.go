@@ -425,12 +425,39 @@ type hostedTask struct {
 	serial uint64
 }
 
-// launched is what a task's launch reached: its environment, the runner it went to and the
-// model credential it spends. The task's record carries the same (mirror.Meta).
+// launched is what a task's launch reached: its environment, the runner it went to, and the
+// model provider its agent named. The task's record carries the same (mirror.Meta).
 type launched struct {
 	environment systems.Environment
 	runner      string // the registration's ref (runnerEntityRef), "" for this viff instance's own runtime
-	virtualKey  string // the credential's address as the spawn named it, never the key
+	provider    string // the `provider` its agent named (providerOf), "" for none: its runner's default
+}
+
+// settingProvider is the agent setting that names the model provider a task's agent calls (the
+// viff agent's, viff.SettingProvider): whose key the task spends.
+const settingProvider = "provider"
+
+// providerOf is the model provider a's settings name, "" for none.
+func providerOf(a *runner.Agent) string {
+	if a == nil {
+		return ""
+	}
+	return a.Settings[settingProvider]
+}
+
+// spendsWithin is why a spawn would spend beyond the task whose launch named provider, or "":
+// its agent names the provider the task's own agent named, none where that named none (each then
+// on its runner's default), and a script, which spends no key, need name none. A provider is whose
+// key a run spends, so a task hands what follows it, and what its charters spawn, no other: this
+// is the bound a spawn's `virtualKey` was, before a runner called its providers with keys of its
+// own. Read as written: a provider still to be bound is not the task's.
+func spendsWithin(spec launch.Spec, provider string) string {
+	named := providerOf(spec.Agent)
+	if named == provider || (spec.Script != "" && named == "") {
+		return ""
+	}
+	return fmt.Sprintf(".agent.%s: %s, and the task's agent named %s: what follows a task spends at the task's provider, "+
+		"named as the task's spawn named it", settingProvider, cmp.Or(named, "none"), cmp.Or(provider, "none"))
 }
 
 // hostedRetentionDefault is how long viff keeps what it hosted of a task after the task ends
@@ -527,7 +554,7 @@ func (s *Server) follow(store entity.Store, ent entity.Entity, h task.Handle, he
 	ht := hostedTask{subject: subject, principal: entity.Str(ent.Payload, "actsFor"),
 		answerers: entity.Strs(ent.Payload, "answerers"), autonomy: mirror.AutonomyOf(ent.Payload)}
 	if env != nil {
-		ht.launched = &launched{*env, entity.Str(ent.Payload, "runnerName"), entity.Str(ent.Payload, "virtualKey")}
+		ht.launched = &launched{*env, entity.Str(ent.Payload, "runnerName"), providerOf(recAgent)}
 	}
 	serial := s.host(ent.Ref.Name(), ht)
 	s.reflect(store, ent.Ref.Name(), serial, h, mirror.Meta{
@@ -564,8 +591,8 @@ func (s *Server) follow(store entity.Store, ent entity.Entity, h task.Handle, he
 		Credential: mirror.CredentialOf(ent.Payload),
 		Occurrence: mirror.OccurrenceOf(ent.Payload),
 		// And its launch, which a `then` it raises is held within.
-		Environment: env, VirtualKey: entity.Str(ent.Payload, "virtualKey"),
-		HeldBy: heldBy,
+		Environment: env,
+		HeldBy:      heldBy,
 	})
 }
 
@@ -606,8 +633,8 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 		Chain: spec.Chain, Prompt: spec.Prompt, Agent: recordAgent(spec.Agent), Script: spec.Script != "", Occurrence: spec.Occurrence,
 		Git: (&runner.Launch{Environment: spec.Environment}).Repos(), ActsFor: spec.ActsFor,
 		Autonomy:    spec.Autonomy,
-		Environment: &spec.Environment, VirtualKey: spec.VirtualKey, // the address, before it is resolved below
-		HeldBy: sp.heldBy,
+		Environment: &spec.Environment,
+		HeldBy:      sp.heldBy,
 	}
 	// A LAUNCH THE ENGINE REFUSED starts nothing, and is a failed task with the reason like
 	// every refusal below: a reference in its strings reached past what the firing bound
@@ -622,13 +649,6 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 			return p, err.Error()
 		}
 	}
-	// WHICH CREDENTIAL, resolved as the rule that named it — before the launch, so a spawn
-	// that may not spend what it asked for never starts.
-	key, kerr := credentialAt(entity.As(base, by), by, spec.VirtualKey)
-	if kerr != nil {
-		return p, kerr.Error()
-	}
-	spec.VirtualKey = key
 	// THE LAUNCH AS BOUND, checked before anything is minted for it: its shape, as the runner
 	// will check it (a value the firing bound can make it one the runner refuses), and what
 	// the runner offers (one that described itself since the install may offer less). A
@@ -666,7 +686,7 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 		// On the task's record from its first write: what it is good for and until when.
 		l.Credential, p.meta.Credential = token, minted
 	}
-	p.ht = hostedTask{subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, p.meta.VirtualKey}}
+	p.ht = hostedTask{subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, providerOf(spec.Agent)}}
 	if actsFor != "" {
 		p.ht.answerers = []string{task.PrincipalAnswerer}
 		p.meta.Answerers = p.ht.answerers
@@ -675,66 +695,11 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 	return p, ""
 }
 
-// credentialAt resolves the ADDRESS a spawn named for its model credential to the credential
-// itself, reading the node AS WHOEVER NAMED IT.
-//
-// THE READ IS THE AUTHORITY. Spending a credential has a cost, so who may spend it is a
-// permission — and the permissions model viff already has answers it, rather than a group or a
-// list invented for keys. Checked against the namer and not against the runtime: a runner reads
-// as itself, so a charter naming an address its own owner may not read would otherwise work, and
-// the whole property would evaporate.
-//
-// THE NODE HOLDS THE KEY. That makes the store hold bearer strings, which is a real cost —
-// backups, snapshots, and any rule that may read one may also derive it into an io's place and
-// have it said out loud. It is taken deliberately, because the alternative (a reference to a
-// name the runtime allowlists) bought less than it looked: whoever may read a credential may
-// already SPEND it by naming it in a spawn, so the reference only moved where the key was typed,
-// at the price of a third name, an allowlist per runtime to keep in step, and a deploy to
-// rotate. A Portkey virtual key is bounded by its own budget and route, which is what makes that
-// trade payable; a provider key would not be.
-//
-// So: one write rotates a key, perms decide who may spend it, and a node holding one wants the
-// same fencing viff's own half has, or a stray `--below` grant reaches it.
-//
-// The refusal cannot tell "not there" from "not yours" (git-issue 65xaf72n), so it says both.
-func credentialAt(store entity.Store, principal, at string) (string, error) {
-	if at == "" {
-		return "", nil
-	}
-	ref, err := entity.ParseAddr(at)
-	if err != nil {
-		return "", fmt.Errorf("virtualKey %q is not an address: %w", at, err)
-	}
-	e, ok, err := entity.As(store, principal).Get(ref)
-	if err != nil {
-		return "", fmt.Errorf("reading the credential at %s: %w", at, err)
-	}
-	if !ok {
-		return "", fmt.Errorf("no credential stands at %s, or it is not %s's to read: a spawn "+
-			"spends what its namer may read, and this one may not", at, principalOrNobody(principal))
-	}
-	key := entity.Str(e.Payload, "key")
-	if key == "" {
-		return "", fmt.Errorf("the credential at %s holds no `key`: the node IS the credential, "+
-			"and one that carries nothing would run this work on a budget nobody named", at)
-	}
-	return key, nil
-}
-
-// principalOrNobody names the namer in a refusal, for a spawn that named nobody.
-func principalOrNobody(p string) string {
-	if p == "" {
-		return "nobody"
-	}
-	return p
-}
-
 // launchOf turns a bound launch.Spec into the runner-facing launch (runner.Launch): the prompt or
 // script, the agent, the environment, its autonomy, and the provenance the runner's
 // effects carry. The engine resolves what it can before the spawn crosses the seam: the answer
 // contract is parsed here as well as at the runner, so a charter that wrote one it cannot mean
-// fails its firing now rather than after a run, and the model credential viff resolved rides
-// as the agent's annotation, the key's name and never the address.
+// fails its firing now rather than after a run.
 func launchOf(id string, spec launch.Spec, principal string) (runner.Launch, error) {
 	if err := launch.CheckAnnotations(spec.Agent); err != nil {
 		return runner.Launch{}, err
@@ -752,39 +717,16 @@ func launchOf(id string, spec launch.Spec, principal string) (runner.Launch, err
 			return runner.Launch{}, fmt.Errorf("answer contract: %w", err)
 		}
 	}
-	if spec.VirtualKey != "" {
-		// The prompt's agent, the runner's default where it names none: the key is the model's.
-		a := runner.Agent{}
-		if l.Agent != nil {
-			a = *l.Agent
-		}
-		a.Annotations = withAnnotation(a.Annotations, AnnotationVirtualKey, spec.VirtualKey)
-		l.Agent = &a
-	}
 	return l, nil
 }
 
 // recordAgent is a spawn's agent as a task's record keeps it: its name and settings, never its
-// annotations, which are the runner's plumbing (the virtual key's name among them).
+// annotations, which are the runner's plumbing.
 func recordAgent(a *runner.Agent) *runner.Agent {
 	if a == nil {
 		return nil
 	}
 	return &runner.Agent{Name: a.Name, Settings: a.Settings}
-}
-
-// AnnotationVirtualKey is the agent annotation the viff runner reads its Portkey virtual key
-// from (launch.AnnotationVirtualKey).
-const AnnotationVirtualKey = launch.AnnotationVirtualKey
-
-// withAnnotation is m with k set, copied so a launch never writes into a charter's map.
-func withAnnotation(m map[string]string, k, v string) map[string]string {
-	out := make(map[string]string, len(m)+1)
-	for kk, vv := range m {
-		out[kk] = vv
-	}
-	out[k] = v
-	return out
 }
 
 // resumeLeft runs on Start, first: for each non-terminal task:instance of baseline, either
@@ -2988,16 +2930,6 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// The credential this run spends, read as WHOEVER ASKED — the same rule a charter's spawn
-	// gets, and the reason typing an address buys nothing a person could not already read. The
-	// refusal is a 400 rather than a task that fails, because somebody is standing here.
-	named := spec.VirtualKey // the address the launch is held to, before it is resolved
-	credential, err := credentialAt(store, body.Principal, spec.VirtualKey)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	spec.VirtualKey = credential
 	// The launch as a firing's is made (launchOf): its answer contract parsed before a model
 	// call is paid for, the credential on the agent. Somebody typed this, and the principal is
 	// theirs; a firing's is the rule that fired.
@@ -3034,8 +2966,8 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		// runner the record is the only place they can be read without that runner.
 		Prompt: spec.Prompt, Agent: recordAgent(spec.Agent), Script: spec.Script != "",
 		Subject: spec.Subject, Autonomy: spec.Autonomy, ActsFor: actsFor, Git: l.Repos(), Lease: spec.Lease,
-		Environment: &spec.Environment, VirtualKey: named,
-		HeldBy: func() []string { return s.bareTaskHeldBy(id) },
+		Environment: &spec.Environment,
+		HeldBy:      func() []string { return s.bareTaskHeldBy(id) },
 		// No Occurrence: nothing caused this one, so there is no commit to name and the
 		// mirror stamps the revision its own first write landed at instead. Reading
 		// Store.Rev() here looked obvious and is a store ROUND TRIP — it opens a watch when
@@ -3056,7 +2988,7 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Whom it acts for, which its rows naming nobody ask.
-	h := s.launch(store, id, hostedTask{subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, named}}, place, l, meta)
+	h := s.launch(store, id, hostedTask{subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, providerOf(spec.Agent)}}, place, l, meta)
 	// A FLOW, like a rule's task: one of the tasks no rule started, read from its record
 	// (bare.go), so `viff flow` lists it, the flow verbs reach it, and it is held now where
 	// something holds its subject's work.

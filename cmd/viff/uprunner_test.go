@@ -11,18 +11,30 @@ import (
 	"go.viff.dev/viff/pkg/systems"
 )
 
-// THE LOCAL RUNNER TAKES A VIRTUAL KEY: a firing whose spawn names one carries it as the
-// agent's `viff.portkey/virtual-key`, and `viff up`'s runner offers that annotation, so the
-// launch is run on the key and not refused at every firing.
-func TestTheLocalRunnerTakesAVirtualKey(t *testing.T) {
-	cfg, _ := localRunnerOffers(config.LLMConfig{APIKey: "pk"}, nil)
+// THE LOCAL RUNNER OFFERS THE VIFF AGENT ON THE CONFIG'S PROVIDER: its default is the config's, a
+// launch may name the other where the config holds its key, and the runner's secrets are the
+// config's keys and base URLs, which is how they reach its tasks.
+func TestTheLocalRunnerOffersTheConfigsProvider(t *testing.T) {
+	llm := config.LLMConfig{Provider: viffagent.ProviderOpenAI, Model: "m",
+		Anthropic: config.LLMEndpoint{APIKey: "ak"}, OpenAI: config.LLMEndpoint{APIKey: "ok", BaseURL: "https://o.example/v1"}}
+	cfg, secrets := localRunnerOffers(llm, nil)
 	if err := cfg.Check(); err != nil {
 		t.Fatal(err)
 	}
+	agent := cfg.Agents[stock.AgentName]
+	if agent.Settings[viffagent.SettingProvider].Default != viffagent.ProviderOpenAI || agent.Settings[runner.SettingModel].Default != "m" {
+		t.Errorf("settings %+v", agent.Settings)
+	}
+	if m := secrets.Model(); m.Anthropic.APIKey != "ak" || m.OpenAI.APIKey != "ok" || m.OpenAI.BaseURL != "https://o.example/v1" {
+		t.Errorf("secrets %+v", m)
+	}
 	l := runner.Launch{ID: "t1", Prompt: "hi", Agent: &runner.Agent{Name: stock.AgentName,
-		Annotations: map[string]string{viffagent.AnnotationVirtualKey: "vk-team"}},
+		Settings: map[string]string{viffagent.SettingProvider: viffagent.ProviderAnthropic}},
 		Environment: systems.Environment{Systems: systems.Systems{"network": {{Attributes: map[string]string{"mode": runner.NetworkOpen}}}}}}
 	if err := runnerd.CheckOffer(&l, cfg.Describe([]string{runner.NetworkOpen})); err != nil {
-		t.Errorf("a launch on a virtual key was refused: %v", err)
+		t.Errorf("a launch naming the other provider was refused: %v", err)
+	}
+	if cfg, _ := localRunnerOffers(config.LLMConfig{}, nil); len(cfg.Agents) != 0 {
+		t.Errorf("with no key, it offers %+v", cfg.Agents)
 	}
 }

@@ -77,7 +77,7 @@ func TestATasksNetworkIsWhatItsLaunchSays(t *testing.T) {
 // that asks for less, the one that names no network among them (absent is none), rather than
 // run the task on its own network.
 func TestAnUnconfinedRunnerRefusesANetworkItCantBuild(t *testing.T) {
-	rt, _ := serve(t, Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: "https://model.example"}, runnerd.Unconfined{})
+	rt, _ := serve(t, Secrets{OpenAIKey: "k", OpenAIBaseURL: "https://model.example"}, runnerd.Unconfined{})
 	none := envOf(&runner.Network{Mode: runner.NetworkNone}, nil, nil)
 	for _, l := range []runner.Launch{
 		{ID: "s1", Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}, Script: "#!/bin/sh\ntrue", Environment: none},

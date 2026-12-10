@@ -147,7 +147,7 @@ func TestATimeoutEndsATaskButNotItsWaiting(t *testing.T) {
 		}
 		return modeltest.Use("run_bash", map[string]any{"command": "echo ran"})
 	})
-	agents := runnerd.NewInProcessHandler(New(opened(Config{}), Secrets{PortkeyAPIKey: "k", PortkeyBaseURL: model.URL},
+	agents := runnerd.NewInProcessHandler(New(opened(Config{}), Secrets{OpenAIKey: "k", OpenAIBaseURL: model.URL},
 		t.TempDir(), io.Discard).Build)
 	_, err = agents.Launch(runner.Launch{ID: "waits", Prompt: "go", Timeout: "300ms", Autonomy: task.Autonomy{{Match: &task.Match{System: "commands"}, Then: task.Then{Mode: task.ThenAsk}}, {Then: task.Then{Mode: task.ThenAsk}}}, Agent: &runner.Agent{Name: AgentName}, Environment: giving(envOf(netOpen, nil, nil), "commands")})
 	if err != nil {

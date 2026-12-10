@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -387,6 +388,17 @@ func (cfg *upConfig) run(cc *cli.Context, args []string) error {
 	runs := "local runner: scripts only"
 	if appCfg.LLM.Available() {
 		runs = "local runner: the viff agent, and scripts"
+		// As the runner will hold it (stock.Config.Held): closed where no launch naming no
+		// provider could run, which the runner's log says more of.
+		env := map[string]string{}
+		for _, kv := range localRunnerEnv(runnerSecrets) {
+			k, v, _ := strings.Cut(kv, "=")
+			env[k] = v
+		}
+		held, why := runnerCfg.Held(func(k string) string { return env[k] })
+		if _, open := held.Agents[stock.AgentName]; !open {
+			runs = "local runner: scripts only; the viff agent is closed: " + strings.Join(why, "; ")
+		}
 	}
 	if !hostsLocally {
 		runs = "no local runner: every spawn goes to a registered runner"
@@ -493,27 +505,31 @@ func authOf(c config.AuthConfig) viffd.Auth {
 }
 
 // localRunnerOffers is what the local runner `viff up` starts offers: scripts, and the
-// viff agent where there is a model credential, which a launch may route by a virtual key it was
-// let spend (viffd's `viff.portkey/virtual-key` annotation). Its operator is the person running
-// it, so what it stops inside a run is open to them, said as open ceilings: a ceiling written
-// nowhere is closed.
+// viff agent where there is a model key, calling the provider and model the config names by
+// default. Its operator is the person running it, so what it stops inside a run is open to them,
+// said as open ceilings: a ceiling written nowhere is closed.
 func localRunnerOffers(llm config.LLMConfig, shellEnv []string) (stock.Config, stock.Secrets) {
 	c := stock.Open()
 	c.Script.ShellEnv = shellEnv
-	if llm.APIKey != "" {
-		viff := stock.Agent{
-			ShellEnv: shellEnv,
-			Annotations: map[string]stock.Annotation{
-				viffagent.AnnotationVirtualKey: {Type: "string", Default: llm.VirtualKey},
-			},
-			Systems: stock.OpenInside(stock.AgentName),
-		}
+	if llm.Available() {
+		viff := stock.Agent{ShellEnv: shellEnv, Systems: stock.OpenInside(stock.AgentName)}
+		settings := map[string]stock.Setting{}
 		if llm.Model != "" {
-			viff.Settings = map[string]stock.Setting{runner.SettingModel: {Default: llm.Model}}
+			settings[runner.SettingModel] = stock.Setting{Default: llm.Model}
+		}
+		if llm.Provider != "" {
+			settings[viffagent.SettingProvider] = stock.Setting{Default: llm.Provider}
+		}
+		if len(settings) > 0 {
+			viff.Settings = settings
 		}
 		c.Agents = map[string]stock.Agent{stock.AgentName: viff}
 	}
-	return c, stock.Secrets{PortkeyAPIKey: llm.APIKey, PortkeyBaseURL: llm.BaseURL}
+	return c, stock.Secrets{}.WithModel(viffagent.Creds{
+		Anthropic: viffagent.Endpoint{APIKey: llm.Anthropic.APIKey, BaseURL: llm.Anthropic.BaseURL},
+		OpenAI:    viffagent.Endpoint{APIKey: llm.OpenAI.APIKey, BaseURL: llm.OpenAI.BaseURL},
+		Bedrock:   viffagent.Endpoint{APIKey: llm.Bedrock.APIKey, BaseURL: llm.Bedrock.BaseURL, Project: llm.Bedrock.Project},
+	})
 }
 
 // issuerURLOf is the issuer url of a viff instance up listening at addr: its own address, with a host a

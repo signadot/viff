@@ -203,20 +203,14 @@ func TestATaskRaisesAnAskForItsOwnerHeldWithinTheTask(t *testing.T) {
 		t.Fatalf("a then reaching beyond the task = %d %s, want 400 naming the environment", code, body)
 	}
 
-	// Beyond the task: spending another credential, or a doer its runner does not offer, since
-	// what follows the ask runs where the task does.
-	if _, _, err := entity.As(srv.Store, "user:"+tester).Write(entity.Write{
-		At: entity.RefAt("acme", "keys", "other").At(), Value: entity.Obj{"key": "vk-other"}.Payload(),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// Beyond the task: a doer its runner does not offer, since what follows the ask runs where the
+	// task does.
 	for what, c := range map[string]struct{ spawn, want string }{
-		"another credential":                 {`{prompt: "go", virtualKey: acme.keys.other}`, ".virtualKey"},
 		"an agent its runner does not offer": {`{agent: {name: viff}, prompt: "go"}`, "no runner offers the agent viff"},
 	} {
 		code, body := raiseFor(t, ts.URL, token, raiser, `{name: off, question: "Off it?", to: [`+alice+`], on: [{match: {verdict: proceed}, then: {spawn: `+c.spawn+`}}]}`)
-		if code != http.StatusBadRequest || !strings.Contains(body, c.want) || strings.Contains(body, "vk-") {
-			t.Errorf("a then on %s = %d %s, want 400 naming %s, and no key", what, code, body, c.want)
+		if code != http.StatusBadRequest || !strings.Contains(body, c.want) {
+			t.Errorf("a then on %s = %d %s, want 400 naming %s", what, code, body, c.want)
 		}
 	}
 

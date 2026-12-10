@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,6 +31,7 @@ import (
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd"
 	"go.viff.dev/viff/pkg/runner/runnerd/stock"
+	viffagent "go.viff.dev/viff/pkg/runner/runnerd/viff"
 )
 
 // THE LOCAL RUNNER is a runnerd `viff up` starts beside itself, as it starts logd and docd: a
@@ -364,18 +366,24 @@ func localSandbox(out io.Writer) string {
 func localRunnerEnv(s stock.Secrets) []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		switch k, _, _ := strings.Cut(kv, "="); k {
-		case "VIFF_URL", "VIFF_ISSUER", "VIFF_AUDIENCE", "VIFF_CA", "VIFF_TOKEN_FILE",
-			"PORTKEY_API_KEY", "PORTKEY_BASE_URL":
+		k, _, _ := strings.Cut(kv, "=")
+		switch {
+		case k == "VIFF_URL", k == "VIFF_ISSUER", k == "VIFF_AUDIENCE", k == "VIFF_CA", k == "VIFF_TOKEN_FILE",
+			slices.Contains(viffagent.Envs, k):
 			continue
 		}
 		env = append(env, kv)
 	}
-	if s.PortkeyAPIKey != "" {
-		env = append(env, "PORTKEY_API_KEY="+s.PortkeyAPIKey)
-	}
-	if s.PortkeyBaseURL != "" {
-		env = append(env, "PORTKEY_BASE_URL="+s.PortkeyBaseURL)
+	m := s.Model()
+	for _, kv := range [][2]string{
+		{viffagent.EnvAnthropicKey, m.Anthropic.APIKey}, {viffagent.EnvAnthropicBaseURL, m.Anthropic.BaseURL},
+		{viffagent.EnvOpenAIKey, m.OpenAI.APIKey}, {viffagent.EnvOpenAIBaseURL, m.OpenAI.BaseURL},
+		{viffagent.EnvBedrockKey, m.Bedrock.APIKey}, {viffagent.EnvBedrockBaseURL, m.Bedrock.BaseURL},
+		{viffagent.EnvBedrockProject, m.Bedrock.Project},
+	} {
+		if kv[1] != "" {
+			env = append(env, kv[0]+"="+kv[1])
+		}
 	}
 	return env
 }
