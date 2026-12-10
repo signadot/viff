@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -387,6 +388,17 @@ func (cfg *upConfig) run(cc *cli.Context, args []string) error {
 	runs := "local runner: scripts only"
 	if appCfg.LLM.Available() {
 		runs = "local runner: the viff agent, and scripts"
+		// As the runner will hold it (stock.Config.Held): closed where no launch naming no
+		// provider could run, which the runner's log says more of.
+		env := map[string]string{}
+		for _, kv := range localRunnerEnv(runnerSecrets) {
+			k, v, _ := strings.Cut(kv, "=")
+			env[k] = v
+		}
+		held, why := runnerCfg.Held(func(k string) string { return env[k] })
+		if _, open := held.Agents[stock.AgentName]; !open {
+			runs = "local runner: scripts only; the viff agent is closed: " + strings.Join(why, "; ")
+		}
 	}
 	if !hostsLocally {
 		runs = "no local runner: every spawn goes to a registered runner"

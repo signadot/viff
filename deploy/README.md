@@ -931,7 +931,8 @@ rather than at deploy. The two go together: a `runnerConfig` naming either setti
 ⚠️ **Upgrading with keys for several providers: set `llmProvider` first.** This runner's stock
 config once defaulted the provider to `anthropic`. It names none now, so with one key in `viff-llm`
 nothing changes, but with several (say `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`) and no
-`llmProvider`, the runner says so when it starts and every launch naming no provider fails. Set
+`llmProvider`, the runner closes its viff agent and says so when it starts, and a spawn that
+prompts the agent is refused at install. Set
 `llmProvider` (`anthropic` keeps what such a deployment ran on) before rolling the runner.
 
 **The codex runner** (`codex-runner`) is the same runner in an image with Codex pinned in it

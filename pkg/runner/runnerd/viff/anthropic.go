@@ -33,8 +33,11 @@ import (
 const anthropicVersion = "2023-06-01"
 
 // anthropicMaxTokens is the most a turn may say. Messages requires a number, and Chat Completions
-// had the provider's; this is room for a long answer or a large file written in one call, and a
-// turn that reaches it ends there (stop_reason max_tokens), as a turn ends on its own.
+// had the provider's; this is room for a long answer or a large file written in one call. A turn
+// that reaches it ends there (stop_reason max_tokens): its words stand, and a tool call it was
+// in the middle of is not run, which the model is told (llmDriver, cutNotice). A model, or a
+// compatible endpoint, whose own limit is lower refuses every call: the agent needs one that
+// takes this many.
 const anthropicMaxTokens = 16000
 
 type anthropicClient struct {
@@ -135,6 +138,12 @@ func (c *anthropicClient) complete(ctx context.Context, msgs []chatMessage, tool
 		return chatMessage{}, "", answered(resp,
 			fmt.Errorf("http %d: %s", resp.StatusCode, truncate(string(got), 300)))
 	}
+	// An answer names why it stopped. One that does not is no Messages answer, whatever its
+	// status: a gateway's `{}`, or an error in a shape of its own, is not a turn that ended.
+	if out.StopReason == "" {
+		return chatMessage{}, "", answered(resp,
+			fmt.Errorf("the answer (http %d) names no stop_reason, so it is not a Messages answer: %s", resp.StatusCode, truncate(string(got), 300)))
+	}
 	msg, finish := fromAnthropic(out)
 	return msg, finish, nil
 }
@@ -223,6 +232,7 @@ func fromAnthropic(r anthropicResponse) (chatMessage, string) {
 			text = append(text, b.Text)
 		case "tool_use":
 			if !using {
+				msg.cut = msg.cut || r.StopReason == "max_tokens"
 				continue
 			}
 			tc := toolCall{ID: b.ID, Type: "function"}
@@ -241,7 +251,7 @@ func fromAnthropic(r anthropicResponse) (chatMessage, string) {
 		return msg, "stop"
 	case "max_tokens":
 		return msg, "length"
-	case "end_turn", "stop_sequence", "":
+	case "end_turn", "stop_sequence":
 		return msg, "stop"
 	}
 	return msg, r.StopReason

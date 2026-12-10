@@ -446,18 +446,18 @@ func providerOf(a *runner.Agent) string {
 }
 
 // spendsWithin is why a spawn would spend beyond the task whose launch named provider, or "":
-// it names no provider, and so runs on its runner's default, or the one the task's own agent
-// named. A provider is whose key a run spends, so a task hands what follows it, and what its
-// charters spawn, no other: this is the bound a spawn's `virtualKey` was, before a runner called
-// its providers with keys of its own. Read as written: a provider still to be bound is not the
-// task's.
+// its agent names the provider the task's own agent named, none where that named none (each then
+// on its runner's default), and a script, which spends no key, need name none. A provider is whose
+// key a run spends, so a task hands what follows it, and what its charters spawn, no other: this
+// is the bound a spawn's `virtualKey` was, before a runner called its providers with keys of its
+// own. Read as written: a provider still to be bound is not the task's.
 func spendsWithin(spec launch.Spec, provider string) string {
 	named := providerOf(spec.Agent)
-	if named == "" || named == provider {
+	if named == provider || (spec.Script != "" && named == "") {
 		return ""
 	}
-	return fmt.Sprintf(".agent.%s: %s, and the task's agent named %s: a task hands on no provider but its own, "+
-		"so name that one, or none for the runner's default", settingProvider, named, cmp.Or(provider, "none"))
+	return fmt.Sprintf(".agent.%s: %s, and the task's agent named %s: what follows a task spends at the task's provider, "+
+		"named as the task's spawn named it", settingProvider, cmp.Or(named, "none"), cmp.Or(provider, "none"))
 }
 
 // hostedRetentionDefault is how long viff keeps what it hosted of a task after the task ends

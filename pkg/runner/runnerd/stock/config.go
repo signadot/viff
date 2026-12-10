@@ -528,7 +528,8 @@ func envDefaults(a Agent, getenv func(string) string) (Agent, []string) {
 
 // Held is the configuration the runner runs with in the environment it starts in (getenv): c,
 // with each system whose credential is not there (performed.own) left out of every doer's section, and the
-// viff agent left out where its model key is not set. The runner then does not perform the
+// viff agent left out where its model key is not set, or where a launch naming no provider would
+// have none to run on (keys for several and no default, or a default with no key). The runner then does not perform the
 // system, or run the agent, and no offer holds it, so a spawn that needs it is refused at
 // install, where it is written, rather than the runner not starting or the act failing at the
 // service. It says what it closed. Codex and claude are not closed: without a key, a login may
@@ -542,20 +543,49 @@ func (c Config) Held(getenv func(string) string) (Config, []string) {
 		agents := maps.Clone(c.Agents)
 		agents[AgentName] = a
 		c.Agents = agents
+		// What the agent may call: the providers a key is held for, among those the configuration
+		// takes (settings.provider.values). It is offered only where a launch naming no provider
+		// has one to run on, the default named, or the one usable: a runner that offered it
+		// otherwise would take launches it can only fail.
 		held := viff.KeyFrom(getenv).Held()
-		switch def := a.Settings[viff.SettingProvider].Default; {
+		named := a.Settings[viff.SettingProvider]
+		usable := slices.DeleteFunc(slices.Clone(held), func(p string) bool {
+			return (runner.Setting{Values: named.Values}).Takes(p) != nil
+		})
+		var closed string
+		switch {
 		case len(held) == 0:
-			agents := maps.Clone(c.Agents)
-			delete(agents, AgentName)
-			c.Agents = agents
-			warnings = append(warnings, fmt.Sprintf("none of %s, %s and %s is set: agents.%s is closed, since the viff agent calls its model with one; a spawn that prompts it is refused at install",
-				viff.EnvAnthropicKey, viff.EnvOpenAIKey, viff.EnvBedrockKey, AgentName))
-		case def != "" && !slices.Contains(held, def):
-			warnings = append(warnings, fmt.Sprintf("%s is not set: agents.%s.settings.%s.default is %s, so a launch that names no other provider fails",
-				viff.KeyEnv(def), AgentName, viff.SettingProvider, def))
-		case def == "" && len(held) > 1:
-			warnings = append(warnings, fmt.Sprintf("agents.%s: %s", AgentName, viff.NoDefaultProvider(held)))
+			closed = fmt.Sprintf("none of %s, %s and %s is set: agents.%s is closed, since the viff agent calls its model with one",
+				viff.EnvAnthropicKey, viff.EnvOpenAIKey, viff.EnvBedrockKey, AgentName)
+		case len(usable) == 0:
+			closed = fmt.Sprintf("a key is held for %s, and agents.%s.settings.%s.values takes no such provider: agents.%s is closed",
+				strings.Join(held, " and "), AgentName, viff.SettingProvider, AgentName)
+		case named.Default != "" && !slices.Contains(usable, named.Default):
+			closed = fmt.Sprintf("%s is not set, and the viff agent's default provider is %s: agents.%s is closed",
+				viff.KeyEnv(named.Default), named.Default, AgentName)
+		case named.Default == "" && len(usable) > 1:
+			closed = fmt.Sprintf("agents.%s is closed: %s", AgentName, viff.NoDefaultProvider(usable))
 		}
+		agents = maps.Clone(c.Agents)
+		if closed != "" {
+			delete(agents, AgentName)
+			warnings = append(warnings, closed+"; a spawn that prompts it is refused at install")
+		} else {
+			// The offer names the providers it can call and no other, and the one usable is the
+			// default where none is named: whose the configured model is, too (withDefaults).
+			named.Values = usable
+			if named.Default == "" {
+				named.Default = usable[0]
+			}
+			settings := maps.Clone(a.Settings)
+			if settings == nil {
+				settings = map[string]Setting{}
+			}
+			settings[viff.SettingProvider] = named
+			a.Settings = settings
+			agents[AgentName] = a
+		}
+		c.Agents = agents
 	}
 	for _, s := range performedSystems {
 		naming := c.naming(s.system)

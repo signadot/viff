@@ -21,7 +21,8 @@ func agentOn(provider string) *runner.Agent {
 
 // WHAT FOLLOWS A TASK SPENDS NO OTHER PROVIDER'S KEY THAN THE TASK'S: a spawn that follows a
 // task's ask, or that a charter the task installs makes, names the provider the task's own agent
-// named, or none (its runner's default). A script names none.
+// named, and none where that named none (each then on its runner's default). A script, which
+// spends no key, names none.
 func TestWhatFollowsATaskNamesNoOtherProvider(t *testing.T) {
 	for _, tc := range []struct {
 		task, follows string
@@ -29,7 +30,7 @@ func TestWhatFollowsATaskNamesNoOtherProvider(t *testing.T) {
 	}{
 		{"", "", true},
 		{"bedrock", "bedrock", true},
-		{"bedrock", "", true},
+		{"bedrock", "", false},
 		{"", "bedrock", false},
 		{"anthropic", "bedrock", false},
 		{"anthropic", "$[provider]", false},
@@ -54,8 +55,14 @@ func TestWhatFollowsATaskNamesNoOtherProvider(t *testing.T) {
 	if why := spendsWithin(launch.Spec{Script: "true"}, "bedrock"); why != "" {
 		t.Errorf("a script: %s", why)
 	}
-	if why := spendsWithin(launch.Spec{Prompt: "go"}, "bedrock"); why != "" {
-		t.Errorf("a spawn naming no agent: %s", why)
+	if why := spendsWithin(launch.Spec{Script: "true", Agent: agentOn("openai")}, "bedrock"); why == "" {
+		t.Error("a script naming another provider is held")
+	}
+	if why := spendsWithin(launch.Spec{Prompt: "go"}, "bedrock"); why == "" {
+		t.Error("a spawn naming no agent after a task on bedrock is held: it would run on its runner's default")
+	}
+	if why := spendsWithin(launch.Spec{Prompt: "go"}, ""); why != "" {
+		t.Errorf("a spawn naming no agent after a task that named none: %s", why)
 	}
 	// The provider a task's agent named is read off its record's agent, as at a restart.
 	if got := providerOf(agentOn("openai")); got != "openai" {

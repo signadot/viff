@@ -508,3 +508,26 @@ func TestAuthPrincipalIsReadAndChecked(t *testing.T) {
 		}
 	}
 }
+
+// A PROVIDER THAT IS NONE IS REFUSED AT LOAD, naming the setting: the local runner would refuse
+// it only later, where nothing says which setting named it.
+func TestAProviderThatIsNoneIsRefusedAtLoad(t *testing.T) {
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv("VIFF_LLM_PROVIDER", "Anthropic")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "llm.provider") || !strings.Contains(err.Error(), "VIFF_LLM_PROVIDER") {
+		t.Errorf("VIFF_LLM_PROVIDER=Anthropic: %v, want it refused, naming the setting", err)
+	}
+	t.Setenv("VIFF_LLM_PROVIDER", "anthropic")
+	if _, err := Load(); err != nil {
+		t.Errorf("VIFF_LLM_PROVIDER=anthropic: %v", err)
+	}
+}
+
+// /status shows a provider's base URL without the user or password it may carry.
+func TestStatusShowsNoCredentialInABaseURL(t *testing.T) {
+	st := LLMConfig{OpenAI: LLMEndpoint{APIKey: "sk-0123456789", BaseURL: "https://user:tok@gateway.example/v1"},
+		Anthropic: LLMEndpoint{APIKey: "sk-0123456789"}}.Status()
+	if st.OpenAI.BaseURL != "https://redacted@gateway.example/v1" || st.Anthropic.BaseURL != "" {
+		t.Errorf("base urls %q and %q", st.OpenAI.BaseURL, st.Anthropic.BaseURL)
+	}
+}

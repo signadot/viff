@@ -337,3 +337,48 @@ func TestTheProviderIsPicked(t *testing.T) {
 		}
 	}
 }
+
+// AN ANSWER THAT NAMES NO STOP REASON IS NO ANSWER: a gateway's `{}`, or an error in a shape of
+// its own, with a 200, is a failed call and not a turn that ended with nothing to say.
+func TestAnAnswerWithoutAStopReasonIsNoAnswer(t *testing.T) {
+	for _, body := range []string{`{}`, `{"message":"forbidden"}`, `{"content":[{"type":"text","text":"hi"}]}`} {
+		e := &endpoint{status: 200, answers: []string{body}}
+		c, _ := clientFor(ProviderAnthropic, Endpoint{BaseURL: serveEndpoint(t, e), APIKey: "ak"}, "")
+		msg, finish, err := c.complete(context.Background(), []chatMessage{{Role: "user", Content: "go"}}, nil)
+		var tr transient
+		if err == nil || errors.As(err, &tr) || !strings.Contains(err.Error(), "stop_reason") {
+			t.Errorf("%s: msg %+v, finish %q, err %v: want a failure that is not retried", body, msg, finish, err)
+		}
+	}
+}
+
+// A turn that ends at its output limit with a tool call half written says so (cut), which the
+// driver asks again on; one that ends there in words alone does not.
+func TestAnthropicMarksACallCutOff(t *testing.T) {
+	cut := anthropicResponse{StopReason: "max_tokens", Content: []json.RawMessage{
+		json.RawMessage(`{"type":"text","text":"writing"}`), json.RawMessage(`{"type":"tool_use","id":"t1","name":"write_file","input":{}}`)}}
+	if msg, finish := fromAnthropic(cut); !msg.cut || finish != "length" || len(msg.ToolCalls) != 0 || len(msg.blocks) != 1 {
+		t.Errorf("cut mid-call: %+v, finish %q", msg, finish)
+	}
+	words := anthropicResponse{StopReason: "max_tokens", Content: []json.RawMessage{json.RawMessage(`{"type":"text","text":"long"}`)}}
+	if msg, finish := fromAnthropic(words); msg.cut || finish != "length" {
+		t.Errorf("words at the limit: %+v, finish %q", msg, finish)
+	}
+}
+
+// A base URL is shown without the user or password it may carry.
+func TestABaseURLIsShownWithoutItsCredential(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://gateway.example/v1":          "https://gateway.example/v1",
+		"https://user:tok@gateway.example/v1": "https://redacted@gateway.example/v1",
+		"https://tok@gateway.example/v1":      "https://redacted@gateway.example/v1",
+		"user:tok@/v1":                        "(not shown: it may carry a credential)",
+	} {
+		if got := RedactURL(in); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if _, err := ModelHost(ProviderOpenAI, Endpoint{BaseURL: "user:tok@/v1"}); err == nil || strings.Contains(err.Error(), "tok") {
+		t.Errorf("a base url with no host: %v, want it refused without its credential", err)
+	}
+}

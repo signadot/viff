@@ -39,6 +39,9 @@ type chatMessage struct {
 	// answered: sent back verbatim, so what the translation does not model (a thinking block and
 	// its signature) survives the round trip. Never on the wire here.
 	blocks []json.RawMessage
+	// cut is whether a tool call of the turn was dropped, the turn having ended at its output
+	// limit mid-call (the anthropic client's, fromAnthropic). Never on the wire.
+	cut bool
 }
 
 type toolCall struct {
@@ -376,7 +379,17 @@ type completer interface {
 	complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error)
 }
 
+// maxCutTurns is how many turns running may end at the output limit mid-call before the task
+// fails; cutNotice is what the model is told of one.
+const (
+	maxCutTurns = 3
+	cutNotice   = "Your last turn reached its output limit in the middle of a tool call, so that call was NOT run. " +
+		"Make the call again in smaller parts: write a large file in several calls, each well under the limit."
+)
+
 type llmDriver struct {
+	// cuts is how many turns running ended at the output limit mid-call (maxCutTurns).
+	cuts     int
 	client   completer
 	tools    []toolDef
 	messages []chatMessage
@@ -462,6 +475,24 @@ func (d *llmDriver) Next(ctx context.Context, prev task.StepResult) (task.ToolUs
 				d.emit(task.Event{Kind: task.EventSay, Text: c})
 			}
 		}
+		// A TURN CUT OFF MID-CALL IS NOT THE MODEL STOPPING. The turn reached its output limit
+		// with a tool call half written (a large file, say): the call is not run, and to end
+		// here would report a task done whose work was never done. The model is told, and
+		// asked again; one that keeps running into the limit fails the task.
+		if finish == "length" && (msg.cut || len(msg.ToolCalls) > 0) {
+			if d.cuts++; d.cuts > maxCutTurns {
+				return task.ToolUse{}, false, fmt.Errorf("the model's turn ended at its output limit in the middle of a tool call, %d times running: the call is too large for one turn", d.cuts)
+			}
+			last := &d.messages[len(d.messages)-1]
+			last.ToolCalls = nil // half a call, and one left unanswered is refused at the next turn
+			if strings.TrimSpace(last.Content) == "" && len(last.blocks) == 0 {
+				d.messages = d.messages[:len(d.messages)-1] // a turn of nothing is not sent back
+			}
+			d.messages = append(d.messages, chatMessage{Role: "user", Content: cutNotice})
+			fmt.Fprintf(d.log, "\n✂️  the turn ended at its output limit mid-call; asked again\n")
+			continue
+		}
+		d.cuts = 0
 		if finish != "tool_calls" || len(msg.ToolCalls) == 0 {
 			// The model has stopped talking, which is the only way it can stop, and that is
 			// ALL this reports. Whether the TASK is finished is a different question, and it

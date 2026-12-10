@@ -21,6 +21,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	viffagent "go.viff.dev/viff/pkg/runner/runnerd/viff"
 	"io/fs"
 	"net/url"
 	"os"
@@ -590,15 +591,23 @@ func (l LLMConfig) Available() bool {
 func (l LLMConfig) Status() *api.LLM {
 	st := &api.LLM{Available: l.Available(), Provider: l.Provider, Model: l.Model}
 	if l.Anthropic != (LLMEndpoint{}) {
-		st.Anthropic = &api.LLMEndpoint{APIKey: maskSecret(l.Anthropic.APIKey), BaseURL: l.Anthropic.BaseURL}
+		st.Anthropic = &api.LLMEndpoint{APIKey: maskSecret(l.Anthropic.APIKey), BaseURL: redactBaseURL(l.Anthropic.BaseURL)}
 	}
 	if l.OpenAI != (LLMEndpoint{}) {
-		st.OpenAI = &api.LLMEndpoint{APIKey: maskSecret(l.OpenAI.APIKey), BaseURL: l.OpenAI.BaseURL}
+		st.OpenAI = &api.LLMEndpoint{APIKey: maskSecret(l.OpenAI.APIKey), BaseURL: redactBaseURL(l.OpenAI.BaseURL)}
 	}
 	if l.Bedrock != (LLMEndpoint{}) {
-		st.Bedrock = &api.LLMEndpoint{APIKey: maskSecret(l.Bedrock.APIKey), BaseURL: l.Bedrock.BaseURL, Project: l.Bedrock.Project}
+		st.Bedrock = &api.LLMEndpoint{APIKey: maskSecret(l.Bedrock.APIKey), BaseURL: redactBaseURL(l.Bedrock.BaseURL), Project: l.Bedrock.Project}
 	}
 	return st
+}
+
+// redactBaseURL is a base URL as /status shows it: without a user or password it may carry.
+func redactBaseURL(base string) string {
+	if base == "" {
+		return ""
+	}
+	return viffagent.RedactURL(base)
 }
 
 // maskSecret elides a secret to "unset", "set" (too short to mask safely), or a
@@ -814,6 +823,13 @@ func (c *Config) applyEnv() error {
 	c.LLM.Bedrock.Project = envOr("ANTHROPIC_BEDROCK_MANTLE_PROJECT", c.LLM.Bedrock.Project)
 
 	var errs []error
+	// A provider that is none is said here, at load: the local runner would refuse it later, where
+	// nothing says which setting named it.
+	if c.LLM.Provider != "" {
+		if err := viffagent.CheckProvider(c.LLM.Provider); err != nil {
+			errs = append(errs, fmt.Errorf("llm.provider (VIFF_LLM_PROVIDER): %w", err))
+		}
+	}
 	for _, e := range []struct {
 		name string
 		dst  **codec.Format

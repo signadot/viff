@@ -108,3 +108,53 @@ func TestSteerFoldsInAfterPendingDrains(t *testing.T) {
 		t.Fatalf("steer at index %d, want last (%d)", steerIdx, len(msgs)-1)
 	}
 }
+
+// A TURN CUT OFF AT ITS OUTPUT LIMIT IN THE MIDDLE OF A TOOL CALL IS NOT THE MODEL STOPPING: the
+// call is not run, the model is told so and asked again, and the task does not end as done with
+// the work not done. One that keeps running into the limit fails. A turn of words alone that
+// reaches the limit ends as it did.
+func TestATurnCutOffMidCallIsAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	for name, cutTurn := range map[string]chatMessage{
+		"messages":         {Role: "assistant", Content: "writing the file", cut: true},
+		"messages, silent": {Role: "assistant", cut: true},
+		"chat completions": {Role: "assistant", ToolCalls: []toolCall{mkTC("c1", "write_file")}},
+	} {
+		fake := &fakeCompleter{turns: []scriptedTurn{
+			{msg: cutTurn, finish: "length"},
+			{msg: chatMessage{Role: "assistant", ToolCalls: []toolCall{mkTC("c2", "write_file")}}, finish: "tool_calls"},
+		}}
+		d := &llmDriver{client: fake, prompt: "do it", log: io.Discard}
+		tu, more, err := d.Next(ctx, task.StepResult{})
+		if err != nil || !more || tu.Name != "write_file" {
+			t.Fatalf("%s: name=%q more=%v err=%v, want the model asked again and its next call run", name, tu.Name, more, err)
+		}
+		msgs := fake.seen[1]
+		if last := msgs[len(msgs)-1]; last.Role != "user" || last.Content != cutNotice {
+			t.Errorf("%s: the model was not told: %+v", name, last)
+		}
+		for _, m := range msgs {
+			if len(m.ToolCalls) > 0 {
+				t.Errorf("%s: the half call was sent back: %+v", name, m)
+			}
+			if m.Role == "assistant" && m.Content == "" {
+				t.Errorf("%s: a turn of nothing was sent back", name)
+			}
+		}
+	}
+
+	var turns []scriptedTurn
+	for range maxCutTurns + 1 {
+		turns = append(turns, scriptedTurn{msg: chatMessage{Role: "assistant", cut: true}, finish: "length"})
+	}
+	d := &llmDriver{client: &fakeCompleter{turns: turns}, prompt: "do it", log: io.Discard}
+	if _, more, err := d.Next(ctx, task.StepResult{}); err == nil || more || !strings.Contains(err.Error(), "output limit") {
+		t.Errorf("cut off %d times running: more=%v err=%v, want the task failed", maxCutTurns+1, more, err)
+	}
+
+	words := &fakeCompleter{turns: []scriptedTurn{{msg: chatMessage{Role: "assistant", Content: "a long answer"}, finish: "length"}}}
+	d = &llmDriver{client: words, prompt: "do it", log: io.Discard}
+	if _, more, err := d.Next(ctx, task.StepResult{}); err != nil || more || len(words.seen) != 1 {
+		t.Errorf("words alone at the limit: more=%v err=%v calls=%d, want the turn to end", more, err, len(words.seen))
+	}
+}

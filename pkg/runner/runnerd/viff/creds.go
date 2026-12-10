@@ -58,11 +58,27 @@ const (
 )
 
 // NoDefaultProvider is what is said of a runner holding keys for several providers (held) and
-// naming no default among them: a launch that names none fails, and how to name one.
+// naming no default among them: no launch that names none could run, and how to name one.
 func NoDefaultProvider(held []string) string {
-	return fmt.Sprintf("keys are held for each of %s and no default provider is named, so a launch that names none fails: "+
+	return fmt.Sprintf("keys are held for each of %s and no default provider is named, so a launch that names none has none to run on: "+
 		"set %s (`llm.provider` in viff's config for `viff up`; settings.%s.default in a runner's configuration)",
 		strings.Join(held, " and "), EnvProvider, SettingProvider)
+}
+
+// RedactURL is a base URL as it may be shown: without the user or password it may carry. One
+// that does not parse, or that holds an `@` no user was read before (a URL written wrong may
+// still hold a credential), is not shown at all.
+func RedactURL(base string) string {
+	u, err := url.Parse(base)
+	switch {
+	case err != nil:
+		return "(not shown: it does not parse)"
+	case u.User != nil:
+		u.User = url.User("redacted")
+	case strings.Contains(base, "@"):
+		return "(not shown: it may carry a credential)"
+	}
+	return u.String()
 }
 
 // BaseURLEnvs are the variables of Envs that hold a provider's base URL: no secret, unless the
@@ -190,7 +206,7 @@ func ModelHost(p string, e Endpoint) (string, error) {
 	base := BaseURL(p, e)
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("the %s base url %q is not a url with a host, and the agent's model is called there", p, base)
+		return "", fmt.Errorf("the %s base url %q is not a url with a host, and the agent's model is called there", p, RedactURL(base))
 	}
 	return u.Host, nil
 }
