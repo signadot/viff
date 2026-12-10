@@ -361,12 +361,18 @@ func TestTheConfigShapeIsChecked(t *testing.T) {
 		"script: {shellEnv: []}\n":                                                    "script.shellEnv: an empty list gives the shell nothing; leave it out for the default (PATH",
 		"script: {shellEnv: [PATH, GITHUB_TOKEN]}\n":                                  "script.shellEnv: GITHUB_TOKEN is a credential the runner acts with",
 		"agents: {claude: {shellEnv: [ANTHROPIC_API_KEY]}}\n":                         "agents.claude.shellEnv: ANTHROPIC_API_KEY is a credential",
+		"script: {shellEnv: [PATH, AWS_BEARER_TOKEN_BEDROCK]}\n":                      "script.shellEnv: AWS_BEARER_TOKEN_BEDROCK is a credential",
+		"script: {shellEnv: [PATH, PORTKEY_API_KEY]}\n":                               "script.shellEnv: PORTKEY_API_KEY is a credential",
 		"agents: {claude: {resultBudget: 4Ki}}\n":                                     "agents.claude.resultBudget: 4Ki is outside what a read is composed to",
 		"script: {resultBudget: lots}\n":                                              `script.resultBudget: "lots" is no size`,
 	} {
 		if _, _, err := Load(write(body)); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%q: %v, want %q", body, err, says)
 		}
+	}
+	// A provider's base URL, and the Bedrock project, are no secret: a shell may be given them.
+	if _, _, err := Load(write("script: {shellEnv: [PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_PROJECT]}\n")); err != nil {
+		t.Errorf("a shell given the base URLs: %v", err)
 	}
 	_, c, err := Load(write("script: {}\n"))
 	if err != nil {

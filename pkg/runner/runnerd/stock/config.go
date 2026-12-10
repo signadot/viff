@@ -34,6 +34,11 @@ import (
 // runner's own key rather than being refused.
 var annotations = map[string]string{"viff.portkey/virtual-key": "string"}
 
+// retiredAnnotations are the annotations the viff agent once acted on and now accepts and
+// ignores. Its offer holds them whatever the configuration lists (Describe), so a viff instance
+// older than the runner, still setting one, is not refused: neither has to ship first.
+var retiredAnnotations = map[string]string{"viff.portkey/virtual-key": "string"}
+
 // The environment variables the runner reads the systems' credentials from; each agent's are its
 // package's (viff.Envs, codex.EnvAPIKey, claude.EnvAPIKey). No configuration names one: a
 // variable is read where the configuration offers what needs it.
@@ -50,9 +55,16 @@ const (
 
 // credentials is every variable the runner reads a credential from, its own (the performed
 // systems', by the table) and its agents'. No `shellEnv` names one: what the runner acts with
-// stays in the runner, and no task's shell, nor its process, holds it.
-var credentials = append(append(performedEnvs(), viff.Envs...),
+// stays in the runner, and no task's shell, nor its process, holds it. The viff agent's are its
+// keys (viff.KeyEnvs), not the base URLs or the Bedrock project beside them, which are no
+// secret; and the Portkey ones it no longer reads, which an environment may still hold.
+var credentials = append(append(append(performedEnvs(), viff.KeyEnvs...), retiredCredentials...),
 	codex.EnvAPIKey, claude.EnvOAuthToken, claude.EnvAPIKey)
+
+// retiredCredentials are variables the viff agent once read a credential from. It reads them no
+// more, but a runner's environment may still hold them (a Secret not yet emptied), so no
+// `shellEnv` may name them either.
+var retiredCredentials = []string{"PORTKEY_API_KEY", "PORTKEY_VIRTUAL_KEY"}
 
 // A performed system is one the runner performs for its tasks over the channel, with a
 // credential of its own. THE TABLE BELOW IS EVERY ONE OF THEM, and what the runner says of a
@@ -473,6 +485,34 @@ func TokensFromEnv(c Config) Tokens {
 	return t
 }
 
+// envDefaults is a, the viff agent's section, with the provider and model a launch naming none
+// gets taken from the environment (viff.EnvProvider, viff.EnvModel) where the configuration
+// does not name that setting at all: the deployment's one setting, which viffd reads too. A
+// setting the configuration names, with values or a default, is the configuration's. A provider
+// that is none is said and not taken.
+func envDefaults(a Agent, getenv func(string) string) (Agent, []string) {
+	var said []string
+	for _, s := range []struct{ setting, env string }{{viff.SettingProvider, viff.EnvProvider}, {runner.SettingModel, viff.EnvModel}} {
+		v := getenv(s.env)
+		if _, named := a.Settings[s.setting]; named || v == "" {
+			continue
+		}
+		if s.setting == viff.SettingProvider {
+			if err := viff.CheckProvider(v); err != nil {
+				said = append(said, fmt.Sprintf("%s: %v; agents.%s has no default provider", s.env, err, AgentName))
+				continue
+			}
+		}
+		settings := maps.Clone(a.Settings)
+		if settings == nil {
+			settings = map[string]Setting{}
+		}
+		settings[s.setting] = Setting{Default: v}
+		a.Settings = settings
+	}
+	return a, said
+}
+
 // Held is the configuration the runner runs with in the environment it starts in (getenv): c,
 // with each system whose credential is not there (performed.own) left out of every doer's section, and the
 // viff agent left out where its model key is not set. The runner then does not perform the
@@ -483,6 +523,12 @@ func TokensFromEnv(c Config) Tokens {
 func (c Config) Held(getenv func(string) string) (Config, []string) {
 	var warnings []string
 	if a, ok := c.Agents[AgentName]; ok {
+		var said []string
+		a, said = envDefaults(a, getenv)
+		warnings = append(warnings, said...)
+		agents := maps.Clone(c.Agents)
+		agents[AgentName] = a
+		c.Agents = agents
 		held := viff.KeyFrom(getenv).Held()
 		switch def := a.Settings[viff.SettingProvider].Default; {
 		case len(held) == 0:
@@ -494,6 +540,8 @@ func (c Config) Held(getenv func(string) string) (Config, []string) {
 		case def != "" && !slices.Contains(held, def):
 			warnings = append(warnings, fmt.Sprintf("%s is not set: agents.%s.settings.%s.default is %s, so a launch that names no other provider fails",
 				viff.KeyEnv(def), AgentName, viff.SettingProvider, def))
+		case def == "" && len(held) > 1:
+			warnings = append(warnings, fmt.Sprintf("agents.%s: %s", AgentName, viff.NoDefaultProvider(held)))
 		}
 	}
 	for _, s := range performedSystems {

@@ -49,6 +49,25 @@ const (
 // Envs is every variable Key reads.
 var Envs = []string{EnvAnthropicKey, EnvAnthropicBaseURL, EnvOpenAIKey, EnvOpenAIBaseURL, EnvBedrockKey, EnvBedrockBaseURL, EnvBedrockProject}
 
+// EnvProvider and EnvModel are the provider and model a launch naming none gets, where the
+// runner's configuration names none (stock.Config.Held): the names viffd reads for its own
+// runner (`llm.provider`, `llm.model`), so one deployment setting serves both.
+const (
+	EnvProvider = "VIFF_LLM_PROVIDER"
+	EnvModel    = "VIFF_LLM_MODEL"
+)
+
+// NoDefaultProvider is what is said of a runner holding keys for several providers (held) and
+// naming no default among them: a launch that names none fails, and how to name one.
+func NoDefaultProvider(held []string) string {
+	return fmt.Sprintf("keys are held for each of %s and no default provider is named, so a launch that names none fails: "+
+		"set %s (`llm.provider` in viff's config for `viff up`; settings.%s.default in a runner's configuration)",
+		strings.Join(held, " and "), EnvProvider, SettingProvider)
+}
+
+// KeyEnvs are the variables of Envs that hold a secret: each provider's key.
+var KeyEnvs = []string{EnvAnthropicKey, EnvOpenAIKey, EnvBedrockKey}
+
 // Endpoint is one provider's credential: its key, and its base URL, "" for the provider's own
 // (BaseURL). Project is bedrock's alone: the Bedrock project its calls run in, "" for the
 // region's default.
@@ -119,8 +138,9 @@ func (c Creds) Provider(named string) (string, error) {
 	case 1:
 		return held[0], nil
 	}
-	return "", fmt.Errorf("this runner holds a key for each of %s and the launch names no %s: name one, "+
-		"or give the runner's viff agent a default (settings.%s.default)", strings.Join(held, " and "), SettingProvider, SettingProvider)
+	return "", fmt.Errorf("the launch names no %s and this runner holds a key for each of %s: name one, or give the viff agent a default: "+
+		"%s (`llm.provider` in viff's config for `viff up`; settings.%s.default in a runner's configuration)",
+		SettingProvider, strings.Join(held, " and "), EnvProvider, SettingProvider)
 }
 
 // CheckProvider refuses a name that is no provider.

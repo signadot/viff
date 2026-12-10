@@ -326,8 +326,8 @@ should be passed the Service name directly rather than discovering it.
 | `secretStore` | `aws-secretsmanager` | the `ClusterSecretStore` every entry below comes from |
 | `llmSecretKey` | `""` | entry for `viff-llm`; `""` emits no `ExternalSecret` |
 | `gitSecretKey` / `slackSecretKey` / `linearSecretKey` / `githubSecretKey` / `runnerSecretKey` / `codexSecretKey` / `claudeSecretKey` / `issuerSecretKey` / `runnerStoreKey` | `""` | the same, one per credential |
-| `llmProvider` | `""` | `VIFF_LLM_PROVIDER` for viffd: `anthropic`, `openai` or `bedrock`; `""` is the one provider `viff-llm` holds a key for |
-| `llmModel` | `""` | `VIFF_LLM_MODEL` for viffd; `""` leaves the provider's default |
+| `llmProvider` | `""` | `VIFF_LLM_PROVIDER` for viffd and `viff-runner`: `anthropic`, `openai` or `bedrock`; `""` is the one provider `viff-llm` holds a key for |
+| `llmModel` | `""` | `VIFF_LLM_MODEL` for viffd and `viff-runner`; `""` leaves the provider's default |
 | `systemCharter` | `""` | a charter, by path (relative to `deploy/`, or absolute), mounted into viffd and installed at start as the system (`VIFF_SYSTEM_CHARTER`); read at start, so a change takes a restart. The example a deployment copies under `deploy/` is [gate-ask](../docs/reference/examples/gate-ask/gate-ask.tony), with its Slack place filled in |
 | `authConfig` | `""` | viff's `auth` block, a file by path (relative to `deploy/`, or absolute), mounted into viffd as its config (`VIFF_CONFIG`): who verifies people, which iods are trusted for whose accounts, how the iods prove themselves ([Who a request is from](#who-a-request-is-from-authconfig-iodtokens-runnertokens)). eks: `auth/eks.tony` |
 | `iodTokens` | `false` | give the slack, github and git iods a ServiceAccount each and a projected token, so each proves it is the iod (eks and minikube: on) |
@@ -920,10 +920,13 @@ repositories. A tag in the existing one is a repository you do not have to creat
 credential you do not have to re-grant. It needs no `imagePullSecrets` of its own either way:
 it runs as the namespace's `default` ServiceAccount like everything else here.
 
-⚠️ **One thing it shares with viffd has to agree, and nothing checks that it does.** The
-`ConfigMap`'s `agents.viff.settings.provider.default` and `model.default` must be a provider
-`viff-llm` holds a key for and a model it serves — the same values as `llmProvider` and
-`llmModel`. A wrong one fails at the first spawn rather than at deploy.
+**Its provider and model are viffd's.** `llmProvider` and `llmModel` reach this runner too
+(`VIFF_LLM_PROVIDER`, `VIFF_LLM_MODEL`), as the viff agent's defaults, so one setting answers
+which model the deployment runs. A `runnerConfig` that sets `agents.viff.settings.provider` or
+`model` itself wins over them, and must then agree with them: nothing checks that it does, and a
+provider `viff-llm` holds no key for, or a model it does not serve, fails at the first spawn
+rather than at deploy. With keys for several providers and none named, the runner says so when it
+starts, and a launch naming no provider fails.
 
 **The codex runner** (`codex-runner`) is the same runner in an image with Codex pinned in it
 (`deploy/codex-runner`), offering the codex agent and no scripts (its config has no `script:`). Its key is the `viff-codex` Secret, from

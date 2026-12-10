@@ -58,17 +58,15 @@ data:
     agents:
       viff:
         # The model credentials are read from the runner's environment, by the names viffd
-        # uses too: ANTHROPIC_API_KEY and OPENAI_API_KEY, each with its optional *_BASE_URL
-        # (envFrom the viff-llm Secret, below). With neither key the runner starts with this agent
-        # closed, and says so. Each keyed provider's API is reachable from a task whatever its
-        # network, since the viff agent makes the call.
+        # uses too: ANTHROPIC_API_KEY, OPENAI_API_KEY and AWS_BEARER_TOKEN_BEDROCK, each with its
+        # optional base URL (envFrom the viff-llm Secret, below). With no key the runner starts
+        # with this agent closed, and says so. Each keyed provider's API is reachable from a task
+        # whatever its network, since the viff agent makes the call.
         shellEnv: [PATH, HOME, USER, LANG]
-        settings:
-          # The provider a launch naming none calls, needed where the Secret holds both keys,
-          # and a model that provider serves, the same ones viffd is given (a profile): one
-          # answer about which model this deployment runs.
-          provider: {default: anthropic}
-          model: {default: claude-sonnet-5}
+        # No provider or model here: the one key's provider, and its default model, unless the
+        # deployment names them (llmProvider, llmModel: VIFF_LLM_PROVIDER and VIFF_LLM_MODEL,
+        # set on viffd and this runner alike). A deployment's own config that sets
+        # `settings: {provider: {default: …}, model: {default: …}}` here wins over those.
         systems:
           git:
             ceiling:

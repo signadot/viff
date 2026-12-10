@@ -58,6 +58,20 @@ func TestAPortkeyVirtualKeyIsIgnored(t *testing.T) {
 	}
 }
 
+// THE VIFF AGENT'S OFFER HOLDS THE PORTKEY VIRTUAL KEY whatever the configuration lists, so a viff
+// instance older than the runner, still setting it, is not refused: neither ships first.
+func TestTheOfferTakesARetiredAnnotation(t *testing.T) {
+	for _, c := range []Config{viffAgent(nil, nil), viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "string"}}, nil)} {
+		d := c.Describe(nil)
+		if len(d.Offers) != 1 || d.Offers[0].Agent == nil || d.Offers[0].Agent.Annotations["viff.portkey/virtual-key"] != "string" {
+			t.Errorf("offers %+v, want the viff agent taking viff.portkey/virtual-key", d.Offers)
+		}
+	}
+	if d := (Config{Agents: map[string]Agent{"claude": {}}}).Describe(nil); d.Offers[0].Agent.Annotations != nil {
+		t.Errorf("claude's offer takes annotations: %v", d.Offers[0].Agent.Annotations)
+	}
+}
+
 // The agent is offered where `agents:` names it, and scripts where `script:` is: presence is the
 // switch.
 func TestDescribeOffersWhatTheConfigNames(t *testing.T) {

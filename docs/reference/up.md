@@ -442,7 +442,12 @@ server. Setting it for a `task run` *client* does nothing. The variables `VIFF_L
 `VIFF_LLM_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
 `AWS_BEARER_TOKEN_BEDROCK`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL` and `ANTHROPIC_BEDROCK_MANTLE_PROJECT`
 override the file (`bedrock` is Claude on Amazon Bedrock, with a Bedrock API key, in the Bedrock
-project `bedrock.project` names, or the region's default). With keys for several providers, `provider` says which one a launch naming none
+project `bedrock.project` names, or the region's default). A provider's key and base URL are
+overridden as a pair: a variable setting either replaces both, so a key in your shell, which
+Claude Code or codex may read too, is never sent to a gateway the file names, nor the file's key
+to a host the shell names. With keys for several providers and no `provider`, the local runner
+says so when it starts, and a launch naming no provider fails until `llm.provider` (or
+`VIFF_LLM_PROVIDER`) names one. With keys for several providers, `provider` says which one a launch naming none
 calls; with one, it is that one.
 
 The precedence for any value, from low to high, is

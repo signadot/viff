@@ -1,6 +1,7 @@
 package stock
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/signadot/tony-format/go-tony/ir"
@@ -26,6 +27,9 @@ func (c Config) Describe(networks []string) runner.Description {
 	d := runner.Description{Version: runner.DescriptionVersion}
 	for _, name := range c.agents() {
 		o := runner.Offer{Agent: &runner.AgentOffer{Name: name, Settings: c.settings(name)}, Systems: c.intercepted(name), Converse: true}
+		if name == AgentName {
+			o.Agent.Annotations = maps.Clone(retiredAnnotations)
+		}
 		for ann, a := range c.Agents[name].Annotations {
 			if o.Agent.Annotations == nil {
 				o.Agent.Annotations = map[string]string{}
@@ -111,7 +115,14 @@ func (c Config) withDefaults(l runner.Launch, agent string) runner.Launch {
 	}
 	out := l.AgentSettings()
 	out.Name = agent
-	out.Settings = fill(out.Settings, a.Settings, func(s Setting) string { return s.Default })
+	defaults := a.Settings
+	// The viff agent's configured model is its configured provider's: a launch naming another
+	// provider runs that provider's own default model, not one it may not serve.
+	if named, def := out.Settings[viff.SettingProvider], a.Settings[viff.SettingProvider].Default; agent == AgentName && named != "" && def != "" && named != def {
+		defaults = maps.Clone(defaults)
+		delete(defaults, runner.SettingModel)
+	}
+	out.Settings = fill(out.Settings, defaults, func(s Setting) string { return s.Default })
 	out.Annotations = fill(out.Annotations, a.Annotations, func(a Annotation) string { return a.Default })
 	l.Agent = &out
 	return l
