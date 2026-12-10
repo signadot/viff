@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // endpoint serves one canned answer per request, at status, and keeps what it was sent.
@@ -158,6 +159,80 @@ func TestAnthropicDropsCallsItDidNotEndToMake(t *testing.T) {
 	}})
 	if finish != "length" || len(msg.ToolCalls) != 0 || len(msg.blocks) != 1 || msg.Content != "writing" {
 		t.Errorf("%+v, %q", msg, finish)
+	}
+}
+
+// AN EMPTY TEXT BLOCK IS NOT KEPT, to be sent back in the next turn's request: Messages refuses
+// one there. The rest of the turn is kept as it came.
+func TestAnthropicDropsEmptyText(t *testing.T) {
+	msg, finish := fromAnthropic(anthropicResponse{StopReason: "tool_use", Content: []json.RawMessage{
+		json.RawMessage(`{"type":"text","text":""}`),
+		json.RawMessage(`{"type":"tool_use","id":"t","name":"list_dir","input":{}}`),
+	}})
+	if finish != "tool_calls" || len(msg.ToolCalls) != 1 || len(msg.blocks) != 1 || msg.Content != "" {
+		t.Fatalf("%+v, %q", msg, finish)
+	}
+	_, turns := toAnthropic([]chatMessage{{Role: "user", Content: "go"}, msg, {Role: "tool", ToolCallID: "t", Content: "ok"}})
+	if got := reencode(t, turns); strings.Contains(got, `"text":""`) {
+		t.Errorf("an empty text block is sent back: %s", got)
+	}
+}
+
+// A TOOL'S SCHEMA REACHES MESSAGES AS A SCHEMA: a `required` listing nothing (a tool whose
+// arguments are all optional builds it nil) is left out rather than sent as null, and a nil
+// `properties` is an empty object. The tool's own parameters are not changed.
+func TestAnthropicToolSchemasAreSchemas(t *testing.T) {
+	params := map[string]any{"type": "object", "properties": map[string]any{"repo": map[string]any{"type": "string"}}, "required": []string(nil)}
+	for _, p := range []map[string]any{
+		params,
+		{"type": "object", "properties": map[string]any(nil), "required": nil},
+		{"type": "object", "properties": map[string]any{}, "required": []any{}},
+	} {
+		got := reencode(t, inputSchema(p))
+		if strings.Contains(got, "required") || strings.Contains(got, "null") {
+			t.Errorf("%v: sent as %s", p, got)
+		}
+	}
+	if got := reencode(t, inputSchema(map[string]any{"type": "object", "properties": map[string]any{}, "required": []string{"path"}})); !strings.Contains(got, `"required":["path"]`) {
+		t.Errorf("a required list is dropped: %s", got)
+	}
+	if _, kept := params["required"]; !kept {
+		t.Error("the tool's own parameters were changed")
+	}
+
+	e := &endpoint{status: 200, answers: []string{`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`}}
+	c, err := clientFor(ProviderAnthropic, Endpoint{APIKey: "ak", BaseURL: serveEndpoint(t, e)}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var td toolDef
+	td.Function.Name, td.Function.Parameters = "push", params
+	if _, _, err := c.complete(context.Background(), []chatMessage{{Role: "user", Content: "go"}}, []toolDef{td}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.field(t, 0, "tools"); strings.Contains(got, "null") {
+		t.Errorf("tools sent as %s", got)
+	}
+}
+
+// A Messages call (anthropic, bedrock) has longer than a Chat Completions one: it answers only
+// once a turn of up to anthropicMaxTokens is written.
+func TestAMessagesCallHasTimeForALongTurn(t *testing.T) {
+	for provider, want := range map[string]time.Duration{ProviderAnthropic: messagesCallTimeout, ProviderBedrock: messagesCallTimeout, ProviderOpenAI: modelCallTimeout} {
+		c, err := clientFor(provider, Endpoint{APIKey: "k"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got time.Duration
+		switch c := c.(type) {
+		case *anthropicClient:
+			got = c.http.Timeout
+		case *openaiClient:
+			got = c.http.Timeout
+		}
+		if got != want {
+			t.Errorf("%s: a call has %s, want %s", provider, got, want)
+		}
 	}
 }
 

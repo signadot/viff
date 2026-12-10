@@ -110,6 +110,9 @@ func clientFor(provider string, e Endpoint, model string) (completer, error) {
 	base := BaseURL(provider, e)
 	model = cmp.Or(model, DefaultModel(provider))
 	hc := &http.Client{Timeout: modelCallTimeout}
+	if provider != ProviderOpenAI {
+		hc.Timeout = messagesCallTimeout
+	}
 	switch provider {
 	case ProviderAnthropic:
 		return &anthropicClient{url: MessagesURL(base), model: model, http: hc, auth: keyed(e.APIKey)}, nil
@@ -125,6 +128,13 @@ func clientFor(provider string, e Endpoint, model string) (completer, error) {
 // work, on one slow response. Without streaming there is no way to tell slow from stuck, so the
 // number errs toward slow and the retry below covers stuck.
 const modelCallTimeout = 5 * time.Minute
+
+// messagesCallTimeout is modelCallTimeout for a Messages call (anthropic, bedrock), which is
+// asked for up to anthropicMaxTokens and answers only when the whole turn is written: a turn near
+// that cap, a large file written in one call, takes minutes at a model's pace (16,000 tokens at
+// 30 a second is nine), and one cut off by the timeout would be asked again for the same turn and
+// cut off again. A call past modelTotalBudget is not retried.
+const messagesCallTimeout = 10 * time.Minute
 
 // transient marks a failure worth trying again: the request did not reach a decision, or the far
 // side said "not now". The distinction is the whole of the retry policy — a bad key, a malformed

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 )
@@ -90,7 +91,7 @@ func (c *anthropicClient) complete(ctx context.Context, msgs []chatMessage, tool
 	body := anthropicRequest{Model: c.model, MaxTokens: anthropicMaxTokens, System: system, Messages: messages}
 	for _, td := range tools {
 		body.Tools = append(body.Tools, anthropicTool{
-			Name: td.Function.Name, Description: td.Function.Description, InputSchema: td.Function.Parameters,
+			Name: td.Function.Name, Description: td.Function.Description, InputSchema: inputSchema(td.Function.Parameters),
 		})
 	}
 	if len(body.Tools) > 0 {
@@ -209,9 +210,12 @@ func fromAnthropic(r anthropicResponse) (chatMessage, string) {
 		}
 		switch b.Type {
 		case "text":
-			if b.Text != "" {
-				text = append(text, b.Text)
+			// An empty text block is no part of the answer, and Messages refuses one sent back
+			// in the next turn's request.
+			if b.Text == "" {
+				continue
 			}
+			text = append(text, b.Text)
 		case "tool_use":
 			if !using {
 				continue
@@ -236,4 +240,30 @@ func fromAnthropic(r anthropicResponse) (chatMessage, string) {
 		return msg, "stop"
 	}
 	return msg, r.StopReason
+}
+
+// inputSchema is a tool's parameters as Messages takes them, a JSON Schema checked as one: a
+// `required` that lists nothing is left out rather than sent as null, which a schema refuses
+// (a tool whose arguments are all optional builds it nil), and a nil `properties` is an empty
+// object. The rest is as given; params is not changed.
+func inputSchema(params map[string]any) map[string]any {
+	out := maps.Clone(params)
+	switch r := out["required"].(type) {
+	case nil:
+		delete(out, "required")
+	case []string:
+		if len(r) == 0 {
+			delete(out, "required")
+		}
+	case []any:
+		if len(r) == 0 {
+			delete(out, "required")
+		}
+	}
+	if p, ok := out["properties"]; ok {
+		if m, isMap := p.(map[string]any); p == nil || (isMap && m == nil) {
+			out["properties"] = map[string]any{}
+		}
+	}
+	return out
 }
