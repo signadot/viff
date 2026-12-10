@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -294,7 +295,16 @@ func dispatch(cmd *cli.Command, cc *cli.Context, args []string) (bool, error) {
 	if sub == nil {
 		return false, nil
 	}
-	return true, sub.Run(cc, args[1:])
+	err := sub.Run(cc, args[1:])
+	if errors.Is(err, cli.ErrUsage) {
+		// The usage shown is the verb's, with its own options. Returned as it came, the error
+		// reaches the library at the collection, which prints the collection's usage: `task run
+		// -h` listed what `task` takes and nothing `run` does. So it is shown here, and what
+		// goes up is the exit code alone, which prints nothing further.
+		sub.Usage(cc, err)
+		return true, cli.ExitCodeErr(1)
+	}
+	return true, err
 }
 
 // noArgs refuses a positional the collection cannot dispatch, and names what it could have
