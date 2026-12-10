@@ -566,7 +566,8 @@ type LLMConfig struct {
 	Bedrock LLMEndpoint `tony:"field=bedrock,omitzero"`
 }
 
-// LLMEndpoint is one provider's key, and its base URL where it is not the provider's own.
+// LLMEndpoint is one provider's key, and its base URL where it is not the provider's own. The
+// environment sets the key and the base URL as a pair: either variable set replaces both.
 // Project is bedrock's alone: the Bedrock project its calls run in, empty for the region's
 // default.
 //
@@ -807,12 +808,9 @@ func (c *Config) applyEnv() error {
 	}
 	c.LLM.Provider = envOr("VIFF_LLM_PROVIDER", c.LLM.Provider)
 	c.LLM.Model = envOr("VIFF_LLM_MODEL", c.LLM.Model)
-	c.LLM.Anthropic.APIKey = envOr("ANTHROPIC_API_KEY", c.LLM.Anthropic.APIKey)
-	c.LLM.Anthropic.BaseURL = envOr("ANTHROPIC_BASE_URL", c.LLM.Anthropic.BaseURL)
-	c.LLM.OpenAI.APIKey = envOr("OPENAI_API_KEY", c.LLM.OpenAI.APIKey)
-	c.LLM.OpenAI.BaseURL = envOr("OPENAI_BASE_URL", c.LLM.OpenAI.BaseURL)
-	c.LLM.Bedrock.APIKey = envOr("AWS_BEARER_TOKEN_BEDROCK", c.LLM.Bedrock.APIKey)
-	c.LLM.Bedrock.BaseURL = envOr("ANTHROPIC_BEDROCK_MANTLE_BASE_URL", c.LLM.Bedrock.BaseURL)
+	c.LLM.Anthropic = envEndpoint(c.LLM.Anthropic, "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL")
+	c.LLM.OpenAI = envEndpoint(c.LLM.OpenAI, "OPENAI_API_KEY", "OPENAI_BASE_URL")
+	c.LLM.Bedrock = envEndpoint(c.LLM.Bedrock, "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL")
 	c.LLM.Bedrock.Project = envOr("ANTHROPIC_BEDROCK_MANTLE_PROJECT", c.LLM.Bedrock.Project)
 
 	var errs []error
@@ -836,6 +834,20 @@ func (c *Config) applyEnv() error {
 		*e.dst = &f
 	}
 	return errors.Join(errs...)
+}
+
+// envEndpoint is e, a provider's endpoint from the files, with the environment's key and base URL
+// (keyEnv, urlEnv) where it sets either: the two as a pair, the one it does not set empty. Never
+// the files' key with the environment's base URL, or the other way round: these are the names
+// other tools read too (Claude Code, codex), so a shell's key would otherwise be sent to a gateway
+// a file names, or a file's key to a host the shell names, a pairing nobody made.
+func envEndpoint(e LLMEndpoint, keyEnv, urlEnv string) LLMEndpoint {
+	key, url := os.Getenv(keyEnv), os.Getenv(urlEnv)
+	if key == "" && url == "" {
+		return e
+	}
+	e.APIKey, e.BaseURL = key, url
+	return e
 }
 
 func envOr(k, def string) string {

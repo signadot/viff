@@ -353,6 +353,34 @@ func TestBedrockIsConfiguredByItsKey(t *testing.T) {
 	}
 }
 
+// A PROVIDER'S KEY AND BASE URL ARE A PAIR: the environment, setting either, replaces both. A key
+// in the shell (one Claude Code reads too) is never sent to a gateway a file names, nor a file's
+// key to a host the shell names.
+func TestTheEnvironmentSetsAKeyAndItsBaseURLTogether(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { anthropic: { apiKey: gw-key, baseURL: "https://gateway.internal" }, openai: { apiKey: file-key } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (LLMEndpoint{APIKey: "gw-key", BaseURL: "https://gateway.internal"}); c.LLM.Anthropic != want {
+		t.Errorf("no variables: %+v, want the file's", c.LLM.Anthropic)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "sk-shell")
+	t.Setenv("OPENAI_BASE_URL", "https://elsewhere.example")
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if want := (LLMEndpoint{APIKey: "sk-shell"}); c.LLM.Anthropic != want {
+		t.Errorf("the shell's key: %+v, want it at the provider's own API, not the file's gateway", c.LLM.Anthropic)
+	}
+	if want := (LLMEndpoint{BaseURL: "https://elsewhere.example"}); c.LLM.OpenAI != want {
+		t.Errorf("the shell's base URL: %+v, want it with no key of the file's", c.LLM.OpenAI)
+	}
+}
+
 // The auth block names the identity providers people arrive from, and is refused at load where it
 // names one that could not be used.
 func TestAuthPrincipalIsReadAndChecked(t *testing.T) {
