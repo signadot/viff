@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Anthropic's Messages API, the anthropic provider's wire. Like llm.go's, the JSON here is
@@ -85,6 +86,9 @@ type anthropicResponse struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
+
+// callTimeout is how long one call may run (llmDriver.retryBudget).
+func (c *anthropicClient) callTimeout() time.Duration { return c.http.Timeout }
 
 func (c *anthropicClient) complete(ctx context.Context, msgs []chatMessage, tools []toolDef) (chatMessage, string, error) {
 	system, messages := toAnthropic(msgs)

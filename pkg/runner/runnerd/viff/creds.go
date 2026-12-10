@@ -65,6 +65,10 @@ func NoDefaultProvider(held []string) string {
 		strings.Join(held, " and "), EnvProvider, SettingProvider)
 }
 
+// BaseURLEnvs are the variables of Envs that hold a provider's base URL: no secret, unless the
+// URL carries one.
+var BaseURLEnvs = []string{EnvAnthropicBaseURL, EnvOpenAIBaseURL, EnvBedrockBaseURL}
+
 // KeyEnvs are the variables of Envs that hold a secret: each provider's key.
 var KeyEnvs = []string{EnvAnthropicKey, EnvOpenAIKey, EnvBedrockKey}
 

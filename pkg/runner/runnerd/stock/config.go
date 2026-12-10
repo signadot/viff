@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -486,31 +487,43 @@ func TokensFromEnv(c Config) Tokens {
 }
 
 // envDefaults is a, the viff agent's section, with the provider and model a launch naming none
-// gets taken from the environment (viff.EnvProvider, viff.EnvModel) where the configuration
-// does not name that setting at all: the deployment's one setting, which viffd reads too. A
-// setting the configuration names, with values or a default, is the configuration's. A provider
-// that is none is said and not taken.
+// gets taken from the environment (viff.EnvProvider, viff.EnvModel): the deployment's one
+// setting, which viffd reads too. THE TWO ARE A PAIR, since a model is one provider's: they are
+// taken only where the configuration names neither setting, with values or a default, and
+// together. Where it names either, both are the configuration's, and the environment's, where
+// they differ, are said and not taken: never its model beside a provider the configuration chose, which may not serve
+// it. A provider that is none is said, and neither is taken.
 func envDefaults(a Agent, getenv func(string) string) (Agent, []string) {
-	var said []string
-	for _, s := range []struct{ setting, env string }{{viff.SettingProvider, viff.EnvProvider}, {runner.SettingModel, viff.EnvModel}} {
-		v := getenv(s.env)
-		if _, named := a.Settings[s.setting]; named || v == "" {
-			continue
-		}
-		if s.setting == viff.SettingProvider {
-			if err := viff.CheckProvider(v); err != nil {
-				said = append(said, fmt.Sprintf("%s: %v; agents.%s has no default provider", s.env, err, AgentName))
-				continue
-			}
-		}
-		settings := maps.Clone(a.Settings)
-		if settings == nil {
-			settings = map[string]Setting{}
-		}
-		settings[s.setting] = Setting{Default: v}
-		a.Settings = settings
+	provider, model := getenv(viff.EnvProvider), getenv(viff.EnvModel)
+	if provider == "" && model == "" {
+		return a, nil
 	}
-	return a, said
+	set := strings.Join(slices.DeleteFunc([]string{viff.EnvProvider, viff.EnvModel}, func(name string) bool { return getenv(name) == "" }), " and ")
+	_, namesProvider := a.Settings[viff.SettingProvider]
+	_, namesModel := a.Settings[runner.SettingModel]
+	if namesProvider || namesModel {
+		// Nothing to say where they agree with the configuration, as `viff up`'s local runner's
+		// do: its configuration is written from the same two variables.
+		if (provider == "" || provider == a.Settings[viff.SettingProvider].Default) && (model == "" || model == a.Settings[runner.SettingModel].Default) {
+			return a, nil
+		}
+		return a, []string{fmt.Sprintf("%s: not taken, since agents.%s.settings names its own provider or model, and the two are set together: "+
+			"the configuration's are used", set, AgentName)}
+	}
+	if provider != "" {
+		if err := viff.CheckProvider(provider); err != nil {
+			return a, []string{fmt.Sprintf("%s: %v; %s is not taken, and agents.%s has no default provider or model", viff.EnvProvider, err, set, AgentName)}
+		}
+	}
+	settings := map[string]Setting{}
+	if provider != "" {
+		settings[viff.SettingProvider] = Setting{Default: provider}
+	}
+	if model != "" {
+		settings[runner.SettingModel] = Setting{Default: model}
+	}
+	a.Settings = settings
+	return a, nil
 }
 
 // Held is the configuration the runner runs with in the environment it starts in (getenv): c,
@@ -703,6 +716,20 @@ func (c Config) claudeProgram() string {
 func (c Config) CheckStart(getenv func(string) string, lookPath func(string) (string, error)) (warnings []string, err error) {
 	if c.Repos != nil && getenv(EnvGitHubToken) == "" {
 		warnings = append(warnings, EnvGitHubToken+" is not set: a fetch or a push over the network is refused where it reaches for it")
+	}
+	// A provider's base URL is no secret, so a shell may be given it (credentials), unless the
+	// URL itself carries a credential: a user or a password. That one stays in the runner.
+	for _, doer := range c.doers() {
+		for _, name := range c.shellEnv(doer) {
+			if !slices.Contains(viff.BaseURLEnvs, name) || getenv(name) == "" {
+				continue
+			}
+			if u, err := url.Parse(getenv(name)); err != nil || u.User != nil {
+				return nil, fmt.Errorf("%s.shellEnv: %s holds a URL with a user or password in it (or none that parses), "+
+					"a credential the runner acts with, and no task's shell holds one: take it out of shellEnv, or the credential out of the URL",
+					sectionOf(doer), name)
+			}
+		}
 	}
 	if len(c.Agents) == 0 && c.Script == nil {
 		return nil, fmt.Errorf("the runner offers nothing it can run: agents.%s is closed, neither %s nor %s being set, and nothing else is offered",

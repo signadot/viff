@@ -26,9 +26,8 @@ import (
 //   - any runner, where a `then` runs on the task's: a rule fires long after the task, and
 //     wherever its spawn says it runs.
 //
-// The autonomy is held to the task's as it stands at the install, and the credential is the
-// task's, named as the task's spawn named it, where the spawn spends one: a script may name none
-// (spendsWithin).
+// The autonomy is held to the task's as it stands at the install, and a spawn's agent names no
+// model provider but the one the task's own named, or none (spendsWithin).
 //
 // AT THE INSTALL, AND AT A CHECK, every spawn as the charter writes it: an attribute still to be
 // bound is within where some value of it could be (systems.Environment.WithinAsWritten). The rule
@@ -41,11 +40,13 @@ import (
 // A rule the task's owner installs over the task's is theirs, and held by nothing the task was.
 
 // taskCharter is what a charter a task installs is held within: the task's launch less
-// `viff.charter-install` (launched.handsOn), and the autonomy it runs under now.
+// `viff.charter-install` (launched.handsOn), the autonomy it runs under now, and the model
+// provider its agent named (spendsWithin).
 type taskCharter struct {
 	task        string
 	environment systems.Environment
 	autonomy    task.Autonomy
+	provider    string
 }
 
 // taskCharterOf is the hold on a charter the request installs or checks: nil for a request no
@@ -69,6 +70,7 @@ func (s *Server) taskCharterFor(id string) (*taskCharter, error) {
 		task:        id,
 		environment: ht.launched.handsOn(),
 		autonomy:    ht.autonomy,
+		provider:    ht.launched.provider,
 	}, nil
 }
 
@@ -82,7 +84,8 @@ func (l *launched) handsOn() systems.Environment {
 
 // holds is why a rule would launch beyond the task installing it, or nil: each spawn's
 // environment, as written, within the task's less charter-install, its autonomy no looser than
-// the task's. Nil for a request that is no task's.
+// the task's, and its agent naming no model provider but the task's. Nil for a request that is
+// no task's.
 func (h *taskCharter) holds(t rules.Trigger) error {
 	if h == nil {
 		return nil
@@ -101,6 +104,10 @@ func (h *taskCharter) holds(t rules.Trigger) error {
 		if aerr := spec.Autonomy.Within(h.autonomy, spec.Environment); aerr != nil {
 			err = fmt.Errorf("%s.autonomy%w — a charter task %s installs launches under autonomy no "+
 				"looser than the task's", at, aerr, h.task)
+			return
+		}
+		if why := spendsWithin(*spec, h.provider); why != "" {
+			err = fmt.Errorf("%s%s (task %s)", at, why, h.task)
 		}
 	})
 	return err

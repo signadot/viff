@@ -133,7 +133,8 @@ const modelCallTimeout = 5 * time.Minute
 // asked for up to anthropicMaxTokens and answers only when the whole turn is written: a turn near
 // that cap, a large file written in one call, takes minutes at a model's pace (16,000 tokens at
 // 30 a second is nine), and one cut off by the timeout would be asked again for the same turn and
-// cut off again. A call past modelTotalBudget is not retried.
+// cut off again. The retried sequence's budget is longer by as much (retryBudget), so one call
+// that stalls to this timeout is still asked again, as one on Chat Completions is.
 const messagesCallTimeout = 10 * time.Minute
 
 // transient marks a failure worth trying again: the request did not reach a decision, or the far
@@ -262,6 +263,20 @@ var (
 	modelTotalBudget = 8 * time.Minute
 )
 
+// retryBudget is modelTotalBudget for this driver's client: longer by as much as one call of
+// the client's may run past modelCallTimeout (a Messages client's, messagesCallTimeout). The
+// budget is sized so that one call stalled to its timeout is asked again, and a timeout longer
+// than the budget would end the task on the first stall, unretried.
+func (d *llmDriver) retryBudget() time.Duration {
+	budget := modelTotalBudget
+	if c, ok := d.client.(interface{ callTimeout() time.Duration }); ok {
+		if extra := c.callTimeout() - modelCallTimeout; extra > 0 {
+			budget += extra
+		}
+	}
+	return budget
+}
+
 // completeWithRetry is the model call, repeated when the failure says nothing about the request.
 //
 // It exists because one slow response used to be terminal for the whole task. Forty-three
@@ -288,7 +303,7 @@ func (d *llmDriver) completeWithRetry(ctx context.Context) (chatMessage, string,
 		}
 		// A wait the budget cannot cover is not begun: the sequence would end in it anyway.
 		wait := modelWait(attempt, t.after)
-		if spent := time.Since(started); spent+wait > modelTotalBudget {
+		if spent := time.Since(started); spent+wait > d.retryBudget() {
 			last = fmt.Errorf("%w (giving up after %s of retrying, with the next attempt %s away: "+
 				"this is not a hiccup)", err, spent.Round(time.Second), wait.Round(time.Second))
 			break

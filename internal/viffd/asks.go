@@ -658,7 +658,7 @@ func (s *Server) runThen(id string, ref entity.Ref, asker string, spec launch.Sp
 		answerers = []string{task.PrincipalAnswerer}
 	}
 	l.Provenance.Subject = ref.String()
-	h := s.launch(store, id, hostedTask{subject: ref.String(), principal: asker, answerers: answerers, autonomy: l.Autonomy, launched: &launched{spec.Environment, place.name}}, place, l, mirror.Meta{
+	h := s.launch(store, id, hostedTask{subject: ref.String(), principal: asker, answerers: answerers, autonomy: l.Autonomy, launched: &launched{spec.Environment, place.name, providerOf(spec.Agent)}}, place, l, mirror.Meta{
 		Subject: ref.String(), Prompt: l.Prompt,
 		Agent: recordAgent(l.Agent), Script: l.Script != "", Autonomy: l.Autonomy, ActsFor: actsFor, Answerers: answerers,
 		Environment: &spec.Environment, Lease: l.Lease,

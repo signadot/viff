@@ -37,8 +37,10 @@ func TestSeveralKeysAndNoDefaultProviderIsSaid(t *testing.T) {
 }
 
 // THE DEPLOYMENT'S PROVIDER AND MODEL (VIFF_LLM_PROVIDER, VIFF_LLM_MODEL), the ones viffd reads,
-// are the viff agent's defaults where the runner's configuration names neither setting. One the
-// configuration names is the configuration's, and a provider that is none is said and not taken.
+// are the viff agent's defaults where the runner's configuration names neither setting. THEY ARE
+// A PAIR: where the configuration names either, both are the configuration's, and the
+// environment's are said and not taken, never its model beside the configuration's provider. A
+// provider that is none is said, and neither is taken.
 func TestTheEnvironmentNamesTheDefaults(t *testing.T) {
 	env := map[string]string{viff.EnvBedrockKey: "b", viff.EnvProvider: "bedrock", viff.EnvModel: "anthropic.claude-sonnet-5"}
 	got, said := viffAgent(nil, nil).Held(getenvOf(env))
@@ -49,19 +51,40 @@ func TestTheEnvironmentNamesTheDefaults(t *testing.T) {
 	if d := got.Describe(nil); !d.Offers[0].Agent.Settings[viff.SettingProvider].Default {
 		t.Errorf("the offer's provider is %+v, want it defaulted", d.Offers[0].Agent.Settings[viff.SettingProvider])
 	}
-
-	configured := viffAgent(nil, map[string]Setting{viff.SettingProvider: {Values: []string{"bedrock", "openai"}}, runner.SettingModel: {Default: "m"}})
-	got, _ = configured.Held(getenvOf(env))
-	if s := got.Agents[AgentName].Settings; s[viff.SettingProvider].Default != "" || s[runner.SettingModel].Default != "m" {
-		t.Errorf("settings %+v: want the configuration's, the environment's left", s)
-	}
-	if configured.Agents[AgentName].Settings[viff.SettingProvider].Default != "" {
-		t.Error("Held changed the configuration it was given")
+	// The model alone is taken too: it is then the one keyed provider's (modelsProvider).
+	got, said = viffAgent(nil, nil).Held(getenvOf(map[string]string{viff.EnvBedrockKey: "b", viff.EnvModel: "m"}))
+	if s := got.Agents[AgentName].Settings; len(said) != 0 || s[runner.SettingModel].Default != "m" || s[viff.SettingProvider].Default != "" {
+		t.Errorf("the model alone: settings %+v, said %q", s, said)
 	}
 
-	got, said = viffAgent(nil, nil).Held(getenvOf(map[string]string{viff.EnvBedrockKey: "b", viff.EnvProvider: "gemini"}))
-	if _, set := got.Agents[AgentName].Settings[viff.SettingProvider]; set || len(said) != 1 || !strings.Contains(said[0], `"gemini" is not one`) {
-		t.Errorf("a provider that is none: settings %+v, said %q", got.Agents[AgentName].Settings, said)
+	for name, settings := range map[string]map[string]Setting{
+		"both named":            {viff.SettingProvider: {Values: []string{"bedrock", "openai"}}, runner.SettingModel: {Default: "m"}},
+		"the provider named":    {viff.SettingProvider: {Default: "openai"}},
+		"the model named":       {runner.SettingModel: {Default: "m"}},
+		"values and no default": {viff.SettingProvider: {Values: []string{"bedrock"}}},
+	} {
+		configured := viffAgent(nil, settings)
+		got, said := configured.Held(getenvOf(env))
+		s := got.Agents[AgentName].Settings
+		if len(s) != len(settings) || s[viff.SettingProvider].Default != settings[viff.SettingProvider].Default || s[runner.SettingModel].Default != settings[runner.SettingModel].Default {
+			t.Errorf("%s: settings %+v, want the configuration's alone %+v", name, s, settings)
+		}
+		// Said first; a configured provider with no key is its own notice, after.
+		if len(said) == 0 || !strings.Contains(said[0], viff.EnvProvider) || !strings.Contains(said[0], viff.EnvModel) || !strings.Contains(said[0], "not taken") {
+			t.Errorf("%s: said %q, want the environment's said and not taken", name, said)
+		}
+	}
+
+	// Where the environment's agree with the configuration's, as `viff up`'s local runner's do,
+	// there is nothing to say.
+	same := viffAgent(nil, map[string]Setting{viff.SettingProvider: {Default: "bedrock"}, runner.SettingModel: {Default: "anthropic.claude-sonnet-5"}})
+	if _, said := same.Held(getenvOf(env)); len(said) != 0 {
+		t.Errorf("the environment's agree with the configuration's: said %q", said)
+	}
+
+	got, said = viffAgent(nil, nil).Held(getenvOf(map[string]string{viff.EnvBedrockKey: "b", viff.EnvProvider: "gemini", viff.EnvModel: "m"}))
+	if s := got.Agents[AgentName].Settings; len(s) != 0 || len(said) != 1 || !strings.Contains(said[0], `"gemini" is not one`) {
+		t.Errorf("a provider that is none: settings %+v, said %q, want neither taken", s, said)
 	}
 }
 
@@ -94,5 +117,31 @@ func TestTheConfiguredModelIsOneProviders(t *testing.T) {
 	}
 	if got := model(c, "", "anthropic", "openai"); got != "gpt-6" {
 		t.Errorf("a launch naming no provider: model %q, want the configured one (the launch then fails on the provider)", got)
+	}
+}
+
+// A BASE URL THAT CARRIES A CREDENTIAL IS NOT A SHELL'S: a provider's base URL may be named in a
+// shellEnv, being no secret, but not one whose value holds a user or a password. The runner then
+// does not start, and says which.
+func TestABaseURLWithACredentialIsNoShells(t *testing.T) {
+	found := func(string) (string, error) { return "/bin/true", nil }
+	c := Config{Script: &Script{ShellEnv: []string{"PATH", viff.EnvOpenAIBaseURL}}}
+	for value, refused := range map[string]bool{
+		"":                              false,
+		"https://gateway.example/v1":    false,
+		"https://user:tok@gateway/v1":   true,
+		"https://tok@gateway.example/v": true,
+	} {
+		_, err := c.CheckStart(getenvOf(map[string]string{viff.EnvOpenAIBaseURL: value}), found)
+		if (err != nil) != refused {
+			t.Errorf("%q: %v, want refused %v", value, err, refused)
+		} else if err != nil && (!strings.Contains(err.Error(), "script.shellEnv: "+viff.EnvOpenAIBaseURL) || strings.Contains(err.Error(), "tok")) {
+			t.Errorf("%q: the refusal is %v, want it to name the variable and not the credential", value, err)
+		}
+	}
+	// One no shell is given is the runner's alone, whatever it holds.
+	alone := Config{Script: &Script{ShellEnv: []string{"PATH"}}}
+	if _, err := alone.CheckStart(getenvOf(map[string]string{viff.EnvOpenAIBaseURL: "https://user:tok@gateway/v1"}), found); err != nil {
+		t.Errorf("a base URL no shell is given: %v", err)
 	}
 }

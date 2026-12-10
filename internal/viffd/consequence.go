@@ -148,7 +148,7 @@ func (s *Server) boundOf(id string) *taskBound {
 // environment within what the task hands on (systems.Environment.Within, launched.handsOn), so
 // what follows a task's ask installs no charter, as what a task's charter spawns does not
 // (chartertask.go); its autonomy no looser
-// (task.Autonomy.Within), and naming the task's credential where it spends one (spendsWithin).
+// (task.Autonomy.Within), and its agent naming no model provider but the task's (spendsWithin).
 // That it runs on the task's runner is the routing's to hold (route, with on).
 func (b *taskBound) holds(spec launch.Spec) error {
 	if b.launched == nil {
@@ -161,6 +161,9 @@ func (b *taskBound) holds(spec launch.Spec) error {
 	}
 	if err := spec.Autonomy.Within(b.autonomy, spec.Environment); err != nil {
 		return fmt.Errorf(".autonomy%w", err)
+	}
+	if why := spendsWithin(spec, b.launched.provider); why != "" {
+		return errors.New(why)
 	}
 	return nil
 }

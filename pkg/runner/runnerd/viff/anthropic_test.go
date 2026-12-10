@@ -256,6 +256,15 @@ func TestAMessagesCallHasTimeForALongTurn(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: a call has %s, want %s", provider, got, want)
 		}
+		// ONE CALL STALLED TO ITS TIMEOUT IS STILL ASKED AGAIN: the retried sequence's budget
+		// covers the timeout and the wait before the next attempt, on every provider.
+		d := &llmDriver{client: c}
+		if budget := d.retryBudget(); budget < want+modelWait(0, 0) {
+			t.Errorf("%s: the retry budget is %s, under one call's %s and the wait after it: a stalled call would not be retried", provider, budget, want)
+		}
+		if provider == ProviderOpenAI && d.retryBudget() != modelTotalBudget {
+			t.Errorf("openai: the retry budget is %s, want %s unchanged", d.retryBudget(), modelTotalBudget)
+		}
 	}
 }
 

@@ -925,8 +925,14 @@ it runs as the namespace's `default` ServiceAccount like everything else here.
 which model the deployment runs. A `runnerConfig` that sets `agents.viff.settings.provider` or
 `model` itself wins over them, and must then agree with them: nothing checks that it does, and a
 provider `viff-llm` holds no key for, or a model it does not serve, fails at the first spawn
-rather than at deploy. With keys for several providers and none named, the runner says so when it
-starts, and a launch naming no provider fails.
+rather than at deploy. The two go together: a `runnerConfig` naming either setting takes neither
+`llmProvider` nor `llmModel`, and the runner says so when it starts.
+
+⚠️ **Upgrading with keys for several providers: set `llmProvider` first.** This runner's stock
+config once defaulted the provider to `anthropic`. It names none now, so with one key in `viff-llm`
+nothing changes, but with several (say `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`) and no
+`llmProvider`, the runner says so when it starts and every launch naming no provider fails. Set
+`llmProvider` (`anthropic` keeps what such a deployment ran on) before rolling the runner.
 
 **The codex runner** (`codex-runner`) is the same runner in an image with Codex pinned in it
 (`deploy/codex-runner`), offering the codex agent and no scripts (its config has no `script:`). Its key is the `viff-codex` Secret, from

@@ -425,11 +425,39 @@ type hostedTask struct {
 	serial uint64
 }
 
-// launched is what a task's launch reached: its environment and the runner it went to. The
-// task's record carries the same (mirror.Meta).
+// launched is what a task's launch reached: its environment, the runner it went to, and the
+// model provider its agent named. The task's record carries the same (mirror.Meta).
 type launched struct {
 	environment systems.Environment
 	runner      string // the registration's ref (runnerEntityRef), "" for this viff instance's own runtime
+	provider    string // the `provider` its agent named (providerOf), "" for none: its runner's default
+}
+
+// settingProvider is the agent setting that names the model provider a task's agent calls (the
+// viff agent's, viff.SettingProvider): whose key the task spends.
+const settingProvider = "provider"
+
+// providerOf is the model provider a's settings name, "" for none.
+func providerOf(a *runner.Agent) string {
+	if a == nil {
+		return ""
+	}
+	return a.Settings[settingProvider]
+}
+
+// spendsWithin is why a spawn would spend beyond the task whose launch named provider, or "":
+// it names no provider, and so runs on its runner's default, or the one the task's own agent
+// named. A provider is whose key a run spends, so a task hands what follows it, and what its
+// charters spawn, no other: this is the bound a spawn's `virtualKey` was, before a runner called
+// its providers with keys of its own. Read as written: a provider still to be bound is not the
+// task's.
+func spendsWithin(spec launch.Spec, provider string) string {
+	named := providerOf(spec.Agent)
+	if named == "" || named == provider {
+		return ""
+	}
+	return fmt.Sprintf(".agent.%s: %s, and the task's agent named %s: a task hands on no provider but its own, "+
+		"so name that one, or none for the runner's default", settingProvider, named, cmp.Or(provider, "none"))
 }
 
 // hostedRetentionDefault is how long viff keeps what it hosted of a task after the task ends
@@ -526,7 +554,7 @@ func (s *Server) follow(store entity.Store, ent entity.Entity, h task.Handle, he
 	ht := hostedTask{subject: subject, principal: entity.Str(ent.Payload, "actsFor"),
 		answerers: entity.Strs(ent.Payload, "answerers"), autonomy: mirror.AutonomyOf(ent.Payload)}
 	if env != nil {
-		ht.launched = &launched{*env, entity.Str(ent.Payload, "runnerName")}
+		ht.launched = &launched{*env, entity.Str(ent.Payload, "runnerName"), providerOf(recAgent)}
 	}
 	serial := s.host(ent.Ref.Name(), ht)
 	s.reflect(store, ent.Ref.Name(), serial, h, mirror.Meta{
@@ -658,7 +686,7 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 		// On the task's record from its first write: what it is good for and until when.
 		l.Credential, p.meta.Credential = token, minted
 	}
-	p.ht = hostedTask{subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name}}
+	p.ht = hostedTask{subject: spec.Subject, principal: by, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, providerOf(spec.Agent)}}
 	if actsFor != "" {
 		p.ht.answerers = []string{task.PrincipalAnswerer}
 		p.meta.Answerers = p.ht.answerers
@@ -2960,7 +2988,7 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Whom it acts for, which its rows naming nobody ask.
-	h := s.launch(store, id, hostedTask{subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name}}, place, l, meta)
+	h := s.launch(store, id, hostedTask{subject: spec.Subject, principal: body.Principal, autonomy: spec.Autonomy, launched: &launched{spec.Environment, place.name, providerOf(spec.Agent)}}, place, l, meta)
 	// A FLOW, like a rule's task: one of the tasks no rule started, read from its record
 	// (bare.go), so `viff flow` lists it, the flow verbs reach it, and it is held now where
 	// something holds its subject's work.
