@@ -836,8 +836,10 @@ func (c *Config) applyEnv() error {
 	return errors.Join(errs...)
 }
 
-// envEndpoint is e, a provider's endpoint from the files, with the environment's key and base URL
-// (keyEnv, urlEnv) where it sets either: the two as a pair, the one it does not set empty. Never
+// envEndpoint is e, a provider's endpoint from the files, replaced by the environment's key and
+// base URL (keyEnv, urlEnv) where it sets either: the two as a pair, the one it does not set
+// empty, and the files' Bedrock project with them, since a project belongs to one account and
+// one region (the environment's own, ANTHROPIC_BEDROCK_MANTLE_PROJECT, is applied after). Never
 // the files' key with the environment's base URL, or the other way round: these are the names
 // other tools read too (Claude Code, codex), so a shell's key would otherwise be sent to a gateway
 // a file names, or a file's key to a host the shell names, a pairing nobody made.
@@ -846,8 +848,7 @@ func envEndpoint(e LLMEndpoint, keyEnv, urlEnv string) LLMEndpoint {
 	if key == "" && url == "" {
 		return e
 	}
-	e.APIKey, e.BaseURL = key, url
-	return e
+	return LLMEndpoint{APIKey: key, BaseURL: url}
 }
 
 func envOr(k, def string) string {

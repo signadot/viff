@@ -437,7 +437,7 @@ func (r *Runner) Build(l runner.Launch, reg *task.Registry) *task.Task {
 		return ended(p)
 	}
 	who := r.cfg.doer(&l)
-	l = r.cfg.withDefaults(l, who)
+	l = r.cfg.withDefaults(l, who, r.secrets.Model().Held())
 	if who == codex.Agent {
 		// The codex agent (package codex): each command and patch it proposes is an action of
 		// this loop, gated and narrated like the viff agent's own, and the runner's tools are

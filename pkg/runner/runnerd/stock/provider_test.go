@@ -65,26 +65,34 @@ func TestTheEnvironmentNamesTheDefaults(t *testing.T) {
 	}
 }
 
-// THE CONFIGURED MODEL IS THE CONFIGURED PROVIDER'S: a launch naming another provider gets that
-// provider's own default model, not one it may not serve; a launch naming none, or the
-// configured one, gets the configured model.
-func TestTheConfiguredModelIsTheConfiguredProviders(t *testing.T) {
-	c := viffAgent(nil, map[string]Setting{viff.SettingProvider: {Default: "anthropic"}, runner.SettingModel: {Default: "claude-sonnet-5"}})
-	for named, want := range map[string]string{"": "claude-sonnet-5", "anthropic": "claude-sonnet-5", "bedrock": "", "openai": ""} {
+// THE CONFIGURED MODEL IS ONE PROVIDER'S: the configured provider's, or with none configured the
+// one provider keyed. A launch naming another provider, or naming one where neither says whose
+// the model is, gets that provider's own default model, not one it may not serve; a launch naming
+// none, or the model's own provider, gets the configured model.
+func TestTheConfiguredModelIsOneProviders(t *testing.T) {
+	model := func(c Config, named string, held ...string) string {
 		l := runner.Launch{Agent: &runner.Agent{Name: AgentName}}
 		if named != "" {
 			l.Agent.Settings = map[string]string{viff.SettingProvider: named}
 		}
-		l = c.withDefaults(l, AgentName)
-		if got := l.AgentSettings().Model(); got != want {
-			t.Errorf("a launch naming provider %q runs model %q, want %q", named, got, want)
+		l = c.withDefaults(l, AgentName, held)
+		return l.AgentSettings().Model()
+	}
+	both := []string{"anthropic", "openai", "bedrock"}
+	c := viffAgent(nil, map[string]Setting{viff.SettingProvider: {Default: "anthropic"}, runner.SettingModel: {Default: "claude-sonnet-5"}})
+	for named, want := range map[string]string{"": "claude-sonnet-5", "anthropic": "claude-sonnet-5", "bedrock": "", "openai": ""} {
+		if got := model(c, named, both...); got != want {
+			t.Errorf("provider anthropic configured, a launch naming %q: model %q, want %q", named, got, want)
 		}
 	}
-	// With no provider configured, the model is the one key's provider's.
 	c = viffAgent(nil, map[string]Setting{runner.SettingModel: {Default: "gpt-6"}})
-	l := runner.Launch{Agent: &runner.Agent{Name: AgentName, Settings: map[string]string{viff.SettingProvider: "openai"}}}
-	l = c.withDefaults(l, AgentName)
-	if got := l.AgentSettings().Model(); got != "gpt-6" {
-		t.Errorf("no provider configured: model %q, want the configured one", got)
+	if got := model(c, "openai", "openai"); got != "gpt-6" {
+		t.Errorf("no provider configured, one key: model %q, want the configured one", got)
+	}
+	if got := model(c, "openai", "anthropic", "openai"); got != "" {
+		t.Errorf("no provider configured, two keys, a launch naming openai: model %q, want openai's own", got)
+	}
+	if got := model(c, "", "anthropic", "openai"); got != "gpt-6" {
+		t.Errorf("a launch naming no provider: model %q, want the configured one (the launch then fails on the provider)", got)
 	}
 }

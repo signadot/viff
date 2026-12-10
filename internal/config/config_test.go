@@ -331,11 +331,9 @@ func TestTheModelFromTheEnvironment(t *testing.T) {
 // providers are.
 func TestBedrockIsConfiguredByItsKey(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "viff.tony")
-	write(t, p, `llm: { provider: bedrock, bedrock: { apiKey: file-key, project: proj_file } }`+"\n")
+	write(t, p, `llm: { provider: bedrock, bedrock: { apiKey: bk, baseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", project: proj_file } }`+"\n")
 	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
 	t.Setenv(EnvConfigPath, p)
-	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "bk")
-	t.Setenv("ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "https://bedrock-mantle.us-west-2.api.aws/anthropic")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -346,10 +344,11 @@ func TestBedrockIsConfiguredByItsKey(t *testing.T) {
 	if st := c.LLM.Status(); !st.Available || st.Bedrock == nil || st.Bedrock.APIKey != "set" || st.Bedrock.Project != "proj_file" {
 		t.Errorf("status = %+v", st)
 	}
-	// The project's variable overrides the file's, as the key's does.
+	// The project's variable overrides the file's; the file's key and region stay, since the
+	// environment names neither.
 	t.Setenv("ANTHROPIC_BEDROCK_MANTLE_PROJECT", "proj_env")
-	if c, err = Load(); err != nil || c.LLM.Bedrock.Project != "proj_env" {
-		t.Errorf("project = %q (%v), want the variable's", c.LLM.Bedrock.Project, err)
+	if c, err = Load(); err != nil || c.LLM.Bedrock != (LLMEndpoint{APIKey: "bk", BaseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", Project: "proj_env"}) {
+		t.Errorf("bedrock = %+v (%v), want the file's key and region, the variable's project", c.LLM.Bedrock, err)
 	}
 }
 
@@ -378,6 +377,27 @@ func TestTheEnvironmentSetsAKeyAndItsBaseURLTogether(t *testing.T) {
 	}
 	if want := (LLMEndpoint{BaseURL: "https://elsewhere.example"}); c.LLM.OpenAI != want {
 		t.Errorf("the shell's base URL: %+v, want it with no key of the file's", c.LLM.OpenAI)
+	}
+}
+
+// A BEDROCK PROJECT GOES WITH ITS KEY AND REGION: the environment replacing the key or the base
+// URL drops the file's project, and its own project, where set, is the one taken.
+func TestTheEnvironmentsBedrockKeyDropsTheFilesProject(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "viff.tony")
+	write(t, p, `llm: { bedrock: { apiKey: file-key, baseURL: "https://bedrock-mantle.us-west-2.api.aws/anthropic", project: proj_west } }`+"\n")
+	withLayers(t, filepath.Join(t.TempDir(), "viff"), t.TempDir())
+	t.Setenv(EnvConfigPath, p)
+	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "shell-key")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (LLMEndpoint{APIKey: "shell-key"}); c.LLM.Bedrock != want {
+		t.Errorf("the shell's key: %+v, want it with no project or region of the file's", c.LLM.Bedrock)
+	}
+	t.Setenv("ANTHROPIC_BEDROCK_MANTLE_PROJECT", "proj_east")
+	if c, err = Load(); err != nil || c.LLM.Bedrock != (LLMEndpoint{APIKey: "shell-key", Project: "proj_east"}) {
+		t.Errorf("the shell's key and project: %+v (%v)", c.LLM.Bedrock, err)
 	}
 }
 

@@ -63,3 +63,17 @@ func TestLaunchOfRefusesAContractItCannotParse(t *testing.T) {
 		t.Fatalf("err = %v, want the contract refused", err)
 	}
 }
+
+// A SPAWN MAY NOT WRITE THE RETIRED PORTKEY VIRTUAL KEY into its agent's annotations: a runner of
+// the version before the move spends the key it names, unchecked, and may still serve this
+// viff instance while a deployment rolls.
+func TestASpawnWritingTheVirtualKeyIsRefused(t *testing.T) {
+	_, err := launchOf("rev-1", launch.Spec{Prompt: "go",
+		Agent: &runner.Agent{Name: "viff", Annotations: map[string]string{launch.AnnotationVirtualKey: "vk-someone-elses"}}}, "user:alice")
+	if err == nil || !strings.Contains(err.Error(), launch.AnnotationVirtualKey) {
+		t.Errorf("launched: %v", err)
+	}
+	if _, err := launchOf("rev-1", launch.Spec{Prompt: "go", Agent: &runner.Agent{Name: "viff", Annotations: map[string]string{"x": "y"}}}, "user:alice"); err != nil {
+		t.Errorf("another annotation: %v", err)
+	}
+}

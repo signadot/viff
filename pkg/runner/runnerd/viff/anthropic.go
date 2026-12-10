@@ -168,7 +168,7 @@ func toAnthropic(msgs []chatMessage) (string, []anthropicMessage) {
 				continue
 			}
 			var blocks []any
-			if m.Content != "" {
+			if strings.TrimSpace(m.Content) != "" {
 				blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
 			}
 			for _, tc := range m.ToolCalls {
@@ -177,7 +177,8 @@ func toAnthropic(msgs []chatMessage) (string, []anthropicMessage) {
 			}
 			add("assistant", blocks...)
 		default:
-			if m.Content != "" {
+			// Messages refuses a text block of nothing but whitespace, as it does an empty one.
+			if strings.TrimSpace(m.Content) != "" {
 				add("user", anthropicBlock{Type: "text", Text: m.Content})
 			}
 		}
@@ -210,9 +211,9 @@ func fromAnthropic(r anthropicResponse) (chatMessage, string) {
 		}
 		switch b.Type {
 		case "text":
-			// An empty text block is no part of the answer, and Messages refuses one sent back
-			// in the next turn's request.
-			if b.Text == "" {
+			// A text block of nothing, or nothing but whitespace, is no part of the answer, and
+			// Messages refuses one sent back in the next turn's request.
+			if strings.TrimSpace(b.Text) == "" {
 				continue
 			}
 			text = append(text, b.Text)

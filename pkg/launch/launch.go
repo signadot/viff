@@ -443,3 +443,23 @@ func (x *binder) environment(e systems.Environment) systems.Environment {
 	}
 	return out
 }
+
+// AnnotationVirtualKey is the agent annotation a runner older than the move off Portkey spends a
+// Portkey virtual key from. viff no longer writes it (VirtualKey is ignored), and a runner of
+// this version accepts and ignores it.
+const AnnotationVirtualKey = "viff.portkey/virtual-key"
+
+// CheckAnnotations refuses an agent whose annotations name the Portkey virtual key. A spawn never
+// could: viff wrote it, from `virtualKey`, once whoever named the address could read it. It is
+// still refused, because a runner of the old version spends the key it names, unchecked, and
+// such a runner may serve this viff instance while a deployment rolls.
+func CheckAnnotations(a *runner.Agent) error {
+	if a == nil {
+		return nil
+	}
+	if _, ok := a.Annotations[AnnotationVirtualKey]; ok {
+		return fmt.Errorf("agent.annotations: %s is retired, and no spawn may write it: "+
+			"a runner calls its model with its own key", AnnotationVirtualKey)
+	}
+	return nil
+}

@@ -673,6 +673,9 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 // contract is parsed here as well as at the runner, so a charter that wrote one it cannot mean
 // fails its firing now rather than after a run.
 func launchOf(id string, spec launch.Spec, principal string) (runner.Launch, error) {
+	if err := launch.CheckAnnotations(spec.Agent); err != nil {
+		return runner.Launch{}, err
+	}
 	l := runner.Launch{
 		ID: id, Prompt: spec.Prompt, Script: spec.Script, Agent: spec.Agent, Person: spec.Person,
 		Environment: spec.Environment, Autonomy: spec.Autonomy,

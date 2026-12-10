@@ -699,6 +699,9 @@ func (a Action) Validate() error {
 		if l, _ := InstallLaunch(*a.Spawn); l.Check() != nil {
 			return fmt.Errorf("spawn: %w", l.Check())
 		}
+		if err := launch.CheckAnnotations(a.Spawn.Agent); err != nil {
+			return fmt.Errorf("spawn.%w", err)
+		}
 	}
 	for i, el := range a.Seq {
 		// The sequence owns each element's done slot — the list already says what comes

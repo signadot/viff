@@ -445,7 +445,8 @@ override the file (`bedrock` is Claude on Amazon Bedrock, with a Bedrock API key
 project `bedrock.project` names, or the region's default). A provider's key and base URL are
 overridden as a pair: a variable setting either replaces both, so a key in your shell, which
 Claude Code or codex may read too, is never sent to a gateway the file names, nor the file's key
-to a host the shell names. With keys for several providers and no `provider`, the local runner
+to a host the shell names. Bedrock's replaces the file's `bedrock.project` with them, since a
+project belongs to one account and region; `ANTHROPIC_BEDROCK_MANTLE_PROJECT` then names one. With keys for several providers and no `provider`, the local runner
 says so when it starts, and a launch naming no provider fails until `llm.provider` (or
 `VIFF_LLM_PROVIDER`) names one. With keys for several providers, `provider` says which one a launch naming none
 calls; with one, it is that one.

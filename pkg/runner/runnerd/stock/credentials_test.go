@@ -539,12 +539,12 @@ func TestDescribePublishesBuildsAndSettings(t *testing.T) {
 		t.Errorf("with no viff agent, codex is the default: %s", d.Offers[0].Name())
 	}
 	// A launch naming no setting runs the configured default, and the record says so.
-	l := c.withDefaults(runner.Launch{Prompt: "p"}, AgentName)
+	l := c.withDefaults(runner.Launch{Prompt: "p"}, AgentName, nil)
 	if l.AgentSettings().Name != AgentName || l.AgentSettings().Model() != "claude-sonnet-5" {
 		t.Errorf("the default filled in: %+v", l.Agent)
 	}
 	named := runner.Launch{Prompt: "p", Agent: &runner.Agent{Name: AgentName, Settings: map[string]string{runner.SettingModel: "claude-opus"}}}
-	if l := c.withDefaults(named, AgentName); l.AgentSettings().Model() != "claude-opus" {
+	if l := c.withDefaults(named, AgentName, nil); l.AgentSettings().Model() != "claude-opus" {
 		t.Errorf("a named model is the launch's: %+v", l.Agent)
 	}
 }

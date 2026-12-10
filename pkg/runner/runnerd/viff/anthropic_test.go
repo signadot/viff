@@ -176,6 +176,29 @@ func TestAnthropicDropsEmptyText(t *testing.T) {
 	if got := reencode(t, turns); strings.Contains(got, `"text":""`) {
 		t.Errorf("an empty text block is sent back: %s", got)
 	}
+	// Nor one of whitespace alone, in an answer, in the driver's own turn, or in a steer.
+	msg, _ = fromAnthropic(anthropicResponse{StopReason: "tool_use", Content: []json.RawMessage{
+		json.RawMessage(`{"type":"text","text":"\n\n "}`),
+		json.RawMessage(`{"type":"tool_use","id":"t","name":"list_dir","input":{}}`),
+	}})
+	if len(msg.blocks) != 1 || msg.Content != "" {
+		t.Errorf("a whitespace block is kept: %+v", msg)
+	}
+	_, turns = toAnthropic([]chatMessage{{Role: "user", Content: "go"}, msg, {Role: "tool", ToolCallID: "t", Content: "ok"},
+		{Role: "user", Content: "  \n"}, {Role: "assistant", Content: "\n", ToolCalls: []toolCall{mkTC("c1", "list_dir")}}})
+	var sent []struct {
+		Content []struct{ Type, Text string } `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(reencode(t, turns)), &sent); err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range sent {
+		for _, b := range turn.Content {
+			if b.Type == "text" && strings.TrimSpace(b.Text) == "" {
+				t.Errorf("a whitespace text block is sent: %s", reencode(t, turns))
+			}
+		}
+	}
 }
 
 // A TOOL'S SCHEMA REACHES MESSAGES AS A SCHEMA: a `required` listing nothing (a tool whose

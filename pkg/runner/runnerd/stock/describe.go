@@ -107,8 +107,10 @@ func (c Config) settings(agent string) map[string]runner.Setting {
 }
 
 // withDefaults is l with the configured defaults of its agent's settings and annotations filled
-// in where l sets none: what the agent runs with, and what the record says it ran with.
-func (c Config) withDefaults(l runner.Launch, agent string) runner.Launch {
+// in where l sets none: what the agent runs with, and what the record says it ran with. held is
+// the providers the runner holds a key for (viff.Creds.Held), which says whose the viff agent's
+// configured model is where no provider is configured.
+func (c Config) withDefaults(l runner.Launch, agent string, held []string) runner.Launch {
 	a, ok := c.Agents[agent]
 	if !ok {
 		return l
@@ -116,9 +118,11 @@ func (c Config) withDefaults(l runner.Launch, agent string) runner.Launch {
 	out := l.AgentSettings()
 	out.Name = agent
 	defaults := a.Settings
-	// The viff agent's configured model is its configured provider's: a launch naming another
-	// provider runs that provider's own default model, not one it may not serve.
-	if named, def := out.Settings[viff.SettingProvider], a.Settings[viff.SettingProvider].Default; agent == AgentName && named != "" && def != "" && named != def {
+	// The viff agent's configured model is one provider's: the configured provider's, or, with
+	// none configured, the one provider keyed. A launch naming another provider, or naming one
+	// where neither says whose the model is (several keyed, none configured), runs that
+	// provider's own default model, not one it may not serve.
+	if named := out.Settings[viff.SettingProvider]; agent == AgentName && named != "" && named != modelsProvider(a, held) {
 		defaults = maps.Clone(defaults)
 		delete(defaults, runner.SettingModel)
 	}
@@ -148,4 +152,17 @@ func fill[T any](set map[string]string, from map[string]T, def func(T) string) m
 		return set
 	}
 	return out
+}
+
+// modelsProvider is the provider the viff agent's configured model is for: the configured default
+// provider, or, with none, the one provider held (a launch can then run on no other); "" where
+// neither says.
+func modelsProvider(a Agent, held []string) string {
+	if def := a.Settings[viff.SettingProvider].Default; def != "" {
+		return def
+	}
+	if len(held) == 1 {
+		return held[0]
+	}
+	return ""
 }
