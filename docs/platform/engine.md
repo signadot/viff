@@ -365,7 +365,7 @@ The whole id names that task alone.
 
 ## How it is known to be right
 
-Each of the two designs has a model, written with `internal/lp` and searched whole:
+Each of the two designs has a model, written with `github.com/go-air/lp` and searched whole:
 `internal/trigger/design/revisions` (890 states) and `internal/trigger/design/firing`
 (12,880 states). A test in each package, `TestTheCodeDoesWhatTheModelDoes`, takes the
 model's steps with the real code against the real store, and reads the store back after

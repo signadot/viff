@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"go.viff.dev/viff/internal/lp"
+	"github.com/go-air/lp"
 	"go.viff.dev/viff/internal/trigger/design/firing"
+	"go.viff.dev/viff/internal/trigger/design/kind"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/task"
@@ -94,7 +95,14 @@ func (r *run) take(step string, to firing.Firing) bool {
 		return did
 	}
 	on := func(f func(*Engine, string) (bool, error)) bool {
-		return has && engine(func(e *Engine) (bool, error) { return f(e, id) })
+		return has && engine(func(e *Engine) (bool, error) {
+			did, err := f(e, id)
+			if did && lp.On {
+				// A step not marked from Begin to End is said here: which step the call was.
+				lp.Judge(step, keyOf(rec))
+			}
+			return did, err
+		})
 	}
 	// The world ends what the record waits on: its i'th outside record.
 	ends := func(i int, ask string, status task.Status) bool {
@@ -222,9 +230,15 @@ func (r *run) take(step string, to firing.Firing) bool {
 		return true
 	case "Crash(engine)":
 		r.e = nil
+		if rec, ok := r.primary(); ok {
+			kind.Engine.Gone(keyOf(rec)) // to whoever follows the run beside the model
+		}
 		return true
 	case "New(engine)":
 		r.e = w.engine()
+		if rec, ok := r.primary(); ok {
+			kind.Engine.New(keyOf(rec))
+		}
 		return true
 	}
 	t.Fatalf("the model has a step %q that the test does not know how to bring about", step)
@@ -359,10 +373,14 @@ func TestTheCodeDoesWhatTheModelDoes(t *testing.T) {
 	}
 	total := len(paths)
 	if os.Getenv("VIFF_MODEL_EVERY_RUN") == "" {
-		// A sample: every fortieth run, the deepest included. Every run takes a quarter of
-		// an hour, and is asked for by name: VIFF_MODEL_EVERY_RUN=1.
+		// A few runs: every four-hundredth, the deepest included. That each of the engine's
+		// functions is the model's step is proved from its source, for a rule of any shape
+		// (internal/trigger/viffproof), and the scenarios are followed beside the model as
+		// they run (TestTheScenariosAreWalksOfTheModel); what is left to these runs is that
+		// the store, read back, says what the model says. Every run takes a quarter of an
+		// hour, and is asked for by name: VIFF_MODEL_EVERY_RUN=1.
 		var some [][]hop
-		for i := 0; i < len(paths); i += 40 {
+		for i := 0; i < len(paths); i += 400 {
 			some = append(some, paths[i])
 		}
 		paths = some

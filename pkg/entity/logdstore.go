@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-air/lp"
 	tony "github.com/signadot/tony-format/go-tony"
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
@@ -432,6 +433,7 @@ func (s *LogdStore) Get(ref Ref) (Entity, bool, error) {
 // Zero where the store said nothing — a path nothing stands at is answered by an error, which
 // carries no commit — and the caller then falls back to the latest one this process has seen.
 func (s *LogdStore) GetCommit(ref Ref) (Entity, bool, int64, error) {
+	lp.Read(ref.Segs())
 	ctx, cancel := s.reqCtx()
 	defer cancel()
 	node, commit, err := s.sess.MatchCommit(ctx, s.refPath(ref))
@@ -518,6 +520,19 @@ func isNotFound(err error) bool {
 // the number; it has not since go-tony v0.0.85-ish, and a caller reading the old comment would
 // conclude the correlation was impossible.)
 func (s *LogdStore) Write(w Write) (bool, int64, error) {
+	place := lp.Place()
+	committed, rev, err := s.write(w)
+	if committed && lp.On {
+		wr := lp.Written{Place: place, Segs: w.At.segments(), Removed: w.Value == nil}
+		for _, r := range w.When {
+			wr.When = append(wr.When, r.path(w).segments())
+		}
+		lp.Wrote(wr)
+	}
+	return committed, rev, err
+}
+
+func (s *LogdStore) write(w Write) (bool, int64, error) {
 	ctx, cancel := s.writeCtx()
 	defer cancel()
 	path := s.writePath(w.At)
@@ -1201,6 +1216,7 @@ func (s *LogdStore) ReadAt(at []string) (*ir.Node, bool, error) {
 // ReadAtCommit is ReadAt, and the commit the read was served at — zero where the store said
 // none (GetCommit).
 func (s *LogdStore) ReadAtCommit(at []string) (*ir.Node, bool, int64, error) {
+	lp.Read(at)
 	ctx, cancel := s.reqCtx()
 	defer cancel()
 	path := s.pathAt(at)
@@ -1504,6 +1520,7 @@ func (s *LogdStore) ListAtErr(at []string, depth int, pred func(Ref) bool) ([]En
 // ListAtErrCommit is ListAtErr, and the commit the listing was served at — zero where the store
 // said none (GetCommit).
 func (s *LogdStore) ListAtErrCommit(at []string, depth int, pred func(Ref) bool) ([]Entity, int64, error) {
+	lp.Read(at)
 	if depth < len(at) {
 		return nil, 0, nil
 	}

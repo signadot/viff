@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/go-air/lp"
+	"go.viff.dev/viff/internal/trigger/design/kind"
+
 	"go.viff.dev/viff/internal/trigger/charter"
 	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/pkg/entity"
@@ -107,7 +110,7 @@ func (e *Engine) TakeStanding(rev queue.Rev) (bool, error) {
 	} else {
 		t.put(gapRef.At(), entity.Obj{"rules": entity.Obj{ruleToken(rev): entity.Removed()}})
 	}
-	return e.commit(t)
+	return e.commitTakes(t)
 }
 
 // takeInto adds to a commit the take of one subject under one revision, at a commit: a record
@@ -129,6 +132,9 @@ func (e *Engine) takeInto(t *tx, rev queue.Rev, subject entity.Ref, commit int64
 		r := Record{Rev: rev, Subject: subject, Matched: commit, At: Gate, Holding: true}
 		t.put(r.Ref().At(), entity.Raw(r.payload()))
 		h.Firing = r.ID()
+		if lp.On {
+			t.took = append(t.took, keyOf(r))
+		}
 	} else {
 		h.Owed, h.OwedN = commit, rev.N
 	}
@@ -326,4 +332,17 @@ func (e *Engine) Pace() queue.Pace {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.pace
+}
+
+// commitTakes is commit, of a commit that takes firings: each record it made is said to stand,
+// at its gate and with the hold.
+func (e *Engine) commitTakes(t *tx) (bool, error) {
+	did, err := e.commit(t)
+	if did && err == nil {
+		for _, k := range t.took {
+			kind.Rec.Set(k, true)
+			kind.Holding.Set(k, true)
+		}
+	}
+	return did, err
 }
