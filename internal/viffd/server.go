@@ -2931,8 +2931,8 @@ func (s *Server) spawnTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The launch as a firing's is made (launchOf): its answer contract parsed before a model
-	// call is paid for, the credential on the agent. Somebody typed this, and the principal is
-	// theirs; a firing's is the rule that fired.
+	// call is paid for. Somebody typed this, and the principal is theirs; a firing's
+	// is the rule that fired.
 	l, err := launchOf(id, spec, body.Principal)
 	if err != nil {
 		http.Error(w, "spawn: "+err.Error(), http.StatusBadRequest)
