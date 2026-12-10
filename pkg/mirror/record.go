@@ -171,29 +171,41 @@ func Place(store entity.Store, id string, run Run, runner, name, subject string)
 }
 
 // update writes a live run's record as it now stands, where the record is still this run's and
-// has no end, and reports whether it is. False is a record that has an end, or is another
-// run's: this run writes nothing more on it.
+// has no end, and reports whether it is, and whether st is what now stands there. False is a
+// record that has an end, or is another run's: this run writes nothing more on it.
 //
 // A write the store did not answer is DROPPED, deliberately: the mirror runs on the task's own
 // events with nobody to return to, and a task must not stall because its index could not be
 // updated. The next write carries the whole record. A record that somebody removed while its
 // run is live is written again.
-func update(store entity.Store, id string, run Run, st entity.Obj, m Meta) bool {
+func update(store entity.Store, id string, run Run, st entity.Obj, m Meta) (mine, landed bool) {
 	held(st, m)
 	at := Ref(id)
 	committed, _, err := store.Write(entity.Write{At: at.At(), Value: entity.Raw(st.Payload()), When: run.live(id)})
 	if err != nil || committed {
-		return true
+		return true, committed
 	}
 	ent, ok, err := store.Get(at)
 	switch {
 	case err != nil:
-		return true
+		return true, false
 	case !ok:
-		_, _, _ = store.Write(entity.Write{At: at.At(), Value: entity.Raw(st.Payload()), When: []entity.Require{entity.Created()}})
-		return true
+		committed, _, _ = store.Write(entity.Write{At: at.At(), Value: entity.Raw(st.Payload()), When: []entity.Require{entity.Created()}})
+		return true, committed
 	}
-	return RunOf(ent.Payload) == run && !task.TerminalStatus(entity.Str(ent.Payload, "status"))
+	return RunOf(ent.Payload) == run && !task.TerminalStatus(entity.Str(ent.Payload, "status")), false
+}
+
+// sansCursor is the record st writes, but for where the task's stream has reached (`cursor`):
+// what a write has to change for it to be worth a commit (record).
+func sansCursor(st entity.Obj) entity.Payload {
+	o := make(entity.Obj, len(st))
+	for k, v := range st {
+		if k != "cursor" {
+			o[k] = v
+		}
+	}
+	return entity.Raw(o.Payload())
 }
 
 // WriteEnd writes the end of a run on its record, once: a whole record, or the fields of one

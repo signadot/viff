@@ -836,11 +836,31 @@ func record(base entity.Store, id string, run Run, st entity.Obj, m Meta, h task
 	//
 	// AND STOPS WHERE THE RECORD IS NO LONGER THIS RUN'S TO WRITE (update): it has an end somebody
 	// else wrote, or is a later run's. The run is then followed no further.
+	//
+	// AND A FRAME THAT MOVES ONLY THE CURSOR IS NOT A COMMIT. Most frames of a task that is
+	// waiting change nothing a reader sees (a boundary, an exec repeating the last action), and a
+	// commit per frame is a store commit per frame for every task alive. So a write is skipped
+	// when the record it would write is the one this mirror last landed, `cursor` aside; the next
+	// write that changes anything carries the cursor as it then stands, and the end always does
+	// (landEnd). A cursor on the record that lags is safe: it is a high-water of frames already
+	// applied, never past one that was not, so whatever reads it can only replay, never skip. A
+	// write that did not land is not remembered, so the next one is tried again.
 	dirty, mine := false, true
+	var wrote entity.Payload // the record as this mirror last landed it, cursor aside
 	flush := func() {
 		dirty = false
-		if !update(store, id, run, st, m) {
+		held(st, m)
+		now := sansCursor(st)
+		if wrote != nil && entity.Equal(now, wrote) {
+			return
+		}
+		ok, landed := update(store, id, run, st, m)
+		if !ok {
 			mine = false
+		}
+		wrote = nil
+		if landed {
+			wrote = now
 		}
 	}
 	write := func() {
@@ -910,7 +930,10 @@ func record(base entity.Store, id string, run Run, st entity.Obj, m Meta, h task
 				st["status"] = string(task.Running)
 				flush()
 			}
-			if ev.Cursor > 0 { // high-water for resume: viff re-subscribes ?since=cursor
+			// How far the stream has been read, as of the record's last write (see flush). A mirror
+			// subscribes again from the cursor it holds in memory (follow), and one started again
+			// after a restart from the start of what the runner keeps: nothing resumes from this.
+			if ev.Cursor > 0 {
 				st["cursor"] = ev.Cursor
 			}
 			switch ev.Kind {
