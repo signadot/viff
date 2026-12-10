@@ -99,14 +99,6 @@ type Withdrawer interface {
 // applies, and a driver that tells its model otherwise reads this to tell the two apart.
 const WithdrawnNote = "the question about this action was withdrawn"
 
-// Ender is an optional Driver capability: after Next returns !more, whether the driver ended the
-// RUN rather than its turn. A model that stops talking has ended its turn, and in a
-// conversation the person's turn follows; `yield done` is the model ending the conversation,
-// and only the driver can tell the two apart.
-type Ender interface {
-	Ended() bool
-}
-
 // Closer is an optional Driver capability: a driver that holds something outside the loop — a
 // process, a connection — which the run's end should end. Run calls it once, after the terminal,
 // whatever the terminal was. A driver that holds nothing does not implement it.
@@ -546,11 +538,7 @@ func (p *Task) perform(ctx context.Context, s state, effs []effect, replies chan
 					if err == nil && more {
 						tu.ID = p.nextID()
 					}
-					ended := false
-					if e, ok := p.driver.(Ender); ok && err == nil && !more {
-						ended = e.Ended()
-					}
-					return inDriver{tu: tu, more: more, ended: ended, err: err, answer: p.Result(), tok: tok}
+					return inDriver{tu: tu, more: more, err: err, answer: p.Result(), tok: tok}
 				})
 
 		case effGate:

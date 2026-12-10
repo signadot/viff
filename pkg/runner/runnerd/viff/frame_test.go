@@ -224,13 +224,17 @@ func TestDefaultFrameDescribesAConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := defaultFrame(tds, gatesOnEveryStep(), true, nil)
-	for _, want := range []string{"CONVERSATION", "say what you have to say and stop", yieldDone} {
+	for _, want := range []string{"CONVERSATION", "say what you have to say and stop", "only then"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("the conversation frame does not say %q:\n%s", want, frame)
 		}
 	}
 	if strings.Contains(frame, "hand them the turn") || strings.Contains(frame, "Your final message ENDS") {
 		t.Errorf("the conversation frame still tells the model that stopping ends the task:\n%s", frame)
+	}
+	// Ending is the person's: the frame offers the model no call that ends the conversation.
+	if strings.Contains(frame, fmt.Sprintf("reason %q", yieldDone)) {
+		t.Errorf("the conversation frame offers the model a way to end the conversation:\n%s", frame)
 	}
 }
 

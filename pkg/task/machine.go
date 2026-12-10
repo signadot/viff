@@ -167,7 +167,7 @@ type state struct {
 	hasAnswerCheck bool
 	// converse: this run is a conversation. When the driver goes quiet the person is handed
 	// the turn as a question, and the run ends when they end it rather than when the model
-	// stops. Cleared by End, and by a driver that says it has ended.
+	// stops. Cleared by End: a driver cannot end it, so the person is always handed the turn.
 	converse bool
 }
 
@@ -218,7 +218,6 @@ type (
 	inDriver struct { // reply: what the driver proposes
 		tu     ToolUse
 		more   bool
-		ended  bool // with !more: the driver ended the run itself, not merely its turn
 		err    error
 		answer string
 		tok    int
@@ -455,9 +454,6 @@ func (s *state) fold(in input) []effect {
 		}
 		if !v.more {
 			s.driverQuiet = true
-			if v.ended {
-				s.converse = false // the driver ended the conversation itself (yield done)
-			}
 			return s.quiesce()
 		}
 		return s.propose(v.tu)

@@ -174,3 +174,37 @@ func (r *recorder) Execute(_ context.Context, tu ToolUse) (StepResult, []ToolUse
 	r.ran = append(r.ran, tu.Name)
 	return StepResult{Use: tu, Output: "ok"}, nil, nil
 }
+
+// saysItEnded is a driver that claims to have ended the run, as the model's `yield done` once
+// did through an Ended method the loop read.
+type saysItEnded struct{ *scripted }
+
+func (saysItEnded) Ended() bool { return true }
+
+// THE PERSON IS HANDED THE TURN HOWEVER THE DRIVER STOPS. A driver could once end a conversation
+// itself, and a model given a one-line prompt did so after its first message: the person who
+// attached to talk never got a turn. Ending is the person's alone.
+func TestADriverCannotEndAConversation(t *testing.T) {
+	reg := NewRegistry()
+	d := saysItEnded{&scripted{acts: []string{"a"}, result: "the answer"}}
+	p := NewTask("t", toolSup(allowAll(), reg), d, &recorder{})
+	p.SetConverse(reg)
+	done := make(chan Outcome, 1)
+	go func() { oc, _ := p.Run(context.Background()); done <- oc }()
+
+	turn := turnOf(t, reg)
+	select {
+	case oc := <-done:
+		t.Fatalf("the run ended (%s) with the person's turn standing", oc.Reason)
+	default:
+	}
+	reg.Answer(turn.Question.ID, Resolution{Choice: End, By: "user:t"})
+	select {
+	case oc := <-done:
+		if oc.Reason != string(Done) {
+			t.Fatalf("ended %s", oc.Reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not end after the person ended it")
+	}
+}

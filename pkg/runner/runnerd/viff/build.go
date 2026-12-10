@@ -72,14 +72,16 @@ func defaultFrame(tds []toolDef, p task.Autonomy, converse bool, extra map[strin
 	fmt.Fprintf(&b, "A tool result that says DENIED is a decision, not a transient error: do not retry "+
 		"the same action — take another approach, or hand control back with %s.\n", yieldHint)
 	if converse {
-		// A conversation: the loop hands the person the turn whenever the model stops, so the
-		// model is told to stop when it has said its piece, and that ending is the person's.
+		// A conversation: the loop hands the person the turn whenever the model stops, however it
+		// stops, so the model is told to stop when it has said its piece, and that ending is the
+		// person's alone: a model offered a way to end it took it after one line of a short
+		// prompt, and the person who attached to talk was never given a turn.
 		fmt.Fprintf(&b, "This task is a CONVERSATION with the person it runs for. When you stop "+
 			"talking they are given the turn, and what they say arrives as your next message; "+
-			"the conversation ends when they end it, or when you call %s with reason %q. So say "+
-			"what you have to say and stop — you need not call %s to hand over the turn, though "+
-			"you may use it to put a specific question or a choice to them.\n",
-			yieldTool, yieldDone, askTool)
+			"the conversation ends when they end it, and only then: nothing you call ends it. So "+
+			"say what you have to say and stop — you need not call %s to hand over the turn, "+
+			"though you may use it to put a specific question or a choice to them.\n",
+			askTool)
 	} else if asks {
 		// The one tool whose wait is a PERSON's, said in terms of what it does to the turn, and
 		// said BEFORE the sentence about the final message: a model told first that its last
