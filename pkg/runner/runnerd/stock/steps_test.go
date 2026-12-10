@@ -33,7 +33,7 @@ var stepInputs = map[string]map[string]any{
 	createPRTool:     {"repo": "svc", "base": "main", "title": "a change", "body": "why", "draft": true},
 	updatePRTool:     {"repo": "svc", "title": "a change"},
 	listPRsTool:      {"repo": "svc"},
-	readPRTool:       {"repo": "svc", "pr": "7"},
+	readPRTool:       {"repo": "svc", "pr": "7", "part": "comments", "after": "3040", "limit": 10},
 	commentPRTool:    {"repo": "svc", "pr": "7", "body": "looks right"},
 	replyCommentTool: {"repo": "svc", "pr": "7", "comment": "4242", "body": "done"},
 	closePRTool:      {"repo": "svc", "pr": "7"},
@@ -43,13 +43,13 @@ var stepInputs = map[string]map[string]any{
 	"github-issue-create":  {"repo": "svc", "title": "the roof leaks"},
 	"github-issue-update":  {"repo": "svc", "issue": "7", "title": "the roof leaks in rain"},
 	"github-issue-list":    {"repo": "svc"},
-	"github-issue-read":    {"repo": "svc", "issue": "7"},
+	"github-issue-read":    {"repo": "svc", "issue": "7", "part": "comments", "after": "800", "limit": 5},
 	"github-issue-comment": {"repo": "svc", "issue": "7", "body": "still"},
 	"github-issue-close":   {"repo": "svc", "issue": "7"},
 	"linear-issue-create":  {"team": "eng", "title": "the roof leaks"},
 	"linear-issue-update":  {"issue": "eng-7", "description": "when it rains"},
 	"linear-issue-list":    {"team": "eng"},
-	"linear-issue-read":    {"issue": "eng-7"},
+	"linear-issue-read":    {"issue": "eng-7", "part": "comments", "after": "5f1c2a", "limit": 5},
 	"linear-issue-comment": {"issue": "eng-7", "body": "still"},
 	"linear-issue-close":   {"issue": "eng-7"},
 
@@ -190,6 +190,12 @@ func TestEachToolsStepIsTheRunners(t *testing.T) {
 		if !ok {
 			t.Errorf("%s is the step %s, and stepInputs has no use of it", tl.Name, tl.Step)
 			continue
+		}
+		// What a stock tool's use gives is what the tool takes: a read's `part`, `after` and
+		// `limit` are among them, and the step is the same with them. (A server's tool is given
+		// arguments its list does not name, which it drops.)
+		if taken := asTaken(tl.Params, in); tl.Step != task.StepMCPCall && len(taken) != len(in) {
+			t.Errorf("%s takes only %v of %v", tl.Name, taken, in)
 		}
 		in = asTaken(tl.Params, in)
 		st, ok := toolStep(tl, in)

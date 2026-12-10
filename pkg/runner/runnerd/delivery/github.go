@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"go.viff.dev/viff/pkg/task"
 )
@@ -213,8 +213,9 @@ const (
 
 // How the reads page: a listing item carries both repositories whole, and an issue or a comment a
 // body of up to 65536 characters, so readLimit holds a page of 50 whose every body is as long as
-// GitHub lets one be, in four-byte characters. most is where a read stops and says so rather than
-// walking a repository of thousands of open pull requests for one task.
+// GitHub lets one be, in four-byte characters. most is where a list stops and says so rather
+// than walking a repository of thousands of open pull requests for one task; a read of one pull
+// request or issue is not bounded by it, and reads a part as far as its result needs.
 const (
 	prsPerPage = 50
 	prsMost    = 500
@@ -230,21 +231,53 @@ type ghUser struct {
 type ghRef struct {
 	Ref string `json:"ref"`
 	SHA string `json:"sha"`
+	// Label is the branch as `owner:branch`, and Repo the repository it is in: null where that
+	// repository is gone (a fork deleted since).
+	Label string `json:"label"`
+	Repo  *struct {
+		FullName string `json:"full_name"`
+	} `json:"repo"`
+}
+
+// branches is a pull request's base and head as its overview says them: each branch with the
+// commit it is at, and a head from another repository (a fork) as `owner:branch`, so it does not
+// read as a branch of this one, whose `mirror/*` refs do not hold it.
+func branches(base, head *ghRef) string {
+	at := func(r *ghRef, name string) string {
+		if r.SHA != "" {
+			return name + " at " + r.SHA
+		}
+		return name
+	}
+	h := head.Ref
+	from := ""
+	switch {
+	case head.Repo == nil && base.Repo != nil:
+		from = ", from a repository that is gone"
+	case head.Repo != nil && base.Repo != nil && !strings.EqualFold(head.Repo.FullName, base.Repo.FullName):
+		h = cmp.Or(head.Label, head.Repo.FullName+":"+head.Ref)
+		from = ", from the fork " + head.Repo.FullName
+	}
+	return at(base, base.Ref) + " <- " + at(head, h) + from
 }
 
 type ghPR struct {
-	Number             int      `json:"number"`
-	Title              string   `json:"title"`
-	State              string   `json:"state"`
-	Draft              bool     `json:"draft"`
-	Merged             bool     `json:"merged"`
-	User               *ghUser  `json:"user"`
-	Base               *ghRef   `json:"base"`
-	Head               *ghRef   `json:"head"`
-	CreatedAt          string   `json:"created_at"`
-	UpdatedAt          string   `json:"updated_at"`
-	HTMLURL            string   `json:"html_url"`
-	Body               string   `json:"body"`
+	Number    int     `json:"number"`
+	Title     string  `json:"title"`
+	State     string  `json:"state"`
+	Draft     bool    `json:"draft"`
+	Merged    bool    `json:"merged"`
+	User      *ghUser `json:"user"`
+	Base      *ghRef  `json:"base"`
+	Head      *ghRef  `json:"head"`
+	CreatedAt string  `json:"created_at"`
+	UpdatedAt string  `json:"updated_at"`
+	HTMLURL   string  `json:"html_url"`
+	Body      string  `json:"body"`
+	// Comments and ReviewComments are how many comments it has on its conversation and on its
+	// diff: what a read pages them from the newest by.
+	Comments           int      `json:"comments"`
+	ReviewComments     int      `json:"review_comments"`
 	RequestedReviewers []ghUser `json:"requested_reviewers"`
 	RequestedTeams     []struct {
 		Slug string `json:"slug"`
@@ -252,10 +285,17 @@ type ghPR struct {
 }
 
 type ghReview struct {
-	User        *ghUser `json:"user"`
-	State       string  `json:"state"`
-	SubmittedAt string  `json:"submitted_at"`
-	Body        string  `json:"body"`
+	ID             int64   `json:"id"`
+	User           *ghUser `json:"user"`
+	State          string  `json:"state"`
+	SubmittedAt    string  `json:"submitted_at"`
+	Body           string  `json:"body"`
+	PullRequestURL string  `json:"pull_request_url"`
+}
+
+// reviewItem is a review as a read's item.
+func reviewItem(r ghReview) item {
+	return item{id: strconv.FormatInt(r.ID, 10), head: fmt.Sprintf("%s %s %s (review %d)", r.SubmittedAt, login(r.User), r.State, r.ID), body: r.Body}
 }
 
 // githubPages reads a listing a page at a time until a short page or most items, and says whether
@@ -278,6 +318,39 @@ func githubPages[T any](ctx context.Context, hc *http.Client, token, target stri
 		if len(all) >= most {
 			return all[:most], true, nil
 		}
+	}
+}
+
+// readPage is how many items one request of a read's listing asks for: a page readLimit holds
+// at its worst (prsPerPage). GitHub lists an issue's comments and a pull request's review
+// comments oldest first, and its reviews in the order they were given, so a read pages them as
+// they are listed.
+const readPage = prsPerPage
+
+// listingPage is one page of a listing of a read's, oldest first.
+func listingPage[T any](ctx context.Context, hc *http.Client, token, target string, page int) ([]T, error) {
+	var batch []T
+	err := githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", target, readPage, page), nil, &batch, readLimit)
+	return batch, err
+}
+
+// lastPage is the page of a listing of count items its last is on, as an overview starts there.
+func lastPage(count int) int { return max(1, (count+readPage-1)/readPage) }
+
+// enoughFor is whether a read holds enough of a part's items for a result of budget bytes and
+// limit items: with a limit, the limit and the stubsNamed past them and one to say there are
+// more, all a page of it can use; else more than the budget holds whole, and as many again as it
+// names past them.
+func enoughFor(budget, limit int) func([]item) bool {
+	return func(items []item) bool {
+		if limit > 0 && len(items) >= limit+stubsNamed+1 {
+			return true
+		}
+		size := 0
+		for _, it := range items {
+			size += len(it.whole())
+		}
+		return size >= budget && len(items) > stubsNamed
 	}
 }
 
@@ -345,24 +418,30 @@ func login(u *ghUser) string {
 	return u.Login
 }
 
-// ReadGitHubPR is one pull request: its fields, whom it waits on, its reviews oldest first, what
-// CI says of its head, its description, and its comments in the order they were made, those on
-// its conversation and those on lines of its diff. Each comment carries its id, which is what
-// github.reply-comment answers by. What other people wrote is indented under the line that says
-// whose it is, so nothing in a description or a comment passes for a line of the read's own, and
-// is held to a budget (clip, newest), so a long thread does not push the rest out of a result
-// its reader cuts short.
-func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int) (string, error) {
-	one := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", api, url.PathEscape(owner), url.PathEscape(repo), n)
+// ReadGitHubPR is one pull request as a task asked for it (readArgs). The overview: its fields,
+// whom it waits on, its reviews oldest first, what CI says of its head, its description, and its
+// comments in the order they were made, those on its conversation and those on lines of its
+// diff, as much of each as its share of the budget holds, the newest first, and each review and
+// comment it does not hold named by its id with the call that reads it whole. Each comment
+// carries its id, which is what github.reply-comment answers by. `part` reads its description
+// alone, or its conversation, its reviews or the comments on its diff a page at a time; `comment`
+// one comment of either kind whole, and `review` one review. What other people wrote is indented under the line that says whose it is,
+// so nothing in a description or a comment passes for a line of the read's own.
+func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int, a readArgs) (out, refused string, err error) {
+	if a.budget <= 0 {
+		a.budget = DefaultResultBudget
+	}
+	at := fmt.Sprintf("%s/repos/%s/%s", api, url.PathEscape(owner), url.PathEscape(repo))
+	one := fmt.Sprintf("%s/pulls/%d", at, n)
 	var p ghPR
-	if err := githubCall(ctx, hc, token, http.MethodGet, one, nil, &p, readLimit); err != nil {
-		return "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
+	err = githubCall(ctx, hc, token, http.MethodGet, one, nil, &p, readLimit)
+	var st *githubStatus
+	switch {
+	case errors.As(err, &st) && st.Code == http.StatusNotFound:
+		return "", fmt.Sprintf("there is no pull request #%d at %s/%s", n, owner, repo), nil
+	case err != nil:
+		return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	reviews, cut, err := githubPages[ghReview](ctx, hc, token, one+"/reviews", 100, prsMost)
-	if err != nil {
-		return "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
-	}
-	var b strings.Builder
 	state := p.State
 	if p.Merged {
 		state = "merged"
@@ -370,101 +449,203 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	if p.Draft {
 		state += ", draft"
 	}
-	fmt.Fprintf(&b, "#%d %s (%s) %s\n", p.Number, p.Title, state, p.HTMLURL)
-	fmt.Fprintf(&b, "by %s", login(p.User))
-	if p.Base != nil && p.Head != nil {
-		fmt.Fprintf(&b, ", %s <- %s", p.Base.Ref, p.Head.Ref)
-	}
-	fmt.Fprintf(&b, "; created %s, updated %s\n%s\n", p.CreatedAt, p.UpdatedAt, waitingOn(p))
-	// The reviews are held to the budget a kind of comment is, the oldest left out first: they
-	// are written before the description, which a long run of them would push out of the read.
-	var entries []string
-	for _, r := range reviews {
-		e := fmt.Sprintf("\n%s %s %s", r.SubmittedAt, login(r.User), r.State)
-		if body := strings.TrimSpace(r.Body); body != "" {
-			e += ": " + written(body, bodyMost)
+	title := fmt.Sprintf("#%d %s (%s) %s", p.Number, p.Title, state, p.HTMLURL)
+	room := a.budget - len(title) - 1
+	conversation := part{noun: "comment(s) on the conversation", by: "comment", name: "comments"}
+	reviews := part{noun: "review(s)", by: "review", name: "reviews"}
+	diff := part{noun: "comment(s) on the diff", by: "comment", name: "diff-comments"}
+	switch {
+	case a.comment != "":
+		id, _ := strconv.ParseInt(a.comment, 10, 64)
+		return readPRComment(ctx, hc, token, at, owner, repo, n, title, id, a)
+	case a.review != "":
+		id, _ := strconv.ParseInt(a.review, 10, 64)
+		return readPRReview(ctx, hc, token, one, owner, repo, n, title, id, a)
+	case a.part == "description":
+		out, refused := descriptionRead(title, p.Body, a)
+		return out, refused, nil
+	case a.part == "comments":
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments of pull request #%d, nor any made after it; read them from the first with part: comments", a.after, n), nil
 		}
-		entries = append(entries, e)
+		conversation.items, conversation.total, conversation.gone = items, upTo+len(items), gone
+		if more {
+			conversation.total = max(conversation.total+1, p.Comments)
+			conversation.beyond = conversation.total - upTo - len(items)
+		}
+		return title + "\n" + conversation.page(a.after, room, a.limit), "", nil
+	case a.part == "reviews":
+		// GitHub does not count a pull request's reviews: where the page is not their last, they
+		// are counted from the listing's last page, which is found as a page is.
+		l := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints, false)
+		items, upTo, found, gone, more, err := l.past(a.after, enoughFor(a.budget, a.limit))
+		total := upTo + len(items)
+		if err == nil && found && more {
+			total, err = l.count()
+		}
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d; read them from the first with part: reviews", a.after, n), nil
+		}
+		reviews.items, reviews.total, reviews.gone = items, total, gone
+		reviews.beyond = total - upTo - len(items)
+		return title + "\n" + reviews.page(a.after, room, a.limit), "", nil
+	case a.part == "diff-comments":
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments on the diff of pull request #%d, nor any made after it; read them from the first with part: diff-comments", a.after, n), nil
+		}
+		diff.items, diff.total, diff.gone = items, upTo+len(items), gone
+		if more {
+			diff.total = max(diff.total+1, p.ReviewComments)
+			diff.beyond = diff.total - upTo - len(items)
+		}
+		return title + "\n" + diff.page(a.after, room, a.limit), "", nil
 	}
-	kept, left := newest(entries, reviewsMost)
-	fmt.Fprintf(&b, "%d review(s), oldest first", len(reviews))
-	if cut {
-		fmt.Fprintf(&b, "; the first %d, and there may be more", prsMost)
+	// The reviews, which GitHub does not count, from their last page back, as the comments are.
+	rl := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints, false)
+	last, err := rl.end()
+	var rs []item
+	var older int
+	if err == nil {
+		rs, older, err = rl.newest(last, enoughFor(a.budget, a.limit))
 	}
-	if left > 0 {
-		fmt.Fprintf(&b, "; the %d oldest are left out, to keep this read short", left)
+	if err != nil {
+		return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	b.WriteString(strings.Join(kept, ""))
+	reviews.items, reviews.total, reviews.beyond = rs, older+len(rs), older
+	conv, older, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true).newest(lastPage(p.Comments), enoughFor(a.budget, a.limit))
+	if err != nil {
+		return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+	}
+	conversation.items, conversation.total, conversation.beyond = conv, older+len(conv), older
+	inline, older, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true).newest(lastPage(p.ReviewComments), enoughFor(a.budget, a.limit))
+	if err != nil {
+		return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+	}
+	diff.items, diff.total, diff.beyond = inline, older+len(inline), older
+	fields := fmt.Sprintf("%s\nby %s", title, login(p.User))
+	if p.Base != nil && p.Head != nil {
+		fields += ", " + branches(p.Base, p.Head)
+	}
+	fields += fmt.Sprintf("; created %s, updated %s\n%s", p.CreatedAt, p.UpdatedAt, waitingOn(p))
+	checks := ""
 	if p.Head != nil && p.Head.SHA != "" {
-		b.WriteString(prChecks(ctx, hc, token, api, owner, repo, p.Head.SHA))
+		checks = prChecks(ctx, hc, token, api, owner, repo, p.Head.SHA)
 	}
-	writeDescription(&b, p.Body)
-	at := fmt.Sprintf("%s/repos/%s/%s", api, url.PathEscape(owner), url.PathEscape(repo))
-	conversation, cut, err := githubPages[ghComment](ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), prsPerPage, prsMost)
-	if err != nil {
-		return "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
-	}
-	writeComments(&b, "on the conversation", conversation, cut)
-	inline, cut, err := githubPages[ghComment](ctx, hc, token, one+"/comments", prsPerPage, prsMost)
-	if err != nil {
-		return "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
-	}
-	writeComments(&b, "on the diff", inline, cut)
-	return b.String(), nil
+	// Each review and comment the overview does not hold is named, or counted with the part that
+	// pages it (`reviews`, `comments`, `diff-comments`), so every one is reached by a call it names.
+	return overview([]section{
+		{fixed: fields},
+		reviews.section(a.limit),
+		{fixed: checks},
+		descriptionSection(p.Body),
+		conversation.section(a.limit),
+		diff.section(a.limit),
+	}, a.budget), "", nil
 }
 
-// How much of other people's words one read carries. A doer keeps the head of a long tool result
-// and drops the rest (the viff agent at 256 KiB), so a read is held to under half of that whatever
-// the thread holds: one body is cut at bodyMost, a description at descriptionMost, and the reviews,
-// and the comments of each kind, at reviewsMost and commentsMost together, the oldest left out
-// first. Each cut says it is one. A pull request's read is the largest, four such parts and its
-// checks: 112 KiB and what checksNamed lines come to.
-const (
-	bodyMost        = 8 << 10
-	descriptionMost = 24 << 10
-	reviewsMost     = 24 << 10
-	commentsMost    = 32 << 10
-	// checksNamed is how many failing and unfinished checks a read names; the rest are counted.
-	checksNamed = 50
-)
-
-// clip is s cut to most bytes, at a character's edge, saying how much was cut.
-func clip(s string, most int) string {
-	if len(s) <= most {
-		return s
-	}
-	n := most
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return fmt.Sprintf("%s…(cut here: %d more bytes)", s[:n], len(s)-n)
+// diffComment is a comment on a line of a pull request's diff as a read's item: it names its file
+// and line, and the comment it replies to; an outdated one, whose code has changed under it, has
+// no line, and names the line it was made on.
+func diffComment(c ghComment) item {
+	return item{id: strconv.FormatInt(c.ID, 10), head: fmt.Sprintf("%s %s (comment %d%s)", c.CreatedAt, login(c.User), c.ID, c.where()), body: c.Body}
 }
 
-// written is what somebody wrote, as a read carries it beside the line that says whose it is:
-// every line after its first indented, so no line of it starts where the read's own lines do,
-// and then cut at most. The cut is of the text as the read carries it, indentation and all: a
-// body that is mostly newlines grows fivefold when indented, and is held to most all the same.
-func written(body string, most int) string {
-	return clip(strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    "), most)
+// where is where a comment on a diff is, and the comment it replies to, as the line that says
+// whose it is says it: "" for a comment on a conversation.
+func (c ghComment) where() string {
+	var e strings.Builder
+	if c.Path != "" {
+		e.WriteString(", on " + c.Path)
+		switch {
+		case c.Line > 0:
+			fmt.Fprintf(&e, ":%d", c.Line)
+		case c.OriginalLine > 0:
+			fmt.Fprintf(&e, ", outdated: line %d when it was made", c.OriginalLine)
+		}
+	}
+	if c.InReplyTo != 0 {
+		fmt.Fprintf(&e, ", in reply to %d", c.InReplyTo)
+	}
+	return e.String()
 }
 
-// writeDescription is a description, where there is one, under a line that says it is one.
-func writeDescription(b *strings.Builder, body string) {
-	if strings.TrimSpace(body) != "" {
-		b.WriteString("\nThe description, as its author wrote it:\n    " + written(body, descriptionMost))
+// readPRComment is one comment of pull request n, of either kind, by its id, whole, or from
+// a.offset on: looked up as github.reply-comment does, on the diff first and then on the
+// conversation, and checked to be on pull request n, since the step was decided on n.
+func readPRComment(ctx context.Context, hc *http.Client, token, at, owner, repo string, n int, title string, id int64, a readArgs) (out, refused string, err error) {
+	var c struct {
+		ghComment
+		PullRequestURL string `json:"pull_request_url"`
+		IssueURL       string `json:"issue_url"`
 	}
+	err = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/pulls/comments/%d", at, id), nil, &c, readLimit)
+	var st *githubStatus
+	if errors.As(err, &st) && st.Code == http.StatusNotFound {
+		err = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/issues/comments/%d", at, id), nil, &c, readLimit)
+		switch {
+		case errors.As(err, &st) && st.Code == http.StatusNotFound:
+			return "", fmt.Sprintf("there is no comment %d at %s/%s", id, owner, repo), nil
+		case err != nil:
+			return "", "", fmt.Errorf("reading comment %d of %s/%s: %w", id, owner, repo, err)
+		}
+		switch on := issueOfURL(c.IssueURL); {
+		case on == 0:
+			return "", fmt.Sprintf("comment %d is not on pull request #%d", id, n), nil
+		case on != n:
+			return "", fmt.Sprintf("comment %d is on #%d, not on pull request #%d", id, on, n), nil
+		}
+	} else if err != nil {
+		return "", "", fmt.Errorf("reading review comment %d of %s/%s: %w", id, owner, repo, err)
+	} else if on := prOfURL(c.PullRequestURL); on != n {
+		return "", fmt.Sprintf("comment %d is on pull request #%d, not #%d", id, on, n), nil
+	}
+	lead := fmt.Sprintf("comment %d by %s, %s%s, as its author wrote it", c.ID, login(c.User), c.CreatedAt, c.where())
+	text, refused := bodyAt(lead, fmt.Sprintf("comment %d", id), c.Body, a.offset, a.budget-len(title)-1)
+	if refused != "" {
+		return "", refused, nil
+	}
+	return title + "\n" + text, "", nil
 }
 
-// newest is the last of entries that fit in budget bytes together, and how many before them
-// were left out. The last one is kept whatever its size: each is cut to bodyMost already.
-func newest(entries []string, budget int) (kept []string, left int) {
-	from := len(entries)
-	for from > 0 && (from == len(entries) || budget >= len(entries[from-1])) {
-		from--
-		budget -= len(entries[from])
+// readPRReview is one review of pull request n, by its id, whole, or from a.offset on: who gave
+// it, when, and what they decided and said.
+func readPRReview(ctx context.Context, hc *http.Client, token, one, owner, repo string, n int, title string, id int64, a readArgs) (out, refused string, err error) {
+	var r ghReview
+	err = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/reviews/%d", one, id), nil, &r, readLimit)
+	var st *githubStatus
+	switch {
+	case errors.As(err, &st) && st.Code == http.StatusNotFound:
+		return "", fmt.Sprintf("no review %d on pull request #%d", id, n), nil
+	case err != nil:
+		return "", "", fmt.Errorf("reading review %d of %s/%s: %w", id, owner, repo, err)
 	}
-	return entries[from:], from
+	if on := prOfURL(r.PullRequestURL); r.PullRequestURL != "" && on != n {
+		return "", fmt.Sprintf("review %d is on pull request #%d, not #%d", id, on, n), nil
+	}
+	lead := fmt.Sprintf("review %d by %s, %s, %s, as its author wrote it", r.ID, login(r.User), r.SubmittedAt, r.State)
+	if strings.TrimSpace(r.Body) == "" {
+		return title + "\n" + strings.TrimSuffix(lead, ", as its author wrote it") + ", with nothing written", "", nil
+	}
+	text, refused := bodyAt(lead, fmt.Sprintf("review %d", id), r.Body, a.offset, a.budget-len(title)-1)
+	if refused != "" {
+		return "", refused, nil
+	}
+	return title + "\n" + text, "", nil
 }
+
+// checksNamed is how many failing and unfinished checks a read names; the rest are counted.
+const checksNamed = 50
 
 // ghComment is a comment as the reads decode it: one on a conversation, an issue's or a pull
 // request's, or one on a line of a pull request's diff, which also says where it is and, on a
@@ -480,49 +661,6 @@ type ghComment struct {
 	// it has changed since and the comment has no line any more (an outdated comment).
 	OriginalLine int   `json:"original_line"`
 	InReplyTo    int64 `json:"in_reply_to_id"`
-}
-
-// writeComments is a read's comments, oldest first as GitHub lists them: how many there are of
-// which kind, then each on a line of its own, its body under it where the body has more lines.
-// A comment on the diff names its file and line, and the comment it replies to; an outdated one,
-// whose code has changed under it, has no line, and names the line it was made on. None is said
-// as none, so a read with no comments is not read as one that left them out. Past the read's
-// budget the oldest are left out, and the count line says how many.
-func writeComments(b *strings.Builder, where string, cs []ghComment, cut bool) {
-	var entries []string
-	for _, c := range cs {
-		var e strings.Builder
-		fmt.Fprintf(&e, "\n%s %s (comment %d", c.CreatedAt, login(c.User), c.ID)
-		if c.Path != "" {
-			e.WriteString(", on " + c.Path)
-			switch {
-			case c.Line > 0:
-				fmt.Fprintf(&e, ":%d", c.Line)
-			case c.OriginalLine > 0:
-				fmt.Fprintf(&e, ", outdated: line %d when it was made", c.OriginalLine)
-			}
-		}
-		if c.InReplyTo != 0 {
-			fmt.Fprintf(&e, ", in reply to %d", c.InReplyTo)
-		}
-		e.WriteString(")")
-		if strings.TrimSpace(c.Body) != "" {
-			e.WriteString(": " + written(c.Body, bodyMost))
-		}
-		entries = append(entries, e.String())
-	}
-	kept, left := newest(entries, commentsMost)
-	fmt.Fprintf(b, "\n%d comment(s) %s", len(cs), where)
-	if len(cs) > 0 {
-		b.WriteString(", oldest first")
-	}
-	if cut {
-		fmt.Fprintf(b, "; the first %d, and there may be more", prsMost)
-	}
-	if left > 0 {
-		fmt.Fprintf(b, "; the %d oldest are left out, to keep this read short", left)
-	}
-	b.WriteString(strings.Join(kept, ""))
 }
 
 // prChecks is what CI says of a pull request's head: its check runs and its commit statuses,
@@ -634,8 +772,14 @@ func (s *Server) githubRead(ctx context.Context, tk Task, req Request) (asked, R
 		return before(Reply{Refused: "this runner reads nothing at GitHub for its tasks: it has no `github` system"})
 	}
 	fields := map[string]string{"repo": t.Repo.Repo.Canonical()}
+	var read readArgs
 	if req.Op == OpGitHubReadPR {
 		fields["pr"] = numbered(req.Field("pr"))
+		// A read's arguments that make no read are refused before anybody is asked about it.
+		var why string
+		if read, why = readRequest(tk, req); why != "" {
+			return before(Reply{Refused: why})
+		}
 	}
 	return asking(task.NewStep(req.Op, fields), func() Reply {
 		owner, name, err := RepoPath(t.Repo.Remote)
@@ -654,10 +798,9 @@ func (s *Server) githubRead(ctx context.Context, tk Task, req Request) (asked, R
 			if nerr != nil || n <= 0 {
 				return Reply{Refused: fmt.Sprintf("%q is not a pull request number", req.Field("pr"))}
 			}
-			out, err = ReadGitHubPR(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n)
-			var st *githubStatus
-			if errors.As(err, &st) && st.Code == http.StatusNotFound {
-				return Reply{Refused: fmt.Sprintf("there is no pull request #%d at %s/%s", n, owner, name)}
+			var refused string
+			if out, refused, err = ReadGitHubPR(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n, read); refused != "" {
+				return Reply{Refused: refused}
 			}
 		}
 		if err != nil {

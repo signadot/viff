@@ -141,7 +141,7 @@ func TestAnOpApartHasTheRootAndTheNetworkAndNoWorkspace(t *testing.T) {
 			}},
 	}
 	ws := &workspace.Workspace{Root: "/w/t1"}
-	ch, err := Open("t1", ws, nil, nil, Services{}, nil, nil, io.Discard)
+	ch, err := Open("t1", ws, nil, nil, Services{}, nil, 0, nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

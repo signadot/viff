@@ -92,7 +92,7 @@ func TestSettleWaitsForThePushInFlight(t *testing.T) {
 	// a push in flight at the moment the process dies.
 	asked, release := make(chan struct{}), make(chan struct{})
 	cred := func(workspace.Repo) (string, error) { close(asked); <-release; return "", nil }
-	ch, err := Open(l.ID, ws, m, cred, Services{}, systemstest.Open(l.Environment), l, io.Discard)
+	ch, err := Open(l.ID, ws, m, cred, Services{}, systemstest.Open(l.Environment), 0, l, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +133,22 @@ func TestSettleWaitsForThePushInFlight(t *testing.T) {
 	for _, s := range staged {
 		if strings.Contains(s.Ref, "/held/") {
 			t.Errorf("delivered work was held as if it had not left: %s", s.Ref)
+		}
+	}
+}
+
+// A RESULT AT THE MOST BUDGET FITS A FRAME once encoded: the answer crosses the channel as Tony,
+// which grows text (a thread of short lines by about 15%, quotes and accents more), so the most a
+// `resultBudget` may be leaves the encoding room under the frame.
+func TestAResultAtTheMostBudgetFitsAFrame(t *testing.T) {
+	for _, line := range []string{"x", "comment line\n", `said "this" \ that` + "\n", "é\n"} {
+		out := strings.Repeat(line, MaxResultBudget/len(line))
+		body, err := codec.Marshal(Reply{ID: 1, OK: true, Out: out}, codec.Tony)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(body) > maxFrame {
+			t.Errorf("%d bytes of %q encode to %d, over the frame's %d", len(out), line, len(body), maxFrame)
 		}
 	}
 }

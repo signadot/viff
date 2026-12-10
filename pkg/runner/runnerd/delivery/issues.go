@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -214,27 +215,119 @@ func ListGitHubIssues(ctx context.Context, hc *http.Client, token, api, owner, r
 	return b.String(), nil
 }
 
-// readGitHubIssue is one issue, already read at the forge, as a task is told of it: its fields,
-// its description, and its comments oldest first, read here, indented and held to a budget as a
-// pull request's are (ReadGitHubPR).
-func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, repo string, i ghIssue) (string, error) {
-	comments, cut, err := githubPages[ghComment](ctx, hc, token, one+"/comments", prsPerPage, prsMost)
-	if err != nil {
-		return "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
-	}
-	var b strings.Builder
+// readGitHubIssue is one issue, already read at the forge, as a task asked for it (readArgs):
+// the overview, its fields, its description and its newest comments as far as the budget holds
+// them; its description alone; a page of its comments; or one comment whole. Each comment
+// carries its id, which is what reads it whole and what a page reads on past.
+func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, repo string, i ghIssue, a readArgs) (out, refused string, err error) {
 	state := i.State
 	if i.StateReason != "" {
 		state += ", " + i.StateReason
 	}
-	fmt.Fprintf(&b, "#%d %s (%s) %s\n", i.Number, i.Title, state, i.HTMLURL)
-	fmt.Fprintf(&b, "by %s; created %s, updated %s\n%s", login(i.User), i.CreatedAt, i.UpdatedAt, i.tagged())
-	if i.Milestone != nil && i.Milestone.Title != "" {
-		b.WriteString("; milestone " + i.Milestone.Title)
+	title := fmt.Sprintf("#%d %s (%s) %s", i.Number, i.Title, state, i.HTMLURL)
+	switch {
+	case a.comment != "":
+		id, _ := strconv.ParseInt(a.comment, 10, 64)
+		return readGitHubIssueComment(ctx, hc, token, one, owner, repo, i, title, id, a)
+	case a.part == "description":
+		out, refused := descriptionRead(title, i.Body, a)
+		return out, refused, nil
 	}
-	writeDescription(&b, i.Body)
-	writeComments(&b, "on the issue", comments, cut)
-	return b.String(), nil
+	target := one + "/comments"
+	comments := part{noun: "comment(s) on the issue", by: "comment", name: "comments"}
+	if a.part == "comments" {
+		items, upTo, found, gone, more, err := newListing(ctx, hc, token, target, issueComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments of issue #%d, nor any made after it; read them from the first with part: comments", a.after, i.Number), nil
+		}
+		comments.items, comments.total, comments.gone = items, upTo+len(items), gone
+		if more {
+			comments.total = max(comments.total+1, i.Comments)
+			comments.beyond = comments.total - upTo - len(items)
+		}
+		return title + "\n" + comments.page(a.after, a.budget-len(title)-1, a.limit), "", nil
+	}
+	items, older, err := newListing(ctx, hc, token, target, issueComment, a.hints, true).newest(lastPage(i.Comments), enoughFor(a.budget, a.limit))
+	if err != nil {
+		return "", "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
+	}
+	comments.items, comments.total, comments.beyond = items, older+len(items), older
+	fields := fmt.Sprintf("%s\nby %s; created %s, updated %s\n%s", title, login(i.User), i.CreatedAt, i.UpdatedAt, i.tagged())
+	if i.Milestone != nil && i.Milestone.Title != "" {
+		fields += "; milestone " + i.Milestone.Title
+	}
+	return overview([]section{{fixed: fields}, descriptionSection(i.Body), comments.section(a.limit)}, a.budget), "", nil
+}
+
+// issueComment is a comment of a conversation, an issue's or a pull request's, as a read's item.
+func issueComment(c ghComment) item {
+	return item{id: strconv.FormatInt(c.ID, 10), head: fmt.Sprintf("%s %s (comment %d)", c.CreatedAt, login(c.User), c.ID), body: c.Body}
+}
+
+// readGitHubIssueComment is one comment of issue i, by its id, whole, or from a.offset on where
+// it is larger than a result. The comment is read at the repository and checked to be on this
+// issue, since the step was decided on the issue: a task held to one issue reads no comment of
+// another, nor of a pull request, by naming its id. GitHub answers no comment of another
+// repository at this one's route.
+func readGitHubIssueComment(ctx context.Context, hc *http.Client, token, one, owner, repo string, i ghIssue, title string, id int64, a readArgs) (out, refused string, err error) {
+	var c struct {
+		ghComment
+		IssueURL string `json:"issue_url"`
+	}
+	issues := one[:strings.LastIndex(one, "/")]
+	err = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/comments/%d", issues, id), nil, &c, readLimit)
+	var st *githubStatus
+	switch {
+	case errors.As(err, &st) && st.Code == http.StatusNotFound:
+		return "", fmt.Sprintf("there is no comment %d at %s/%s", id, owner, repo), nil
+	case err != nil:
+		return "", "", fmt.Errorf("reading comment %d of %s/%s: %w", id, owner, repo, err)
+	}
+	if on := issueOfURL(c.IssueURL); on != i.Number {
+		if on == 0 {
+			return "", fmt.Sprintf("comment %d is not on issue #%d", id, i.Number), nil
+		}
+		return "", fmt.Sprintf("comment %d is on #%d, not on issue #%d", id, on, i.Number), nil
+	}
+	lead := fmt.Sprintf("comment %d by %s, %s, as its author wrote it", c.ID, login(c.User), c.CreatedAt)
+	text, refused := bodyAt(lead, fmt.Sprintf("comment %d", id), c.Body, a.offset, a.budget-len(title)-1)
+	if refused != "" {
+		return "", refused, nil
+	}
+	return title + "\n" + text, "", nil
+}
+
+// issueOfURL is the number an issue's API url ends in (`…/issues/22`), 0 for none.
+func issueOfURL(u string) int {
+	i := strings.LastIndex(u, "/issues/")
+	if i < 0 {
+		return 0
+	}
+	n, _ := strconv.Atoi(u[i+len("/issues/"):])
+	return n
+}
+
+// readRequest is a read's arguments as its request gives them, each read as its op's entry in
+// the table says (ops), and what they come to for a task: the budget its doer's results are
+// composed to. A request whose arguments make no read is said why.
+func readRequest(tk Task, req Request) (readArgs, string) {
+	f := map[string]string{}
+	for _, name := range []string{"part", "after", "comment", "review"} {
+		if req.op == nil || slices.Contains(req.op.takes, name) {
+			f[name] = req.Field(name)
+		}
+	}
+	for _, name := range []string{"limit", "offset"} {
+		if n := req.Int(name); n != 0 {
+			f[name] = strconv.Itoa(n)
+		}
+	}
+	a, why := readArgsOf(req.Op, f)
+	a.budget, a.hints = budgetOf(tk), tk.hints
+	return a, why
 }
 
 // onAPullRequest is what each issue verb that names a number says of one that is a pull
@@ -260,6 +353,14 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 	fields := map[string]string{"repo": t.Repo.Repo.Canonical()}
 	if req.Op != OpGitHubIssueCreate && req.Op != OpGitHubIssueList {
 		fields["issue"] = numbered(req.Field("issue"))
+	}
+	// A read's arguments that make no read are refused before anybody is asked about it.
+	var read readArgs
+	if req.Op == OpGitHubIssueRead {
+		var why string
+		if read, why = readRequest(tk, req); why != "" {
+			return before(Reply{Refused: why})
+		}
 	}
 	return asking(task.NewStep(req.Op, fields), func() Reply {
 		owner, name, err := RepoPath(t.Repo.Remote)
@@ -313,9 +414,12 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 			}
 			switch req.Op {
 			case OpGitHubIssueRead:
-				out, err := readGitHubIssue(ctx, s.http(), tok, one, owner, name, is)
-				if err != nil {
+				out, refused, err := readGitHubIssue(ctx, s.http(), tok, one, owner, name, is, read)
+				switch {
+				case err != nil:
 					return Reply{Error: err.Error()}
+				case refused != "":
+					return Reply{Refused: refused}
 				}
 				fmt.Fprintf(s.Log, "delivery: %s: %s #%d of %s/%s\n", tk.ID, req.Op, n, owner, name)
 				return Reply{OK: true, Out: out}
@@ -365,43 +469,58 @@ func (s *Server) githubIssue(ctx context.Context, tk Task, req Request) (asked, 
 	})
 }
 
-// linearIssueText is one Linear issue as a task is told of it: its fields, its description, and
-// its comments oldest first, indented and held to a budget as GitHub's are (ReadGitHubPR).
-func linearIssueText(i linear.Issue) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s (%s) %s\n", i.Identifier, i.Title, linearState(i), i.URL)
-	fmt.Fprintf(&b, "by %s; created %s, updated %s\n%s", cmp.Or(i.Creator, "(nobody)"), i.CreatedAt, i.UpdatedAt, linearTagged(i))
+// linearRead is one Linear issue as a task asked for it (readArgs), read as the GitHub reads
+// are composed: the overview, its fields, its description and its newest comments as far as the
+// budget holds them; its description alone; or a page of its comments, oldest first, from past
+// `after`. Linear's read holds every comment, so a page is made here, by the comments' ids.
+func linearRead(i linear.Issue, a readArgs) (out, refused string) {
+	title := fmt.Sprintf("%s %s (%s) %s", i.Identifier, i.Title, linearState(i), i.URL)
+	var items []item
+	for _, c := range i.Comments {
+		items = append(items, linearItem(c))
+	}
+	comments := part{noun: "comment(s)", by: "comment", name: "comments", items: items, total: len(items)}
+	switch a.part {
+	case "description":
+		return descriptionRead(title, i.Description, a)
+	case "comments":
+		rest, ok := itemsAfter(items, a.after)
+		if !ok {
+			return "", fmt.Sprintf("no comment %s among the comments of %s; read them from the first with part: comments", a.after, i.Identifier)
+		}
+		comments.items = rest
+		return title + "\n" + comments.page(a.after, a.budget-len(title)-1, a.limit), ""
+	}
+	fields := fmt.Sprintf("%s\nby %s; created %s, updated %s\n%s", title, cmp.Or(i.Creator, "(nobody)"), i.CreatedAt, i.UpdatedAt, linearTagged(i))
 	if i.Project != "" {
-		b.WriteString("; project " + i.Project)
+		fields += "; project " + i.Project
 	}
 	if i.Cycle != 0 {
-		fmt.Fprintf(&b, "; cycle %d", i.Cycle)
+		fields += fmt.Sprintf("; cycle %d", i.Cycle)
 	}
 	if i.Parent != "" {
-		b.WriteString("; parent " + i.Parent)
+		fields += "; parent " + i.Parent
 	}
-	writeDescription(&b, i.Description)
-	var entries []string
-	for _, c := range i.Comments {
-		e := fmt.Sprintf("\n%s %s", c.At, cmp.Or(c.By, "(nobody)"))
-		if strings.TrimSpace(c.Body) != "" {
-			e += ": " + written(c.Body, bodyMost)
-		}
-		entries = append(entries, e)
+	return overview([]section{{fixed: fields}, descriptionSection(i.Description), comments.section(a.limit)}, a.budget), ""
+}
+
+// linearItem is a comment of a Linear issue as a read's item: a reply says the comment it
+// replies to.
+func linearItem(c linear.IssueComment) item {
+	return item{id: c.ID, head: fmt.Sprintf("%s %s (comment %s%s)", c.At, cmp.Or(c.By, "(nobody)"), c.ID, linearReply(c)), body: c.Body}
+}
+
+func linearReply(c linear.IssueComment) string {
+	if c.Parent == "" {
+		return ""
 	}
-	kept, left := newest(entries, commentsMost)
-	fmt.Fprintf(&b, "\n%d comment(s)", len(i.Comments))
-	if len(i.Comments) > 0 {
-		b.WriteString(", oldest first")
-	}
-	if i.MoreComments {
-		b.WriteString("; these are the newest, and the issue has older ones this read does not hold")
-	}
-	if left > 0 {
-		fmt.Fprintf(&b, "; the %d oldest are left out, to keep this read short", left)
-	}
-	b.WriteString(strings.Join(kept, ""))
-	return b.String()
+	return ", in reply to " + c.Parent
+}
+
+// linearComment is one comment of a Linear issue, by its id, whole, or from a.offset on.
+func linearComment(identifier string, c linear.IssueComment, a readArgs) (string, string) {
+	lead := fmt.Sprintf("%s: comment %s by %s, %s%s, as its author wrote it", identifier, c.ID, cmp.Or(c.By, "(nobody)"), c.At, linearReply(c))
+	return bodyAt(lead, "comment "+c.ID, c.Body, a.offset, a.budget)
 }
 
 // linearState is an issue's state as its team names it, with Linear's word for the kind of
@@ -454,6 +573,14 @@ func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, 
 	} else {
 		fields["issue"] = strings.ToUpper(strings.TrimSpace(req.Field("issue")))
 	}
+	// A read's arguments that make no read are refused before anybody is asked about it.
+	var read readArgs
+	if req.Op == OpLinearIssueRead {
+		var why string
+		if read, why = readRequest(tk, req); why != "" {
+			return before(Reply{Refused: why})
+		}
+	}
 	return asking(task.NewStep(req.Op, fields), func() Reply {
 		base, hc := s.Services.LinearAPI, s.http()
 		var out string
@@ -481,12 +608,36 @@ func (s *Server) linearIssue(ctx context.Context, tk Task, req Request) (asked, 
 			fmt.Fprintf(s.Log, "delivery: %s: %s of %s\n", tk.ID, req.Op, team)
 			return Reply{OK: true, Out: b.String()}
 		case OpLinearIssueRead:
-			i, err := linear.ReadIssue(ctx, auth, base, hc, fields["issue"])
-			if err != nil {
-				return linearFailed(err)
+			var refused string
+			if read.comment != "" {
+				c, err := linear.ReadComment(ctx, auth, base, hc, fields["issue"], read.comment)
+				if err != nil {
+					return linearFailed(err)
+				}
+				out, refused = linearComment(fields["issue"], c, read)
+			} else {
+				// A page past an id goes first to where the task last saw it, and walks every
+				// page only where that does not hold.
+				ok := false
+				if read.part == "comments" && read.after != "" {
+					if out, ok, err = linearPageByHints(ctx, auth, base, hc, fields["issue"], read); err != nil {
+						return linearFailed(err)
+					}
+				}
+				if !ok {
+					i, err := linear.ReadIssue(ctx, auth, base, hc, fields["issue"])
+					if err != nil {
+						return linearFailed(err)
+					}
+					rememberLinear(read.hints, fields["issue"], i.CommentPages, true)
+					out, refused = linearRead(i, read)
+				}
 			}
-			fmt.Fprintf(s.Log, "delivery: %s: %s %s\n", tk.ID, req.Op, i.Identifier)
-			return Reply{OK: true, Out: linearIssueText(i)}
+			if refused != "" {
+				return Reply{Refused: refused}
+			}
+			fmt.Fprintf(s.Log, "delivery: %s: %s %s\n", tk.ID, req.Op, fields["issue"])
+			return Reply{OK: true, Out: out}
 		case OpLinearIssueUpdate:
 			if strings.TrimSpace(req.Field("title")) == "" && strings.TrimSpace(req.Body) == "" {
 				return Reply{Refused: "an update names a title or a description"}

@@ -28,6 +28,8 @@ type Channel struct {
 	srv  *Server
 	cred func(workspace.Repo) (string, error)
 	log  io.Writer
+	// budget is the bytes a read composes its result to for the task's doer (Task.ResultBudget).
+	budget int
 
 	near net.Conn
 	far  *os.File
@@ -181,17 +183,18 @@ func (c *Channel) Autonomy() task.Autonomy {
 //
 // credential is what a push to a repository is made with — the runner's forge token, or why
 // there is none. services is what the runner holds for the systems beyond it (Services), and
-// ceilings the operator's bounds on each system (Server.Ceilings).
+// ceilings the operator's bounds on each system (Server.Ceilings). resultBudget is the bytes a read
+// composes its result to for the task's doer (Task.ResultBudget), 0 for the default.
 func Open(id string, ws *workspace.Workspace, mirrors *workspace.Mirrors,
 	credential func(workspace.Repo) (string, error), services Services, ceilings map[string]systems.Ceiling,
-	l *runner.Launch, log io.Writer) (*Channel, error) {
+	resultBudget int, l *runner.Launch, log io.Writer) (*Channel, error) {
 	near, far, err := SocketPair()
 	if err != nil {
 		return nil, err
 	}
 	c := &Channel{
 		id: id, ws: ws, l: l, srv: &Server{Mirrors: mirrors, Log: log, Services: services, Ceilings: ceilings}, cred: credential, log: log,
-		near: near, far: far, served: make(chan struct{}),
+		near: near, far: far, served: make(chan struct{}), budget: resultBudget,
 	}
 	if l != nil {
 		c.SetAutonomy(l.Autonomy)
@@ -224,7 +227,7 @@ func (c *Channel) Serve() {
 		root = c.ws.Root
 	}
 	c.srv.Serve(Task{ID: c.id, Workspace: c.ws, Root: root, Network: c.network, Env: c.env, Inst: c.inst, Launch: c.l, Policy: c.Autonomy,
-		Answered: c.answered, Credential: c.cred}, c.near)
+		Answered: c.answered, Credential: c.cred, ResultBudget: c.budget}, c.near)
 }
 
 // Close shuts the near end. The far end is the handler's to close once the process has it.

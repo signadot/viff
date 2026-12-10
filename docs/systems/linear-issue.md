@@ -55,14 +55,15 @@ spawn:
 | `linear-issue-create` | creates an issue in a team, named by its key, with a title and description; the task reads back the identifier (`ENG-42`) and url | `linear-issue.create`, with `team` |
 | `linear-issue-update` | changes an issue, by its identifier: its title, its description, or both. What it does not name stays as it is, and an update that names neither is refused. | `linear-issue.update`, with `issue` |
 | `linear-issue-list` | reads a team's open issues, by the team's key, most recently changed first: each one's identifier, title, state, priority, labels, assignee, and when it last changed. Open is every state that is neither completed nor canceled. It reads the first 500 and says so. | `linear-issue.list`, with `team` |
-| `linear-issue-read` | reads one issue by its identifier: its state, priority, author, assignee, labels, project, cycle and parent, its description, and its comments, oldest first. It reads the newest 100 comments, and says so where the issue has older ones. | `linear-issue.read`, with `issue` |
+| `linear-issue-read` | reads one issue by its identifier: its state, priority, author, assignee, labels, project, cycle and parent, its description, and every one of its comments, oldest first (the reverse of the order Linear lists them in, so comments made in the same second keep one order on every call), each with its id and, for a reply, the comment it replies to; a comment or an issue an integration wrote names it (`Docker Scout (bot)`). As much as fits is held whole, the newest comments first, and the rest named by id. It also takes `part` (`description`, `comments`), `after`, `limit`, `comment` (a comment's id) and `offset`, as `github-read-pr` does ([how much a read holds](github.md#how-much-a-read-holds)); a comment of another issue is refused, naming it. | `linear-issue.read`, with `issue` |
 | `linear-issue-comment` | comments on an issue, by its identifier | `linear-issue.comment`, with `issue` |
 | `linear-issue-close` | closes an issue, by its identifier: the issue moves to its team's completed state | `linear-issue.close`, with `issue` |
 
 Every verb is a step, the reads too: what Linear holds is not the task's until it is read, and
 a row can keep a task from it. A title, a description and a comment are other people's words,
-and they come into the task's context as written, indented and held to a size as GitHub's are
-([github](github.md#what-a-task-can-do)). In a row or a shape, `team` is the team's key
+and they come into the task's context as written, indented, and composed to the doer's result
+budget as GitHub's are ([github](github.md#how-much-a-read-holds)); a read's arguments are not
+of its step. In a row or a shape, `team` is the team's key
 and `issue` is the identifier, as a person types them, so `list: {team: ENG}` gives one team's
 list and `read: {issue: !glob "ENG-*"}` that team's issues.
 

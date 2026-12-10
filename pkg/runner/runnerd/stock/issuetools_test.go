@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd/delivery"
+	"go.viff.dev/viff/pkg/runner/runnerd/viff"
 	"go.viff.dev/viff/pkg/runner/runnerd/workspace"
 	"go.viff.dev/viff/pkg/systems"
 	"go.viff.dev/viff/pkg/task"
@@ -353,5 +355,110 @@ func TestAToolRefusesWhatItDoesNotTake(t *testing.T) {
 				t.Errorf("%s given `%s: %#v` derives no fields", c.name, c.stray, nothing)
 			}
 		}
+	}
+}
+
+// A READ'S ARGUMENTS ARE NOT OF ITS STEP: the step of github-read-pr, github-issue-read and
+// linear-issue-read is the same with `part`, `after`, `limit`, `comment`, `offset` (and `review`)
+// as without them, so who may read a thing may read every part of it. Arguments that make no
+// read derive no step, so nobody is asked about a call that is then refused, and the tool
+// refuses them plainly; those it sends are what was given, numbers as numbers.
+func TestAReadsArgumentsAreNotOfItsStep(t *testing.T) {
+	github := &workspace.Tree{Repo: workspace.Repo{Repo: runner.Repo{Repo: "example/app"}, Remote: "https://github.com/example/app.git"}}
+	ws := &workspace.Workspace{Branch: "viff/auto/t1", Trees: []*workspace.Tree{github}}
+	names := []string{github.Repo.Name()}
+	cl := &delivery.Client{}
+	for _, tc := range []struct {
+		tool  viff.Tool
+		op    string
+		base  map[string]any
+		given map[string]any
+	}{
+		{readPRToolFor(cl, ws, names), delivery.OpGitHubReadPR, map[string]any{"pr": 7},
+			map[string]any{"part": "comments", "after": 3040.0, "limit": 10.0}},
+		{readPRToolFor(cl, ws, names), delivery.OpGitHubReadPR, map[string]any{"pr": 7}, map[string]any{"review": "5", "offset": 8000.0}},
+		{githubIssueVerb(cl, ws, names, githubIssueReadTool, delivery.OpGitHubIssueRead, task.StepGitHubIssueRead), delivery.OpGitHubIssueRead,
+			map[string]any{"issue": 7}, map[string]any{"comment": 7292831681.0, "offset": 12.0}},
+		{linearIssueVerb(cl, linearIssueReadTool, delivery.OpLinearIssueRead, task.StepLinearIssueRead), delivery.OpLinearIssueRead,
+			map[string]any{"issue": "eng-7"}, map[string]any{"part": "comments", "after": "5f1c-2a", "limit": "5"}},
+	} {
+		without, ok := tc.tool.Fields(tc.base)
+		if !ok {
+			t.Fatalf("%s: %v derives no step", tc.tool.Name, tc.base)
+		}
+		in := maps.Clone(tc.base)
+		maps.Copy(in, tc.given)
+		if with, ok := tc.tool.Fields(in); !ok || !maps.Equal(with, without) {
+			t.Errorf("%s: the step's fields with %v: %v, %v, want those without: %v", tc.tool.Name, tc.given, with, ok, without)
+		}
+		// What the request carries of them: each given, as text, a number as its digits.
+		sent, why := readFields(tc.op, in)
+		want := map[string]string{}
+		for k, v := range tc.given {
+			want[k] = strings.TrimSuffix(fmt.Sprint(v), ".0")
+			if f, ok := v.(float64); ok {
+				want[k] = fmt.Sprintf("%.0f", f)
+			}
+		}
+		if why != "" || !maps.Equal(sent, want) {
+			t.Errorf("%s: sends %v (%q), want %v", tc.tool.Name, sent, why, want)
+		}
+		// Arguments that make no read derive no step, and are refused before anybody is asked.
+		for _, bad := range []map[string]any{
+			{"part": "threads"}, {"part": "comments", "after": "the second one"}, {"part": "comments", "limit": "many"},
+			{"part": "description", "offset": -3.0}, {"after": "5"}, {"comment": 8.0, "part": "comments"},
+		} {
+			in := maps.Clone(tc.base)
+			maps.Copy(in, bad)
+			if f, ok := tc.tool.Fields(in); ok {
+				t.Errorf("%s: %v derives %v, want no step", tc.tool.Name, bad, f)
+			}
+			out, blocked, err := tc.tool.Do(t.Context(), task.ToolUse{Name: tc.tool.Name, Input: in})
+			if _, refused := readFields(tc.op, in); err != nil || !blocked || out != "refused: "+refused || refused == "" {
+				t.Errorf("%s: %v: %q, %v, %v", tc.tool.Name, bad, out, blocked, err)
+			}
+		}
+		// Given as nothing, an argument asks for nothing.
+		in = maps.Clone(tc.base)
+		maps.Copy(in, map[string]any{"comment": 0, "limit": 0.0, "part": ""})
+		if f, ok := tc.tool.Fields(in); !ok || !maps.Equal(f, without) {
+			t.Errorf("%s: arguments given as nothing: %v, %v", tc.tool.Name, f, ok)
+		}
+	}
+}
+
+// THE ARGUMENTS A READ'S TOOL SENDS REACH THE READ: linear-issue-read, through the task's channel
+// to a runner reading a fake Linear, pages from past the comment `after` names, `limit` of them.
+func TestAReadsToolSendsItsArgumentsToTheRunner(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var nodes []string // newest first, as Linear lists them
+		for k := 5; k >= 0; k-- {
+			nodes = append(nodes, fmt.Sprintf(`{"id":"c%d","createdAt":"2026-10-21T10:0%d:00.000Z","body":"b%d","user":null,"parent":null}`, k, k, k))
+		}
+		fmt.Fprintf(w, `{"data":{"issue":{"identifier":"ENG-7","title":"t","url":"u","state":{"name":"Todo","type":"unstarted"},"labels":{"nodes":[]},
+			"comments":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}`, strings.Join(nodes, ","))
+	}))
+	defer api.Close()
+	l := &runner.Launch{ID: "t1", Prompt: "p", Environment: systems.Environment{Systems: systems.Systems{"linear-issue": {{Verbs: everyVerb("linear-issue")}}}},
+		Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}
+	s := &delivery.Server{Log: io.Discard, Ceilings: map[string]systems.Ceiling{"linear-issue": systems.Open()},
+		Services: delivery.Services{LinearAuth: delivery.Holds("k"), LinearAPI: api.URL}}
+	near, far, err := delivery.SocketPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan struct{})
+	go func() { defer close(served); s.Serve(delivery.Task{ID: l.ID, Launch: l}, near) }()
+	conn, err := net.FileConn(far)
+	far.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := delivery.NewClient(conn)
+	defer func() { cl.Close(); <-served }()
+	read := linearIssueVerb(cl, linearIssueReadTool, delivery.OpLinearIssueRead, task.StepLinearIssueRead)
+	out, blocked, err := read.Do(t.Context(), task.ToolUse{Name: read.Name, Input: map[string]any{"issue": "ENG-7", "part": "comments", "after": "c1", "limit": 2.0}})
+	if err != nil || blocked || !strings.Contains(out, "6 comment(s), oldest first, from past comment c1: 2 here, comment c2 to comment c3\n") {
+		t.Errorf("%q, %v, %v", out, blocked, err)
 	}
 }

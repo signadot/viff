@@ -202,6 +202,7 @@ func Standalone(c Config, s Secrets, tokens Tokens, sb runnerd.Sandbox, command 
 			repos.Services.Installer = pkgInstaller
 		}
 		repos.Ceilings = func(l *runner.Launch) map[string]systems.Ceiling { return c.ceilings(c.doer(l)) }
+		repos.ResultBudget = func(l *runner.Launch) int { return c.resultBudget(c.doer(l)) }
 	}
 	// A task of a doer whose ceilings name pkg gets an install root, made under the cellar and
 	// removed with the task, and that root's bin first on its PATH; any other doer's tasks get

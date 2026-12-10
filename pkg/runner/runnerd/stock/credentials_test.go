@@ -361,6 +361,8 @@ func TestTheConfigShapeIsChecked(t *testing.T) {
 		"script: {shellEnv: []}\n":                                                    "script.shellEnv: an empty list gives the shell nothing; leave it out for the default (PATH",
 		"script: {shellEnv: [PATH, GITHUB_TOKEN]}\n":                                  "script.shellEnv: GITHUB_TOKEN is a credential the runner acts with",
 		"agents: {claude: {shellEnv: [ANTHROPIC_API_KEY]}}\n":                         "agents.claude.shellEnv: ANTHROPIC_API_KEY is a credential",
+		"agents: {claude: {resultBudget: 4Ki}}\n":                                     "agents.claude.resultBudget: 4Ki is outside what a read is composed to",
+		"script: {resultBudget: lots}\n":                                              `script.resultBudget: "lots" is no size`,
 	} {
 		if _, _, err := Load(write(body)); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%q: %v, want %q", body, err, says)
@@ -610,5 +612,54 @@ func TestCodexAndClaudeRequireTheirShellAndEdits(t *testing.T) {
 	closed = agentWith(claude.Agent, map[string]System{"files": {Ceiling: systems.Open()}})
 	if err := closed.Check(); err == nil || !strings.Contains(err.Error(), "agents.claude.systems.commands.ceiling: claude can't run without commands.run") {
 		t.Errorf("a claude runner whose commands ceiling is closed: %v", err)
+	}
+}
+
+// A READ IS COMPOSED TO ITS DOER'S BUDGET: `resultBudget` under an agent's section or `script:`,
+// a size, and each doer's own default where it names none. A size under what a read needs or
+// over what the channel carries is refused at the start, naming the bounds; the launch's doer is
+// what the channel is opened with.
+func TestTheResultBudgetIsConfiguredPerDoer(t *testing.T) {
+	c := Config{
+		Agents: map[string]Agent{AgentName: {}, codex.Agent: {}, claude.Agent: {ResultBudget: "48Ki"}},
+		Script: &Script{ResultBudget: "512Ki"},
+	}
+	for doer, want := range map[string]int{claude.Agent: 49152, ScriptDoer: 524288, AgentName: 131072, codex.Agent: 32768} {
+		if got := c.resultBudget(doer); got != want {
+			t.Errorf("%s: %d, want %d", doer, got, want)
+		}
+	}
+	for given, says := range map[string]string{
+		"4Ki":   "agents.claude.resultBudget: 4Ki is outside what a read is composed to: from 8Ki",
+		"2Mi":   "agents.claude.resultBudget: 2Mi is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 512Ki",
+		"1Mi":   "agents.claude.resultBudget: 1Mi is outside what a read is composed to: from 8Ki, a read's fields and a line for each part, to 512Ki, half the 1Mi the task's channel carries in one answer, since the answer crosses it encoded",
+		"513Ki": "agents.claude.resultBudget: 513Ki is outside",
+		"big":   `agents.claude.resultBudget: "big" is no size`,
+	} {
+		bad := Config{Agents: map[string]Agent{claude.Agent: {ResultBudget: given}}}
+		if err := bad.checkAgent(claude.Agent, bad.Agents[claude.Agent]); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, want %q", given, err, says)
+		}
+	}
+	script := Config{Script: &Script{ResultBudget: "1Ki"}}
+	if err := script.Check(); err == nil || !strings.Contains(err.Error(), "script.resultBudget: 1Ki is outside") {
+		t.Errorf("a script's budget under the least: %v", err)
+	}
+
+	// The channel a launch's task asks on is opened with its doer's budget.
+	h, err := Standalone(opened(Config{Repos: &Repos{Mirrors: t.TempDir(), Forge: t.TempDir()},
+		Agents: map[string]Agent{AgentName: {}}, Script: &Script{ResultBudget: "64Ki"}}),
+		Secrets{}, Tokens{}, runnerd.Unconfined{}, []string{os.Args[0]}, t.TempDir(), t.TempDir(), nil, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Repos == nil || h.Repos.ResultBudget == nil {
+		t.Fatal("the runner's repos compose to no doer's budget")
+	}
+	if got := h.Repos.ResultBudget(&runner.Launch{ID: "a", Prompt: "p", Agent: &runner.Agent{Name: AgentName}}); got != 128<<10 {
+		t.Errorf("a viff launch's budget: %d", got)
+	}
+	if got := h.Repos.ResultBudget(&runner.Launch{ID: "s", Script: "true"}); got != 64<<10 {
+		t.Errorf("a script launch's budget: %d", got)
 	}
 }

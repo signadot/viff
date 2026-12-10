@@ -121,6 +121,17 @@ func (c Credential) read() (string, error) {
 	return c()
 }
 
+// DefaultResultBudget is the bytes a read composes to for a task that names none (Task.ResultBudget):
+// the viff agent's, half of the 256 KiB of a tool's result it keeps. MaxResultBudget is the most
+// any budget may be: the answer crosses the task's channel encoded (send: codec.Tony), and the
+// encoding grows text, about 15% for a thread of short lines and more for quotes and accents, so a
+// result of the frame's own size (1 MiB) does not fit one. Half the frame leaves the encoding
+// room.
+const (
+	DefaultResultBudget = 128 << 10
+	MaxResultBudget     = maxFrame / 2
+)
+
 // Task is one task as the server knows it: its id, the workspace it works in, the launch whose
 // provenance its commits must carry, where its credential comes from, and who to tell what
 // staging did.
@@ -155,11 +166,18 @@ type Task struct {
 	// Credential is the secret a push to one of the task's repositories is made with, or why
 	// there is none. The runner decides; its own forge token is the usual answer.
 	Credential func(repo workspace.Repo) (string, error)
+	// ResultBudget is how many bytes a read composes its result to for this task's doer (the
+	// runner's `resultBudget`, Channel.Open): what the doer keeps of a tool's result whole. 0 is
+	// DefaultResultBudget.
+	ResultBudget int
 
 	// mcp is the task's sessions with the MCP servers the runner calls, made as Serve begins and
 	// closed as it returns, nil where the runner calls none. An op apart keeps it (apart):
 	// nothing in turn writes it, and the calls are apart.
 	mcp *mcpclient.Sessions
+	// hints is where the task's reads last saw the items they returned (readHints), made as
+	// Serve begins and gone with the task; nil reads with none.
+	hints *readHints
 
 	// created is the branches this task set out to create, by repo and ref: recorded when it
 	// stages the push that makes one, so it holds though that push failed and the sweep landed
@@ -201,6 +219,7 @@ func (tk Task) apart() Task {
 func (s *Server) Serve(tk Task, conn net.Conn) {
 	defer conn.Close()
 	tk.created, tk.pushed = map[string]bool{}, map[string]bool{}
+	tk.hints = newReadHints()
 	// The task's sessions with the MCP servers: closed once what was begun is done (after
 	// inflight), so a call in flight is given up first, and nothing is left open.
 	if len(s.Services.MCP) > 0 {
