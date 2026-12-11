@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -305,4 +306,113 @@ func firstDifference(a, b []string) int {
 		}
 	}
 	return min(len(a), len(b))
+}
+
+// `before` READS THE ITEMS JUST OLDER than one a result named, oldest first, and names the
+// `before` that reads further back: by the ids where they rise (comments), so a comment deleted
+// since reads back from the last made before it, and by place where they do not (reviews), so an
+// id not among them is refused naming the call that starts again. A walk back from the overview
+// reads every comment once.
+func TestBeforeReadsTheItemsJustOlder(t *testing.T) {
+	ids := make([]int, 2000)
+	for i := range ids {
+		ids[i] = 10000 + i
+	}
+	var asked int
+	forge := threadForge(t, ids, 100, &asked)
+	i := ghIssue{Number: 5, Title: "long", State: "open", Comments: len(ids)}
+	read := func(a readArgs, f *httptest.Server, i ghIssue) string {
+		t.Helper()
+		a.budget = cmp.Or(a.budget, 32<<10)
+		out, refused, err := readGitHubIssue(t.Context(), f.Client(), "tok", f.URL+"/repos/acme/app/issues/5", "acme", "app", i, a)
+		if err != nil || refused != "" {
+			t.Fatalf("%+v: %v %s", a, err, refused)
+		}
+		return out
+	}
+	held := regexp.MustCompile(`\(comment (\d+)\): x`)
+	out := read(readArgs{part: "comments", before: "11500", limit: 20}, forge, i)
+	var got []string
+	for _, m := range held.FindAllStringSubmatch(out, -1) {
+		got = append(got, m[1])
+	}
+	if len(got) != 20 || got[0] != "11480" || got[19] != "11499" {
+		t.Errorf("before 11500, limit 20: %v", got)
+	}
+	for _, want := range []string{
+		"2000 comment(s) on the issue, oldest first, just before comment 11500: 20 here, comment 11480 to comment 11499",
+		"\n1480 older before comment 11480: read back with part: comments, before: 11480",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("before 11500 lacks %q:\n%.600s", want, out)
+		}
+	}
+
+	// From the overview back to the first, by the `before` each result names: every comment once.
+	back := regexp.MustCompile(`part: comments, before: (\d+)`)
+	seen := map[string]int{}
+	out = read(readArgs{}, forge, i)
+	for results := 0; results < 200; results++ {
+		for _, m := range held.FindAllStringSubmatch(out, -1) {
+			seen[m[1]]++
+		}
+		m := back.FindStringSubmatch(out)
+		if m == nil {
+			if !strings.Contains(out, "that is the first of them") {
+				t.Fatalf("the walk back ends with no way on: %.300s", out)
+			}
+			break
+		}
+		out = read(readArgs{part: "comments", before: m[1], limit: 20}, forge, i)
+	}
+	for _, id := range ids {
+		if n := seen[strconv.Itoa(id)]; n != 1 {
+			t.Errorf("comment %d held %d times in the walk back", id, n)
+		}
+	}
+
+	// Comments deleted since: every odd id.
+	var even []int
+	for k := range 300 {
+		even = append(even, 10000+2*k)
+	}
+	gone := threadForge(t, even, 10, &asked)
+	i.Comments = len(even)
+	if out := read(readArgs{part: "comments", before: "10241", limit: 3}, gone, i); !strings.Contains(out,
+		"just before comment 10241, which is no longer among them: from the last made before it: 3 here, comment 10236 to comment 10240") {
+		t.Errorf("a deleted before: %.400s", out)
+	}
+	if out := read(readArgs{part: "comments", before: "10000"}, gone, i); !strings.Contains(out, "just before comment 10000: none, that is the first of them") {
+		t.Errorf("before the first: %.300s", out)
+	}
+	if out := read(readArgs{part: "comments", before: "10006"}, gone, i); (!strings.Contains(out, "3 here, comment 10000 to comment 10004\n") || !strings.HasSuffix(out, "(comment 10004): xxxxxxxxxx\nthat is the first of them")) {
+		t.Errorf("back to the first: %.300s", out)
+	}
+
+	// Reviews, whose ids are not in the order they are listed: by place.
+	rids := pendingReviews()
+	reviews := reviewsForge(t, rids, &asked)
+	pr := func(before string) (string, string) {
+		out, refused, err := ReadGitHubPR(t.Context(), reviews.Client(), "tok", reviews.URL, "acme", "app", 7,
+			readArgs{part: "reviews", before: before, limit: 20, budget: 32 << 10, hints: newReadHints()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, refused
+	}
+	out, refused := pr(strconv.Itoa(rids[200]))
+	got = nil
+	for _, m := range regexp.MustCompile(`\(review (\d+)\): r`).FindAllStringSubmatch(out, -1) {
+		got = append(got, m[1])
+	}
+	var want []string
+	for _, id := range rids[180:200] {
+		want = append(want, strconv.Itoa(id))
+	}
+	if refused != "" || strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("before review %d: %q, got %v, want %v", rids[200], refused, got, want)
+	}
+	if _, refused := pr("850141500"); refused != "no review 850141500 among the reviews of pull request #7; read them from the first with part: reviews" {
+		t.Errorf("before a review not among them: %q", refused)
+	}
 }

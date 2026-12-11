@@ -328,15 +328,28 @@ func githubPages[T any](ctx context.Context, hc *http.Client, token, target stri
 // they are listed.
 const readPage = prsPerPage
 
-// listingPage is one page of a listing of a read's, oldest first.
-func listingPage[T any](ctx context.Context, hc *http.Client, token, target string, page int) ([]T, error) {
+// listingPage is one page of a listing of a read's, oldest first, per items a page.
+func listingPage[T any](ctx context.Context, hc *http.Client, token, target string, page, per int) ([]T, error) {
 	var batch []T
-	err := githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", target, readPage, page), nil, &batch, readLimit)
+	err := githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", target, per, page), nil, &batch, readLimit)
 	return batch, err
 }
 
 // lastPage is the page of a listing of count items its last is on, as an overview starts there.
 func lastPage(count int) int { return max(1, (count+readPage-1)/readPage) }
+
+// readBack is part p, its noun and its total said, read back from just before a.before in the
+// listing l, within room bytes: false where a.before is not among them (a listing searched by
+// place).
+func readBack[T any](l *listing[T], p part, a readArgs, room int) (string, bool, error) {
+	items, older, found, gone, err := l.before(a.before, enoughFor(a.budget, a.limit))
+	if err != nil || !found {
+		return "", found, err
+	}
+	p.items, p.beyond, p.gone = items, older, gone
+	p.total = max(p.total, older+len(items))
+	return p.back(a.before, room, a.limit), true, nil
+}
 
 // enoughFor is whether a read holds enough of a part's items for a result of budget bytes and
 // limit items: with a limit, the limit and the stubsNamed past them and one to say there are
@@ -467,6 +480,16 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	case a.part == "description":
 		out, refused := descriptionRead(title, p.Body, a)
 		return out, refused, nil
+	case a.part == "comments" && a.before != "":
+		conversation.total = p.Comments
+		out, found, err := readBack(newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true), conversation, a, room)
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments of pull request #%d; read them from the first with part: comments", a.before, n), nil
+		}
+		return title + "\n" + out, "", nil
 	case a.part == "comments":
 		items, upTo, found, gone, more, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
@@ -481,6 +504,21 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 			conversation.beyond = conversation.total - upTo - len(items)
 		}
 		return title + "\n" + conversation.page(a.after, room, a.limit), "", nil
+	case a.part == "reviews" && a.before != "":
+		l := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints, false)
+		total, err := l.count()
+		reviews.total = total
+		out, found := "", false
+		if err == nil {
+			out, found, err = readBack(l, reviews, a, room)
+		}
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d; read them from the first with part: reviews", a.before, n), nil
+		}
+		return title + "\n" + out, "", nil
 	case a.part == "reviews":
 		// GitHub does not count a pull request's reviews: where the page is not their last, they
 		// are counted from the listing's last page, which is found as a page is.
@@ -499,6 +537,16 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		reviews.items, reviews.total, reviews.gone = items, total, gone
 		reviews.beyond = total - upTo - len(items)
 		return title + "\n" + reviews.page(a.after, room, a.limit), "", nil
+	case a.part == "diff-comments" && a.before != "":
+		diff.total = p.ReviewComments
+		out, found, err := readBack(newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true), diff, a, room)
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments on the diff of pull request #%d; read them from the first with part: diff-comments", a.before, n), nil
+		}
+		return title + "\n" + out, "", nil
 	case a.part == "diff-comments":
 		items, upTo, found, gone, more, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {

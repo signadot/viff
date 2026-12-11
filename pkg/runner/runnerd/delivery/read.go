@@ -20,13 +20,16 @@ import (
 //
 //   - `part`: omitted, the overview (the fields, then each part, as much of it as fits, the newest
 //     first); `description`, the description alone; `comments`, the comments a page at a time,
-//     oldest first; on a pull request also `reviews` and `diff-comments` (those on lines of its
-//     diff), a page at a time the same way.
+//     oldest first; on a pull request also `reviews`, `diff-comments` (those on lines of its
+//     diff), `threads` (the same comments by thread, with whether each is resolved), `files`,
+//     `commits` and `checks`, a page at a time the same way, and `diff`, one body.
 //   - `after`: a part's page from past the item with this id, one the last result named.
+//   - `before`: a part's page of the items just before the item with this id, oldest first.
 //   - `limit`: the most items a page holds; the budget alone where it is 0.
-//   - `comment`, `review`: one comment or review whole, by its id.
-//   - `offset`: one body (the description, a comment, a review) from this byte on, for a body
-//     larger than a result.
+//   - `comment`, `review`, `commit`: one comment, review or commit's message whole, by its id.
+//   - `offset`: one body (the description, the diff, a comment, a review, a commit's message)
+//     from this byte on, for a body larger than a result.
+//   - `path`: with `part: diff`, the diff of one file.
 
 // stubsNamed is how many of the items a part's page or window does not hold it still names, each
 // on a stub line with its id and size, the nearest to the page first; the rest are counted, and
@@ -406,6 +409,9 @@ func (p part) window(share, limit int) (string, bool) {
 		fmt.Fprintf(&b, ", %d older counted", r.unnamed)
 	}
 	fmt.Fprintf(&b, "; read them all in order with part: %s, or on from one named here with part: %s, after: its id", p.name, p.name)
+	if r.covered() > 0 {
+		fmt.Fprintf(&b, ", or back from the oldest here with part: %s, before: %s", p.name, r.last)
+	}
 	b.WriteString(r.past + r.held)
 	return b.String(), false
 }
@@ -489,6 +495,37 @@ func (p part) page(after string, room, limit int) string {
 		}
 	} else {
 		b.WriteString("\nthat is the last of them")
+	}
+	return b.String()
+}
+
+// back is a part read back from just before the item before, oldest first, within room bytes and
+// limit items: the items nearest to before that fit, those older named and counted, and where any
+// are older, the `before` that reads further back, which is the oldest item the page covered.
+// items are the items before it, oldest first, and beyond how many come before those.
+func (p part) back(before string, room, limit int) string {
+	var b strings.Builder
+	if p.total >= 0 {
+		fmt.Fprintf(&b, "%d ", p.total)
+	}
+	fmt.Fprintf(&b, "%s, oldest first, just before %s %s", p.noun, p.by, before)
+	if p.gone {
+		b.WriteString(", which is no longer among them: from the last made before it")
+	}
+	if len(p.items) == 0 && p.beyond == 0 {
+		b.WriteString(": none, that is the first of them")
+		return b.String()
+	}
+	r := fill(p.items, p.beyond, room-headRoom, limit, stubsNamed, p.by, true)
+	fmt.Fprintf(&b, ": %d here, %s %s to %s %s", r.covered(), p.by, r.last, p.by, r.first)
+	if r.stubbed > 0 {
+		fmt.Fprintf(&b, ", %d of them too long to hold here and named with the call that reads each whole", r.stubbed)
+	}
+	if older := r.named + r.unnamed; older > 0 {
+		fmt.Fprintf(&b, "\n%d older before %s %s: read back with part: %s, before: %s", older, p.by, r.last, p.name, r.last)
+		b.WriteString(r.past + r.held)
+	} else {
+		b.WriteString(r.held + "\nthat is the first of them")
 	}
 	return b.String()
 }
@@ -660,6 +697,16 @@ func bodyAt(lead, what, body string, from, room int) (string, string) {
 	}
 	b.WriteString("\n    " + strings.ReplaceAll(body[from:to], "\n", "\n    "))
 	return b.String(), ""
+}
+
+// itemsBefore is the items before the one whose id is before, and whether before is among them.
+func itemsBefore(items []item, before string) ([]item, bool) {
+	for i, it := range items {
+		if it.id == before {
+			return items[:i], true
+		}
+	}
+	return nil, false
 }
 
 // itemsAfter is the items past the one whose id is after, "" for all of them, and whether after
