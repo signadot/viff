@@ -610,3 +610,96 @@ func TestPartCommitsHoldsWholeMessagesAndStubsLongOnes(t *testing.T) {
 		t.Errorf("past 250, with no shell:\n%s", out[max(0, len(out)-300):])
 	}
 }
+
+// PART: CHECKS LISTS EVERY CHECK BY NAME (decided): 150 check runs over two pages, listed in no
+// order of their names and mixing failing, unfinished, passing and skipped, and 3 commit statuses.
+// Each line has its state and its link, a failing one its conclusion; ids are run-N and
+// status-N; walks on by `after` and back by `before` each read all 153 once, every page under
+// the counts of them all. The overview counts all 153 (no longer the first page alone), names
+// part: checks, and still lists the failing first.
+func TestPartChecksListsEveryCheckByName(t *testing.T) {
+	f := newPartsForge(t, pull(sha('a')))
+	conclusions := []string{"failure", "", "success", "skipped", "success", "timed_out"}
+	for i := range 150 {
+		k := (i * 37) % 150 // names out of order
+		run := map[string]any{"id": 5000 + i, "name": fmt.Sprintf("check %03d", k), "status": "completed", "conclusion": conclusions[k%6], "html_url": fmt.Sprintf("https://ci/run/%d", 5000+i)}
+		if conclusions[k%6] == "" {
+			run["status"], run["conclusion"] = "in_progress", nil
+		}
+		f.runs = append(f.runs, run)
+	}
+	f.statuses = []map[string]any{
+		{"id": 3, "context": "check 010", "state": "failure", "target_url": "https://ci/s/3"},
+		{"id": 1, "context": "deploy", "state": "pending", "target_url": "https://ci/s/1"},
+		{"id": 2, "context": "a lint", "state": "success", "target_url": "https://ci/s/2"},
+	}
+	counts := "\nchecks on aaaaaaaaa: 51 failing, 26 not done, 51 passing, 25 skipped"
+	line := regexp.MustCompile(`(?m)^(failing|not done|passing|skipped): (.+) \((check run|commit status) ((?:run|status)-\d+), ([a-z_]+)\) (https://\S+)$`)
+	read := func(a readArgs) (string, [][]string) {
+		t.Helper()
+		a.part, a.budget = "checks", 8<<10
+		out, refused, err := f.read(a)
+		if err != nil || refused != "" || len(out) > 8<<10 {
+			t.Fatalf("%+v: %v %q, %d bytes", a, err, refused, len(out))
+		}
+		if !strings.Contains(out, counts+"\n") {
+			t.Errorf("a page does not restate the counts:\n%.300s", out)
+		}
+		return out, line.FindAllStringSubmatch(out, -1)
+	}
+	var on []string
+	out, lines := read(readArgs{})
+	for range 50 {
+		for _, l := range lines {
+			on = append(on, l[2]+" "+l[4])
+			if l[1] == "failing" && (l[5] == "" || !strings.HasPrefix(l[6], "https://ci/")) {
+				t.Errorf("a failing check without its conclusion or link: %q", l[0])
+			}
+		}
+		i := strings.Index(out, "read on with part: checks, after: ")
+		if i < 0 {
+			break
+		}
+		after, _, _ := strings.Cut(out[i+len("read on with part: checks, after: "):], "\n")
+		out, lines = read(readArgs{after: after})
+	}
+	if len(on) != 153 || !slices.IsSortedFunc(on, strings.Compare) {
+		t.Errorf("the walk on read %d checks, sorted %v: %v", len(on), slices.IsSorted(on), on)
+	}
+	if !slices.Contains(on, "check 010 status-3") {
+		t.Errorf("the status beside a run of the same name is not read: %v", on)
+	}
+	var back []string
+	last := on[len(on)-1]
+	before := last[strings.LastIndex(last, " ")+1:]
+	back = append(back, last)
+	for range 50 {
+		out, lines = read(readArgs{before: before})
+		var page []string
+		for _, l := range lines {
+			page = append(page, l[2]+" "+l[4])
+		}
+		back = append(page, back...)
+		i := strings.Index(out, "read back with part: checks, before: ")
+		if i < 0 {
+			break
+		}
+		before, _, _ = strings.Cut(out[i+len("read back with part: checks, before: "):], "\n")
+	}
+	if strings.Join(back, "|") != strings.Join(on, "|") {
+		t.Errorf("the walk back read %d checks, want the 153 of the walk on", len(back))
+	}
+	if _, refused, _ := f.read(readArgs{part: "checks", after: "run-1"}); !strings.HasPrefix(refused, "no check run-1 among the checks on aaaaaaaaa") || !strings.HasSuffix(refused, "read them from the first with part: checks") {
+		t.Errorf("a check not among them: %q", refused)
+	}
+
+	// The overview: all of them counted, the failing named first, part: checks named.
+	out, refused, err := f.read(readArgs{})
+	if err != nil || refused != "" || !strings.Contains(out, counts+"; part: checks lists every one by name\n  failing: ") ||
+		!strings.Contains(out, "not named here: part: checks reads every check") {
+		t.Errorf("the overview's checks: %v %q\n%s", err, refused, out)
+	}
+	if i, j := strings.LastIndex(out, "\n  failing: "), strings.Index(out, "\n  not done: "); j >= 0 && i > j {
+		t.Errorf("the overview does not list the failing first")
+	}
+}

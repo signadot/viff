@@ -628,7 +628,7 @@ func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t 
 	}
 	for _, want := range []string{
 		"\n40 review(s), oldest first: the newest ",
-		"\n  failing: job 49 ", "\n  and 30 more, failing or not done, not named here",
+		"\n  failing: job 0 ", "\n  and 30 more, failing or not done, not named here",
 		"\nThe description: left out, 49152 bytes; read it with part: description",
 		"\n40 comment(s) on the conversation, oldest first: the newest ",
 		"\n40 comment(s) on the diff, oldest first; part: threads reads them grouped by thread, with whether each is resolved: the newest ",
@@ -648,7 +648,8 @@ func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t 
 			}
 		}
 	}
-	if strings.Contains(out, "cut here") || strings.Contains(out, "failing: job 50 ") {
+	// The failing checks are named by name, the first checksNamed of them: job 0, job 1, job 10…
+	if strings.Contains(out, "cut here") || strings.Count(out, "\n  failing: job ") != checksNamed || strings.Contains(out, "failing: job 9 ") {
 		t.Errorf("the read cuts in place, or names a check past those it names")
 	}
 }
@@ -762,7 +763,6 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	tk := Task{ID: "p1", Workspace: ws, Launch: within([]string{"acme/app"}, "github", "github-issue"), Credential: func(workspace.Repo) (string, error) { return "tok", nil }}
 	for _, req := range []Request{
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "threads"}},
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "checks"}},
 		{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}},
 	} {
 		gives := "description, comments"
@@ -777,7 +777,7 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 			t.Errorf("%s part %s: %+v", req.Op, req.Fields["part"], rep)
 		}
 	}
-	if n != 2 {
+	if n != 1 {
 		t.Errorf("the forge was asked %d times", n)
 	}
 }

@@ -522,6 +522,8 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		return readPRCommit(ctx, hc, token, one, p, title, a)
 	case a.part == "commits":
 		return commitsPart(ctx, hc, token, at, one, p, title, a)
+	case a.part == "checks":
+		return checksPart(ctx, hc, token, api, owner, repo, p, title, a)
 	case a.comment != "":
 		id, _ := strconv.ParseInt(a.comment, 10, 64)
 		return readPRComment(ctx, hc, token, at, owner, repo, n, title, id, a)
@@ -676,7 +678,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 }
 
 // prPartsToCome are the parts the commits that follow this one bring.
-var prPartsToCome = []string{"threads", "checks"}
+var prPartsToCome = []string{"threads"}
 
 // diffComment is a comment on a line of a pull request's diff as a read's item: it names its file
 // and line, and the comment it replies to; an outdated one, whose code has changed under it, has
@@ -788,98 +790,35 @@ type ghComment struct {
 }
 
 // prChecks is what CI says of a pull request's head: its check runs and its commit statuses,
-// those failing and those not yet done by name and link, those passing counted. A task that
-// opened or pushed to a pull request reads here whether it is green, without a credential of its
-// own. A source the forge will not give is said in its own line, and the counts say which source
-// they are from, so a read of half the checks never reads as a green one; the rest of the read
-// goes on.
+// every page of each, those failing and those not yet done by name and link, the failing first,
+// those passing counted, and the part that lists each by name. A task that opened or pushed to a
+// pull request reads here whether it is green, without a credential of its own. A source the
+// forge will not give is said in its own line, and the counts say which source they are from, so
+// a read of half the checks never reads as a green one; the rest of the read goes on.
 func prChecks(ctx context.Context, hc *http.Client, token, api, owner, repo, sha string) string {
-	at := fmt.Sprintf("%s/repos/%s/%s/commits/%s", api, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha))
-	var runs struct {
-		Runs []struct {
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-			URL        string `json:"html_url"`
-		} `json:"check_runs"`
-	}
-	var combined struct {
-		Statuses []struct {
-			Context string `json:"context"`
-			State   string `json:"state"`
-			URL     string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	runsErr := githubCall(ctx, hc, token, http.MethodGet, at+"/check-runs?per_page=100", nil, &runs, readLimit)
-	statusErr := githubCall(ctx, hc, token, http.MethodGet, at+"/status?per_page=100", nil, &combined, readLimit)
-	if runsErr != nil && statusErr != nil {
-		return fmt.Sprintf("\nchecks on %.9s: not read (check runs: %v; commit statuses: %v)", sha, runsErr, statusErr)
-	}
-	// What a failed call decoded, if anything, is not counted.
-	if runsErr != nil {
-		runs.Runs = nil
-	}
-	if statusErr != nil {
-		combined.Statuses = nil
-	}
-	var failing, pending []string
-	passing, skipped := 0, 0
-	for _, r := range runs.Runs {
-		switch {
-		case r.Status != "completed":
-			pending = append(pending, fmt.Sprintf("%s (%s) %s", r.Name, r.Status, r.URL))
-		case r.Conclusion == "success" || r.Conclusion == "neutral":
-			passing++
-		case r.Conclusion == "skipped":
-			skipped++
-		default:
-			failing = append(failing, fmt.Sprintf("%s (%s) %s", r.Name, r.Conclusion, r.URL))
-		}
-	}
-	for _, st := range combined.Statuses {
-		switch st.State {
-		case "success":
-			passing++
-		case "pending":
-			pending = append(pending, fmt.Sprintf("%s (pending) %s", st.Context, st.URL))
-		default:
-			failing = append(failing, fmt.Sprintf("%s (%s) %s", st.Context, st.State, st.URL))
-		}
-	}
-	// Counts of one source alone say so, where the other was not read.
-	of := ""
-	switch {
-	case runsErr != nil:
-		of = ", from the commit statuses alone"
-	case statusErr != nil:
-		of = ", from the check runs alone"
+	l := readChecks(ctx, hc, token, api, owner, repo, sha)
+	if l.runsErr != nil && l.statusErr != nil {
+		return fmt.Sprintf("\nchecks on %.9s: not read (check runs: %v; commit statuses: %v)", sha, l.runsErr, l.statusErr)
 	}
 	var b strings.Builder
-	if len(failing)+len(pending)+passing+skipped == 0 {
-		fmt.Fprintf(&b, "\nchecks on %.9s: none reported%s", sha, of)
-	} else {
-		fmt.Fprintf(&b, "\nchecks on %.9s: %d failing, %d not done, %d passing, %d skipped%s", sha, len(failing), len(pending), passing, skipped, of)
-	}
-	if runsErr != nil {
-		fmt.Fprintf(&b, "\n  not read: check runs (%v)", runsErr)
-	}
-	if statusErr != nil {
-		fmt.Fprintf(&b, "\n  not read: commit statuses (%v)", statusErr)
+	b.WriteString(l.counts())
+	if len(l.checks) > 0 {
+		b.WriteString("; part: checks lists every one by name")
 	}
 	// By name up to checksNamed, the failing first: the counts above are of all of them.
 	named := 0
-	for _, f := range failing {
-		if named++; named <= checksNamed {
-			b.WriteString("\n  failing: " + f)
-		}
-	}
-	for _, p := range pending {
-		if named++; named <= checksNamed {
-			b.WriteString("\n  not done: " + p)
+	for _, group := range []string{"failing", "not done"} {
+		for _, c := range l.checks {
+			if c.group() != group {
+				continue
+			}
+			if named++; named <= checksNamed {
+				fmt.Fprintf(&b, "\n  %s: %s (%s) %s", group, c.name, c.state(), c.url)
+			}
 		}
 	}
 	if named > checksNamed {
-		fmt.Fprintf(&b, "\n  and %d more, failing or not done, not named here", named-checksNamed)
+		fmt.Fprintf(&b, "\n  and %d more, failing or not done, not named here: part: checks reads every check", named-checksNamed)
 	}
 	return b.String()
 }

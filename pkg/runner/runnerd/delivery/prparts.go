@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -308,4 +310,185 @@ func readPRCommit(ctx context.Context, hc *http.Client, token, one string, p ghP
 		return "", refused, nil
 	}
 	return title + "\n" + text, "", nil
+}
+
+// checksPer is how many check runs or statuses a page of GitHub's listing asks for: its most.
+const checksPer = 100
+
+// prCheck is one check on a pull request's head: a check run or a commit status.
+type prCheck struct {
+	// kind is `run` or `status`, and id the check's number among its kind's: its id is both, so
+	// the two kinds' numbers cannot be taken for each other.
+	kind                          string
+	id                            int64
+	name, status, conclusion, url string
+}
+
+func (c prCheck) ident() string { return fmt.Sprintf("%s-%d", c.kind, c.id) }
+
+// group is how a check stands: failing, not done, passing or skipped.
+func (c prCheck) group() string {
+	if c.kind == "status" {
+		switch c.status {
+		case "success":
+			return "passing"
+		case "pending":
+			return "not done"
+		}
+		return "failing"
+	}
+	switch {
+	case c.status != "completed":
+		return "not done"
+	case c.conclusion == "success" || c.conclusion == "neutral":
+		return "passing"
+	case c.conclusion == "skipped":
+		return "skipped"
+	}
+	return "failing"
+}
+
+// state is a check's state as GitHub gives it: a run's status until it completes and then its
+// conclusion, a status's state.
+func (c prCheck) state() string {
+	if c.kind == "run" && c.status == "completed" {
+		return c.conclusion
+	}
+	return c.status
+}
+
+// checkItem is a check as a read's item: how it stands, its name, its state and its link.
+func checkItem(c prCheck) item {
+	kind := "check run"
+	if c.kind == "status" {
+		kind = "commit status"
+	}
+	return item{id: c.ident(), head: fmt.Sprintf("%s: %s (%s %s, %s) %s", c.group(), c.name, kind, c.ident(), c.state(), c.url)}
+}
+
+// checkList is every check on a commit, by name, and what could not be read of each source.
+type checkList struct {
+	sha                string
+	checks             []prCheck
+	runsErr, statusErr error
+}
+
+// counts is the line that counts a commit's checks by how they stand, and from which source where
+// one was not read.
+func (l checkList) counts() string {
+	n := map[string]int{}
+	for _, c := range l.checks {
+		n[c.group()]++
+	}
+	of := ""
+	switch {
+	case l.runsErr != nil:
+		of = ", from the commit statuses alone"
+	case l.statusErr != nil:
+		of = ", from the check runs alone"
+	}
+	var b strings.Builder
+	if len(l.checks) == 0 {
+		fmt.Fprintf(&b, "\nchecks on %.9s: none reported%s", l.sha, of)
+	} else {
+		fmt.Fprintf(&b, "\nchecks on %.9s: %d failing, %d not done, %d passing, %d skipped%s", l.sha, n["failing"], n["not done"], n["passing"], n["skipped"], of)
+	}
+	if l.runsErr != nil {
+		fmt.Fprintf(&b, "\n  not read: check runs (%v)", l.runsErr)
+	}
+	if l.statusErr != nil {
+		fmt.Fprintf(&b, "\n  not read: commit statuses (%v)", l.statusErr)
+	}
+	return b.String()
+}
+
+// readChecks is every check run and every commit status on commit sha, each source's every page,
+// in the order of their names, then of their kind and their numbers: an order a check does not
+// leave when it finishes, so a page read on from one loses none.
+func readChecks(ctx context.Context, hc *http.Client, token, api, owner, repo, sha string) checkList {
+	at := fmt.Sprintf("%s/repos/%s/%s/commits/%s", api, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha))
+	l := checkList{sha: sha}
+	var runs []prCheck
+	for pg := 1; ; pg++ {
+		var batch struct {
+			Total int `json:"total_count"`
+			Runs  []struct {
+				ID         int64  `json:"id"`
+				Name       string `json:"name"`
+				Status     string `json:"status"`
+				Conclusion string `json:"conclusion"`
+				URL        string `json:"html_url"`
+			} `json:"check_runs"`
+		}
+		if l.runsErr = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/check-runs?per_page=%d&page=%d", at, checksPer, pg), nil, &batch, readLimit); l.runsErr != nil {
+			runs = nil
+			break
+		}
+		for _, r := range batch.Runs {
+			runs = append(runs, prCheck{kind: "run", id: r.ID, name: r.Name, status: r.Status, conclusion: r.Conclusion, url: r.URL})
+		}
+		if len(batch.Runs) < checksPer || len(runs) >= batch.Total {
+			break
+		}
+	}
+	var statuses []prCheck
+	for pg := 1; ; pg++ {
+		var batch struct {
+			Statuses []struct {
+				ID      int64  `json:"id"`
+				Context string `json:"context"`
+				State   string `json:"state"`
+				URL     string `json:"target_url"`
+			} `json:"statuses"`
+		}
+		if l.statusErr = githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s/status?per_page=%d&page=%d", at, checksPer, pg), nil, &batch, readLimit); l.statusErr != nil {
+			statuses = nil
+			break
+		}
+		for _, st := range batch.Statuses {
+			statuses = append(statuses, prCheck{kind: "status", id: st.ID, name: st.Context, status: st.State, url: st.URL})
+		}
+		if len(batch.Statuses) < checksPer {
+			break
+		}
+	}
+	l.checks = append(runs, statuses...)
+	slices.SortFunc(l.checks, func(a, b prCheck) int {
+		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.kind, b.kind), cmp.Compare(a.id, b.id))
+	})
+	return l
+}
+
+// checksPart is `part: checks`: every check on pull request p's head, by name, a page at a time,
+// from past a.after or just before a.before, each page under the counts of them all.
+func checksPart(ctx context.Context, hc *http.Client, token, api, owner, repo string, p ghPR, title string, a readArgs) (string, string, error) {
+	if p.Head == nil || p.Head.SHA == "" {
+		return "", fmt.Sprintf("pull request #%d has no head commit to read the checks of", p.Number), nil
+	}
+	l := readChecks(ctx, hc, token, api, owner, repo, p.Head.SHA)
+	if l.runsErr != nil && l.statusErr != nil {
+		return "", "", fmt.Errorf("reading the checks on %.9s: check runs: %v; commit statuses: %v", p.Head.SHA, l.runsErr, l.statusErr)
+	}
+	head := title + l.counts()
+	var items []item
+	for _, c := range l.checks {
+		items = append(items, checkItem(c))
+	}
+	checks := part{noun: "check(s)", by: "check", name: "checks", total: len(items)}
+	room := a.budget - len(head) - 1
+	gone := fmt.Sprintf("no check %s among the checks on %.9s (a check run again is a new one); read them from the first with part: checks", cmp.Or(a.after, a.before), p.Head.SHA)
+	if a.before != "" {
+		older, ok := itemsBefore(items, a.before)
+		if !ok {
+			return "", gone, nil
+		}
+		checks.items = older
+		return head + "\n" + checks.back(a.before, room, a.limit), "", nil
+	}
+	rest, ok := itemsAfter(items, a.after)
+	if !ok {
+		return "", gone, nil
+	}
+	checks.items = rest
+	return head + "\n" + checks.page(a.after, room, a.limit), "", nil
 }
