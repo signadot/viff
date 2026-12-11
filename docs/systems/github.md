@@ -164,7 +164,9 @@ listing by place, never by comparing ids, and names or counts every item a page 
   last held. `diff-comments` stays beside it: the same comments as one list, by id.
 - **`files`**: each file changed, with its status and the lines it adds and removes, a rename as
   `old -> new`; the file's path is its id. GitHub lists a pull request's first 3000 files: past
-  them the rest are counted, and `part: diff`, which holds every file, is named.
+  them the rest are counted, and `part: diff`, which holds every file, is named; where there is
+  no diff here (a fork, or a checkout without the pull request's commits), the read says no read
+  here lists them.
 - **`commits`**: each commit with its author, date and whole message; one too long for the page is
   named with `commit: <id>`. GitHub lists a pull request's first 250 commits: past them the rest
   are counted, and a task with a shell is given `git log <base>..<head>` of the checkout's

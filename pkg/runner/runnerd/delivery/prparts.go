@@ -44,7 +44,7 @@ func fileItem(f ghFile) item {
 // filesPart is `part: files`: the files pull request p changes, a page at a time, from past
 // a.after or just before a.before, under the checkout's notice and, for a task with a shell, the
 // `git diff` that gives their diff. GitHub lists at most filesMost; the rest are counted, and
-// part: diff, which holds every file, is named.
+// part: diff, which holds every file, is named where there is a diff here.
 func filesPart(ctx context.Context, hc *http.Client, token, one string, p ghPR, title string, v checkoutView, c *prCheckout, a readArgs) (string, string, error) {
 	head := title
 	if v.notice != "" {
@@ -62,7 +62,11 @@ func filesPart(ctx context.Context, hc *http.Client, token, one string, p ghPR, 
 	}
 	files.total = total
 	if p.ChangedFiles > total && total >= filesMost {
-		files.end = fmt.Sprintf("; GitHub lists %d of the %d files changed, and %d more are not listed: part: diff holds every file", total, p.ChangedFiles, p.ChangedFiles-total)
+		rest := "part: diff holds every file"
+		if !v.diffable {
+			rest = "GitHub lists no more, and no read here does"
+		}
+		files.end = fmt.Sprintf("; GitHub lists %d of the %d files changed, and %d more are not listed: %s", total, p.ChangedFiles, p.ChangedFiles-total, rest)
 	}
 	room := a.budget - len(head) - 1
 	if a.before != "" {

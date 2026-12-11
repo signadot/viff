@@ -415,6 +415,12 @@ func TestPartFilesListsEveryFileUnderTheRule(t *testing.T) {
 	if err != nil || refused != "" || !strings.HasSuffix(out, "that is the last of them; GitHub lists 3000 of the 3005 files changed, and 5 more are not listed: part: diff holds every file") {
 		t.Errorf("past 3000: %v %q\n%.300s", err, refused, out[max(0, len(out)-300):])
 	}
+	// With no diff here (nothing recorded), part: diff, which would refuse, is not named.
+	none := recordedAs(map[string]string{}, nil, true, true)
+	out, refused, err = g.read(readArgs{part: "files", after: "g0001", checkout: none})
+	if err != nil || refused != "" || !strings.HasSuffix(out, "GitHub lists 3000 of the 3005 files changed, and 5 more are not listed: GitHub lists no more, and no read here does") {
+		t.Errorf("past 3000 with no diff here: %v %q\n%.300s", err, refused, out[max(0, len(out)-300):])
+	}
 }
 
 // closingPages answers GitHub's GraphQL for the overview: the issues a merge closes, 100 of this
