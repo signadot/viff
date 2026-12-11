@@ -27,9 +27,6 @@ func (c Config) Describe(networks []string) runner.Description {
 	d := runner.Description{Version: runner.DescriptionVersion}
 	for _, name := range c.agents() {
 		o := runner.Offer{Agent: &runner.AgentOffer{Name: name, Settings: c.settings(name)}, Systems: c.intercepted(name), Converse: true}
-		if name == AgentName {
-			o.Agent.Annotations = maps.Clone(retiredAnnotations)
-		}
 		for ann, a := range c.Agents[name].Annotations {
 			if o.Agent.Annotations == nil {
 				o.Agent.Annotations = map[string]string{}

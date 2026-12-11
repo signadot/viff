@@ -79,11 +79,6 @@ func (s *Spec) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["lease"] = ir.FromString(string(s.Lease))
 	}
 
-	// Field: VirtualKey
-	if s.VirtualKey != "" {
-		irMap["virtualKey"] = ir.FromString(string(s.VirtualKey))
-	}
-
 	// Field: Answer (optional)
 	if s.Answer != nil {
 		irMap["answer"] = s.Answer
@@ -235,12 +230,6 @@ func (s *Spec) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				return fmt.Errorf("field %q: expected string, got %v", "lease", fieldNodeUnwrapped.Type)
 			}
 			s.Lease = string(fieldNodeUnwrapped.String)
-		case "virtualKey":
-			// Field: VirtualKey
-			if fieldNodeUnwrapped.Type != ir.StringType {
-				return fmt.Errorf("field %q: expected string, got %v", "virtualKey", fieldNodeUnwrapped.Type)
-			}
-			s.VirtualKey = string(fieldNodeUnwrapped.String)
 		case "answer":
 			if gomap.GetUnmapComments(opts...) {
 				s.Answer = fieldNode

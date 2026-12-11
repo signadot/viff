@@ -29,7 +29,7 @@ func TestCheckRefusesAnnotationsItDoesNotKnow(t *testing.T) {
 		want string
 	}{
 		{viffAgent(map[string]Annotation{"x": {Type: "string"}}, nil), "takes no annotation"},
-		{viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "number"}}, nil), "takes a string"},
+		{viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "string"}}, nil), "takes no annotation"},
 		{Config{Agents: map[string]Agent{"codex": {Annotations: map[string]Annotation{"x": {Type: "string"}}}}}, "codex takes no annotation"},
 		{viffAgent(nil, map[string]Setting{viff.SettingProvider: {Default: "portkey"}}), "outside the values taken"},
 	} {
@@ -39,36 +39,19 @@ func TestCheckRefusesAnnotationsItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// A PORTKEY VIRTUAL KEY IS ACCEPTED AND IGNORED, in the configuration and in a launch: Portkey is
-// gone, and what names one still runs, on the runner's own key.
-func TestAPortkeyVirtualKeyIsIgnored(t *testing.T) {
-	c := viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "string"}}, nil)
-	if err := c.Check(); err != nil {
-		t.Fatalf("a configuration naming it: %v", err)
-	}
-	model := modeltest.New(t, func(modeltest.Request) modeltest.Reply { return modeltest.Say("done") })
-	d := New(opened(c), Secrets{AnthropicKey: "k", AnthropicBaseURL: model.URL}, t.TempDir(), io.Discard)
-	p := d.Build(runner.Launch{ID: "t1", Prompt: "go", Autonomy: allowing("commands"),
-		Agent: &runner.Agent{Name: AgentName, Annotations: map[string]string{"viff.portkey/virtual-key": "vk-old"}}}, task.NewRegistry())
-	if _, err := p.Run(context.Background()); err != nil || p.Result() != "done" {
-		t.Fatalf("a launch naming it: %q, %v", p.Result(), err)
-	}
-	if seen := model.Seen(); len(seen) != 1 || seen[0].Key != "k" {
-		t.Errorf("called with %+v, want the runner's key", seen)
-	}
-}
-
-// THE VIFF AGENT'S OFFER HOLDS THE PORTKEY VIRTUAL KEY whatever the configuration lists, so a viff
-// instance older than the runner, still setting it, is not refused: neither ships first.
-func TestTheOfferTakesARetiredAnnotation(t *testing.T) {
-	for _, c := range []Config{viffAgent(nil, nil), viffAgent(map[string]Annotation{"viff.portkey/virtual-key": {Type: "string"}}, nil)} {
-		d := c.Describe(nil)
-		if len(d.Offers) != 1 || d.Offers[0].Agent == nil || d.Offers[0].Agent.Annotations["viff.portkey/virtual-key"] != "string" {
-			t.Errorf("offers %+v, want the viff agent taking viff.portkey/virtual-key", d.Offers)
+// NO OFFER TAKES AN ANNOTATION the configuration does not list: the viff agent knows none, and a
+// launch naming the Portkey virtual key it once took is refused.
+func TestAnOfferTakesNoAnnotation(t *testing.T) {
+	for _, name := range []string{AgentName, "claude"} {
+		d := (Config{Agents: map[string]Agent{name: {}}}).Describe(nil)
+		if d.Offers[0].Agent.Annotations != nil {
+			t.Errorf("%s's offer takes annotations: %v", name, d.Offers[0].Agent.Annotations)
 		}
-	}
-	if d := (Config{Agents: map[string]Agent{"claude": {}}}).Describe(nil); d.Offers[0].Agent.Annotations != nil {
-		t.Errorf("claude's offer takes annotations: %v", d.Offers[0].Agent.Annotations)
+		l := &runner.Launch{ID: "t1", Prompt: "go",
+			Agent: &runner.Agent{Name: name, Annotations: map[string]string{"viff.portkey/virtual-key": "vk-old"}}}
+		if err := runnerd.CheckOffer(l, d); err == nil || !strings.Contains(err.Error(), "viff.portkey/virtual-key") {
+			t.Errorf("%s: a launch naming it: %v", name, err)
+		}
 	}
 }
 
