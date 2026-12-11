@@ -205,6 +205,12 @@ looks for the branch on GitHub and, where it is gone, says so and names no `git-
 checkout still has an older head of it, `part: diff` is the diff of that; where it has none,
 `part: diff` is refused, naming `part: files`.
 
+A merged pull request's base branch holds its head, so the diff of the two branches would be
+empty. Its `part: diff`, and the command, are instead from the base commit GitHub gives the pull
+request (its `base.sha`), by its id, to the recorded `mirror/<head>`: what the pull request
+changed. The read says so; where the runner's mirror does not have that commit, `part: diff` is
+refused, naming `git-fetch`.
+
 The overview names the issues a merge would close (GitHub's `closingIssuesReferences`), `#12`
 in this repository and `owner/other#3` in another, or says it closes none; into a branch that is
 not the default it adds that GitHub closes them only on a merge into the default branch. Where

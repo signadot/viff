@@ -906,3 +906,52 @@ func TestAHeadBranchGoneFromGitHubNamesNoFetch(t *testing.T) {
 		t.Errorf("a head branch on GitHub:\n%s", out)
 	}
 }
+
+// A MERGED PULL REQUEST IS DIFFED FROM ITS OWN BASE (review 1, finding 2, decided): once merged
+// with a merge commit, the base branch holds the head, and the diff of the two branches is empty.
+// So part: diff, and the command, take the base commit GitHub gives the pull request, by its id:
+// the diff is what the pull request changed. Where the mirror lacks that commit, part: diff is
+// refused naming git-fetch.
+func TestAMergedPullRequestIsDiffedFromItsBase(t *testing.T) {
+	remote := "https://github.com/acme/app.git"
+	m, base, head := prMirror(t, remote)
+	dir := m.Dir(remote)
+	merge := strings.TrimSpace(gitRun(t, dir, "commit-tree", head+"^{tree}", "-p", base, "-p", head, "-m", "merge"))
+	gitRun(t, dir, "update-ref", "refs/heads/main", merge)
+
+	pr := pull(head)
+	pr["state"], pr["merged"] = "closed", true
+	pr["base"].(map[string]any)["sha"] = base
+	f := newPartsForge(t, pr)
+	f.tips["main"], f.tips["f"] = merge, head
+	tree := map[string]string{"main": merge, "f": head}
+	c := &prCheckout{recorded: func(b string) (string, bool) { id, ok := tree[b]; return id, ok }, shell: true, fetch: true}
+	c.has = func(ctx context.Context, id string) (bool, error) { return m.HasCommit(ctx, remote, id) }
+	c.diff = func(ctx context.Context, b, h, path string, from, room, perLine int) (workspace.MirrorDiff, error) {
+		return m.Diff(ctx, remote, b, h, path, from, room, perLine)
+	}
+	if empty := gitRun(t, dir, "diff", merge+"..."+head); empty != "" {
+		t.Fatalf("the branches' diff is not empty: %q", empty)
+	}
+	whole := gitRun(t, dir, "diff", "--no-textconv", "--no-ext-diff", base+"..."+head)
+
+	out, refused, err := f.read(readArgs{part: "diff", checkout: c, budget: 512 << 10})
+	merged := "the pull request is merged, so its diff is from the base commit GitHub gives it, " + base + ", and not from mirror/main"
+	if err != nil || refused != "" || !strings.Contains(out, "\nthe checkout has the pull request's commits: "+merged+"; mirror/f at "+head+", as on GitHub\n") {
+		t.Fatalf("a merged pull request's diff: %v %q\n%.600s", err, refused, out)
+	}
+	if lead, body := diffBody(out); body != whole || !strings.HasPrefix(lead, "the diff, git diff "+base+"..."+head+", bytes 0-") {
+		t.Errorf("the diff is not the pull request's: %q, %d bytes of %d", lead, len(body), len(whole))
+	}
+	if out, _, err := f.read(readArgs{checkout: c}); err != nil || !strings.Contains(out, "\nto diff it in the checkout: git diff "+base+"..."+head+"\n") {
+		t.Errorf("the overview's command: %v\n%s", err, out)
+	}
+
+	// The base commit GitHub gives is not in the mirror: refused, naming git-fetch.
+	pr["base"].(map[string]any)["sha"] = sha('9')
+	if _, refused, err := f.read(readArgs{part: "diff", checkout: c}); err != nil ||
+		!strings.Contains(refused, "the pull request is merged, and the base commit GitHub gives it, "+sha('9')+", is not in the runner's mirror") ||
+		!strings.Contains(refused, "A git-fetch brings the checkout up to GitHub") {
+		t.Errorf("a base commit the mirror lacks: %v %q", err, refused)
+	}
+}

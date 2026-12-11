@@ -24,7 +24,10 @@ import (
 // output is the part's. A head in another repository (a fork) is not in the checkout whatever
 // its branch is called, so it is never matched by name, and has no diff and no command. A head
 // branch gone from GitHub is not one a fetch brings either: where the checkout lacks the head as
-// on GitHub, the read asks GitHub for the branch, and where it is gone names no git-fetch.
+// on GitHub, the read asks GitHub for the branch, and where it is gone names no git-fetch. A
+// merged pull request's base branch holds its head, so the diff of the two branches is empty:
+// its diff is from the base commit GitHub gives the pull request, by its id, where the mirror
+// has it.
 
 // prCheckout is what a task's checkout holds of a pull request, as the runner knows it, and how
 // the runner reads its diff: what a read of the pull request compares with GitHub and diffs. It
@@ -111,24 +114,40 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 		what, branch, recorded, github, unread string
 		has, present                           bool
 		// gone is whether the side's branch is not on GitHub (git/ref answers 404), so no fetch
-		// brings it.
-		gone bool
+		// brings it; merged whether the side is a merged pull request's base, diffed from the
+		// commit GitHub gives the pull request as its base and not from the branch.
+		gone, merged bool
 	}
 	sides := []*side{{what: "base", branch: p.Base.Ref}, {what: "head", branch: p.Head.Ref, github: p.Head.SHA}}
 	base, head := sides[0], sides[1]
-	tip, err := branchTip(ctx, hc, token, at, p.Base.Ref)
-	switch {
-	case isNoBranch(err):
-		base.unread, base.gone = err.Error(), true
-	case err != nil:
-		base.unread = err.Error()
-	default:
-		base.github = tip
+	var err error
+	if p.Merged && p.Base.SHA != "" {
+		// A merged pull request's base branch holds its head, so the diff of the branch's tip and
+		// the head is empty: its diff is from the base GitHub gives the pull request, by its id.
+		base.merged, base.has, base.present, base.recorded, base.github = true, true, true, p.Base.SHA, p.Base.SHA
+		if c.has != nil {
+			if base.present, err = c.has(ctx, base.recorded); err != nil {
+				return checkoutView{}, fmt.Errorf("looking for %s in the runner's mirror: %w", base.recorded, err)
+			}
+		}
+	} else {
+		tip, err := branchTip(ctx, hc, token, at, p.Base.Ref)
+		switch {
+		case isNoBranch(err):
+			base.unread, base.gone = err.Error(), true
+		case err != nil:
+			base.unread = err.Error()
+		default:
+			base.github = tip
+		}
 	}
 	if head.github == "" {
 		head.unread = "GitHub gave no head commit"
 	}
 	for _, s := range sides {
+		if s.merged {
+			continue
+		}
 		if s.recorded, s.has = c.recorded(s.branch); s.has {
 			s.present = true
 		}
@@ -154,6 +173,11 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 			gone = fmt.Sprintf(", and the pull request's %s branch %s is gone from GitHub, so no git-fetch brings it", s.what, s.branch)
 		}
 		switch {
+		case s.merged && !s.present:
+			stale = append(stale, fmt.Sprintf("the pull request is merged, and the base commit GitHub gives it, %s, is not in the runner's mirror", s.recorded))
+			fetchable = true
+		case s.merged:
+			said = append(said, fmt.Sprintf("the pull request is merged, so its diff is from the base commit GitHub gives it, %s, and not from %s", s.recorded, mirror))
 		case !s.has:
 			stale = append(stale, fmt.Sprintf("the runner gave this checkout no %s (the pull request's %s)%s", mirror, s.what, gone))
 		case !s.present:
@@ -169,7 +193,7 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 		default:
 			said = append(said, fmt.Sprintf("%s at %s, as on GitHub", mirror, s.recorded))
 		}
-		if !s.gone && (!s.present || s.unread == "" && s.recorded != s.github) {
+		if !s.merged && !s.gone && (!s.present || s.unread == "" && s.recorded != s.github) {
 			fetchable = true
 		}
 	}
