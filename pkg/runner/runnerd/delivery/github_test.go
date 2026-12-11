@@ -762,7 +762,6 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	tk := Task{ID: "p1", Workspace: ws, Launch: within([]string{"acme/app"}, "github", "github-issue"), Credential: func(workspace.Repo) (string, error) { return "tok", nil }}
 	for _, req := range []Request{
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "threads"}},
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "commits"}},
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "checks"}},
 		{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}},
 	} {
@@ -778,7 +777,7 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 			t.Errorf("%s part %s: %+v", req.Op, req.Fields["part"], rep)
 		}
 	}
-	if n != 3 {
+	if n != 2 {
 		t.Errorf("the forge was asked %d times", n)
 	}
 }

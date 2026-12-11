@@ -73,6 +73,9 @@ type listing[T any] struct {
 	pages  map[int][]item
 	// per is how many items a page of it holds, readPage unless the listing says otherwise.
 	per int
+	// matches is whether an item's id is the one a read named, where that is not their being
+	// equal: a commit named by the first digits of its id.
+	matches func(id, named string) bool
 	// byID is whether the listing's ids rise in the order it lists them, so a place in it is
 	// found by comparing ids: true of comments, false of reviews.
 	byID bool
@@ -248,7 +251,7 @@ func (l *listing[T]) byIDs(after string) (p, i int, found bool, err error) {
 func (l *listing[T]) byPlace(after string) (p, i int, found bool, err error) {
 	on := func(p int) (int, bool) {
 		for k, it := range l.pages[p] {
-			if it.id == after {
+			if it.id == after || l.matches != nil && l.matches(it.id, after) {
 				return k + 1, true
 			}
 		}

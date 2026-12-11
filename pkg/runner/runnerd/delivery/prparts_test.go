@@ -519,3 +519,94 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 		t.Errorf("into a branch that is not the default:\n%s", out)
 	}
 }
+
+// PART: COMMITS HOLDS WHOLE MESSAGES AND STUBS LONG ONES (decided): each commit with its whole
+// message, and one too long for the page a stub naming `commit: <id>`, which reads it whole by the
+// first digits of its id, on by `offset`, from the pull request's own listing with no other call.
+// Digits that name two commits are refused naming both; a commit not in the pull request is
+// refused. Past GitHub's 250 the rest are counted and, for a task with a shell, `git log` named.
+func TestPartCommitsHoldsWholeMessagesAndStubsLongOnes(t *testing.T) {
+	long := strings.Repeat("a long message line\n", 2<<10) // 40 KiB
+	commit := func(id, date, msg string) map[string]any {
+		return map[string]any{"sha": id, "commit": map[string]any{"message": msg, "author": map[string]any{"name": "Ana A", "date": date}},
+			"author": map[string]any{"login": "ana"}}
+	}
+	ids := []string{"abcdef1" + strings.Repeat("1", 33), "abcdef1" + strings.Repeat("2", 33), "0123456" + strings.Repeat("3", 33), sha('4'), sha('5')}
+	f := newPartsForge(t, pull(sha('a')))
+	// Not in the order of their dates, nor of their ids.
+	f.commits = []map[string]any{commit(ids[3], "2026-10-03", "fix: the third\n\nwith a body"), commit(ids[0], "2026-10-01", "the first"),
+		commit(ids[4], "2026-10-02", long), commit(ids[2], "2026-10-05", "the fifth"), commit(ids[1], "2026-10-04", "the fourth")}
+	out, refused, err := f.read(readArgs{part: "commits"})
+	if err != nil || refused != "" {
+		t.Fatal(err, refused)
+	}
+	for _, want := range []string{
+		"5 commit(s), oldest first, from the first: 5 here, commit " + ids[3] + " to commit " + ids[1],
+		"\n2026-10-03 Ana A (ana) (commit " + ids[3] + "): fix: the third\n    \n    with a body",
+		"\n2026-10-02 Ana A (ana) (commit " + ids[4] + "): left out, 40960 bytes; read it whole with commit: " + ids[4],
+		"\n2026-10-04 Ana A (ana) (commit " + ids[1] + "): the fourth",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("part: commits lacks %q:\n%.1000s", want, out)
+		}
+	}
+	// The long one, whole, by offset.
+	var got strings.Builder
+	from := 0
+	for range 10 {
+		out, refused, err := f.read(readArgs{commit: ids[4][:7], offset: from})
+		if err != nil || refused != "" || len(out) > 32<<10 {
+			t.Fatalf("commit %s from %d: %v %q", ids[4][:7], from, err, refused)
+		}
+		head, body, _ := strings.Cut(out, "\n    ")
+		got.WriteString(strings.ReplaceAll(body, "\n    ", "\n"))
+		if !strings.Contains(head, "commit "+ids[4]+" by Ana A (ana), 2026-10-02, its message as its author wrote it") {
+			t.Errorf("its line: %q", head)
+		}
+		_, next, more := strings.Cut(head, "; the rest with offset: ")
+		if !more {
+			break
+		}
+		from, _ = strconv.Atoi(next)
+	}
+	if got.String() != long {
+		t.Errorf("the long message read on is %d bytes of %d", got.Len(), len(long))
+	}
+	if _, refused, _ := f.read(readArgs{commit: "abcdef1"}); refused != fmt.Sprintf("commit abcdef1 names 2 commits of pull request #7: %s, %s; give more of its digits", ids[0], ids[1]) {
+		t.Errorf("an ambiguous commit: %q", refused)
+	}
+	if _, refused, _ := f.read(readArgs{commit: "9999999"}); refused != "no commit 9999999 among the commits of pull request #7" {
+		t.Errorf("a commit not in the pull request: %q", refused)
+	}
+	for _, p := range f.asked {
+		if strings.HasPrefix(p, "/repos/acme/app/commits/") && !strings.HasSuffix(p, "/check-runs") && !strings.HasSuffix(p, "/status") {
+			t.Errorf("a commit was read by its own route: %s", p)
+		}
+	}
+	// after and before by place, with a short id.
+	if out, _, _ := f.read(readArgs{part: "commits", after: ids[0][:8]}); !strings.Contains(out, "from past commit "+ids[0][:8]+": 3 here, commit "+ids[4]+" to commit "+ids[1]) {
+		t.Errorf("after a short id:\n%.400s", out)
+	}
+	if out, _, _ := f.read(readArgs{part: "commits", before: ids[4]}); !strings.Contains(out, "just before commit "+ids[4]+": 2 here, commit "+ids[3]+" to commit "+ids[0]) {
+		t.Errorf("before:\n%.400s", out)
+	}
+
+	// Past GitHub's 250.
+	many := pull(sha('a'))
+	many["commits"] = 260
+	g := newPartsForge(t, many)
+	g.tips["main"] = sha('b')
+	for i := range 250 {
+		g.commits = append(g.commits, commit(fmt.Sprintf("%040x", 1000+i), "d", "c"))
+	}
+	c := recordedAs(map[string]string{"main": sha('b'), "f": sha('a')}, []string{sha('a'), sha('b')}, true, true)
+	out, refused, err = g.read(readArgs{part: "commits", after: fmt.Sprintf("%040x", 1000+240), checkout: c})
+	if err != nil || refused != "" || !strings.HasSuffix(out, "that is the last of them; GitHub lists 250 of the 260 commits, and 10 more are not listed: in the checkout, git log "+
+		sha('b')+".."+sha('a')+" lists every one") {
+		t.Errorf("past 250, with a shell: %v %q\n%s", err, refused, out[max(0, len(out)-300):])
+	}
+	c.shell = false
+	if out, _, _ := g.read(readArgs{part: "commits", after: fmt.Sprintf("%040x", 1000+240), checkout: c}); !strings.HasSuffix(out, "10 more are not listed: GitHub lists no more, and no read here does") {
+		t.Errorf("past 250, with no shell:\n%s", out[max(0, len(out)-300):])
+	}
+}
