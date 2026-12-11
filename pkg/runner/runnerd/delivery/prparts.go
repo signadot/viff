@@ -256,6 +256,28 @@ func commitsPart(ctx context.Context, hc *http.Client, token, at, one string, p 
 		}
 		commits.end = fmt.Sprintf("; GitHub lists %d of the %d commits, and %d more are not listed: %s", total, p.Commits, p.Commits-total, rest)
 	}
+	// A cursor is the first digits of a commit's id, as `commit:` is, and digits that name several
+	// are refused the same way, naming them, from the listing's own pages (each read at most once).
+	for _, named := range []string{a.after, a.before} {
+		if named == "" {
+			continue
+		}
+		var ids []string
+		for q := 1; (q-1)*l.per < total; q++ {
+			items, err := l.page(q)
+			if err != nil {
+				return "", "", fmt.Errorf("reading the commits of pull request #%d: %w", p.Number, err)
+			}
+			for _, it := range items {
+				if commitNamed(it.id, named) {
+					ids = append(ids, it.id)
+				}
+			}
+		}
+		if len(ids) > 1 {
+			return "", fmt.Sprintf("commit %s names %d commits of pull request #%d: %s; give more of its digits", named, len(ids), p.Number, strings.Join(ids, ", ")), nil
+		}
+	}
 	room := a.budget - len(title) - 1
 	if a.before != "" {
 		out, found, err := readBack(l, commits, a, room)

@@ -136,7 +136,7 @@ The arguments beside a read's step, the same on `github-issue-read` and `linear-
 | `limit` | the most items a page holds; omitted or 0, as many as fit the result (the budget alone). A negative one is refused. |
 | `comment` | one comment whole, by its id. On a pull request, a comment of its conversation or of its diff; a comment of another pull request or issue is refused, saying where it is. |
 | `review` | on a pull request, one review whole, by its id: who, when, what they decided and said. |
-| `commit` | on a pull request, one commit's whole message, by 7 to 40 digits of its id, found among the pull request's commits; digits that name several are refused, naming them, and a commit not in it is refused. |
+| `commit` | on a pull request, one commit's whole message, by 7 to 40 digits of its id, found among the pull request's commits; digits that name several are refused, naming them, and a commit not in it is refused. The same digits name a commit as `after` or `before` in `part: commits`, refused the same way where they name several. |
 | `path` | with `part: diff`, the diff of one file. It is a file's name, read literally (`:(exclude)a.go` is a file of that name); one with no change says so. |
 | `offset` | with `part: description`, `part: diff`, `comment`, `review` or `commit`, the body from this byte on, for one larger than a result: the result says `bytes K-M of N; the rest with offset: M`. |
 

@@ -596,6 +596,13 @@ func TestPartCommitsHoldsWholeMessagesAndStubsLongOnes(t *testing.T) {
 	if out, _, _ := f.read(readArgs{part: "commits", before: ids[4]}); !strings.Contains(out, "just before commit "+ids[4]+": 2 here, commit "+ids[3]+" to commit "+ids[0]) {
 		t.Errorf("before:\n%.400s", out)
 	}
+	// Digits that name two commits are refused as a cursor as they are by commit: (review 1,
+	// finding 4), not taken to be the first of them.
+	for _, a := range []readArgs{{part: "commits", after: "abcdef1"}, {part: "commits", before: "abcdef1"}} {
+		if _, refused, _ := f.read(a); refused != fmt.Sprintf("commit abcdef1 names 2 commits of pull request #7: %s, %s; give more of its digits", ids[0], ids[1]) {
+			t.Errorf("an ambiguous cursor %+v: %q", a, refused)
+		}
+	}
 
 	// Past GitHub's 250.
 	many := pull(sha('a'))
