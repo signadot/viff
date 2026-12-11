@@ -172,7 +172,7 @@ func TestAReadsArgumentsAreCheckedBeforeAnythingIsAsked(t *testing.T) {
 		fields map[string]string
 		says   string
 	}{
-		{OpGitHubReadPR, map[string]string{"part": "threads"}, `this read does not give the part "threads" yet: a later change of the runner brings it. The parts it gives: description, comments`},
+		{OpGitHubReadPR, map[string]string{"part": "links"}, `this read has no part "links". The parts it gives: description, comments, reviews, diff-comments, threads, files, commits, checks, diff`},
 		{OpGitHubIssueRead, map[string]string{"part": "links"}, `this read does not give the part "links" yet`},
 		{OpGitHubIssueRead, map[string]string{"part": "reviews"}, `this read has no part "reviews". The parts it gives: description, comments`},
 		{OpGitHubIssueRead, map[string]string{"after": "3040"}, "`after` reads on in a part"},
@@ -189,6 +189,58 @@ func TestAReadsArgumentsAreCheckedBeforeAnythingIsAsked(t *testing.T) {
 		{OpGitHubReadPR, map[string]string{"review": "5", "offset": "10"}, ""},
 		{OpLinearIssueRead, map[string]string{"part": "comments", "after": "5f1c-aa", "limit": "5"}, ""},
 		{OpGitHubIssueRead, map[string]string{"limit": "0", "offset": "0"}, ""},
+	} {
+		if got := ReadRefusal(tc.op, tc.fields); tc.says == "" && got != "" || !strings.HasPrefix(got, tc.says) {
+			t.Errorf("%s %v: %q, want %q", tc.op, tc.fields, got, tc.says)
+		}
+	}
+}
+
+// THE NEW READ ARGUMENTS ARE CHECKED BEFORE ANYTHING IS ASKED, the same way for the tool and the
+// runner: `before` reads back in a part and not with `after`; the diff is one body, read on by
+// `offset` and narrowed by `path`; `commit` reads one commit's message whole; and each part's ids
+// are of its own kind.
+func TestTheNewReadArgumentsAreCheckedBeforeAnythingIsAsked(t *testing.T) {
+	for _, tc := range []struct {
+		op     string
+		fields map[string]string
+		says   string
+	}{
+		{OpGitHubReadPR, map[string]string{"part": "comments", "after": "5", "before": "9"}, "a page reads one way: give `after` or `before`, not both"},
+		{OpGitHubIssueRead, map[string]string{"before": "9"}, "`before` reads back in a part, from an item it named: give it with `part: comments`"},
+		{OpGitHubReadPR, map[string]string{"part": "description", "before": "9"}, "`before` reads back past an item, and the description is one body: read on in it with `offset`"},
+		{OpGitHubReadPR, map[string]string{"part": "diff", "before": "9"}, "`before` reads back past an item, and the diff is one body: read on in it with `offset`, or one file of it with `path`"},
+		{OpGitHubReadPR, map[string]string{"part": "diff", "after": "9"}, "`after` reads on past an item, and the diff is one body: read on in it with `offset`, or one file of it with `path`"},
+		{OpGitHubReadPR, map[string]string{"part": "diff", "limit": "9"}, "`limit` is the most items a page holds, and the diff is one body: read on in it with `offset`, or one file of it with `path`"},
+		{OpGitHubReadPR, map[string]string{"part": "files", "path": "a.go"}, "`path` is one file of the diff: give it with `part: diff`"},
+		{OpGitHubReadPR, map[string]string{"path": "a.go"}, "`path` is one file of the diff: give it with `part: diff`"},
+		{OpGitHubReadPR, map[string]string{"part": "commits", "commit": "abc1234"}, "a read is of one thing: `commit` reads one whole, and `part` reads a part; give one of them"},
+		{OpGitHubReadPR, map[string]string{"commit": "abc1234", "comment": "800"}, "a read is of one thing: give `comment` or `commit`, not both"},
+		{OpGitHubReadPR, map[string]string{"commit": "xyz"}, "`commit` is a commit's id, 7 to 40 of its hex digits, and \"xyz\" is none"},
+		{OpGitHubReadPR, map[string]string{"commit": "abc12"}, "`commit` is a commit's id, 7 to 40 of its hex digits, and \"abc12\" is none"},
+		{OpGitHubReadPR, map[string]string{"part": "checks", "after": "run-x"}, "`after` is the id of the item to read on past, as a result named it, a check's `run-<number>` or `status-<number>`, and \"run-x\" is none"},
+		{OpGitHubReadPR, map[string]string{"part": "commits", "before": "zzz"}, "`before` is the id of the item to read back from, as a result named it, 7 to 40 hex digits of a commit's id, and \"zzz\" is none"},
+		{OpGitHubReadPR, map[string]string{"part": "threads", "after": "PRRT a"}, "`after` is the id of the item to read on past, as a result named it, a thread's id, and \"PRRT a\" is none"},
+		{OpGitHubReadPR, map[string]string{"part": "reviews", "before": "PRRT_kw1"}, "`before` is the id of the item to read back from, as a result named it, a number, and \"PRRT_kw1\" is none"},
+		{OpGitHubReadPR, map[string]string{"part": "files", "offset": "10"}, "`offset` reads on in one body: give it with `part: description`, `part: diff`, `comment`, `review` or `commit`"},
+		{OpGitHubIssueRead, map[string]string{"part": "comments", "path": "a.go"}, "this read takes no `path`"},
+		{OpLinearIssueRead, map[string]string{"commit": "abc1234"}, "this read takes no `commit`"},
+		{OpGitHubIssueRead, map[string]string{"part": "links"}, `this read does not give the part "links" yet`},
+
+		{OpGitHubReadPR, map[string]string{"part": "threads"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "files"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "commits"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "checks"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "diff"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "diff", "path": "a/b.go", "offset": "4000"}, ""},
+		{OpGitHubReadPR, map[string]string{"commit": "abc1234", "offset": "100"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "threads", "before": "PRRT_kw1"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "files", "after": "dir with space/a.go"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "checks", "before": "status-3"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "commits", "after": "0123456789abcdef0123456789abcdef01234567", "limit": "3"}, ""},
+		{OpGitHubReadPR, map[string]string{"part": "diff-comments", "before": "900", "limit": "20"}, ""},
+		{OpGitHubIssueRead, map[string]string{"part": "comments", "before": "3040"}, ""},
+		{OpLinearIssueRead, map[string]string{"part": "comments", "before": "5f1c2a3b-aaaa-4bbb-8ccc-0123456789ab"}, ""},
 	} {
 		if got := ReadRefusal(tc.op, tc.fields); tc.says == "" && got != "" || !strings.HasPrefix(got, tc.says) {
 			t.Errorf("%s %v: %q, want %q", tc.op, tc.fields, got, tc.says)

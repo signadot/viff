@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -455,6 +456,8 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	reviews := part{noun: "review(s)", by: "review", name: "reviews"}
 	diff := part{noun: "comment(s) on the diff", by: "comment", name: "diff-comments"}
 	switch {
+	case slices.Contains(prPartsToCome, a.part) || a.commit != "":
+		return "", fmt.Sprintf("this read does not give %q yet", cmp.Or(a.part, "commit")), nil
 	case a.comment != "":
 		id, _ := strconv.ParseInt(a.comment, 10, 64)
 		return readPRComment(ctx, hc, token, at, owner, repo, n, title, id, a)
@@ -553,6 +556,9 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		diff.section(a.limit),
 	}, a.budget), "", nil
 }
+
+// prPartsToCome are the parts the commits that follow this one bring.
+var prPartsToCome = []string{"threads", "files", "commits", "checks", "diff"}
 
 // diffComment is a comment on a line of a pull request's diff as a read's item: it names its file
 // and line, and the comment it replies to; an outdated one, whose code has changed under it, has

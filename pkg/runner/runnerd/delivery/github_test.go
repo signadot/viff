@@ -763,11 +763,14 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 			gives += ", reviews, diff-comments"
 		}
 		want := fmt.Sprintf("this read does not give the part %q yet: a later change of the runner brings it. The parts it gives: %s", req.Fields["part"], gives)
+		if req.Op == OpGitHubReadPR {
+			want = fmt.Sprintf("this read does not give %q yet", req.Fields["part"])
+		}
 		if rep := s.answer(tk, frame(t, req)); rep.Refused != want {
 			t.Errorf("%s part %s: %+v", req.Op, req.Fields["part"], rep)
 		}
 	}
-	if n != 0 {
+	if n != 4 {
 		t.Errorf("the forge was asked %d times", n)
 	}
 }

@@ -36,20 +36,27 @@ const stubsNamed = 100
 // readParts is what each read gives now as a `part`, and the parts a later change of the runner
 // gives, which are refused by name rather than read as nothing.
 var readParts = map[string]struct{ gives, later []string }{
-	OpGitHubReadPR:    {gives: []string{"description", "comments", "reviews", "diff-comments"}, later: []string{"threads", "files", "commits", "checks"}},
+	OpGitHubReadPR:    {gives: []string{"description", "comments", "reviews", "diff-comments", "threads", "files", "commits", "checks", "diff"}},
 	OpGitHubIssueRead: {gives: []string{"description", "comments"}, later: []string{"links"}},
 	OpLinearIssueRead: {gives: []string{"description", "comments"}, later: []string{"links"}},
 }
 
+// bodies are the parts that are one body, read on by `offset` and not by an item's id.
+var bodies = map[string]string{"description": "the description is one body: read on in it with `offset`",
+	"diff": "the diff is one body: read on in it with `offset`, or one file of it with `path`"}
+
 // readArgs is what a read is asked for beside its step: see the rule above.
 type readArgs struct {
-	part, after, comment, review string
-	limit, offset                int
+	part, after, before, comment, review, commit, path string
+	limit, offset                                      int
 	// budget is the bytes the result is composed to (Task.ResultBudget).
 	budget int
 	// hints is where the task's reads last saw the items they returned (Task.hints), nil for
 	// none: where a read looks first for its place in a long listing.
 	hints *readHints
+	// checkout is what the task's checkout holds of a pull request's branches, as the runner
+	// recorded it, and how its diff is read: nil where there is no checkout to say anything of.
+	checkout *prCheckout
 }
 
 // ReadRefusal is why a read's arguments do not make one read, "" where they do: a part the read
@@ -69,8 +76,15 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 	if !ok {
 		return readArgs{}, fmt.Sprintf("%s takes no read's arguments", op)
 	}
-	a := readArgs{part: strings.TrimSpace(f["part"]), after: strings.TrimSpace(f["after"]),
-		comment: strings.TrimSpace(f["comment"]), review: strings.TrimSpace(f["review"])}
+	a := readArgs{part: strings.TrimSpace(f["part"]), after: strings.TrimSpace(f["after"]), before: strings.TrimSpace(f["before"]),
+		comment: strings.TrimSpace(f["comment"]), review: strings.TrimSpace(f["review"]), commit: strings.TrimSpace(f["commit"]),
+		path: strings.TrimSpace(f["path"])}
+	pr := op == OpGitHubReadPR
+	for _, only := range []struct{ name, v string }{{"review", a.review}, {"commit", a.commit}, {"path", a.path}} {
+		if only.v != "" && !pr {
+			return a, fmt.Sprintf("this read takes no `%s`", only.name)
+		}
+	}
 	for _, n := range []struct {
 		name, of string
 		to       *int
@@ -92,43 +106,68 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 		}
 		return a, fmt.Sprintf("this read has no part %q. The parts it gives: %s", a.part, strings.Join(parts.gives, ", "))
 	}
-	for _, id := range []struct{ name, v string }{{"comment", a.comment}, {"review", a.review}, {"after", a.after}} {
-		if id.v != "" && !readID(op, id.v) {
+	for _, id := range []struct{ name, v, part string }{{"comment", a.comment, ""}, {"review", a.review, ""}, {"after", a.after, a.part}, {"before", a.before, a.part}} {
+		if id.v == "" {
+			continue
+		}
+		if ok, kind := readID(op, id.part, id.v); !ok {
 			what := "a comment's id"
-			switch {
-			case id.name == "review":
+			switch id.name {
+			case "review":
 				what = "a review's id"
-			case id.name == "after":
+			case "after":
 				what = "the id of the item to read on past, as a result named it"
+			case "before":
+				what = "the id of the item to read back from, as a result named it"
 			}
-			if op != OpLinearIssueRead {
-				what += ", a number"
+			if kind != "" {
+				what += ", " + kind
 			}
 			return a, fmt.Sprintf("`%s` is %s, and %q is none", id.name, what, id.v)
 		}
 	}
+	if a.commit != "" && !commitPrefix(a.commit) {
+		return a, fmt.Sprintf("`commit` is a commit's id, 7 to 40 of its hex digits, and %q is none", a.commit)
+	}
+	var wholes []string
+	for _, w := range []struct{ name, v string }{{"comment", a.comment}, {"review", a.review}, {"commit", a.commit}} {
+		if w.v != "" {
+			wholes = append(wholes, w.name)
+		}
+	}
 	whole := ""
 	switch {
-	case a.comment != "" && a.review != "":
-		return a, "a read is of one thing: give `comment` or `review`, not both"
-	case a.comment != "":
-		whole = "comment"
-	case a.review != "":
-		whole = "review"
+	case len(wholes) > 1:
+		return a, fmt.Sprintf("a read is of one thing: give `%s` or `%s`, not both", wholes[0], wholes[1])
+	case len(wholes) == 1:
+		whole = wholes[0]
 	}
+	body, isBody := bodies[a.part]
 	switch {
 	case whole != "" && a.part != "":
 		return a, fmt.Sprintf("a read is of one thing: `%s` reads one whole, and `part` reads a part; give one of them", whole)
+	case a.after != "" && a.before != "":
+		return a, "a page reads one way: give `after` or `before`, not both"
 	case a.after != "" && a.part == "":
 		return a, "`after` reads on in a part, past an item it named: give it with " + pagedParts(parts.gives)
-	case a.after != "" && a.part == "description":
-		return a, "`after` reads on past an item, and the description is one body: read on in it with `offset`"
+	case a.before != "" && a.part == "":
+		return a, "`before` reads back in a part, from an item it named: give it with " + pagedParts(parts.gives)
+	case a.after != "" && isBody:
+		return a, "`after` reads on past an item, and " + body
+	case a.before != "" && isBody:
+		return a, "`before` reads back past an item, and " + body
 	case a.limit != 0 && whole != "":
 		return a, fmt.Sprintf("`limit` is the most items a page holds, and `%s` reads one whole: read on in it with `offset`", whole)
-	case a.limit != 0 && a.part == "description":
-		return a, "`limit` is the most items a page holds, and the description is one body: read on in it with `offset`"
-	case a.offset != 0 && whole == "" && a.part != "description":
-		return a, "`offset` reads on in one body: give it with `part: description`, `comment` or `review`"
+	case a.limit != 0 && isBody:
+		return a, "`limit` is the most items a page holds, and " + body
+	case a.path != "" && a.part != "diff":
+		return a, "`path` is one file of the diff: give it with `part: diff`"
+	case a.offset != 0 && whole == "" && !isBody:
+		with := "`part: description` or `comment`"
+		if pr {
+			with = "`part: description`, `part: diff`, `comment`, `review` or `commit`"
+		}
+		return a, "`offset` reads on in one body: give it with " + with
 	}
 	return a, ""
 }
@@ -138,7 +177,7 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 func pagedParts(gives []string) string {
 	var out []string
 	for _, p := range gives {
-		if p != "description" {
+		if _, body := bodies[p]; !body {
 			out = append(out, "`part: "+p+"`")
 		}
 	}
@@ -148,14 +187,52 @@ func pagedParts(gives []string) string {
 	return "the part that named it (" + strings.Join(out, ", ") + ")"
 }
 
-// readID is whether id reads as an item's id at op's tracker: a number at GitHub, and at Linear an
-// id with no space in it (a uuid), which only Linear can tell is one.
-func readID(op, id string) bool {
+// readID is whether id reads as the id of an item of part (a comment or a review where part is
+// "") at op's tracker, and the kind of id it is, as a refusal names it. At Linear an id with no
+// space in it (a uuid), which only Linear can tell is one; at GitHub a number for a comment or a
+// review, a thread's node id (no space in it), a file's path (no NUL in it), 7 to 40 hex digits
+// of a commit's id, or a check's `run-<number>` or `status-<number>`.
+func readID(op, part, id string) (bool, string) {
 	if op == OpLinearIssueRead {
-		return id != "" && !strings.ContainsFunc(id, unicode.IsSpace)
+		return id != "" && !strings.ContainsFunc(id, unicode.IsSpace), ""
 	}
+	switch part {
+	case "threads":
+		return id != "" && !strings.ContainsFunc(id, unicode.IsSpace), "a thread's id"
+	case "files":
+		return id != "" && !strings.ContainsRune(id, 0), "a file's path"
+	case "commits":
+		return commitPrefix(id), "7 to 40 hex digits of a commit's id"
+	case "checks":
+		_, ok := checkID(id)
+		return ok, "a check's `run-<number>` or `status-<number>`"
+	}
+	return isNumber(id), "a number"
+}
+
+// isNumber is whether id is a GitHub id: a number from 1, spelled as GitHub spells it.
+func isNumber(id string) bool {
 	n, err := strconv.ParseInt(id, 10, 64)
 	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
+}
+
+// commitPrefix is whether id is 7 to 40 hex digits of a commit's id, in either case.
+func commitPrefix(id string) bool {
+	if len(id) < 7 || len(id) > 40 {
+		return false
+	}
+	for _, c := range strings.ToLower(id) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// checkID is a check's id read: its kind (`run` or `status`) and its number.
+func checkID(id string) (string, bool) {
+	kind, n, ok := strings.Cut(id, "-")
+	return kind, ok && (kind == "run" || kind == "status") && isNumber(n)
 }
 
 // budgetOf is the bytes a task's reads are composed to.

@@ -88,7 +88,7 @@ var ops = map[string]op{
 		deadline: workspace.ForgeTimeout, ask: (*Server).pullRequest},
 
 	OpGitHubListPRs: named(OpGitHubListPRs, (*Server).githubRead, "repo"),
-	OpGitHubReadPR:  named(OpGitHubReadPR, (*Server).githubRead, "repo", "pr", "part", "after", "comment", "review").withNumbers("limit", "offset"),
+	OpGitHubReadPR:  named(OpGitHubReadPR, (*Server).githubRead, "repo", "pr", "part", "after", "before", "comment", "review", "commit", "path").withNumbers("limit", "offset"),
 
 	OpGitHubCommentPR:    named(OpGitHubCommentPR, (*Server).githubComment, "repo", "pr").withBody(),
 	OpGitHubReplyComment: named(OpGitHubReplyComment, (*Server).githubComment, "repo", "pr", "comment").withBody(),
@@ -99,13 +99,13 @@ var ops = map[string]op{
 	OpGitHubIssueCreate:  named(OpGitHubIssueCreate, (*Server).githubIssue, "repo", "title").withBody(),
 	OpGitHubIssueUpdate:  named(OpGitHubIssueUpdate, (*Server).githubIssue, "repo", "issue", "title").withBody(),
 	OpGitHubIssueList:    named(OpGitHubIssueList, (*Server).githubIssue, "repo"),
-	OpGitHubIssueRead:    named(OpGitHubIssueRead, (*Server).githubIssue, "repo", "issue", "part", "after", "comment").withNumbers("limit", "offset"),
+	OpGitHubIssueRead:    named(OpGitHubIssueRead, (*Server).githubIssue, "repo", "issue", "part", "after", "before", "comment").withNumbers("limit", "offset"),
 	OpGitHubIssueComment: named(OpGitHubIssueComment, (*Server).githubIssue, "repo", "issue").withBody(),
 	OpGitHubIssueClose:   named(OpGitHubIssueClose, (*Server).githubIssue, "repo", "issue"),
 	OpLinearIssueCreate:  named(OpLinearIssueCreate, (*Server).linearIssue, "team", "title").withBody(),
 	OpLinearIssueUpdate:  named(OpLinearIssueUpdate, (*Server).linearIssue, "issue", "title").withBody(),
 	OpLinearIssueList:    named(OpLinearIssueList, (*Server).linearIssue, "team"),
-	OpLinearIssueRead:    named(OpLinearIssueRead, (*Server).linearIssue, "issue", "part", "after", "comment").withNumbers("limit", "offset"),
+	OpLinearIssueRead:    named(OpLinearIssueRead, (*Server).linearIssue, "issue", "part", "after", "before", "comment").withNumbers("limit", "offset"),
 	OpLinearIssueComment: named(OpLinearIssueComment, (*Server).linearIssue, "issue").withBody(),
 	OpLinearIssueClose:   named(OpLinearIssueClose, (*Server).linearIssue, "issue"),
 
