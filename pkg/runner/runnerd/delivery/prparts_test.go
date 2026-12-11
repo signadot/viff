@@ -920,6 +920,53 @@ func TestAHeadBranchGoneFromGitHubNamesNoFetch(t *testing.T) {
 	}
 }
 
+// A HEAD BRANCH MOVED PAST THE PULL REQUEST'S HEAD NAMES NO FETCH (review 2, finding 1): a closed
+// or merged pull request whose branch is still on GitHub and was pushed to since, as a long-lived
+// develop merged by a release PR. GitHub keeps the PR's head at its last commit, while a fetch
+// records the branch's tip, so no fetch brings the checkout to the PR's head. The read says the
+// branch has moved past it and names no git-fetch; part: diff gives the diff of what the checkout
+// holds under that notice (decided). A checkout behind the branch's tip still names git-fetch.
+func TestAHeadBranchMovedPastThePullRequestNamesNoFetch(t *testing.T) {
+	moved := "the pull request's head branch f has moved past the pull request's head " + sha('h') + ": it is at " + sha('n') + " on GitHub, so no git-fetch brings the pull request's head"
+	diffOf := func(c *prCheckout, want string) *bool {
+		diffed := new(bool)
+		c.diff = func(_ context.Context, base, head, _ string, _, _, _ int) (workspace.MirrorDiff, error) {
+			*diffed = head == want
+			return workspace.MirrorDiff{Text: "diff --git a/a.go b/a.go\n", From: 0, To: 25, Size: 25}, nil
+		}
+		return diffed
+	}
+	for _, merged := range []bool{false, true} {
+		pr := pull(sha('h'))
+		pr["state"], pr["merged"] = "closed", merged
+		pr["base"].(map[string]any)["sha"] = sha('b')
+		f := newPartsForge(t, pr)
+		f.tips["main"], f.tips["f"] = sha('m'), sha('n')
+		f.files = []map[string]any{{"filename": "a.go", "status": "modified", "additions": 1, "deletions": 1}}
+		c := recordedAs(map[string]string{"main": sha('m'), "f": sha('n')}, []string{sha('m'), sha('n'), sha('h'), sha('b')}, true, true)
+		diffed := diffOf(c, sha('n'))
+
+		out, refused, err := f.read(readArgs{part: "diff", checkout: c})
+		if err != nil || refused != "" || !*diffed || !strings.Contains(out, "mirror/f is at "+sha('n')+", and its head on GitHub is at "+sha('h')+", and "+moved) ||
+			strings.Contains(out, "git-fetch brings the checkout") || strings.Contains(out, "cannot bring") {
+			t.Errorf("merged %v, part: diff: %v %q\n%s", merged, err, refused, out)
+		}
+		for _, a := range []readArgs{{checkout: c}, {part: "files", checkout: c}} {
+			out, refused, err := f.read(a)
+			if err != nil || refused != "" || !strings.Contains(out, moved) || strings.Contains(out, "git-fetch brings the checkout") {
+				t.Errorf("merged %v, part %q: %v %q\n%s", merged, a.part, err, refused, out)
+			}
+		}
+
+		// Behind the branch's tip, a fetch brings the checkout to it: git-fetch is named.
+		c = recordedAs(map[string]string{"main": sha('m'), "f": sha('1')}, []string{sha('m'), sha('1'), sha('b')}, true, true)
+		diffOf(c, sha('1'))
+		if out, _, _ := f.read(readArgs{part: "diff", checkout: c}); !strings.Contains(out, moved) || !strings.Contains(out, "A git-fetch brings the checkout up to GitHub") {
+			t.Errorf("merged %v, behind the branch's tip:\n%s", merged, out)
+		}
+	}
+}
+
 // A MERGED PULL REQUEST IS DIFFED FROM ITS OWN BASE (review 1, finding 2, decided): once merged
 // with a merge commit, the base branch holds the head, and the diff of the two branches is empty.
 // So part: diff, and the command, take the base commit GitHub gives the pull request, by its id:
