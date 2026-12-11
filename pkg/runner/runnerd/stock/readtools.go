@@ -53,10 +53,10 @@ func readTakes(op string) string {
 			"and `commit` one commit's whole message, by 7 to 40 digits of its id."
 		paged = "`part: comments` (the conversation), `part: reviews`, `part: diff-comments` (the comments on lines " +
 			"of its diff), `part: threads` (the same comments grouped by review thread, each with whether it is " +
-			"resolved, outdated, and its file and line), `part: files` (each file changed, with its status and " +
+			"resolved, outdated, and its file and line), `part: files` (each file changed, in the order GitHub lists them, with its status and " +
 			"lines added and removed), `part: commits` (each with its whole message) and `part: checks` (every " +
 			"check run and commit status on its head, by name, with its state and link) read those a page at a " +
-			"time, oldest first. `part: diff` is the diff of the commits the runner gave your checkout at " +
+			"time, oldest first where no other order is said. `part: diff` is the diff of the commits the runner gave your checkout at " +
 			"mirror/<base> and mirror/<head>, computed by the runner, with `path` for one file; a pull request " +
 			"whose head is in another repository (a fork) has none. The overview, `part: files` and `part: diff` " +
 			"say whether your checkout has the pull request's commits, and which side is behind and what brings " +
@@ -68,7 +68,7 @@ func readTakes(op string) string {
 		"every item it does not hold named on a line with its id, its size and the call that reads it, or counted " +
 		"with the `part` that reads it. `part: description` reads the description alone; " + paged + " `after`, an " +
 		"id a result named, reads on from past that item; `before`, an id a result named, reads the items just " +
-		"before it, oldest first, and is not given with `after`; `limit` is the most items a page holds, and 0 or " +
+		"before it, in the part's order, and is not given with `after`; `limit` is the most items a page holds, and 0 or " +
 		"none means as many as fit the result. " + one + " `offset` reads on in one body " + bodies + " too long " +
 		"for one result, from the byte the last result said."
 }

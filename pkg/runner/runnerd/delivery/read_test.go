@@ -26,7 +26,7 @@ func TestAReadComposerFillsOnItemBoundaries(t *testing.T) {
 	items := append(literal(1, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000), literal(11, 100, 30000, 200, 4000)...)
 	const room = 6000
 
-	w := fill(items, 7, room, 0, stubsNamed, "comment", true)
+	w := fill(items, 7, room, 0, stubsNamed, "comment", "older", true)
 	text := w.past + w.held
 	if len(text) > room {
 		t.Errorf("a window of %d bytes in %d", len(text), room)
@@ -82,7 +82,7 @@ func TestAReadComposerFillsOnItemBoundaries(t *testing.T) {
 		t.Errorf("the page does not begin past comment 10:\n%.300s", out)
 	}
 	// Room for every stub: they stop at stubsNamed, and the rest are counted.
-	r := fill(p.items, 0, 1<<20, 4, stubsNamed, "comment", false)
+	r := fill(p.items, 0, 1<<20, 4, stubsNamed, "comment", "older", false)
 	if r.named != stubsNamed || r.unnamed != 300-stubsNamed || !strings.HasSuffix(r.past, fmt.Sprintf("\nand %d more, after those, not named here", 300-stubsNamed)) {
 		t.Errorf("past a page with room: %d named, %d counted", r.named, r.unnamed)
 	}

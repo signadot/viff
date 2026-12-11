@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -24,7 +25,8 @@ import (
 //     diff), `threads` (the same comments by thread, with whether each is resolved), `files`,
 //     `commits` and `checks`, a page at a time the same way, and `diff`, one body.
 //   - `after`: a part's page from past the item with this id, one the last result named.
-//   - `before`: a part's page of the items just before the item with this id, oldest first.
+//   - `before`: a part's page of the items just before the item with this id, in the part's order
+//     (oldest first; a pull request's files in GitHub's order, its checks by name).
 //   - `limit`: the most items a page holds; the budget alone where it is 0.
 //   - `comment`, `review`, `commit`: one comment, review or commit's message whole, by its id.
 //   - `offset`: one body (the description, the diff, a comment, a review, a commit's message)
@@ -314,7 +316,9 @@ func (r run) covered() int { return r.whole + r.stubbed }
 // item that does not fit, or at limit items covered, the run ends. Past it, up to most items are
 // named by their stubs, the nearest first, as far as room lets, and the rest are counted with
 // beyond, the items further on in the walk's direction that were not read at all.
-func fill(items []item, beyond, room, limit, most int, by string, newestFirst bool) run {
+// older is what the items before the run are called in a newest-first walk: `older`, or for a
+// part not in the order its items were made, `earlier`.
+func fill(items []item, beyond, room, limit, most int, by, older string, newestFirst bool) run {
 	at := func(i int) item {
 		if newestFirst {
 			return items[len(items)-1-i]
@@ -359,7 +363,7 @@ func fill(items []item, beyond, room, limit, most int, by string, newestFirst bo
 		slices.Reverse(past)
 		slices.Reverse(covered)
 		if r.unnamed > 0 {
-			past = append([]string{fmt.Sprintf("\nand %d more, older, not named here", r.unnamed)}, past...)
+			past = append([]string{fmt.Sprintf("\nand %d more, %s, not named here", r.unnamed, older)}, past...)
 		}
 	} else if r.unnamed > 0 {
 		past = append(past, fmt.Sprintf("\nand %d more, after those, not named here", r.unnamed))
@@ -397,6 +401,23 @@ type part struct {
 	end string
 	// aside is said on an overview's line of the part: another part that reads the same items.
 	aside string
+	// order is the order its items are in, as its lines say it, where it is not the order they
+	// were made in: a pull request's files are in GitHub's order, its checks by name.
+	order string
+}
+
+// ordered is the order the part's items are in, as its lines say it.
+func (p part) ordered() string {
+	return cmp.Or(p.order, "oldest first")
+}
+
+// older is what a part's items before others are called: older, where they are in the order they
+// were made, and else earlier.
+func (p part) older() string {
+	if p.order != "" {
+		return "earlier"
+	}
+	return "older"
 }
 
 // window is the part as an overview holds it, within share bytes: the newest that fit, the ones
@@ -407,13 +428,13 @@ func (p part) window(share, limit int) (string, bool) {
 	if p.total == 0 {
 		return "\n0 " + p.noun, true
 	}
-	r := fill(p.items, p.beyond, share-headRoom, limit, stubsNamed, p.by, true)
+	r := fill(p.items, p.beyond, share-headRoom, limit, stubsNamed, p.by, p.older(), true)
 	if r.whole == p.total {
-		return fmt.Sprintf("\n%d %s, oldest first%s", p.total, p.noun, p.aside) + r.held, true
+		return fmt.Sprintf("\n%d %s, %s%s", p.total, p.noun, p.ordered(), p.aside) + r.held, true
 	}
 	// One breakdown of them all: those here, those named, those counted, and the call for each.
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n%d %s, oldest first%s: ", p.total, p.noun, p.aside)
+	fmt.Fprintf(&b, "\n%d %s, %s%s: ", p.total, p.noun, p.ordered(), p.aside)
 	if r.covered() > 0 {
 		fmt.Fprintf(&b, "the newest %d here, from %s %s", r.covered(), p.by, r.last)
 		if r.stubbed > 0 {
@@ -426,7 +447,7 @@ func (p part) window(share, limit int) (string, bool) {
 		fmt.Fprintf(&b, ", %d before them named", r.named)
 	}
 	if r.unnamed > 0 {
-		fmt.Fprintf(&b, ", %d older counted", r.unnamed)
+		fmt.Fprintf(&b, ", %d %s counted", r.unnamed, p.older())
 	}
 	fmt.Fprintf(&b, "; read them all in order with part: %s, or on from one named here with part: %s, after: its id", p.name, p.name)
 	if r.covered() > 0 {
@@ -492,12 +513,12 @@ func (p part) page(after string, room, limit int) string {
 	if p.total >= 0 {
 		fmt.Fprintf(&b, "%d ", p.total)
 	}
-	fmt.Fprintf(&b, "%s, oldest first, %s", p.noun, from)
+	fmt.Fprintf(&b, "%s, %s, %s", p.noun, p.ordered(), from)
 	if len(p.items) == 0 && p.beyond == 0 {
 		b.WriteString(": none, that was the last of them")
 		return b.String()
 	}
-	r := fill(p.items, 0, room-headRoom, limit, stubsNamed, p.by, false)
+	r := fill(p.items, 0, room-headRoom, limit, stubsNamed, p.by, p.older(), false)
 	fmt.Fprintf(&b, ": %d here, %s %s to %s %s", r.covered(), p.by, r.first, p.by, r.last)
 	if r.stubbed > 0 {
 		fmt.Fprintf(&b, ", %d of them too long to hold here and named with the call that reads each whole", r.stubbed)
@@ -528,7 +549,7 @@ func (p part) back(before string, room, limit int) string {
 	if p.total >= 0 {
 		fmt.Fprintf(&b, "%d ", p.total)
 	}
-	fmt.Fprintf(&b, "%s, oldest first, just before %s %s", p.noun, p.by, before)
+	fmt.Fprintf(&b, "%s, %s, just before %s %s", p.noun, p.ordered(), p.by, before)
 	if p.gone {
 		b.WriteString(", which is no longer among them: from the last made before it")
 	}
@@ -536,13 +557,13 @@ func (p part) back(before string, room, limit int) string {
 		b.WriteString(": none, that is the first of them")
 		return b.String()
 	}
-	r := fill(p.items, p.beyond, room-headRoom, limit, stubsNamed, p.by, true)
+	r := fill(p.items, p.beyond, room-headRoom, limit, stubsNamed, p.by, p.older(), true)
 	fmt.Fprintf(&b, ": %d here, %s %s to %s %s", r.covered(), p.by, r.last, p.by, r.first)
 	if r.stubbed > 0 {
 		fmt.Fprintf(&b, ", %d of them too long to hold here and named with the call that reads each whole", r.stubbed)
 	}
 	if older := r.named + r.unnamed; older > 0 {
-		fmt.Fprintf(&b, "\n%d older before %s %s: read back with part: %s, before: %s", older, p.by, r.last, p.name, r.last)
+		fmt.Fprintf(&b, "\n%d %s before %s %s: read back with part: %s, before: %s", older, p.older(), p.by, r.last, p.name, r.last)
 		b.WriteString(r.past + r.held)
 	} else {
 		b.WriteString(r.held + "\nthat is the first of them")

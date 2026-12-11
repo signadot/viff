@@ -358,6 +358,15 @@ func TestPartFilesListsEveryFileUnderTheRule(t *testing.T) {
 		return got
 	}
 	out := read(readArgs{})
+	// The files are in GitHub's order, and their lines say so, not oldest first (the person's
+	// words, 2).
+	if !strings.Contains(out, "\n250 file(s), in the order GitHub lists them, from the first: ") {
+		t.Errorf("part: files does not say its order:\n%.600s", out)
+	}
+	if back := read(readArgs{before: want[200], limit: 5}); !strings.Contains(back, "file(s), in the order GitHub lists them, just before file "+want[200]+": ") ||
+		!strings.Contains(back, " earlier before file ") || strings.Contains(back, "older") {
+		t.Errorf("part: files back does not say its order:\n%.600s", back)
+	}
 	for _, want := range []string{
 		"\nthe checkout has the pull request's commits: mirror/main at " + sha('b') + ", as on GitHub; mirror/f at " + sha('a') + ", as on GitHub",
 		"\nto diff them in the checkout: git diff " + sha('b') + "..." + sha('a'),
@@ -662,6 +671,14 @@ func TestPartChecksListsEveryCheckByName(t *testing.T) {
 	}
 	var on []string
 	out, lines := read(readArgs{})
+	// The checks are by name, and their lines say so, not oldest first (the person's words, 2).
+	if !strings.Contains(out, counts+"\n153 check(s), by name, from the first: ") || strings.Contains(out, "oldest") {
+		t.Errorf("part: checks does not say its order:\n%.600s", out)
+	}
+	if back, _ := read(readArgs{before: "status-1", limit: 5}); !strings.Contains(back, "153 check(s), by name, just before check status-1: ") ||
+		!strings.Contains(back, " earlier before check ") || strings.Contains(back, "older") {
+		t.Errorf("part: checks back does not say its order:\n%.600s", back)
+	}
 	for range 50 {
 		for _, l := range lines {
 			on = append(on, l[2]+" "+l[4])

@@ -53,7 +53,7 @@ func filesPart(ctx context.Context, hc *http.Client, token, one string, p ghPR, 
 	if cmd := v.command(c, ""); cmd != "" {
 		head += "\nto diff them in the checkout: " + cmd
 	}
-	files := part{noun: "file(s)", by: "file", name: "files"}
+	files := part{noun: "file(s)", by: "file", name: "files", order: "in the order GitHub lists them"}
 	l := newListing(ctx, hc, token, one+"/files", fileItem, a.hints, false)
 	l.per = filesPer
 	total, err := l.count()
@@ -501,7 +501,7 @@ func checksPart(ctx context.Context, hc *http.Client, token, api, owner, repo st
 	for _, c := range l.checks {
 		items = append(items, checkItem(c))
 	}
-	checks := part{noun: "check(s)", by: "check", name: "checks", total: len(items)}
+	checks := part{noun: "check(s)", by: "check", name: "checks", total: len(items), order: "by name"}
 	room := a.budget - len(head) - 1
 	gone := fmt.Sprintf("no check %s among the checks on %.9s (a check run again is a new one); read them from the first with part: checks", cmp.Or(a.after, a.before), p.Head.SHA)
 	if a.before != "" {
