@@ -199,6 +199,12 @@ whose output is `part: diff`'s. A pull request whose head is in another reposito
 gone) is never matched by its branch's name: it has no diff and no command, and the read says
 why.
 
+A head branch that is gone from GitHub (deleted, as a merged pull request's branch often is) is
+not something a fetch can bring: where the checkout does not have the head as on GitHub, the read
+looks for the branch on GitHub and, where it is gone, says so and names no `git-fetch`. Where the
+checkout still has an older head of it, `part: diff` is the diff of that; where it has none,
+`part: diff` is refused, naming `part: files`.
+
 The overview names the issues a merge would close (GitHub's `closingIssuesReferences`), `#12`
 in this repository and `owner/other#3` in another, or says it closes none; into a branch that is
 not the default it adds that GitHub closes them only on a merge into the default branch. Where

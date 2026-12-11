@@ -251,7 +251,7 @@ func TestPartDiffReadsTheRecordedCommitsOnTheMirror(t *testing.T) {
 	m, base, head := prMirror(t, remote)
 	moved := sha('3')
 	f := newPartsForge(t, pull(moved))
-	f.tips["main"] = base
+	f.tips["main"], f.tips["f"] = base, moved
 	tree := map[string]string{"main": base, "f": head}
 	c := &prCheckout{recorded: func(b string) (string, bool) { id, ok := tree[b]; return id, ok }, shell: true, fetch: true}
 	c.has = func(ctx context.Context, id string) (bool, error) { return m.HasCommit(ctx, remote, id) }
@@ -455,7 +455,7 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 	pr := pull(h2)
 	pr["review_comments"] = 5
 	f := newPartsForge(t, pr)
-	f.tips["main"] = b1
+	f.tips["main"], f.tips["f"] = b1, h2
 	f.graphql = closingPages(4)
 	for i := range 5 {
 		f.diffComments = append(f.diffComments, map[string]any{"id": 900 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": "x", "path": "a.go", "line": i + 1})
@@ -856,5 +856,53 @@ func TestPartThreadsGroupsDiffCommentsWithResolvedState(t *testing.T) {
 	}
 	if out, refused, err := f.read(readArgs{part: "threads"}); err == nil || !strings.Contains(err.Error(), "Resource not accessible by integration") || out != "" || refused != "" {
 		t.Errorf("a GraphQL failure: %v %q %q", err, refused, out)
+	}
+}
+
+// A HEAD BRANCH GONE FROM GITHUB NAMES NO FETCH (review 1, finding 1): a merged pull request
+// whose branch was deleted, the usual end of one, has no mirror/<head>, and no fetch brings a
+// branch GitHub no longer has. So the overview, part: files and part: diff say the branch is
+// gone and name no git-fetch, as for a fork; part: diff is refused naming part: files. Where the
+// checkout still has the head's commit, its diff is given under the notice, again with no fetch.
+func TestAHeadBranchGoneFromGitHubNamesNoFetch(t *testing.T) {
+	pr := pull(sha('h'))
+	pr["state"], pr["merged"] = "closed", true
+	f := newPartsForge(t, pr)
+	f.tips["main"] = sha('m') // and no f: GitHub answers 404 for it
+	f.files = []map[string]any{{"filename": "a.go", "status": "modified", "additions": 1, "deletions": 1}}
+	c := recordedAs(map[string]string{"main": sha('m')}, []string{sha('m'), sha('b')}, true, true)
+	gone := "the pull request's head branch f is gone from GitHub, so no git-fetch brings it"
+
+	_, refused, err := f.read(readArgs{part: "diff", checkout: c})
+	if err != nil || !strings.HasPrefix(refused, "there is nothing here to diff: the runner gave this checkout no mirror/f (the pull request's head), and "+gone) ||
+		strings.Contains(refused, "A git-fetch") || !strings.HasSuffix(refused, "part: files lists the files it changed") {
+		t.Errorf("part: diff: %v %q", err, refused)
+	}
+	for _, a := range []readArgs{{checkout: c}, {part: "files", checkout: c}} {
+		out, refused, err := f.read(a)
+		if err != nil || refused != "" || !strings.Contains(out, gone) || strings.Contains(out, "A git-fetch") || strings.Contains(out, "git diff") {
+			t.Errorf("part %q: %v %q\n%s", a.part, err, refused, out)
+		}
+	}
+
+	// Closed with its branch deleted, while the checkout still has an older head: the diff of that,
+	// under a notice that names no fetch.
+	pr["merged"] = false
+	c = recordedAs(map[string]string{"main": sha('m'), "f": sha('1')}, []string{sha('m'), sha('1')}, true, true)
+	diffed := false
+	c.diff = func(_ context.Context, base, head, _ string, _, _, _ int) (workspace.MirrorDiff, error) {
+		diffed = base == sha('m') && head == sha('1')
+		return workspace.MirrorDiff{Text: "diff --git a/a.go b/a.go\n", From: 0, To: 25, Size: 25}, nil
+	}
+	out, refused, err := f.read(readArgs{part: "diff", checkout: c})
+	if err != nil || refused != "" || !diffed || !strings.Contains(out, "mirror/f is at "+sha('1')+", and its head on GitHub is at "+sha('h')+", and "+gone) ||
+		strings.Contains(out, "A git-fetch") {
+		t.Errorf("an older head of a deleted branch: %v %q\n%s", err, refused, out)
+	}
+
+	// A head branch still on GitHub is fetched as before.
+	f.tips["f"] = sha('h')
+	if out, _, _ := f.read(readArgs{part: "diff", checkout: c}); !strings.Contains(out, "A git-fetch brings the checkout up to GitHub") || strings.Contains(out, "gone from GitHub") {
+		t.Errorf("a head branch on GitHub:\n%s", out)
 	}
 }

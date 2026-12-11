@@ -167,6 +167,9 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(out)
 		case path == "/repos/acme/app/pulls/7":
 			_ = json.NewEncoder(w).Encode(pull(7))
+		case path == "/repos/acme/app/git/ref/heads/main", path == "/repos/acme/app/git/ref/heads/f7":
+			// Both branches are on GitHub, so a fetch would bring them.
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": strings.TrimPrefix(path, "/repos/acme/app/git/"), "object": map[string]any{"type": "commit", "sha": "b0b0"}})
 		case path == "/graphql":
 			_, _ = w.Write([]byte(`{"data": {"repository": {"pullRequest": {"closingIssuesReferences": {"totalCount": 0, "pageInfo": {"hasNextPage": false}, "nodes": []},
 				"reviewThreads": {"totalCount": 2}}}}}`))

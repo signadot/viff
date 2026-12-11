@@ -22,7 +22,9 @@ import (
 // computed on the runner's mirror (workspace.Mirrors.Diff), under that notice where it is stale;
 // a task with a shell is also given the `git diff` of the same two commits, by their ids, whose
 // output is the part's. A head in another repository (a fork) is not in the checkout whatever
-// its branch is called, so it is never matched by name, and has no diff and no command.
+// its branch is called, so it is never matched by name, and has no diff and no command. A head
+// branch gone from GitHub is not one a fetch brings either: where the checkout lacks the head as
+// on GitHub, the read asks GitHub for the branch, and where it is gone names no git-fetch.
 
 // prCheckout is what a task's checkout holds of a pull request, as the runner knows it, and how
 // the runner reads its diff: what a read of the pull request compares with GitHub and diffs. It
@@ -108,17 +110,23 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 	type side struct {
 		what, branch, recorded, github, unread string
 		has, present                           bool
+		// gone is whether the side's branch is not on GitHub (git/ref answers 404), so no fetch
+		// brings it.
+		gone bool
 	}
 	sides := []*side{{what: "base", branch: p.Base.Ref}, {what: "head", branch: p.Head.Ref, github: p.Head.SHA}}
+	base, head := sides[0], sides[1]
 	tip, err := branchTip(ctx, hc, token, at, p.Base.Ref)
 	switch {
+	case isNoBranch(err):
+		base.unread, base.gone = err.Error(), true
 	case err != nil:
-		sides[0].unread = err.Error()
+		base.unread = err.Error()
 	default:
-		sides[0].github = tip
+		base.github = tip
 	}
-	if sides[1].github == "" {
-		sides[1].unread = "GitHub gave no head commit"
+	if head.github == "" {
+		head.unread = "GitHub gave no head commit"
 	}
 	for _, s := range sides {
 		if s.recorded, s.has = c.recorded(s.branch); s.has {
@@ -130,14 +138,26 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 			}
 		}
 	}
+	// A head the checkout does not have as on GitHub is looked for on GitHub, since no fetch
+	// brings a branch GitHub no longer has: a merged pull request's, deleted, most often.
+	if !head.has || !head.present || head.unread == "" && head.recorded != head.github {
+		if _, err := branchTip(ctx, hc, token, at, head.branch); isNoBranch(err) {
+			head.gone = true
+		}
+	}
 	var stale, said []string
+	fetchable := false
 	for _, s := range sides {
 		mirror := "mirror/" + s.branch
+		gone := ""
+		if s.gone {
+			gone = fmt.Sprintf(", and the pull request's %s branch %s is gone from GitHub, so no git-fetch brings it", s.what, s.branch)
+		}
 		switch {
 		case !s.has:
-			stale = append(stale, fmt.Sprintf("the runner gave this checkout no %s (the pull request's %s)", mirror, s.what))
+			stale = append(stale, fmt.Sprintf("the runner gave this checkout no %s (the pull request's %s)%s", mirror, s.what, gone))
 		case !s.present:
-			stale = append(stale, fmt.Sprintf("%s's commit %s is no longer in the runner's mirror", mirror, s.recorded))
+			stale = append(stale, fmt.Sprintf("%s's commit %s is no longer in the runner's mirror%s", mirror, s.recorded, gone))
 		case s.unread != "":
 			said = append(said, fmt.Sprintf("%s is at %s, and the pull request's %s on GitHub was not read (%s)", mirror, s.recorded, s.what, s.unread))
 		case s.recorded != s.github:
@@ -145,28 +165,47 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 			if s.what == "base" {
 				on = s.branch + " on GitHub is at"
 			}
-			stale = append(stale, fmt.Sprintf("%s is at %s, and %s %s", mirror, s.recorded, on, s.github))
+			stale = append(stale, fmt.Sprintf("%s is at %s, and %s %s%s", mirror, s.recorded, on, s.github, gone))
 		default:
 			said = append(said, fmt.Sprintf("%s at %s, as on GitHub", mirror, s.recorded))
 		}
+		if !s.gone && (!s.present || s.unread == "" && s.recorded != s.github) {
+			fetchable = true
+		}
 	}
 	v := checkoutView{}
-	if sides[0].present && sides[1].present {
-		v.base, v.head, v.diffable = sides[0].recorded, sides[1].recorded, true
+	if base.present && head.present {
+		v.base, v.head, v.diffable = base.recorded, head.recorded, true
 	}
 	if len(stale) == 0 {
 		v.notice = "the checkout has the pull request's commits: " + strings.Join(said, "; ")
 		return v, nil
 	}
-	bring := "A git-fetch brings the checkout up to GitHub; read again after it"
-	if !c.fetch {
-		bring = "This task cannot bring them: its environment gives no git.fetch"
+	bring := ""
+	switch {
+	case fetchable && c.fetch:
+		bring = " A git-fetch brings the checkout up to GitHub; read again after it"
+	case fetchable:
+		bring = " This task cannot bring them: its environment gives no git.fetch"
+	case !v.diffable:
+		bring = " part: files lists the files it changed"
 	}
-	v.notice = "the checkout is behind the pull request: " + strings.Join(append(stale, said...), "; ") + ". " + bring
+	v.notice = "the checkout is behind the pull request: " + strings.Join(append(stale, said...), "; ") + "." + bring
 	if !v.diffable {
-		v.why = "there is nothing here to diff: " + strings.Join(stale, "; ") + ". " + bring
+		v.why = "there is nothing here to diff: " + strings.Join(stale, "; ") + "." + bring
 	}
 	return v, nil
+}
+
+// noBranch is a branch GitHub does not have: git/ref answered 404.
+type noBranch string
+
+func (b noBranch) Error() string { return fmt.Sprintf("no branch %s on GitHub", string(b)) }
+
+// isNoBranch is whether err says GitHub has no such branch.
+func isNoBranch(err error) bool {
+	var nb noBranch
+	return errors.As(err, &nb)
 }
 
 // branchTip is the commit branch is at on GitHub, in the repository whose API route is at.
@@ -184,7 +223,7 @@ func branchTip(ctx context.Context, hc *http.Client, token, at, branch string) (
 	var st *githubStatus
 	switch {
 	case errors.As(err, &st) && st.Code == http.StatusNotFound:
-		return "", fmt.Errorf("no branch %s on GitHub", branch)
+		return "", noBranch(branch)
 	case err != nil:
 		return "", err
 	case ref.Object.SHA == "":
