@@ -405,7 +405,7 @@ func TestAReadsArgumentsAreNotOfItsStep(t *testing.T) {
 		}
 		// Arguments that make no read derive no step, and are refused before anybody is asked.
 		for _, bad := range []map[string]any{
-			{"part": "threads"}, {"part": "comments", "after": "the second one"}, {"part": "comments", "limit": "many"},
+			{"part": "links"}, {"part": "comments", "after": "the second one"}, {"part": "comments", "limit": "many"},
 			{"part": "description", "offset": -3.0}, {"after": "5"}, {"comment": 8.0, "part": "comments"},
 		} {
 			in := maps.Clone(tc.base)

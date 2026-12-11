@@ -156,6 +156,41 @@ func githubCall(ctx context.Context, hc *http.Client, token, method, target stri
 	return json.Unmarshal(raw, out)
 }
 
+// githubGraphQL is one query of GitHub's GraphQL API, with the runner's token, decoding its data
+// into out. GraphQL answers 200 for a query it could not answer and says why in `errors`: that is
+// a failure, never an empty answer.
+func githubGraphQL(ctx context.Context, hc *http.Client, token, api, query string, vars map[string]any, out any) error {
+	var answer struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := githubCall(ctx, hc, token, http.MethodPost, graphqlURL(api), map[string]any{"query": query, "variables": vars}, &answer, readLimit); err != nil {
+		return err
+	}
+	if len(answer.Errors) > 0 {
+		var why []string
+		for _, e := range answer.Errors {
+			why = append(why, e.Message)
+		}
+		return fmt.Errorf("GitHub's GraphQL: %s", strings.Join(why, "; "))
+	}
+	if len(answer.Data) == 0 || string(answer.Data) == "null" {
+		return errors.New("GitHub's GraphQL answered no data")
+	}
+	return json.Unmarshal(answer.Data, out)
+}
+
+// graphqlURL is the GraphQL endpoint beside a REST base, as pkg/io/github derives it: `/graphql`
+// on github.com, and `/api/graphql` beside GitHub Enterprise Server's `/api/v3`.
+func graphqlURL(api string) string {
+	if strings.HasSuffix(api, "/api/v3") {
+		return strings.TrimSuffix(api, "/v3") + "/graphql"
+	}
+	return api + "/graphql"
+}
+
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
@@ -233,10 +268,16 @@ type ghRef struct {
 	SHA string `json:"sha"`
 	// Label is the branch as `owner:branch`, and Repo the repository it is in: null where that
 	// repository is gone (a fork deleted since).
-	Label string `json:"label"`
-	Repo  *struct {
-		FullName string `json:"full_name"`
-	} `json:"repo"`
+	Label string  `json:"label"`
+	Repo  *ghRepo `json:"repo"`
+}
+
+// ghRepo is a repository a branch of a pull request is in.
+type ghRepo struct {
+	FullName string `json:"full_name"`
+	// DefaultBranch is the branch a merge must be into for GitHub to close the issues the pull
+	// request names.
+	DefaultBranch string `json:"default_branch"`
 }
 
 // branches is a pull request's base and head as its overview says them: each branch with the
@@ -276,8 +317,14 @@ type ghPR struct {
 	Body      string  `json:"body"`
 	// Comments and ReviewComments are how many comments it has on its conversation and on its
 	// diff: what a read pages them from the newest by.
-	Comments           int      `json:"comments"`
-	ReviewComments     int      `json:"review_comments"`
+	Comments       int `json:"comments"`
+	ReviewComments int `json:"review_comments"`
+	// Commits, ChangedFiles, Additions and Deletions are what it changes, as the overview counts
+	// it: the parts that read each are named beside them.
+	Commits            int      `json:"commits"`
+	ChangedFiles       int      `json:"changed_files"`
+	Additions          int      `json:"additions"`
+	Deletions          int      `json:"deletions"`
 	RequestedReviewers []ghUser `json:"requested_reviewers"`
 	RequestedTeams     []struct {
 		Slug string `json:"slug"`
@@ -327,15 +374,28 @@ func githubPages[T any](ctx context.Context, hc *http.Client, token, target stri
 // they are listed.
 const readPage = prsPerPage
 
-// listingPage is one page of a listing of a read's, oldest first.
-func listingPage[T any](ctx context.Context, hc *http.Client, token, target string, page int) ([]T, error) {
+// listingPage is one page of a listing of a read's, oldest first, per items a page.
+func listingPage[T any](ctx context.Context, hc *http.Client, token, target string, page, per int) ([]T, error) {
 	var batch []T
-	err := githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", target, readPage, page), nil, &batch, readLimit)
+	err := githubCall(ctx, hc, token, http.MethodGet, fmt.Sprintf("%s?per_page=%d&page=%d", target, per, page), nil, &batch, readLimit)
 	return batch, err
 }
 
 // lastPage is the page of a listing of count items its last is on, as an overview starts there.
 func lastPage(count int) int { return max(1, (count+readPage-1)/readPage) }
+
+// readBack is part p, its noun and its total said, read back from just before a.before in the
+// listing l, within room bytes: false where a.before is not among them (a listing searched by
+// place).
+func readBack[T any](l *listing[T], p part, a readArgs, room int) (string, bool, error) {
+	items, older, found, gone, err := l.before(a.before, enoughFor(a.budget, a.limit))
+	if err != nil || !found {
+		return "", found, err
+	}
+	p.items, p.beyond, p.gone = items, older, gone
+	p.total = max(p.total, older+len(items))
+	return p.back(a.before, room, a.limit), true, nil
+}
 
 // enoughFor is whether a read holds enough of a part's items for a result of budget bytes and
 // limit items: with a limit, the limit and the stubsNamed past them and one to say there are
@@ -419,14 +479,17 @@ func login(u *ghUser) string {
 }
 
 // ReadGitHubPR is one pull request as a task asked for it (readArgs). The overview: its fields,
-// whom it waits on, its reviews oldest first, what CI says of its head, its description, and its
-// comments in the order they were made, those on its conversation and those on lines of its
-// diff, as much of each as its share of the budget holds, the newest first, and each review and
-// comment it does not hold named by its id with the call that reads it whole. Each comment
-// carries its id, which is what github.reply-comment answers by. `part` reads its description
-// alone, or its conversation, its reviews or the comments on its diff a page at a time; `comment`
-// one comment of either kind whole, and `review` one review. What other people wrote is indented under the line that says whose it is,
-// so nothing in a description or a comment passes for a line of the read's own.
+// whom it waits on, the issues a merge would close, what it changes, whether the task's checkout
+// has its commits (prcheckout.go), its reviews oldest first, what CI says of its head, its
+// description, and its comments in the order they were made, those on its conversation and those
+// on lines of its diff, as much of each as its share of the budget holds, the newest first, and
+// each review and comment it does not hold named by its id with the call that reads it whole.
+// Each comment carries its id, which is what github.reply-comment answers by. `part` reads its
+// description alone, or its conversation, its reviews, the comments on its diff (flat, or by
+// thread), its files, its commits or its checks a page at a time, or its diff (prparts.go);
+// `comment` one comment of either kind whole, `review` one review, and `commit` one commit's
+// message. What other people wrote is indented under the line that says whose it is, so nothing
+// in a description or a comment passes for a line of the read's own.
 func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int, a readArgs) (out, refused string, err error) {
 	if a.budget <= 0 {
 		a.budget = DefaultResultBudget
@@ -455,6 +518,14 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	reviews := part{noun: "review(s)", by: "review", name: "reviews"}
 	diff := part{noun: "comment(s) on the diff", by: "comment", name: "diff-comments"}
 	switch {
+	case a.part == "threads":
+		return threadsPart(ctx, hc, token, api, owner, repo, p, title, a)
+	case a.commit != "":
+		return readPRCommit(ctx, hc, token, one, p, title, a)
+	case a.part == "commits":
+		return commitsPart(ctx, hc, token, at, one, p, title, a)
+	case a.part == "checks":
+		return checksPart(ctx, hc, token, api, owner, repo, p, title, a)
 	case a.comment != "":
 		id, _ := strconv.ParseInt(a.comment, 10, 64)
 		return readPRComment(ctx, hc, token, at, owner, repo, n, title, id, a)
@@ -464,6 +535,25 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	case a.part == "description":
 		out, refused := descriptionRead(title, p.Body, a)
 		return out, refused, nil
+	case a.part == "files" || a.part == "diff":
+		v, err := a.checkout.view(ctx, hc, token, at, p)
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case a.part == "files":
+			return filesPart(ctx, hc, token, one, p, title, v, a.checkout, a)
+		}
+		return a.checkout.diffPart(ctx, v, title, a)
+	case a.part == "comments" && a.before != "":
+		conversation.total = p.Comments
+		out, found, err := readBack(newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true), conversation, a, room)
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments of pull request #%d; read them from the first with part: comments", a.before, n), nil
+		}
+		return title + "\n" + out, "", nil
 	case a.part == "comments":
 		items, upTo, found, gone, more, err := newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
@@ -478,6 +568,21 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 			conversation.beyond = conversation.total - upTo - len(items)
 		}
 		return title + "\n" + conversation.page(a.after, room, a.limit), "", nil
+	case a.part == "reviews" && a.before != "":
+		l := newListing(ctx, hc, token, one+"/reviews", reviewItem, a.hints, false)
+		total, err := l.count()
+		reviews.total = total
+		out, found := "", false
+		if err == nil {
+			out, found, err = readBack(l, reviews, a, room)
+		}
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the reviews of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no review %s among the reviews of pull request #%d; read them from the first with part: reviews", a.before, n), nil
+		}
+		return title + "\n" + out, "", nil
 	case a.part == "reviews":
 		// GitHub does not count a pull request's reviews: where the page is not their last, they
 		// are counted from the listing's last page, which is found as a page is.
@@ -496,6 +601,16 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		reviews.items, reviews.total, reviews.gone = items, total, gone
 		reviews.beyond = total - upTo - len(items)
 		return title + "\n" + reviews.page(a.after, room, a.limit), "", nil
+	case a.part == "diff-comments" && a.before != "":
+		diff.total = p.ReviewComments
+		out, found, err := readBack(newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true), diff, a, room)
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the review comments of pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments on the diff of pull request #%d; read them from the first with part: diff-comments", a.before, n), nil
+		}
+		return title + "\n" + out, "", nil
 	case a.part == "diff-comments":
 		items, upTo, found, gone, more, err := newListing(ctx, hc, token, one+"/comments", diffComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
@@ -538,6 +653,16 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		fields += ", " + branches(p.Base, p.Head)
 	}
 	fields += fmt.Sprintf("; created %s, updated %s\n%s", p.CreatedAt, p.UpdatedAt, waitingOn(p))
+	v, err := a.checkout.view(ctx, hc, token, at, p)
+	if err != nil {
+		return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
+	}
+	closes, threads, cerr := closingIssues(ctx, hc, token, api, owner, repo, n)
+	fields += "\n" + closesLine(p, owner, repo, closes, cerr) + "\n" + changes(p, v) + checkoutLines(v, a.checkout)
+	diff.aside = "; part: threads reads them grouped by thread, with whether each is resolved"
+	if cerr == nil {
+		diff.aside = fmt.Sprintf("; part: threads reads them grouped in their %d thread(s), with whether each is resolved", threads)
+	}
 	checks := ""
 	if p.Head != nil && p.Head.SHA != "" {
 		checks = prChecks(ctx, hc, token, api, owner, repo, p.Head.SHA)
@@ -664,98 +789,35 @@ type ghComment struct {
 }
 
 // prChecks is what CI says of a pull request's head: its check runs and its commit statuses,
-// those failing and those not yet done by name and link, those passing counted. A task that
-// opened or pushed to a pull request reads here whether it is green, without a credential of its
-// own. A source the forge will not give is said in its own line, and the counts say which source
-// they are from, so a read of half the checks never reads as a green one; the rest of the read
-// goes on.
+// every page of each, those failing and those not yet done by name and link, the failing first,
+// those passing counted, and the part that lists each by name. A task that opened or pushed to a
+// pull request reads here whether it is green, without a credential of its own. A source the
+// forge will not give is said in its own line, and the counts say which source they are from, so
+// a read of half the checks never reads as a green one; the rest of the read goes on.
 func prChecks(ctx context.Context, hc *http.Client, token, api, owner, repo, sha string) string {
-	at := fmt.Sprintf("%s/repos/%s/%s/commits/%s", api, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha))
-	var runs struct {
-		Runs []struct {
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-			URL        string `json:"html_url"`
-		} `json:"check_runs"`
-	}
-	var combined struct {
-		Statuses []struct {
-			Context string `json:"context"`
-			State   string `json:"state"`
-			URL     string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	runsErr := githubCall(ctx, hc, token, http.MethodGet, at+"/check-runs?per_page=100", nil, &runs, readLimit)
-	statusErr := githubCall(ctx, hc, token, http.MethodGet, at+"/status?per_page=100", nil, &combined, readLimit)
-	if runsErr != nil && statusErr != nil {
-		return fmt.Sprintf("\nchecks on %.9s: not read (check runs: %v; commit statuses: %v)", sha, runsErr, statusErr)
-	}
-	// What a failed call decoded, if anything, is not counted.
-	if runsErr != nil {
-		runs.Runs = nil
-	}
-	if statusErr != nil {
-		combined.Statuses = nil
-	}
-	var failing, pending []string
-	passing, skipped := 0, 0
-	for _, r := range runs.Runs {
-		switch {
-		case r.Status != "completed":
-			pending = append(pending, fmt.Sprintf("%s (%s) %s", r.Name, r.Status, r.URL))
-		case r.Conclusion == "success" || r.Conclusion == "neutral":
-			passing++
-		case r.Conclusion == "skipped":
-			skipped++
-		default:
-			failing = append(failing, fmt.Sprintf("%s (%s) %s", r.Name, r.Conclusion, r.URL))
-		}
-	}
-	for _, st := range combined.Statuses {
-		switch st.State {
-		case "success":
-			passing++
-		case "pending":
-			pending = append(pending, fmt.Sprintf("%s (pending) %s", st.Context, st.URL))
-		default:
-			failing = append(failing, fmt.Sprintf("%s (%s) %s", st.Context, st.State, st.URL))
-		}
-	}
-	// Counts of one source alone say so, where the other was not read.
-	of := ""
-	switch {
-	case runsErr != nil:
-		of = ", from the commit statuses alone"
-	case statusErr != nil:
-		of = ", from the check runs alone"
+	l := readChecks(ctx, hc, token, api, owner, repo, sha)
+	if l.runsErr != nil && l.statusErr != nil {
+		return fmt.Sprintf("\nchecks on %.9s: not read (check runs: %v; commit statuses: %v)", sha, l.runsErr, l.statusErr)
 	}
 	var b strings.Builder
-	if len(failing)+len(pending)+passing+skipped == 0 {
-		fmt.Fprintf(&b, "\nchecks on %.9s: none reported%s", sha, of)
-	} else {
-		fmt.Fprintf(&b, "\nchecks on %.9s: %d failing, %d not done, %d passing, %d skipped%s", sha, len(failing), len(pending), passing, skipped, of)
-	}
-	if runsErr != nil {
-		fmt.Fprintf(&b, "\n  not read: check runs (%v)", runsErr)
-	}
-	if statusErr != nil {
-		fmt.Fprintf(&b, "\n  not read: commit statuses (%v)", statusErr)
+	b.WriteString(l.counts())
+	if len(l.checks) > 0 {
+		b.WriteString("; part: checks lists every one by name")
 	}
 	// By name up to checksNamed, the failing first: the counts above are of all of them.
 	named := 0
-	for _, f := range failing {
-		if named++; named <= checksNamed {
-			b.WriteString("\n  failing: " + f)
-		}
-	}
-	for _, p := range pending {
-		if named++; named <= checksNamed {
-			b.WriteString("\n  not done: " + p)
+	for _, group := range []string{"failing", "not done"} {
+		for _, c := range l.checks {
+			if c.group() != group {
+				continue
+			}
+			if named++; named <= checksNamed {
+				fmt.Fprintf(&b, "\n  %s: %s (%s) %s", group, c.name, c.state(), c.url)
+			}
 		}
 	}
 	if named > checksNamed {
-		fmt.Fprintf(&b, "\n  and %d more, failing or not done, not named here", named-checksNamed)
+		fmt.Fprintf(&b, "\n  and %d more, failing or not done, not named here: part: checks reads every check", named-checksNamed)
 	}
 	return b.String()
 }
@@ -799,6 +861,8 @@ func (s *Server) githubRead(ctx context.Context, tk Task, req Request) (asked, R
 				return Reply{Refused: fmt.Sprintf("%q is not a pull request number", req.Field("pr"))}
 			}
 			var refused string
+			env := tk.environment()
+			read.checkout = mirrorCheckout(t, s.Mirrors, t.Repo.Remote, env.Gives(task.StepCommandsRun), env.Gives(task.StepGitFetch))
 			if out, refused, err = ReadGitHubPR(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n, read); refused != "" {
 				return Reply{Refused: refused}
 			}

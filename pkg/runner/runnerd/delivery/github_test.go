@@ -167,6 +167,12 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(out)
 		case path == "/repos/acme/app/pulls/7":
 			_ = json.NewEncoder(w).Encode(pull(7))
+		case path == "/repos/acme/app/git/ref/heads/main", path == "/repos/acme/app/git/ref/heads/f7":
+			// Both branches are on GitHub, so a fetch would bring them.
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": strings.TrimPrefix(path, "/repos/acme/app/git/"), "object": map[string]any{"type": "commit", "sha": "b0b0"}})
+		case path == "/graphql":
+			_, _ = w.Write([]byte(`{"data": {"repository": {"pullRequest": {"closingIssuesReferences": {"totalCount": 0, "pageInfo": {"hasNextPage": false}, "nodes": []},
+				"reviewThreads": {"totalCount": 2}}}}}`))
 		case path == "/repos/acme/app/pulls/7/reviews":
 			if r.URL.Query().Get("page") != "1" {
 				_, _ = w.Write([]byte(`[]`))
@@ -241,13 +247,17 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 		want := "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
 			"by ana, main at b0b0 <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
 			"review requested from zed, teams platform\n" +
+			"a merge closes no issue\n" +
+			"0 file(s) changed, +0 -0: part: files; the diff: none here; 0 commit(s): part: commits\n" +
+			"the checkout is behind the pull request: the runner gave this checkout no mirror/main (the pull request's base); " +
+			"the runner gave this checkout no mirror/f7 (the pull request's head). This task cannot bring them: its environment gives no git.fetch\n" +
 			"2 review(s), oldest first\n" +
 			"2026-10-21T10:00:00Z bo CHANGES_REQUESTED (review 3): one thing\n    and another\n" +
 			"2026-10-21T11:00:00Z zed COMMENTED (review 4)\n" +
 			"The description, as its author wrote it:\n    why\n    and how\n" +
 			"1 comment(s) on the conversation, oldest first\n" +
 			"2026-10-21T09:00:00Z bo (comment 800): is this the\n    right base?\n" +
-			"3 comment(s) on the diff, oldest first\n" +
+			"3 comment(s) on the diff, oldest first; part: threads reads them grouped in their 2 thread(s), with whether each is resolved\n" +
 			"2026-10-21T10:00:00Z bo (comment 900, on a/b.go:12): rename this\n" +
 			"2026-10-21T12:00:00Z ana (comment 902, on a/b.go:12, in reply to 900): done\n" +
 			"2026-10-21T13:00:00Z zed (comment 903, on a/old.go, outdated: line 40 when it was made): and this"
@@ -590,6 +600,8 @@ func prForge(t *testing.T, desc string, reviews, conversation, inline, size, fai
 			out = map[string]any{"check_runs": runs}
 		case "/repos/acme/app/commits/abcdef1234567/status":
 			out = map[string]any{"statuses": []any{}}
+		case "/repos/acme/app/pulls/7/files", "/repos/acme/app/pulls/7/commits":
+			out = []any{}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -619,10 +631,10 @@ func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t 
 	}
 	for _, want := range []string{
 		"\n40 review(s), oldest first: the newest ",
-		"\n  failing: job 49 ", "\n  and 30 more, failing or not done, not named here",
+		"\n  failing: job 0 ", "\n  and 30 more, failing or not done, not named here",
 		"\nThe description: left out, 49152 bytes; read it with part: description",
 		"\n40 comment(s) on the conversation, oldest first: the newest ",
-		"\n40 comment(s) on the diff, oldest first: the newest ",
+		"\n40 comment(s) on the diff, oldest first; part: threads reads them grouped by thread, with whether each is resolved: the newest ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the read lacks %q", want)
@@ -639,7 +651,8 @@ func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t 
 			}
 		}
 	}
-	if strings.Contains(out, "cut here") || strings.Contains(out, "failing: job 50 ") {
+	// The failing checks are named by name, the first checksNamed of them: job 0, job 1, job 10…
+	if strings.Contains(out, "cut here") || strings.Count(out, "\n  failing: job ") != checksNamed || strings.Contains(out, "failing: job 9 ") {
 		t.Errorf("the read cuts in place, or names a check past those it names")
 	}
 }
@@ -732,7 +745,7 @@ func TestTheSameReadIsComposedToEachDoersBudget(t *testing.T) {
 	}
 	small, large, none := read(32<<10), read(128<<10), read(0)
 	held := func(out string) int { return strings.Count(out, "): ccc") }
-	if len(small) > 32<<10 || held(small) >= 20 || held(small) == 0 || !strings.Contains(small, "read it whole with comment: 1000") {
+	if len(small) > 32<<10 || held(small) >= 20 || held(small) == 0 || !strings.Contains(small, "read it whole with comment: 10") {
 		t.Errorf("in 32 KiB: %d bytes, %d of 20 held", len(small), held(small))
 	}
 	if held(large) != 20 || strings.Contains(large, "left out") {
@@ -744,31 +757,25 @@ func TestTheSameReadIsComposedToEachDoersBudget(t *testing.T) {
 }
 
 // A PART A LATER CHANGE GIVES IS REFUSED BY NAME, not read as nothing, and before the forge is
-// asked: the pull request's threads, files, commits and checks, and an issue's links.
+// asked: an issue's links. The pull request's threads, files, commits, checks and diff are read.
 func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	var n int
 	forge := prForge(t, "why", 0, 0, 0, 0, 0, func(int) string { return "" }, &n)
 	ws := githubTree("acme/app", "https://github.com/acme/app.git")
 	s := &Server{Log: io.Discard, Services: Services{GitHubAPI: forge.URL}, Ceilings: performs("github", "github-issue")}
 	tk := Task{ID: "p1", Workspace: ws, Launch: within([]string{"acme/app"}, "github", "github-issue"), Credential: func(workspace.Repo) (string, error) { return "tok", nil }}
-	for _, req := range []Request{
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "threads"}},
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "files"}},
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "commits"}},
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "checks"}},
-		{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}},
-	} {
-		gives := "description, comments"
-		if req.Op == OpGitHubReadPR {
-			gives += ", reviews, diff-comments"
-		}
-		want := fmt.Sprintf("this read does not give the part %q yet: a later change of the runner brings it. The parts it gives: %s", req.Fields["part"], gives)
-		if rep := s.answer(tk, frame(t, req)); rep.Refused != want {
-			t.Errorf("%s part %s: %+v", req.Op, req.Fields["part"], rep)
-		}
+	want := `this read does not give the part "links" yet: a later change of the runner brings it. The parts it gives: description, comments`
+	if rep := s.answer(tk, frame(t, Request{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}})); rep.Refused != want {
+		t.Errorf("github-issue.read part links: %+v", rep)
 	}
 	if n != 0 {
 		t.Errorf("the forge was asked %d times", n)
+	}
+	for _, p := range []string{"threads", "files", "commits", "checks", "diff"} {
+		rep := s.answer(tk, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": p}}))
+		if strings.Contains(rep.Refused, "later change") || strings.Contains(rep.Error, "later change") {
+			t.Errorf("read-pr part %s is refused as a later change's: %+v", p, rep)
+		}
 	}
 }
 
@@ -776,13 +783,7 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 // fork's `owner:branch` (Scott's fourth point): `main <- main` read as a branch of this
 // repository, and the checks it reports were of a commit it did not name.
 func TestAnOverviewNamesEachBranchsCommitAndAForksHead(t *testing.T) {
-	repo := func(name string) *struct {
-		FullName string `json:"full_name"`
-	} {
-		return &struct {
-			FullName string `json:"full_name"`
-		}{name}
-	}
+	repo := func(name string) *ghRepo { return &ghRepo{FullName: name} }
 	base := &ghRef{Ref: "main", SHA: "1111", Label: "acme:main", Repo: repo("acme/app")}
 	for head, want := range map[*ghRef]string{
 		{Ref: "f7", SHA: "2222", Label: "acme:f7", Repo: repo("acme/app")}:           "main at 1111 <- f7 at 2222",

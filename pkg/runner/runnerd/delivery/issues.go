@@ -235,6 +235,17 @@ func readGitHubIssue(ctx context.Context, hc *http.Client, token, one, owner, re
 	}
 	target := one + "/comments"
 	comments := part{noun: "comment(s) on the issue", by: "comment", name: "comments"}
+	if a.part == "comments" && a.before != "" {
+		comments.total = i.Comments
+		out, found, err := readBack(newListing(ctx, hc, token, target, issueComment, a.hints, true), comments, a, a.budget-len(title)-1)
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading the comments of issue #%d of %s/%s: %w", i.Number, owner, repo, err)
+		case !found:
+			return "", fmt.Sprintf("no comment %s among the comments of issue #%d; read them from the first with part: comments", a.before, i.Number), nil
+		}
+		return title + "\n" + out, "", nil
+	}
 	if a.part == "comments" {
 		items, upTo, found, gone, more, err := newListing(ctx, hc, token, target, issueComment, a.hints, true).past(a.after, enoughFor(a.budget, a.limit))
 		switch {
@@ -315,7 +326,7 @@ func issueOfURL(u string) int {
 // composed to. A request whose arguments make no read is said why.
 func readRequest(tk Task, req Request) (readArgs, string) {
 	f := map[string]string{}
-	for _, name := range []string{"part", "after", "comment", "review"} {
+	for _, name := range []string{"part", "after", "before", "comment", "review", "commit", "path"} {
 		if req.op == nil || slices.Contains(req.op.takes, name) {
 			f[name] = req.Field(name)
 		}
@@ -484,6 +495,14 @@ func linearRead(i linear.Issue, a readArgs) (out, refused string) {
 	case "description":
 		return descriptionRead(title, i.Description, a)
 	case "comments":
+		if a.before != "" {
+			older, ok := itemsBefore(items, a.before)
+			if !ok {
+				return "", fmt.Sprintf("no comment %s among the comments of %s; read them from the first with part: comments", a.before, i.Identifier)
+			}
+			comments.items = older
+			return title + "\n" + comments.back(a.before, a.budget-len(title)-1, a.limit), ""
+		}
 		rest, ok := itemsAfter(items, a.after)
 		if !ok {
 			return "", fmt.Sprintf("no comment %s among the comments of %s; read them from the first with part: comments", a.after, i.Identifier)

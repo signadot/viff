@@ -10,6 +10,7 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,11 +96,12 @@ type Tree struct {
 	// Salvage tells work that left from work that did not: a tree whose head is what was
 	// delivered has nothing to hold.
 	Delivered string
-	// upstream is the mirror's branch tips as the runner last wrote them into the checkout, at
-	// open and at each refresh: what a delivery's commits are measured beyond (AuthoredWork).
-	// Kept here rather than read back from the checkout's mirror/* refs, which the task can
-	// point anywhere.
-	upstream []plumbing.Hash
+	// upstream is the commit the runner put at each `mirror/<branch>` of the checkout, by the
+	// branch's name, as it last wrote them, at open and at each refresh: what a delivery's
+	// commits are measured beyond (AuthoredWork), and what a read of a pull request compares and
+	// diffs (Recorded). Kept here rather than read back from the checkout's mirror/* refs, which
+	// the task can point anywhere. A push records nothing: it moves no mirror/* ref.
+	upstream map[string]plumbing.Hash
 
 	// repo is the checkout. There is no credential beside it, on either side of the process
 	// boundary: the runner pushes from its mirror with its own.
@@ -357,7 +359,7 @@ func tidy(ctx context.Context, dir string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", dir,
 		"-c", "gc.auto=6700", "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
+	cmd.Env = gitEnv()
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	out, gcErr := cmd.CombinedOutput()
@@ -366,6 +368,13 @@ func tidy(ctx context.Context, dir string) error {
 	}
 	// Whether or not it ran to the end: it may have packed the refs before it stopped.
 	return errors.Join(gcErr, stripPeels(dir))
+}
+
+// gitEnv is the whole environment the runner runs the git binary with, on its own mirrors only:
+// PATH alone of the runner's, and no global or system configuration, so git reads the mirror's
+// configuration and no other, and no credential.
+func gitEnv() []string {
+	return []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
 }
 
 // stripPeels rewrites a bare repository's `packed-refs` without its peel lines, and without the
@@ -639,6 +648,17 @@ func (m *Mirrors) open(ctx context.Context, r Repo, branch, root string, author 
 	return &Tree{Repo: r, Dir: dir, Head: base.String(), repo: repo, upstream: upstream}, warning, nil
 }
 
+// Recorded is the commit the runner put at the checkout's `mirror/<branch>` when it last wrote
+// them, at open or at a fetch for the task, and false where it put none there. It is the one way
+// a read learns what the checkout has: the checkout's own refs are the task's to move.
+func (t *Tree) Recorded(branch string) (string, bool) {
+	h, ok := t.upstream[branch]
+	if !ok {
+		return "", false
+	}
+	return h.String(), true
+}
+
 // linkObjects hardlinks every file under the mirror's object store into the checkout's, and
 // copies the one it cannot link — a workspace root on a different filesystem from the mirrors,
 // which no deployment here has but a test's temp dirs might.
@@ -710,10 +730,11 @@ func linkObjectsOnce(mirror, dir string) (gone bool, err error) {
 // syncMirrorRefs sets `refs/remotes/mirror/<branch>` in the checkout to each branch of the mirror
 // and `refs/tags/<tag>` to each of its tags, and reports the ones that moved, as
 // `mirror/<branch> <was>..<now>` and `tags/<tag> <was>..<now>` (`<was>` is `new` for a ref the
-// checkout had not seen), and the mirror's branch tips, as read from the mirror. Refs the mirror
-// no longer has are left: a ref that vanishes under a running agent is a surprise, and a stale
-// remote-tracking ref or tag is not.
-func syncMirrorRefs(mirror, repo *git.Repository) (moved []string, tips []plumbing.Hash, err error) {
+// checkout had not seen), and the mirror's branch tips, as read from the mirror, by branch name:
+// what the runner records it put at each `mirror/<branch>`. Refs the mirror no longer has are
+// left: a ref that vanishes under a running agent is a surprise, and a stale remote-tracking ref
+// or tag is not.
+func syncMirrorRefs(mirror, repo *git.Repository) (moved []string, tips map[string]plumbing.Hash, err error) {
 	// What the checkout has, read once: a lookup per ref reads packed-refs from the top each
 	// time, and a checkout of a repository with thousands of tags has them all packed (packTags).
 	have := map[plumbing.ReferenceName]plumbing.Hash{}
@@ -731,12 +752,13 @@ func syncMirrorRefs(mirror, repo *git.Repository) (moved []string, tips []plumbi
 	if err != nil {
 		return nil, nil, err
 	}
+	tips = map[string]plumbing.Hash{}
 	err = refs.ForEach(func(ref *plumbing.Reference) error {
 		var name plumbing.ReferenceName
 		var short string
 		switch {
 		case ref.Name().IsBranch():
-			tips = append(tips, ref.Hash())
+			tips[ref.Name().Short()] = ref.Hash()
 			name = plumbing.NewRemoteReferenceName("mirror", ref.Name().Short())
 			short = "mirror/" + ref.Name().Short()
 		case ref.Name().IsTag():
@@ -1326,9 +1348,11 @@ const upstreamMax = 5000
 // delivery's commits are the ones beyond them. The tips are the runner's record, never the
 // checkout's mirror/* refs: those are the task's to move, and one pointed at an unsigned commit
 // would pass it as upstream.
-func upstreamOf(repo *git.Repository, tips []plumbing.Hash, base string) (map[plumbing.Hash]bool, error) {
+func upstreamOf(repo *git.Repository, tips map[string]plumbing.Hash, base string) (map[plumbing.Hash]bool, error) {
 	seen := map[plumbing.Hash]bool{}
-	for _, tip := range tips {
+	// By branch name, so the walk, and where upstreamMax stops it, is the same each time.
+	for _, branch := range slices.Sorted(maps.Keys(tips)) {
+		tip := tips[branch]
 		err := walk(repo, tip, func(h plumbing.Hash) bool {
 			return h.String() == base || seen[h]
 		}, func(c *object.Commit) bool {
