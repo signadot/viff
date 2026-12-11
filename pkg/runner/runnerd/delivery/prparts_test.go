@@ -29,6 +29,7 @@ type partsForge struct {
 	pr             map[string]any
 	tips           map[string]string
 	files, commits []map[string]any
+	diffComments   []map[string]any
 	runs, statuses []map[string]any
 	graphql        func(query string, vars map[string]any) string
 	mu             sync.Mutex
@@ -88,7 +89,9 @@ func (f *partsForge) serve(w http.ResponseWriter, r *http.Request) {
 		out = page(r, f.files)
 	case p == "/repos/acme/app/pulls/7/commits":
 		out = page(r, f.commits)
-	case p == "/repos/acme/app/pulls/7/reviews", p == "/repos/acme/app/issues/7/comments", p == "/repos/acme/app/pulls/7/comments":
+	case p == "/repos/acme/app/pulls/7/comments":
+		out = page(r, f.diffComments)
+	case p == "/repos/acme/app/pulls/7/reviews", p == "/repos/acme/app/issues/7/comments":
 		out = []any{}
 	case sha != "" && p == checks+"/check-runs":
 		out = map[string]any{"total_count": len(f.runs), "check_runs": page(r, f.runs)}
@@ -411,5 +414,108 @@ func TestPartFilesListsEveryFileUnderTheRule(t *testing.T) {
 	out, refused, err := g.read(readArgs{part: "files", after: "g0001", checkout: c})
 	if err != nil || refused != "" || !strings.HasSuffix(out, "that is the last of them; GitHub lists 3000 of the 3005 files changed, and 5 more are not listed: part: diff holds every file") {
 		t.Errorf("past 3000: %v %q\n%.300s", err, refused, out[max(0, len(out)-300):])
+	}
+}
+
+// closingPages answers GitHub's GraphQL for the overview: the issues a merge closes, 100 of this
+// repository's on a first page and one of acme/other's on a second, through an opaque cursor, and
+// threads review threads.
+func closingPages(threads int) func(string, map[string]any) string {
+	return func(query string, vars map[string]any) string {
+		if !strings.Contains(query, "closingIssuesReferences") {
+			return `{"data":null,"errors":[{"message":"unexpected query"}]}`
+		}
+		var nodes []string
+		next, cursor := false, ""
+		switch vars["after"] {
+		case nil:
+			for i := 100; i >= 1; i-- {
+				nodes = append(nodes, fmt.Sprintf(`{"number":%d,"repository":{"nameWithOwner":"acme/app"}}`, i))
+			}
+			next, cursor = true, "Y3Vyc29yOnYyOpHOAAA"
+		case "Y3Vyc29yOnYyOpHOAAA":
+			nodes = append(nodes, `{"number":3,"repository":{"nameWithOwner":"acme/other"}}`)
+		default:
+			return `{"data":null,"errors":[{"message":"a cursor it did not give"}]}`
+		}
+		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":101,"pageInfo":{"hasNextPage":%v,"endCursor":%q},"nodes":[%s]},"reviewThreads":{"totalCount":%d}}}}}`,
+			next, cursor, strings.Join(nodes, ","), threads)
+	}
+}
+
+// THE OVERVIEW SAYS WHAT THE CHECKOUT HAS AND WHAT A MERGE CLOSES: the issues a merge of the pull
+// request would close, by id, every page of them; what it changes and the parts that read it;
+// whether the checkout's mirror/main and mirror/f are the pull request's, from the runner's record
+// (the head moved on at GitHub here), naming git-fetch; for a task with a shell the `git diff` of
+// the recorded commits by their ids (decided); and beside its flat comments on the diff, the
+// part that reads them by thread (decided). A GraphQL answer with errors is a line that says it
+// was not read, and the rest of the overview stands.
+func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
+	b1, h1, h2 := sha('b'), sha('1'), sha('2')
+	pr := pull(h2)
+	pr["review_comments"] = 5
+	f := newPartsForge(t, pr)
+	f.tips["main"] = b1
+	f.graphql = closingPages(4)
+	for i := range 5 {
+		f.diffComments = append(f.diffComments, map[string]any{"id": 900 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": "x", "path": "a.go", "line": i + 1})
+	}
+	overview := func(c *prCheckout) string {
+		t.Helper()
+		out, refused, err := f.read(readArgs{checkout: c})
+		if err != nil || refused != "" {
+			t.Fatalf("%v %q", err, refused)
+		}
+		return out
+	}
+	full := overview(recordedAs(map[string]string{"main": b1, "f": h1}, []string{b1, h1, h2}, true, true))
+	var issues []string
+	for i := 1; i <= 100; i++ {
+		issues = append(issues, fmt.Sprintf("#%d", i))
+	}
+	slices.Reverse(issues)
+	for _, want := range []string{
+		"\na merge closes: " + strings.Join(issues, ", ") + ", acme/other#3\n",
+		"\n3 file(s) changed, +10 -2: part: files; the diff: part: diff; 2 commit(s): part: commits\n",
+		"\nthe checkout is behind the pull request: mirror/f is at " + h1 + ", and its head on GitHub is at " + h2 + "; mirror/main at " + b1 + ", as on GitHub. A git-fetch brings the checkout up to GitHub",
+		"\nto diff it in the checkout: git diff " + b1 + "..." + h1 + "\n",
+		"\n5 comment(s) on the diff, oldest first; part: threads reads them grouped in their 4 thread(s), with whether each is resolved",
+	} {
+		if !strings.Contains(full, want) {
+			t.Errorf("the overview lacks %q:\n%s", want, full)
+		}
+	}
+	if out := overview(recordedAs(map[string]string{"main": b1, "f": h1}, []string{b1, h1}, false, true)); strings.Contains(out, "git diff") {
+		t.Errorf("a task with no shell is given a command:\n%s", out)
+	}
+	if out := overview(recordedAs(map[string]string{"main": b1, "f": h1}, []string{b1, h1}, true, false)); !strings.Contains(out, ". This task cannot bring them: its environment gives no git.fetch") ||
+		strings.Contains(out, "git-fetch") {
+		t.Errorf("a task that cannot fetch:\n%s", out)
+	}
+	if out := overview(recordedAs(map[string]string{"main": b1, "f": h2}, []string{b1, h2}, true, true)); !strings.Contains(out,
+		"\nthe checkout has the pull request's commits: mirror/main at "+b1+", as on GitHub; mirror/f at "+h2+", as on GitHub\n") || strings.Contains(out, "git-fetch") {
+		t.Errorf("a checkout that has them:\n%s", out)
+	}
+
+	// GraphQL fails, answering 200 with errors: said, and the rest as it was.
+	f.graphql = func(string, map[string]any) string {
+		return `{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`
+	}
+	failed := overview(recordedAs(map[string]string{"main": b1, "f": h1}, []string{b1, h1, h2}, true, true))
+	if !strings.Contains(failed, "\nissues a merge would close: not read (GitHub's GraphQL: API rate limit exceeded)\n") {
+		t.Errorf("a GraphQL failure is not said:\n%s", failed)
+	}
+	norm := regexp.MustCompile(`(?m)^(a merge closes|issues a merge would close).*$|; part: threads reads them grouped[^,]*`)
+	if norm.ReplaceAllString(failed, "") != norm.ReplaceAllString(full, "") {
+		t.Errorf("a GraphQL failure changed the rest of the overview:\n%s\nwas:\n%s", failed, full)
+	}
+
+	// Into a branch that is not the default: GitHub closes the issues only on a merge into it.
+	pr["base"] = map[string]any{"ref": "release", "sha": b1, "repo": map[string]any{"full_name": "acme/app", "default_branch": "main"}}
+	f.tips["release"] = b1
+	f.graphql = closingPages(4)
+	out := overview(recordedAs(map[string]string{"release": b1, "f": h2}, []string{b1, h2}, true, true))
+	if !strings.Contains(out, ", acme/other#3 (GitHub closes them only on a merge into main, the default branch of acme/app, and this pull request is into release)\n") {
+		t.Errorf("into a branch that is not the default:\n%s", out)
 	}
 }

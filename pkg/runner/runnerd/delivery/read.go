@@ -395,11 +395,11 @@ func (p part) window(share, limit int) (string, bool) {
 	}
 	r := fill(p.items, p.beyond, share-headRoom, limit, stubsNamed, p.by, true)
 	if r.whole == p.total {
-		return fmt.Sprintf("\n%d %s, oldest first", p.total, p.noun) + r.held, true
+		return fmt.Sprintf("\n%d %s, oldest first%s", p.total, p.noun, p.aside) + r.held, true
 	}
 	// One breakdown of them all: those here, those named, those counted, and the call for each.
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n%d %s, oldest first: ", p.total, p.noun)
+	fmt.Fprintf(&b, "\n%d %s, oldest first%s: ", p.total, p.noun, p.aside)
 	if r.covered() > 0 {
 		fmt.Fprintf(&b, "the newest %d here, from %s %s", r.covered(), p.by, r.last)
 		if r.stubbed > 0 {

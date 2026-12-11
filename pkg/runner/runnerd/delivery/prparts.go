@@ -104,3 +104,87 @@ func checkoutLines(v checkoutView, c *prCheckout) string {
 	}
 	return b.String()
 }
+
+// closingQuery asks for the issues a merge of a pull request would close, a page at a time, and
+// how many review threads it has.
+const closingQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: 100, after: $after) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
+        nodes { number repository { nameWithOwner } }
+      }
+      reviewThreads(first: 1) { totalCount }
+    }
+  }
+}`
+
+// closingIssues is the issues a merge of pull request n of owner/repo would close, each by its id
+// (`#12` in this repository, `owner/other#3` in another), every page of them, and how many review
+// threads it has: GitHub's GraphQL `closingIssuesReferences`.
+func closingIssues(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int) (ids []string, threads int, err error) {
+	after := any(nil)
+	for range 100 {
+		var data struct {
+			Repository *struct {
+				PullRequest *struct {
+					Closing struct {
+						PageInfo struct {
+							HasNextPage bool   `json:"hasNextPage"`
+							EndCursor   string `json:"endCursor"`
+						} `json:"pageInfo"`
+						Nodes []struct {
+							Number     int `json:"number"`
+							Repository struct {
+								NameWithOwner string `json:"nameWithOwner"`
+							} `json:"repository"`
+						} `json:"nodes"`
+					} `json:"closingIssuesReferences"`
+					Threads struct {
+						TotalCount int `json:"totalCount"`
+					} `json:"reviewThreads"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		}
+		vars := map[string]any{"owner": owner, "name": repo, "number": n, "after": after}
+		if err := githubGraphQL(ctx, hc, token, api, closingQuery, vars, &data); err != nil {
+			return nil, 0, err
+		}
+		if data.Repository == nil || data.Repository.PullRequest == nil {
+			return nil, 0, fmt.Errorf("GitHub's GraphQL has no pull request #%d at %s/%s", n, owner, repo)
+		}
+		pr := data.Repository.PullRequest
+		threads = pr.Threads.TotalCount
+		for _, i := range pr.Closing.Nodes {
+			id := fmt.Sprintf("#%d", i.Number)
+			if !strings.EqualFold(i.Repository.NameWithOwner, owner+"/"+repo) {
+				id = i.Repository.NameWithOwner + id
+			}
+			ids = append(ids, id)
+		}
+		if !pr.Closing.PageInfo.HasNextPage {
+			return ids, threads, nil
+		}
+		after = pr.Closing.PageInfo.EndCursor
+	}
+	return nil, 0, fmt.Errorf("GitHub's GraphQL listed the issues pull request #%d closes past 100 pages", n)
+}
+
+// closesLine is the overview's line of the issues a merge of pull request p would close: each by
+// its id, or none, and where its base is not the default branch, that GitHub closes them only on
+// a merge into that; where GitHub would not say, that it was not read, and why.
+func closesLine(p ghPR, owner, repo string, ids []string, err error) string {
+	if err != nil {
+		return fmt.Sprintf("issues a merge would close: not read (%v)", err)
+	}
+	out := "a merge closes no issue"
+	if len(ids) > 0 {
+		out = "a merge closes: " + strings.Join(ids, ", ")
+		if p.Base != nil && p.Base.Repo != nil && p.Base.Repo.DefaultBranch != "" && p.Base.Ref != p.Base.Repo.DefaultBranch {
+			out += fmt.Sprintf(" (GitHub closes them only on a merge into %s, the default branch of %s/%s, and this pull request is into %s)",
+				p.Base.Repo.DefaultBranch, owner, repo, p.Base.Ref)
+		}
+	}
+	return out
+}

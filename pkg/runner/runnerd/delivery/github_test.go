@@ -167,6 +167,9 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(out)
 		case path == "/repos/acme/app/pulls/7":
 			_ = json.NewEncoder(w).Encode(pull(7))
+		case path == "/graphql":
+			_, _ = w.Write([]byte(`{"data": {"repository": {"pullRequest": {"closingIssuesReferences": {"totalCount": 0, "pageInfo": {"hasNextPage": false}, "nodes": []},
+				"reviewThreads": {"totalCount": 2}}}}}`))
 		case path == "/repos/acme/app/pulls/7/reviews":
 			if r.URL.Query().Get("page") != "1" {
 				_, _ = w.Write([]byte(`[]`))
@@ -241,6 +244,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 		want := "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
 			"by ana, main at b0b0 <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
 			"review requested from zed, teams platform\n" +
+			"a merge closes no issue\n" +
 			"0 file(s) changed, +0 -0: part: files; the diff: none here; 0 commit(s): part: commits\n" +
 			"the checkout is behind the pull request: the runner gave this checkout no mirror/main (the pull request's base); " +
 			"the runner gave this checkout no mirror/f7 (the pull request's head). This task cannot bring them: its environment gives no git.fetch\n" +
@@ -250,7 +254,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			"The description, as its author wrote it:\n    why\n    and how\n" +
 			"1 comment(s) on the conversation, oldest first\n" +
 			"2026-10-21T09:00:00Z bo (comment 800): is this the\n    right base?\n" +
-			"3 comment(s) on the diff, oldest first\n" +
+			"3 comment(s) on the diff, oldest first; part: threads reads them grouped in their 2 thread(s), with whether each is resolved\n" +
 			"2026-10-21T10:00:00Z bo (comment 900, on a/b.go:12): rename this\n" +
 			"2026-10-21T12:00:00Z ana (comment 902, on a/b.go:12, in reply to 900): done\n" +
 			"2026-10-21T13:00:00Z zed (comment 903, on a/old.go, outdated: line 40 when it was made): and this"
@@ -627,7 +631,7 @@ func TestAPullRequestsOverviewKeepsReviewsChecksAndInlineCommentsUnderTheRule(t 
 		"\n  failing: job 49 ", "\n  and 30 more, failing or not done, not named here",
 		"\nThe description: left out, 49152 bytes; read it with part: description",
 		"\n40 comment(s) on the conversation, oldest first: the newest ",
-		"\n40 comment(s) on the diff, oldest first: the newest ",
+		"\n40 comment(s) on the diff, oldest first; part: threads reads them grouped by thread, with whether each is resolved: the newest ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the read lacks %q", want)

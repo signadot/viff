@@ -157,6 +157,41 @@ func githubCall(ctx context.Context, hc *http.Client, token, method, target stri
 	return json.Unmarshal(raw, out)
 }
 
+// githubGraphQL is one query of GitHub's GraphQL API, with the runner's token, decoding its data
+// into out. GraphQL answers 200 for a query it could not answer and says why in `errors`: that is
+// a failure, never an empty answer.
+func githubGraphQL(ctx context.Context, hc *http.Client, token, api, query string, vars map[string]any, out any) error {
+	var answer struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := githubCall(ctx, hc, token, http.MethodPost, graphqlURL(api), map[string]any{"query": query, "variables": vars}, &answer, readLimit); err != nil {
+		return err
+	}
+	if len(answer.Errors) > 0 {
+		var why []string
+		for _, e := range answer.Errors {
+			why = append(why, e.Message)
+		}
+		return fmt.Errorf("GitHub's GraphQL: %s", strings.Join(why, "; "))
+	}
+	if len(answer.Data) == 0 || string(answer.Data) == "null" {
+		return errors.New("GitHub's GraphQL answered no data")
+	}
+	return json.Unmarshal(answer.Data, out)
+}
+
+// graphqlURL is the GraphQL endpoint beside a REST base, as pkg/io/github derives it: `/graphql`
+// on github.com, and `/api/graphql` beside GitHub Enterprise Server's `/api/v3`.
+func graphqlURL(api string) string {
+	if strings.HasSuffix(api, "/api/v3") {
+		return strings.TrimSuffix(api, "/v3") + "/graphql"
+	}
+	return api + "/graphql"
+}
+
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
@@ -614,7 +649,12 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	if err != nil {
 		return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	fields += "\n" + changes(p, v) + checkoutLines(v, a.checkout)
+	closes, threads, cerr := closingIssues(ctx, hc, token, api, owner, repo, n)
+	fields += "\n" + closesLine(p, owner, repo, closes, cerr) + "\n" + changes(p, v) + checkoutLines(v, a.checkout)
+	diff.aside = "; part: threads reads them grouped by thread, with whether each is resolved"
+	if cerr == nil {
+		diff.aside = fmt.Sprintf("; part: threads reads them grouped in their %d thread(s), with whether each is resolved", threads)
+	}
 	checks := ""
 	if p.Head != nil && p.Head.SHA != "" {
 		checks = prChecks(ctx, hc, token, api, owner, repo, p.Head.SHA)
