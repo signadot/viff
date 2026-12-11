@@ -68,11 +68,15 @@ func TestAReadComposerFillsOnItemBoundaries(t *testing.T) {
 	for _, want := range []string{
 		"300 more past comment 14: read on with part: comments, after: 14",
 		"(comment 12): left out, 30000 bytes; read it whole with comment: 12",
-		"(comment 13): xxx", "(comment 15): left out, 0 bytes; read it whole with comment: 15",
+		// One with nothing written is its line, named past the page as where it is held.
+		"(comment 13): xxx", "\nt0015 bo (comment 15)\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the page lacks %q:\n%s", want, strings.ReplaceAll(out, strings.Repeat("x", 100), "x…"))
 		}
+	}
+	if strings.Contains(out, "(comment 15): left out") {
+		t.Errorf("a comment with nothing written is named as left out:\n%.2000s", out)
 	}
 	if strings.Contains(out, "(comment 10)") || !strings.HasPrefix(out, "314 comment(s) on the issue, oldest first, from past comment 10: 4 here, comment 11 to comment 14") {
 		t.Errorf("the page does not begin past comment 10:\n%.300s", out)

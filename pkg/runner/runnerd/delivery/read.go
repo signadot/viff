@@ -278,10 +278,14 @@ func (it item) whole() string {
 }
 
 // stub is the item as a read names it without holding it: its line, its size as its author
-// wrote it, and the call that reads it whole.
+// wrote it, and the call that reads it whole. An item with no body (a changed file, a check, a
+// review with nothing written) is its line, held or named: there is nothing more to read of it.
 func (it item) stub(by string) string {
 	if it.short != "" {
 		return it.short
+	}
+	if it.text == "" && strings.TrimSpace(it.body) == "" {
+		return it.whole()
 	}
 	return fmt.Sprintf("\n%s: left out, %d bytes; read it whole with %s: %s", it.head, len(it.body), by, it.id)
 }

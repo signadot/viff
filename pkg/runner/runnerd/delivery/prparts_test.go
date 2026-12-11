@@ -1015,3 +1015,118 @@ func TestAMergedPullRequestIsDiffedFromItsBase(t *testing.T) {
 		t.Errorf("a base commit the mirror lacks: %v %q", err, refused)
 	}
 }
+
+// takes is whether op's read takes the argument name, given value: one it reads changes what it is
+// asked for or is refused for its value, and one it does not take does neither.
+func takes(op, name, value string) bool {
+	a, why := readArgsOf(op, map[string]string{name: value})
+	return why != "" || a.part != "" || a.after != "" || a.before != "" || a.comment != "" || a.review != "" ||
+		a.commit != "" || a.path != "" || a.limit != 0 || a.offset != 0
+}
+
+// calls are the calls a result names: `with` and then one or more `name: value`, as in `read it
+// whole with comment: 12` and `read on with part: files, after: a.go`.
+var calls = regexp.MustCompile(`with ([a-z][a-z-]*: [^,;\n]+(?:, [a-z][a-z-]*: [^,;\n]+)*)`)
+
+// NO STUB OF A READ NAMES AN ARGUMENT THE READ DOES NOT TAKE: every call any page of the pull
+// request's listings names, on from the first and back from the last a few items at a time with
+// items too long for the page among them, is of arguments github-read-pr takes. An item with
+// nothing in it to read but its line, a changed file or a check, is its line wherever it is,
+// held or named past the page: never "left out", and no call to read it whole (seen live: `file:`
+// and `check:`, which no read takes).
+func TestNoStubOfAReadNamesAnArgumentTheReadDoesNotTake(t *testing.T) {
+	f := newPartsForge(t, pull(sha('a')))
+	f.tips["main"] = sha('b')
+	long := strings.Repeat("y", 12<<10)
+	for i := range 9 {
+		f.files = append(f.files, map[string]any{"filename": fmt.Sprintf("internal/f%d.go", 9-i), "status": "removed", "additions": 0, "deletions": 110})
+		f.runs = append(f.runs, map[string]any{"id": 700 + i, "name": fmt.Sprintf("job %d", (i*4)%9), "status": "completed", "conclusion": "skipped", "html_url": "https://ci/r"})
+		body := "x"
+		if i == 3 {
+			body = long
+		}
+		f.commits = append(f.commits, map[string]any{"sha": fmt.Sprintf("%040x", 0xabc0000+i), "commit": map[string]any{"message": body, "author": map[string]any{"name": "Ana", "date": "d"}}})
+		f.diffComments = append(f.diffComments, map[string]any{"id": 900 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": body, "path": "a.go", "line": i + 1})
+	}
+	f.statuses = []map[string]any{{"id": 1, "context": "deploy", "state": "pending", "target_url": "https://ci/s/1"}}
+	c := recordedAs(map[string]string{"main": sha('b'), "f": sha('a')}, []string{sha('a'), sha('b')}, true, true)
+	var pages []string
+	read := func(a readArgs) string {
+		t.Helper()
+		a.checkout, a.budget = c, 8<<10
+		out, refused, err := f.read(a)
+		if err != nil || refused != "" {
+			t.Fatalf("%+v: %v %q", a, err, refused)
+		}
+		pages = append(pages, out)
+		return out
+	}
+	read(readArgs{})
+	cursor := func(out, way string) string {
+		_, rest, ok := strings.Cut(out, "with part: ")
+		for ok {
+			call, _, _ := strings.Cut(rest, "\n")
+			if _, v, found := strings.Cut(call, ", "+way+": "); found {
+				return v
+			}
+			_, rest, ok = strings.Cut(rest, "with part: ")
+		}
+		return ""
+	}
+	for _, p := range []string{"files", "checks", "commits", "diff-comments"} {
+		for _, limit := range []int{1, 2} {
+			// On from the first, then back from where the walk ended.
+			out, last := read(readArgs{part: p, limit: limit}), ""
+			for range 12 {
+				after := cursor(out, "after")
+				if after == "" {
+					break
+				}
+				out, last = read(readArgs{part: p, limit: limit, after: after}), after
+			}
+			if last == "" {
+				t.Fatalf("part: %s, limit %d, names no after: %.400s", p, limit, out)
+			}
+			out = read(readArgs{part: p, limit: limit, before: last})
+			for range 12 {
+				before := cursor(out, "before")
+				if before == "" {
+					break
+				}
+				out = read(readArgs{part: p, limit: limit, before: before})
+			}
+		}
+	}
+	named := 0
+	for _, out := range pages {
+		for _, m := range calls.FindAllStringSubmatch(out, -1) {
+			for _, arg := range strings.Split(m[1], ", ") {
+				name, value, _ := strings.Cut(arg, ": ")
+				named++
+				if !takes(OpGitHubReadPR, name, value) {
+					t.Errorf("a result names `%s`, which github-read-pr does not take: %q", name, m[0])
+				}
+			}
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "left out, 0 bytes") || (strings.Contains(l, "left out") && !strings.Contains(l, "read it whole with")) {
+				t.Errorf("an item with nothing to read but its line is named as left out: %q", l)
+			}
+		}
+	}
+	// The walks named stubs too long for their page, and files and checks past it.
+	for _, want := range []string{"read it whole with commit: ", "read it whole with comment: 903", "\nremoved internal/f5.go +0 -110\n", "\nskipped: job 4 (check run run-701, skipped) https://ci/r\n"} {
+		if !strings.Contains(strings.Join(pages, "\n"), want) {
+			t.Errorf("no page has %q", want)
+		}
+	}
+	if named < 50 {
+		t.Errorf("the pages name %d arguments in all: the walks did not run", named)
+	}
+	// And the rule itself refuses a call of an argument no read takes.
+	for _, bad := range []string{"file", "check", "thread"} {
+		if takes(OpGitHubReadPR, bad, "x") {
+			t.Errorf("takes says github-read-pr takes `%s`", bad)
+		}
+	}
+}
