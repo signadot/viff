@@ -6,6 +6,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/internal/trigger/queue"
 	"go.viff.dev/viff/internal/trigger/strata"
 	"go.viff.dev/viff/pkg/api"
 	"go.viff.dev/viff/pkg/entity"
@@ -171,23 +172,34 @@ func (s *Server) firedTotal() int {
 // The counts come off the charters' heads (the queue's record of what stands at each address).
 // The root is a charter whether or not anything is installed at it. No rule is pending or
 // arming: a request is applied whole or rejected whole.
+//
+// THE HEADS AND NOTHING ELSE: one listing. A head names its rules and holds its levels, which
+// is everything a count needs. queuedCharters reads further — each rule's content and who
+// installed it, two store reads a rule, one after the other — and this called it for the
+// lengths of what came back: staging, at 95 rules, was in those reads every time a 21
+// second status was sampled.
 func (s *Server) charterTop() *ir.Node {
 	root := &charterCensus{here: true}
-	queued, err := s.queuedCharters()
+	heads, err := queue.Heads(s.firings.system)
 	if err != nil {
 		return nil
 	}
-	for _, at := range sortedKeys(queued) {
-		q, node := queued[at], root
+	held := s.susp.List()
+	for _, at := range sortedKeys(heads) {
+		h := heads[at]
+		if !headStands(h) {
+			continue
+		}
+		node := root
 		segs, _ := entity.PathSegs(at)
 		for _, sg := range segs {
 			node = node.child(sg)
 		}
-		node.here, node.rules, node.strata = true, len(q.rules), len(q.levels)
-		for _, t := range q.rules {
-			for _, sus := range s.susp.List() {
-				if sus.EverySubject() && sus.Lists(at, t.Name) {
-					node.suspended = append(node.suspended, t.Name)
+		node.here, node.rules, node.strata = true, len(h.Rules), len(h.Levels)
+		for _, name := range sortedKeys(h.Rules) {
+			for _, sus := range held {
+				if sus.EverySubject() && sus.Lists(at, name) {
+					node.suspended = append(node.suspended, name)
 					break
 				}
 			}
