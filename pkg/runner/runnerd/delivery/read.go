@@ -260,10 +260,17 @@ type item struct {
 	head string
 	// body is what its author wrote, as they wrote it.
 	body string
+	// text and short are the item held and named, where it is more than one body (a review
+	// thread: its line and its comments, and named, its line and each comment's stub); "" for
+	// the item's line and body.
+	text, short string
 }
 
 // whole is the item as a read holds it: its line, its body indented under it.
 func (it item) whole() string {
+	if it.text != "" {
+		return it.text
+	}
 	if strings.TrimSpace(it.body) == "" {
 		return "\n" + it.head
 	}
@@ -273,6 +280,9 @@ func (it item) whole() string {
 // stub is the item as a read names it without holding it: its line, its size as its author
 // wrote it, and the call that reads it whole.
 func (it item) stub(by string) string {
+	if it.short != "" {
+		return it.short
+	}
 	return fmt.Sprintf("\n%s: left out, %d bytes; read it whole with %s: %s", it.head, len(it.body), by, it.id)
 }
 

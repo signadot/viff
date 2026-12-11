@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -491,4 +492,305 @@ func checksPart(ctx context.Context, hc *http.Client, token, api, owner, repo st
 	}
 	checks.items = rest
 	return head + "\n" + checks.page(a.after, room, a.limit), "", nil
+}
+
+// threadsPer is how many review threads a page of GitHub's GraphQL asks for, each with up to
+// threadComments of its comments.
+const (
+	threadsPer     = 25
+	threadComments = 100
+)
+
+// threadsQuery asks for a page of a pull request's review threads, each with its state, where it
+// is and its comments in order.
+var threadsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: %d, after: $after) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path line originalLine
+          resolvedBy { login }
+          comments(first: %d) {
+            totalCount
+            nodes { databaseId createdAt body author { login } replyTo { databaseId } }
+          }
+        }
+      }
+    }
+  }
+}`, threadsPer, threadComments)
+
+// ghThread is a review thread as GitHub's GraphQL gives it.
+type ghThread struct {
+	ID           string  `json:"id"`
+	IsResolved   bool    `json:"isResolved"`
+	IsOutdated   bool    `json:"isOutdated"`
+	Path         string  `json:"path"`
+	Line         int     `json:"line"`
+	OriginalLine int     `json:"originalLine"`
+	ResolvedBy   *ghUser `json:"resolvedBy"`
+	Comments     struct {
+		TotalCount int `json:"totalCount"`
+		Nodes      []struct {
+			DatabaseID int64   `json:"databaseId"`
+			CreatedAt  string  `json:"createdAt"`
+			Body       string  `json:"body"`
+			Author     *ghUser `json:"author"`
+			ReplyTo    *struct {
+				DatabaseID int64 `json:"databaseId"`
+			} `json:"replyTo"`
+		} `json:"nodes"`
+	} `json:"comments"`
+}
+
+// threadItem is a review thread as a read's item: its line (its id, where it is, whether it is
+// resolved and by whom, whether outdated) and its comments in order, each by the REST id that
+// `comment` reads it whole by and github.reply-comment answers by. Named rather than held, it is
+// its line with each comment's stub: a thread is never cut in place, and no comment of it goes
+// unnamed.
+func threadItem(th ghThread) item {
+	var head strings.Builder
+	fmt.Fprintf(&head, "thread %s", th.ID)
+	if th.Path != "" {
+		head.WriteString(" on " + th.Path)
+		switch {
+		case th.Line > 0:
+			fmt.Fprintf(&head, ":%d", th.Line)
+		case th.OriginalLine > 0:
+			fmt.Fprintf(&head, ", line %d when it was made", th.OriginalLine)
+		}
+	}
+	if th.IsOutdated {
+		head.WriteString(", outdated")
+	}
+	if th.IsResolved {
+		head.WriteString(", resolved")
+		if th.ResolvedBy != nil && th.ResolvedBy.Login != "" {
+			head.WriteString(" by " + th.ResolvedBy.Login)
+		}
+	} else {
+		head.WriteString(", unresolved")
+	}
+	fmt.Fprintf(&head, ", %d comment(s)", th.Comments.TotalCount)
+	whole, short := head.String(), head.String()
+	var last int64
+	for _, c := range th.Comments.Nodes {
+		line := fmt.Sprintf("%s %s (comment %d", c.CreatedAt, login(c.Author), c.DatabaseID)
+		if c.ReplyTo != nil && c.ReplyTo.DatabaseID != 0 {
+			line += fmt.Sprintf(", in reply to %d", c.ReplyTo.DatabaseID)
+		}
+		line += ")"
+		if strings.TrimSpace(c.Body) == "" {
+			whole += "\n  " + line
+		} else {
+			whole += "\n  " + line + ": " + written(c.Body)
+		}
+		short += fmt.Sprintf("\n  %s: left out, %d bytes; read it whole with comment: %d", line, len(c.Body), c.DatabaseID)
+		last = c.DatabaseID
+	}
+	if more := th.Comments.TotalCount - len(th.Comments.Nodes); more > 0 {
+		rest := fmt.Sprintf("\n  and %d more comment(s) in this thread, not read here: part: diff-comments, after: %d", more, last)
+		whole, short = whole+rest, short+rest
+	}
+	return item{id: th.ID, text: "\n" + whole, short: "\n" + short}
+}
+
+// threadPage is a page of a pull request's review threads.
+type threadPage struct {
+	items      []item
+	next       string
+	more       bool
+	totalCount int
+}
+
+// threads walks a pull request's review threads, a GraphQL page at a time, remembering in the
+// task's hints the page each thread was on and the cursor each page is read from, so the next
+// read goes straight to its page. A hint is a place to look first: a thread is looked for on the
+// page its hint names, and where it is not there, from the first page on. Threads are found by
+// their place, never by comparing their ids.
+type threads struct {
+	ctx                     context.Context
+	hc                      *http.Client
+	token, api, owner, repo string
+	n                       int
+	hints                   *readHints
+	key                     string
+	pages                   map[int]threadPage
+	// cursors are the cursors pages are read from, as read this time: a page's is its previous
+	// page's end.
+	cursors map[int]string
+}
+
+func (w *threads) hint(kind, of string) (string, bool) {
+	return w.hints.get(w.key + "\x00" + kind + "\x00" + of)
+}
+
+// page is page p of the threads, from 0, read from cursor.
+func (w *threads) page(p int, cursor string) (threadPage, error) {
+	if pg, ok := w.pages[p]; ok && w.cursors[p] == cursor {
+		return pg, nil
+	}
+	var data struct {
+		Repository *struct {
+			PullRequest *struct {
+				Threads struct {
+					TotalCount int `json:"totalCount"`
+					PageInfo   struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []ghThread `json:"nodes"`
+				} `json:"reviewThreads"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	vars := map[string]any{"owner": w.owner, "name": w.repo, "number": w.n, "after": nil}
+	if cursor != "" {
+		vars["after"] = cursor
+	}
+	if err := githubGraphQL(w.ctx, w.hc, w.token, w.api, threadsQuery, vars, &data); err != nil {
+		return threadPage{}, err
+	}
+	if data.Repository == nil || data.Repository.PullRequest == nil {
+		return threadPage{}, fmt.Errorf("GitHub's GraphQL has no pull request #%d at %s/%s", w.n, w.owner, w.repo)
+	}
+	t := data.Repository.PullRequest.Threads
+	pg := threadPage{next: t.PageInfo.EndCursor, more: t.PageInfo.HasNextPage, totalCount: t.TotalCount}
+	for _, th := range t.Nodes {
+		pg.items = append(pg.items, threadItem(th))
+		w.hints.put(w.key+"\x00thread\x00"+th.ID, strconv.Itoa(p))
+	}
+	w.pages[p], w.cursors[p] = pg, cursor
+	if pg.more {
+		w.cursors[p+1] = pg.next
+		w.hints.put(w.key+"\x00page\x00"+strconv.Itoa(p+1), pg.next)
+	}
+	return pg, nil
+}
+
+// at is page p, read from the cursor this walk read for it, or the one the hints name, or by
+// reading on from the first page where neither does.
+func (w *threads) at(p int) (threadPage, error) {
+	if c, ok := w.cursors[p]; ok || p == 0 {
+		return w.page(p, c)
+	}
+	if c, ok := w.hint("page", strconv.Itoa(p)); ok {
+		// A cursor GitHub no longer takes is the hint's failure, not the read's: the walk from
+		// the first page answers for itself, a failure of GitHub's included.
+		// A page read from a hint is taken where it ends where the next page this walk read
+		// begins: else threads made or gone since moved the pages, and the walk reads them anew.
+		want, known := w.cursors[p+1]
+		if pg, err := w.page(p, c); err == nil && (!known || pg.next == want) {
+			return pg, nil
+		}
+		delete(w.pages, p)
+		delete(w.cursors, p)
+		if known {
+			w.cursors[p+1] = want
+		}
+	}
+	for q := 0; q < p; q++ {
+		pg, err := w.at(q)
+		if err != nil {
+			return threadPage{}, err
+		}
+		if !pg.more {
+			return threadPage{}, nil
+		}
+	}
+	return w.page(p, w.cursors[p])
+}
+
+// find is the page thread id is on and its place there, looked for first on the page the task's
+// hints name and then from the first page on; found is false where no page has it.
+func (w *threads) find(id string) (p, i int, found bool, err error) {
+	on := func(pg threadPage) int {
+		for k, it := range pg.items {
+			if it.id == id {
+				return k
+			}
+		}
+		return -1
+	}
+	if h, ok := w.hint("thread", id); ok {
+		if p, _ = strconv.Atoi(h); p >= 0 {
+			if pg, err := w.at(p); err != nil {
+				return 0, 0, false, err
+			} else if i = on(pg); i >= 0 {
+				return p, i, true, nil
+			}
+		}
+	}
+	for p = 0; ; p++ {
+		pg, err := w.at(p)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if i = on(pg); i >= 0 {
+			return p, i, true, nil
+		}
+		if !pg.more {
+			return 0, 0, false, nil
+		}
+	}
+}
+
+// threadsPart is `part: threads`: the pull request's comments on its diff grouped by review
+// thread, with each thread's state, a page at a time, from past a.after or just before a.before.
+func threadsPart(ctx context.Context, hc *http.Client, token, api, owner, repo string, p ghPR, title string, a readArgs) (string, string, error) {
+	w := &threads{ctx: ctx, hc: hc, token: token, api: api, owner: owner, repo: repo, n: p.Number, hints: a.hints,
+		key: fmt.Sprintf("threads\x00%s\x00%s/%s#%d", api, owner, repo, p.Number), pages: map[int]threadPage{}, cursors: map[int]string{}}
+	failed := func(err error) (string, string, error) {
+		return "", "", fmt.Errorf("reading the review threads of pull request #%d of %s/%s: %w", p.Number, owner, repo, err)
+	}
+	thr := part{noun: "review thread(s)", by: "thread", name: "threads"}
+	room := a.budget - len(title) - 1
+	enough := enoughFor(a.budget, a.limit)
+	var pi, i int
+	if id := cmp.Or(a.after, a.before); id != "" {
+		var found bool
+		var err error
+		if pi, i, found, err = w.find(id); err != nil {
+			return failed(err)
+		} else if !found {
+			return "", fmt.Sprintf("no thread %s among the review threads of pull request #%d; read them from the first with part: threads", id, p.Number), nil
+		}
+	}
+	first, err := w.at(pi)
+	if err != nil {
+		return failed(err)
+	}
+	thr.total = first.totalCount
+	if a.before != "" {
+		items := append([]item{}, first.items[:i]...)
+		q := pi
+		for ; q > 0 && !enough(items); q-- {
+			pg, err := w.at(q - 1)
+			if err != nil {
+				return failed(err)
+			}
+			items = append(append([]item{}, pg.items...), items...)
+		}
+		thr.items, thr.beyond = items, q*threadsPer
+		return title + "\n" + thr.back(a.before, room, a.limit), "", nil
+	}
+	items, upTo := first.items, pi*threadsPer
+	if a.after != "" {
+		items, upTo = first.items[i+1:], upTo+i+1
+	}
+	items = append([]item{}, items...)
+	last := first
+	for q := pi + 1; last.more && !enough(items); q++ {
+		if last, err = w.at(q); err != nil {
+			return failed(err)
+		}
+		items = append(items, last.items...)
+	}
+	thr.items = items
+	if last.more {
+		thr.beyond = max(1, thr.total-upTo-len(items))
+	}
+	return title + "\n" + thr.page(a.after, room, a.limit), "", nil
 }

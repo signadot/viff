@@ -703,3 +703,158 @@ func TestPartChecksListsEveryCheckByName(t *testing.T) {
 		t.Errorf("the overview does not list the failing first")
 	}
 }
+
+// threadsGraphQL answers GitHub's GraphQL for a pull request's review threads, threads a page
+// through opaque cursors, as many a page as the query asks for (`first: N`).
+func threadsGraphQL(t *testing.T, threads []string) func(string, map[string]any) string {
+	first := regexp.MustCompile(`reviewThreads\(first: (\d+)`)
+	return func(query string, vars map[string]any) string {
+		m := first.FindStringSubmatch(query)
+		if m == nil {
+			if strings.Contains(query, "closingIssuesReferences") {
+				return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviewThreads":{"totalCount":0}}}}}`
+			}
+			return `{"data":null,"errors":[{"message":"unexpected query"}]}`
+		}
+		per, _ := strconv.Atoi(m[1])
+		from := 0
+		if after, ok := vars["after"].(string); ok {
+			if _, err := fmt.Sscanf(after, "Y3Vyc29y%d==", &from); err != nil {
+				return `{"data":null,"errors":[{"type":"INVALID_CURSOR_ARGUMENTS","message":"bad cursor"}]}`
+			}
+		}
+		to := min(len(threads), from+per)
+		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":%d,"pageInfo":{"hasNextPage":%v,"endCursor":"Y3Vyc29y%d=="},"nodes":[%s]}}}}}`,
+			len(threads), to < len(threads), to, strings.Join(threads[from:to], ","))
+	}
+}
+
+// PART: THREADS GROUPS THE COMMENTS ON THE DIFF BY THREAD, WITH RESOLVED STATE: each thread by its
+// id, whether it is resolved and by whom, outdated, its file and line; its comments in order with
+// their REST ids and the one each replies to; a thread too long for the result named with each
+// comment's stub, never cut. Paged by place over GraphQL's cursors both ways, with node ids in no
+// order. A GraphQL answer with errors is an error, never an empty part; and part: diff-comments
+// still reads the same comments as one list (decided).
+func TestPartThreadsGroupsDiffCommentsWithResolvedState(t *testing.T) {
+	comment := func(id int, at, body string, reply int) string {
+		r := "null"
+		if reply != 0 {
+			r = fmt.Sprintf(`{"databaseId":%d}`, reply)
+		}
+		return fmt.Sprintf(`{"databaseId":%d,"createdAt":%q,"body":%q,"author":{"login":"bo"},"replyTo":%s}`, id, at, body, r)
+	}
+	thread := func(id string, resolved, outdated bool, by, path string, line, original int, comments ...string) string {
+		who := "null"
+		if by != "" {
+			who = fmt.Sprintf(`{"login":%q}`, by)
+		}
+		l := "null"
+		if line > 0 {
+			l = strconv.Itoa(line)
+		}
+		return fmt.Sprintf(`{"id":%q,"isResolved":%v,"isOutdated":%v,"resolvedBy":%s,"path":%q,"line":%s,"originalLine":%d,"comments":{"totalCount":%d,"nodes":[%s]}}`,
+			id, resolved, outdated, who, path, l, original, len(comments), strings.Join(comments, ","))
+	}
+	var threads, ids []string
+	for i := range 40 {
+		// Node ids in no order.
+		id := fmt.Sprintf("PRRT_kwDO%04d", (i*23)%40*7)
+		ids = append(ids, id)
+		switch i {
+		case 0:
+			threads = append(threads, thread(id, true, false, "ana", "a.go", 12, 12, comment(900, "t0", "rename this", 0)))
+		case 1:
+			threads = append(threads, thread(id, false, true, "", "old.go", 0, 40, comment(910, "t1", "and this", 0)))
+		case 2:
+			threads = append(threads, thread(id, false, false, "", "b.go", 3, 3,
+				comment(920, "t2", "why?", 0), comment(925, "t3", "because", 920), comment(930, "t4", "ok", 920)))
+		case 3:
+			threads = append(threads, thread(id, false, false, "", "c.go", 9, 9, comment(940, "t5", strings.Repeat("y", 40<<10), 0), comment(941, "t6", "short", 940)))
+		default:
+			threads = append(threads, thread(id, i%2 == 0, false, "zed", "d.go", i, i, comment(1000+i, "t", "note", 0)))
+		}
+	}
+	pr := pull(sha('a'))
+	pr["review_comments"] = 2
+	f := newPartsForge(t, pr)
+	f.graphql = threadsGraphQL(t, threads)
+	f.diffComments = []map[string]any{{"id": 900, "user": map[string]any{"login": "bo"}, "created_at": "t0", "body": "rename this", "path": "a.go", "line": 12},
+		{"id": 910, "user": map[string]any{"login": "bo"}, "created_at": "t1", "body": "and this", "path": "old.go", "original_line": 40}}
+	read := func(a readArgs) string {
+		t.Helper()
+		a.part, a.budget = "threads", 32<<10
+		out, refused, err := f.read(a)
+		if err != nil || refused != "" || len(out) > 32<<10 {
+			t.Fatalf("%+v: %v %q, %d bytes", a, err, refused, len(out))
+		}
+		return out
+	}
+	out := read(readArgs{hints: newReadHints()})
+	for _, want := range []string{
+		"40 review thread(s), oldest first, from the first: ",
+		"\nthread " + ids[0] + " on a.go:12, resolved by ana, 1 comment(s)\n  t0 bo (comment 900): rename this",
+		"\nthread " + ids[1] + " on old.go, line 40 when it was made, outdated, unresolved, 1 comment(s)\n  t1 bo (comment 910): and this",
+		"\nthread " + ids[2] + " on b.go:3, unresolved, 3 comment(s)\n  t2 bo (comment 920): why?\n  t3 bo (comment 925, in reply to 920): because\n  t4 bo (comment 930, in reply to 920): ok",
+		"\nthread " + ids[3] + " on c.go:9, unresolved, 2 comment(s)\n  t5 bo (comment 940): left out, 40960 bytes; read it whole with comment: 940\n  t6 bo (comment 941, in reply to 940): left out, 5 bytes; read it whole with comment: 941",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("part: threads lacks %q:\n%.1500s", want, out)
+		}
+	}
+	// The threads a page covers, by the run its first line says, each of which it holds.
+	covers := regexp.MustCompile(`: \d+ here, thread (\w+) to thread (\w+)`)
+	held := func(out string) []string {
+		m := covers.FindStringSubmatch(out)
+		if m == nil {
+			return nil
+		}
+		from, to := slices.Index(ids, m[1]), slices.Index(ids, m[2])
+		if from < 0 || to < from {
+			t.Errorf("a page covers %s to %s", m[1], m[2])
+			return nil
+		}
+		for _, id := range ids[from : to+1] {
+			if !strings.Contains(out, "\nthread "+id+" on ") {
+				t.Errorf("thread %s is covered and not held", id)
+			}
+		}
+		return ids[from : to+1]
+	}
+	var walked []string
+	hints := newReadHints()
+	for after, results := "", 0; results < 20; results++ {
+		out := read(readArgs{after: after, limit: 7, hints: hints})
+		walked = append(walked, held(out)...)
+		i := strings.Index(out, "read on with part: threads, after: ")
+		if i < 0 {
+			if !strings.HasSuffix(out, "that is the last of them") {
+				t.Fatalf("the walk on ends with no way on: %.300s", out)
+			}
+			break
+		}
+		after, _, _ = strings.Cut(out[i+len("read on with part: threads, after: "):], "\n")
+	}
+	if strings.Join(walked, " ") != strings.Join(ids, " ") {
+		t.Errorf("the walk on read %v, want %v", walked, ids)
+	}
+	for _, hints := range []*readHints{hints, nil} {
+		out = read(readArgs{before: ids[30], limit: 7, hints: hints})
+		got := held(out)
+		if strings.Join(got, " ") != strings.Join(ids[23:30], " ") || !strings.Contains(out, "read back with part: threads, before: "+ids[23]) {
+			t.Errorf("before %s: %v, want %v\n%.300s", ids[30], got, ids[23:30], out)
+		}
+	}
+	if _, refused, _ := f.read(readArgs{part: "threads", after: "PRRT_gone"}); refused != "no thread PRRT_gone among the review threads of pull request #7; read them from the first with part: threads" {
+		t.Errorf("a thread not among them: %q", refused)
+	}
+	if out, refused, err := f.read(readArgs{part: "diff-comments"}); err != nil || refused != "" || !strings.Contains(out, "(comment 900, on a.go:12): rename this") ||
+		!strings.Contains(out, "(comment 910, on old.go, outdated: line 40 when it was made): and this") {
+		t.Errorf("part: diff-comments beside threads: %v %q\n%s", err, refused, out)
+	}
+	f.graphql = func(string, map[string]any) string {
+		return `{"data":{"repository":null},"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`
+	}
+	if out, refused, err := f.read(readArgs{part: "threads"}); err == nil || !strings.Contains(err.Error(), "Resource not accessible by integration") || out != "" || refused != "" {
+		t.Errorf("a GraphQL failure: %v %q %q", err, refused, out)
+	}
+}
