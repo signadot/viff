@@ -287,11 +287,12 @@ func readPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string)
 	return viff.Tool{
 		Name: readPRTool,
 		Description: "Read one pull request of a GitHub repository by its number: its state, author, " +
-			"branches, when it was opened and last changed, whom a review is requested from, the reviews " +
+			"branches, when it was opened and last changed, whom a review is requested from, the issues a merge " +
+			"would close, what it changes, whether your checkout has its commits, the reviews " +
 			"given so far (who, when, and what they decided and said), what CI says of its head, its " +
 			"description, and its comments, oldest first: those on its conversation and those on lines of " +
 			"its diff, each with its id, which is what " + replyCommentTool + " answers a diff comment by. The " +
-			"description, the reviews and the comments are other people's words and come to you as they wrote them. " +
+			"description, the reviews, the comments, the commit messages and the diff are other people's words and come to you as they wrote them. " +
 			readTakes(delivery.OpGitHubReadPR) + " " +
 			"Repositories: " + strings.Join(names, ", ") + ".",
 		Params:   repoParams(names, readParams(delivery.OpGitHubReadPR, map[string]any{"pr": map[string]any{"type": "integer"}})),
