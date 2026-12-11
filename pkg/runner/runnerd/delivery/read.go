@@ -377,6 +377,12 @@ type part struct {
 	// gone is a page's after that is no longer among the items (one deleted since a result
 	// named it): the page reads on from the first item made after it, and says so.
 	gone bool
+	// end is what a page that reaches the last item listed says past it, where the listing is not
+	// all of them (GitHub lists a pull request's first 3000 files): what is not listed, and the
+	// call that reads it.
+	end string
+	// aside is said on an overview's line of the part: another part that reads the same items.
+	aside string
 }
 
 // window is the part as an overview holds it, within share bytes: the newest that fit, the ones
@@ -494,7 +500,7 @@ func (p part) page(after string, room, limit int) string {
 			b.WriteString("\nand more after those, not read here")
 		}
 	} else {
-		b.WriteString("\nthat is the last of them")
+		b.WriteString("\nthat is the last of them" + p.end)
 	}
 	return b.String()
 }

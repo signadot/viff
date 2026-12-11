@@ -234,10 +234,16 @@ type ghRef struct {
 	SHA string `json:"sha"`
 	// Label is the branch as `owner:branch`, and Repo the repository it is in: null where that
 	// repository is gone (a fork deleted since).
-	Label string `json:"label"`
-	Repo  *struct {
-		FullName string `json:"full_name"`
-	} `json:"repo"`
+	Label string  `json:"label"`
+	Repo  *ghRepo `json:"repo"`
+}
+
+// ghRepo is a repository a branch of a pull request is in.
+type ghRepo struct {
+	FullName string `json:"full_name"`
+	// DefaultBranch is the branch a merge must be into for GitHub to close the issues the pull
+	// request names.
+	DefaultBranch string `json:"default_branch"`
 }
 
 // branches is a pull request's base and head as its overview says them: each branch with the
@@ -277,8 +283,14 @@ type ghPR struct {
 	Body      string  `json:"body"`
 	// Comments and ReviewComments are how many comments it has on its conversation and on its
 	// diff: what a read pages them from the newest by.
-	Comments           int      `json:"comments"`
-	ReviewComments     int      `json:"review_comments"`
+	Comments       int `json:"comments"`
+	ReviewComments int `json:"review_comments"`
+	// Commits, ChangedFiles, Additions and Deletions are what it changes, as the overview counts
+	// it: the parts that read each are named beside them.
+	Commits            int      `json:"commits"`
+	ChangedFiles       int      `json:"changed_files"`
+	Additions          int      `json:"additions"`
+	Deletions          int      `json:"deletions"`
 	RequestedReviewers []ghUser `json:"requested_reviewers"`
 	RequestedTeams     []struct {
 		Slug string `json:"slug"`
@@ -480,6 +492,15 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	case a.part == "description":
 		out, refused := descriptionRead(title, p.Body, a)
 		return out, refused, nil
+	case a.part == "files" || a.part == "diff":
+		v, err := a.checkout.view(ctx, hc, token, at, p)
+		switch {
+		case err != nil:
+			return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
+		case a.part == "files":
+			return filesPart(ctx, hc, token, one, p, title, v, a.checkout, a)
+		}
+		return a.checkout.diffPart(ctx, v, title, a)
 	case a.part == "comments" && a.before != "":
 		conversation.total = p.Comments
 		out, found, err := readBack(newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true), conversation, a, room)
@@ -589,6 +610,11 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		fields += ", " + branches(p.Base, p.Head)
 	}
 	fields += fmt.Sprintf("; created %s, updated %s\n%s", p.CreatedAt, p.UpdatedAt, waitingOn(p))
+	v, err := a.checkout.view(ctx, hc, token, at, p)
+	if err != nil {
+		return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
+	}
+	fields += "\n" + changes(p, v) + checkoutLines(v, a.checkout)
 	checks := ""
 	if p.Head != nil && p.Head.SHA != "" {
 		checks = prChecks(ctx, hc, token, api, owner, repo, p.Head.SHA)
@@ -606,7 +632,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 }
 
 // prPartsToCome are the parts the commits that follow this one bring.
-var prPartsToCome = []string{"threads", "files", "commits", "checks", "diff"}
+var prPartsToCome = []string{"threads", "commits", "checks"}
 
 // diffComment is a comment on a line of a pull request's diff as a read's item: it names its file
 // and line, and the comment it replies to; an outdated one, whose code has changed under it, has
@@ -853,6 +879,8 @@ func (s *Server) githubRead(ctx context.Context, tk Task, req Request) (asked, R
 				return Reply{Refused: fmt.Sprintf("%q is not a pull request number", req.Field("pr"))}
 			}
 			var refused string
+			env := tk.environment()
+			read.checkout = mirrorCheckout(t, s.Mirrors, t.Repo.Remote, env.Gives(task.StepCommandsRun), env.Gives(task.StepGitFetch))
 			if out, refused, err = ReadGitHubPR(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n, read); refused != "" {
 				return Reply{Refused: refused}
 			}

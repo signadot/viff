@@ -1,0 +1,415 @@
+package delivery
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"go.viff.dev/viff/pkg/runner/runnerd/workspace"
+)
+
+// partsForge is pull request 7 of acme/app at a fake GitHub for change 2's parts. It answers only
+// what the live API was seen to give, in no order the code may rest on: listings paged by
+// per_page and page, in the order the test gave them (not by id, nor by name); a branch's tip at
+// git/ref/heads/<branch>; and GraphQL at /graphql, which answers 200 with `errors` where it
+// fails, as GitHub's does. Every request's path is kept.
+type partsForge struct {
+	t              *testing.T
+	pr             map[string]any
+	tips           map[string]string
+	files, commits []map[string]any
+	runs, statuses []map[string]any
+	graphql        func(query string, vars map[string]any) string
+	mu             sync.Mutex
+	asked          []string
+	*httptest.Server
+}
+
+func newPartsForge(t *testing.T, pr map[string]any) *partsForge {
+	f := &partsForge{t: t, pr: pr, tips: map[string]string{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
+}
+
+// page is the page of items a listing request asks for, by per_page and page.
+func page(r *http.Request, items []map[string]any) []map[string]any {
+	per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+	pg, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	out := []map[string]any{}
+	for i := (pg - 1) * per; per > 0 && pg > 0 && i < min(pg*per, len(items)); i++ {
+		out = append(out, items[i])
+	}
+	return out
+}
+
+func (f *partsForge) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.asked = append(f.asked, r.URL.Path)
+	f.mu.Unlock()
+	var out any
+	sha, _ := f.pr["head"].(map[string]any)["sha"].(string)
+	checks := "/repos/acme/app/commits/" + sha
+	switch p := r.URL.Path; {
+	case p == "/graphql" && r.Method == http.MethodPost:
+		var in struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if f.graphql == nil {
+			_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"not served here"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(f.graphql(in.Query, in.Variables)))
+		return
+	case p == "/repos/acme/app/pulls/7":
+		out = f.pr
+	case strings.HasPrefix(p, "/repos/acme/app/git/ref/heads/"):
+		tip, ok := f.tips[strings.TrimPrefix(p, "/repos/acme/app/git/ref/heads/")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		out = map[string]any{"ref": strings.TrimPrefix(p, "/repos/acme/app/git/"), "object": map[string]any{"type": "commit", "sha": tip}}
+	case p == "/repos/acme/app/pulls/7/files":
+		out = page(r, f.files)
+	case p == "/repos/acme/app/pulls/7/commits":
+		out = page(r, f.commits)
+	case p == "/repos/acme/app/pulls/7/reviews", p == "/repos/acme/app/issues/7/comments", p == "/repos/acme/app/pulls/7/comments":
+		out = []any{}
+	case sha != "" && p == checks+"/check-runs":
+		out = map[string]any{"total_count": len(f.runs), "check_runs": page(r, f.runs)}
+	case sha != "" && p == checks+"/status":
+		out = map[string]any{"state": "pending", "sha": sha, "total_count": len(f.statuses), "statuses": page(r, f.statuses)}
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+		return
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// read is ReadGitHubPR of pull request 7 at the forge.
+func (f *partsForge) read(a readArgs) (string, string, error) {
+	if a.budget == 0 {
+		a.budget = 32 << 10
+	}
+	return ReadGitHubPR(context.Background(), f.Client(), "tok", f.URL, "acme", "app", 7, a)
+}
+
+// sha is a full commit id made of one hex digit.
+func sha(c byte) string { return strings.Repeat(string(c), 40) }
+
+// pull is a pull request's payload: base main, head f from acme/app, at head.
+func pull(head string) map[string]any {
+	return map[string]any{"number": 7, "title": "parts", "state": "open", "html_url": "https://github.com/acme/app/pull/7",
+		"user": map[string]any{"login": "ana"}, "created_at": "c", "updated_at": "u",
+		"base":          map[string]any{"ref": "main", "sha": sha('b'), "repo": map[string]any{"full_name": "acme/app", "default_branch": "main"}},
+		"head":          map[string]any{"ref": "f", "sha": head, "repo": map[string]any{"full_name": "acme/app"}},
+		"changed_files": 3, "additions": 10, "deletions": 2, "commits": 2}
+}
+
+// recordedAs is a checkout whose record is rec, by branch, and whose mirror holds have.
+func recordedAs(rec map[string]string, have []string, shell, fetch bool) *prCheckout {
+	return &prCheckout{
+		recorded: func(b string) (string, bool) { id, ok := rec[b]; return id, ok },
+		has:      func(_ context.Context, id string) (bool, error) { return slices.Contains(have, id), nil },
+		shell:    shell, fetch: fetch,
+	}
+}
+
+// A HEAD IN ANOTHER REPOSITORY IS NEVER DIFFED, whatever its branch is called: a fork's `main`
+// while the checkout has a mirror/main, and a head whose repository is gone. The overview and
+// part: files say why and print no command; part: diff is refused saying why, naming no
+// git-fetch, which cannot bring it; part: files still lists the files.
+func TestAForkHasNoDiffAndNoCommand(t *testing.T) {
+	for _, headRepo := range []any{map[string]any{"full_name": "someone/app"}, nil} {
+		pr := pull(sha('9'))
+		pr["head"] = map[string]any{"ref": "main", "label": "someone:main", "sha": sha('9'), "repo": headRepo}
+		f := newPartsForge(t, pr)
+		f.tips["main"] = sha('b')
+		f.files = []map[string]any{{"filename": "a.go", "status": "modified", "additions": 1, "deletions": 1}}
+		c := recordedAs(map[string]string{"main": sha('b')}, []string{sha('b'), sha('9')}, true, true)
+		c.diff = func(context.Context, string, string, string, int, int, int) (workspace.MirrorDiff, error) {
+			t.Error("a fork's head was diffed")
+			return workspace.MirrorDiff{}, nil
+		}
+		where := "the fork someone/app"
+		if headRepo == nil {
+			where = "a repository that is gone"
+		}
+		out, refused, err := f.read(readArgs{checkout: c})
+		if err != nil || refused != "" || !strings.Contains(out, "\nthe head is in "+where+", not in this repository: its commits are not in this checkout") ||
+			strings.Contains(out, "git diff ") || !strings.Contains(out, "the diff: none here") {
+			t.Errorf("%s: the overview: %v %q\n%s", where, err, refused, out)
+		}
+		out, refused, err = f.read(readArgs{part: "files", checkout: c})
+		if err != nil || refused != "" || !strings.Contains(out, "\nthe head is in "+where) || strings.Contains(out, "git diff ") ||
+			!strings.Contains(out, "\nmodified a.go +1 -1") {
+			t.Errorf("%s: part: files: %v %q\n%s", where, err, refused, out)
+		}
+		_, refused, err = f.read(readArgs{part: "diff", checkout: c})
+		if err != nil || !strings.HasPrefix(refused, "pull request #7's head is in "+where+", not in this repository") || strings.Contains(refused, "git-fetch") {
+			t.Errorf("%s: part: diff: %v %q", where, err, refused)
+		}
+	}
+}
+
+// gitRun runs git in dir for a test, with the test's own identity and no configuration but the
+// repository's, and returns what it printed.
+func gitRun(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
+		if v, ok := os.LookupEnv(k); ok {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		stderr := ""
+		if x, ok := err.(*exec.ExitError); ok {
+			stderr = string(x.Stderr)
+		}
+		t.Fatalf("git %v: %v: %s", args, err, stderr)
+	}
+	return string(out)
+}
+
+// prMirror is a runner's mirrors holding, as the mirror of remote, a base commit and a head that
+// changes a.txt (many lines) and b.txt, built with git; it returns them and the two commits.
+func prMirror(t *testing.T, remote string) (*workspace.Mirrors, string, string) {
+	m := workspace.NewMirrors(t.TempDir(), workspace.TokenAuth(""))
+	dir := m.Dir(remote)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "init", "-q", "--bare")
+	work := t.TempDir()
+	gitRun(t, work, "init", "-q")
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var lines strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&lines, "line %d of a\n", i)
+	}
+	write("a.txt", lines.String())
+	write("b.txt", "b\n")
+	write("c.txt", "c\n")
+	gitRun(t, work, "add", "-A")
+	gitRun(t, work, "commit", "-q", "-m", "base")
+	base := strings.TrimSpace(gitRun(t, work, "rev-parse", "HEAD"))
+	write("a.txt", strings.ReplaceAll(lines.String(), "of a", "of à, changed"))
+	write("b.txt", "b\nmore\n")
+	gitRun(t, work, "add", "-A")
+	gitRun(t, work, "commit", "-q", "-m", "head")
+	head := strings.TrimSpace(gitRun(t, work, "rev-parse", "HEAD"))
+	gitRun(t, work, "push", "-q", dir, base+":refs/heads/main", head+":refs/heads/f")
+	return m, base, head
+}
+
+// diffBody is the diff a part: diff result holds, as git wrote it: what follows its first line
+// that says which bytes it is, with the read's indent taken off.
+func diffBody(out string) (string, string) {
+	i := strings.Index(out, "\nthe diff, git diff ")
+	if i < 0 {
+		return "", ""
+	}
+	lead, body, _ := strings.Cut(out[i+1:], "\n"+diffIndent)
+	return lead, strings.ReplaceAll(body, "\n"+diffIndent, "\n")
+}
+
+// PART: DIFF READS THE RECORDED COMMITS ON THE RUNNER'S MIRROR: the checkout's mirror/main and
+// mirror/f as the runner recorded them, diffed even where the pull request has moved on (it is
+// at H3 on GitHub), under the notice that says so and names git-fetch (decided). Its body is
+// git's diff of the two commits; `path` gives one file's; a small budget pages it by `offset`,
+// and the pages together are the whole; an offset past its end is refused naming its size; a path
+// with no change says so. With no recorded head, or one gone from the mirror, there is nothing to
+// diff: refused, naming git-fetch, with no git error text.
+func TestPartDiffReadsTheRecordedCommitsOnTheMirror(t *testing.T) {
+	remote := "https://github.com/acme/app.git"
+	m, base, head := prMirror(t, remote)
+	moved := sha('3')
+	f := newPartsForge(t, pull(moved))
+	f.tips["main"] = base
+	tree := map[string]string{"main": base, "f": head}
+	c := &prCheckout{recorded: func(b string) (string, bool) { id, ok := tree[b]; return id, ok }, shell: true, fetch: true}
+	c.has = func(ctx context.Context, id string) (bool, error) { return m.HasCommit(ctx, remote, id) }
+	c.diff = func(ctx context.Context, b, h, path string, from, room, perLine int) (workspace.MirrorDiff, error) {
+		return m.Diff(ctx, remote, b, h, path, from, room, perLine)
+	}
+	whole := gitRun(t, m.Dir(remote), "diff", "--no-textconv", "--no-ext-diff", base+"..."+head)
+
+	out, refused, err := f.read(readArgs{part: "diff", checkout: c, budget: 512 << 10})
+	notice := fmt.Sprintf("the checkout is behind the pull request: mirror/f is at %s, and its head on GitHub is at %s", head, moved)
+	if err != nil || refused != "" || !strings.HasPrefix(out, "#7 parts (open) https://github.com/acme/app/pull/7\n"+notice) || !strings.Contains(out, "A git-fetch brings the checkout up to GitHub") {
+		t.Fatalf("a stale part: diff: %v %q\n%.600s", err, refused, out)
+	}
+	lead, body := diffBody(out)
+	if body != whole || lead != fmt.Sprintf("the diff, git diff %s...%s, bytes 0-%d of %d", base, head, len(whole), len(whole)) {
+		t.Errorf("the diff is not git's: %q, %d bytes of %d", lead, len(body), len(whole))
+	}
+
+	// One file.
+	one := gitRun(t, m.Dir(remote), "diff", "--no-textconv", "--no-ext-diff", base+"..."+head, "--", "b.txt")
+	out, _, err = f.read(readArgs{part: "diff", path: "b.txt", checkout: c})
+	if _, body := diffBody(out); err != nil || body != one {
+		t.Errorf("the diff of b.txt: %v\n%s\nwant:\n%s", err, body, one)
+	}
+	if out, refused, err := f.read(readArgs{part: "diff", path: "c.txt", checkout: c}); err != nil || refused != "" ||
+		!strings.HasSuffix(out, fmt.Sprintf("\nno change to c.txt between %s and %s", base, head)) {
+		t.Errorf("a path with no change: %v %q %q", err, refused, out)
+	}
+
+	// Pages of an 8 KiB budget, by the offset each names.
+	var got strings.Builder
+	from, pages := 0, 0
+	next := regexp.MustCompile(`; the rest with offset: (\d+)$`)
+	for ; pages < 100; pages++ {
+		out, refused, err := f.read(readArgs{part: "diff", offset: from, checkout: c, budget: 8 << 10})
+		if err != nil || refused != "" || len(out) > 8<<10 {
+			t.Fatalf("from %d: %v %q, %d bytes", from, err, refused, len(out))
+		}
+		lead, body := diffBody(out)
+		got.WriteString(body)
+		m := next.FindStringSubmatch(lead)
+		if m == nil {
+			break
+		}
+		from, _ = strconv.Atoi(m[1])
+	}
+	if got.String() != whole || pages < 1 {
+		t.Errorf("%d pages are not the diff: %d bytes of %d", pages+1, got.Len(), len(whole))
+	}
+	if _, refused, _ := f.read(readArgs{part: "diff", offset: len(whole) + 5, checkout: c}); refused != fmt.Sprintf("offset %d is past the end of the diff, which is %d bytes", len(whole)+5, len(whole)) {
+		t.Errorf("an offset past the end: %q", refused)
+	}
+
+	// Nothing to diff: no mirror/f recorded, or a recorded head gone from the mirror.
+	delete(tree, "f")
+	if _, refused, err := f.read(readArgs{part: "diff", checkout: c}); err != nil || !strings.HasPrefix(refused, "there is nothing here to diff: the runner gave this checkout no mirror/f") ||
+		!strings.Contains(refused, "git-fetch") {
+		t.Errorf("no recorded head: %v %q", err, refused)
+	}
+	gone := sha('7')
+	tree["f"] = gone
+	if _, refused, err := f.read(readArgs{part: "diff", checkout: c}); err != nil || !strings.Contains(refused, "mirror/f's commit "+gone+" is no longer in the runner's mirror") ||
+		!strings.Contains(refused, "git-fetch") || strings.Contains(refused, "fatal") {
+		t.Errorf("a recorded head gone from the mirror: %v %q", err, refused)
+	}
+}
+
+// PART: FILES LISTS EVERY FILE UNDER THE RULE: 250 files, listed in no order of their names, one
+// renamed, walked on by `after` and back by `before`, each once; with the checkout's notice and
+// the command. Past GitHub's 3000, the rest are counted, and part: diff, which holds them, named.
+func TestPartFilesListsEveryFileUnderTheRule(t *testing.T) {
+	pr := pull(sha('a'))
+	pr["changed_files"] = 250
+	f := newPartsForge(t, pr)
+	f.tips["main"] = sha('b')
+	var want []string
+	for i := range 250 {
+		// Names out of any order: a shuffle by a step prime to 250.
+		k := (i * 97) % 250
+		name := fmt.Sprintf("dir %d/f%03d.go", k%7, k)
+		file := map[string]any{"filename": name, "status": "modified", "additions": k, "deletions": 1}
+		if i == 40 {
+			file["status"], file["previous_filename"] = "renamed", "old/name.go"
+		}
+		f.files = append(f.files, file)
+		want = append(want, name)
+	}
+	c := recordedAs(map[string]string{"main": sha('b'), "f": sha('a')}, []string{sha('a'), sha('b')}, true, true)
+	read := func(a readArgs) string {
+		t.Helper()
+		a.part, a.checkout, a.budget = "files", c, 8<<10
+		out, refused, err := f.read(a)
+		if err != nil || refused != "" || len(out) > 8<<10 {
+			t.Fatalf("%+v: %v %q, %d bytes", a, err, refused, len(out))
+		}
+		return out
+	}
+	line := regexp.MustCompile(`(?m)^(?:modified|renamed) (?:old/name\.go -> )?(.+) \+\d+ -\d+$`)
+	paths := func(out string) []string {
+		var got []string
+		for _, m := range line.FindAllStringSubmatch(out, -1) {
+			got = append(got, m[1])
+		}
+		return got
+	}
+	out := read(readArgs{})
+	for _, want := range []string{
+		"\nthe checkout has the pull request's commits: mirror/main at " + sha('b') + ", as on GitHub; mirror/f at " + sha('a') + ", as on GitHub",
+		"\nto diff them in the checkout: git diff " + sha('b') + "..." + sha('a'),
+		"\nrenamed old/name.go -> " + want[40] + " +",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("part: files lacks %q:\n%.800s", want, out)
+		}
+	}
+	var forward []string
+	const on = "read on with part: files, after: "
+	for range 100 {
+		forward = append(forward, paths(out)...)
+		i := strings.Index(out, on)
+		if i < 0 {
+			if !strings.Contains(out, "that is the last of them") {
+				t.Fatalf("the walk on ends with no way on: %.300s", out)
+			}
+			break
+		}
+		after, _, _ := strings.Cut(out[i+len(on):], "\n")
+		out = read(readArgs{after: after})
+	}
+	if strings.Join(forward, "|") != strings.Join(want, "|") {
+		t.Errorf("the walk on read %d files, want each of 250 once in the listing's order", len(forward))
+	}
+	// Back from the last, by the before each page names.
+	var back []string
+	before := want[249]
+	back = append(back, before)
+	for range 100 {
+		out = read(readArgs{before: before})
+		back = append(paths(out), back...)
+		i := strings.Index(out, "read back with part: files, before: ")
+		if i < 0 {
+			if !strings.Contains(out, "that is the first of them") {
+				t.Fatalf("the walk back ends with no way on: %.300s", out)
+			}
+			break
+		}
+		before, _, _ = strings.Cut(out[i+len("read back with part: files, before: "):], "\n")
+	}
+	if strings.Join(back, "|") != strings.Join(want, "|") {
+		t.Errorf("the walk back read %d files, want each of 250 once in the listing's order", len(back))
+	}
+
+	// Past GitHub's 3000.
+	big := pull(sha('a'))
+	big["changed_files"] = 3005
+	g := newPartsForge(t, big)
+	for i := range 3000 {
+		g.files = append(g.files, map[string]any{"filename": fmt.Sprintf("g%04d", 2999-i), "status": "added", "additions": 1})
+	}
+	out, refused, err := g.read(readArgs{part: "files", after: "g0001", checkout: c})
+	if err != nil || refused != "" || !strings.HasSuffix(out, "that is the last of them; GitHub lists 3000 of the 3005 files changed, and 5 more are not listed: part: diff holds every file") {
+		t.Errorf("past 3000: %v %q\n%.300s", err, refused, out[max(0, len(out)-300):])
+	}
+}

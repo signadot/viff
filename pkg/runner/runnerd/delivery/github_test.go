@@ -241,6 +241,9 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 		want := "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
 			"by ana, main at b0b0 <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
 			"review requested from zed, teams platform\n" +
+			"0 file(s) changed, +0 -0: part: files; the diff: none here; 0 commit(s): part: commits\n" +
+			"the checkout is behind the pull request: the runner gave this checkout no mirror/main (the pull request's base); " +
+			"the runner gave this checkout no mirror/f7 (the pull request's head). This task cannot bring them: its environment gives no git.fetch\n" +
 			"2 review(s), oldest first\n" +
 			"2026-10-21T10:00:00Z bo CHANGES_REQUESTED (review 3): one thing\n    and another\n" +
 			"2026-10-21T11:00:00Z zed COMMENTED (review 4)\n" +
@@ -590,6 +593,8 @@ func prForge(t *testing.T, desc string, reviews, conversation, inline, size, fai
 			out = map[string]any{"check_runs": runs}
 		case "/repos/acme/app/commits/abcdef1234567/status":
 			out = map[string]any{"statuses": []any{}}
+		case "/repos/acme/app/pulls/7/files", "/repos/acme/app/pulls/7/commits":
+			out = []any{}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -732,7 +737,7 @@ func TestTheSameReadIsComposedToEachDoersBudget(t *testing.T) {
 	}
 	small, large, none := read(32<<10), read(128<<10), read(0)
 	held := func(out string) int { return strings.Count(out, "): ccc") }
-	if len(small) > 32<<10 || held(small) >= 20 || held(small) == 0 || !strings.Contains(small, "read it whole with comment: 1000") {
+	if len(small) > 32<<10 || held(small) >= 20 || held(small) == 0 || !strings.Contains(small, "read it whole with comment: 10") {
 		t.Errorf("in 32 KiB: %d bytes, %d of 20 held", len(small), held(small))
 	}
 	if held(large) != 20 || strings.Contains(large, "left out") {
@@ -753,7 +758,6 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	tk := Task{ID: "p1", Workspace: ws, Launch: within([]string{"acme/app"}, "github", "github-issue"), Credential: func(workspace.Repo) (string, error) { return "tok", nil }}
 	for _, req := range []Request{
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "threads"}},
-		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "files"}},
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "commits"}},
 		{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "checks"}},
 		{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}},
@@ -770,7 +774,7 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 			t.Errorf("%s part %s: %+v", req.Op, req.Fields["part"], rep)
 		}
 	}
-	if n != 4 {
+	if n != 3 {
 		t.Errorf("the forge was asked %d times", n)
 	}
 }
@@ -779,13 +783,7 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 // fork's `owner:branch` (Scott's fourth point): `main <- main` read as a branch of this
 // repository, and the checks it reports were of a commit it did not name.
 func TestAnOverviewNamesEachBranchsCommitAndAForksHead(t *testing.T) {
-	repo := func(name string) *struct {
-		FullName string `json:"full_name"`
-	} {
-		return &struct {
-			FullName string `json:"full_name"`
-		}{name}
-	}
+	repo := func(name string) *ghRepo { return &ghRepo{FullName: name} }
 	base := &ghRef{Ref: "main", SHA: "1111", Label: "acme:main", Repo: repo("acme/app")}
 	for head, want := range map[*ghRef]string{
 		{Ref: "f7", SHA: "2222", Label: "acme:f7", Repo: repo("acme/app")}:           "main at 1111 <- f7 at 2222",

@@ -385,7 +385,7 @@ func TestBeforeReadsTheItemsJustOlder(t *testing.T) {
 	if out := read(readArgs{part: "comments", before: "10000"}, gone, i); !strings.Contains(out, "just before comment 10000: none, that is the first of them") {
 		t.Errorf("before the first: %.300s", out)
 	}
-	if out := read(readArgs{part: "comments", before: "10006"}, gone, i); (!strings.Contains(out, "3 here, comment 10000 to comment 10004\n") || !strings.HasSuffix(out, "(comment 10004): xxxxxxxxxx\nthat is the first of them")) {
+	if out := read(readArgs{part: "comments", before: "10006"}, gone, i); !strings.Contains(out, "3 here, comment 10000 to comment 10004\n") || !strings.HasSuffix(out, "(comment 10004): xxxxxxxxxx\nthat is the first of them") {
 		t.Errorf("back to the first: %.300s", out)
 	}
 
