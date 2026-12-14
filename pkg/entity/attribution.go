@@ -2531,18 +2531,32 @@ func (a *attributed) recordAt(key string, fresh bool) (*permsRecord, error) {
 // since any of them may have read it — so the next check reads the mirror as it now stands.
 // With the mirror loaded, a missing key would read as absent, so the record is read back now
 // rather than dropped: what this process just wrote is what it checks against next.
+//
+// AND IT STANDS UNTIL IT IS READ BACK. Dropped first and read back after, the record was absent
+// from a loaded view for as long as the read took, and a check made then went past the node to
+// whatever stands above it: a question's record, relinked under its rule a moment after it was
+// posed, read as no record, and a stranger's ballot was taken on the docket's row, which admits
+// every person. The record as it stood is at worst what it was before this write, where absent
+// is a record that says nothing.
 func (a *attributed) invalidate(key string) {
 	a.attr.mu.Lock()
-	delete(a.attr.records, key)
+	loaded := a.attr.loaded
+	if !loaded {
+		delete(a.attr.records, key)
+	}
 	a.attr.dropTaken()
 	a.attr.owners = nil
 	if ref, err := ParseAddr(key); err == nil {
 		delete(a.attr.decided, ref)
 	}
-	loaded := a.attr.loaded
 	a.attr.mu.Unlock()
 	if loaded {
 		_, _ = a.recordAt(key, true)
+		// What was resolved while the read was out was resolved from the record before.
+		a.attr.mu.Lock()
+		a.attr.dropTaken()
+		a.attr.owners = nil
+		a.attr.mu.Unlock()
 	}
 }
 
