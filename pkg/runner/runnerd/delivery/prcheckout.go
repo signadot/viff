@@ -154,7 +154,11 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 		}
 	}
 	var stale, said []string
-	fetchable := false
+	// fetchable is whether a git-fetch brings any side up to GitHub; stuck, whether a side the
+	// checkout does not have as on GitHub is one no fetch is known to bring (gone, at another
+	// commit, or not read), so a fetch brings only the sides fetches names.
+	fetchable, stuck := false, false
+	var fetches []string
 	for _, s := range sides {
 		mirror := "mirror/" + s.branch
 		gone := ""
@@ -186,6 +190,9 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 		}
 		if !s.merged && !s.gone && s.elsewhere == "" && (!s.has || s.unread == "" && s.recorded != s.github) {
 			fetchable = true
+			fetches = append(fetches, s.what)
+		} else if !s.merged && !(s.has && s.unread == "" && s.recorded == s.github) {
+			stuck = true
 		}
 	}
 	v := checkoutView{}
@@ -202,15 +209,19 @@ func (c *prCheckout) view(ctx context.Context, hc *http.Client, token, at string
 	}
 	var bring []string
 	switch {
+	case fetchable && c.fetch && stuck:
+		bring = append(bring, "A git-fetch brings the "+strings.Join(fetches, " and ")+" up to GitHub; read again after it")
 	case fetchable && c.fetch:
 		bring = append(bring, "A git-fetch brings the checkout up to GitHub; read again after it")
+	case fetchable && stuck:
+		bring = append(bring, "This task cannot bring the "+strings.Join(fetches, " and ")+": its environment gives no git.fetch")
 	case fetchable:
 		bring = append(bring, "This task cannot bring them: its environment gives no git.fetch")
 	}
 	switch {
 	case head.elsewhere != "":
 		bring = append(bring, "So the checkout has no commits that are the pull request's to diff: part: files lists the files it changed, as GitHub has them")
-	case !v.ids && !fetchable:
+	case !v.ids && (!fetchable || stuck):
 		bring = append(bring, "part: files lists the files it changed")
 	}
 	v.notice = "the checkout is behind the pull request: " + strings.Join(append(stale, said...), "; ") + "."

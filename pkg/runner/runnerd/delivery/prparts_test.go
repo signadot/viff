@@ -901,6 +901,55 @@ func TestAClosedPullRequestsBranchAtAnotherCommitHandsOutNoCommits(t *testing.T)
 	}
 }
 
+// A FETCH THAT BRINGS ONLY THE BASE SAYS SO (Scott's fourth review, remainder 2): a closed pull
+// request whose head no fetch brings (its branch gone, or at another commit) while the base is
+// behind too. The fetch brings the base alone, so the notice says the base and not the checkout.
+func TestAFetchThatBringsOnlyTheBaseSaysSo(t *testing.T) {
+	for _, headTip := range []string{"", sha('n')} {
+		pr := pull(sha('h'))
+		pr["state"], pr["merged"] = "closed", false
+		f := newPartsForge(t, pr)
+		f.tips["main"] = sha('m')
+		if headTip != "" {
+			f.tips["f"] = headTip
+		}
+		for _, fetch := range []bool{true, false} {
+			c := recordedAs(map[string]string{"main": sha('1'), "f": sha('2')}, true, fetch)
+			out, refused, err := f.read(readArgs{checkout: c})
+			want := ". A git-fetch brings the base up to GitHub; read again after it"
+			if !fetch {
+				want = ". This task cannot bring the base: its environment gives no git.fetch"
+			}
+			if err != nil || refused != "" || !strings.Contains(out, want) || strings.Contains(out, "brings the checkout up") || strings.Contains(out, "cannot bring them") {
+				t.Errorf("head tip %q, fetch %v: %v %q\n%s", headTip, fetch, err, refused, out)
+			}
+		}
+	}
+
+	// The base gone from GitHub while the runner recorded it, the head behind: a fetch brings the
+	// head alone (the independent review of these fixes, finding 1).
+	f := newPartsForge(t, pull(sha('h'))) // open; no main on GitHub
+	f.tips["f"] = sha('h')
+	c := recordedAs(map[string]string{"main": sha('1'), "f": sha('2')}, true, true)
+	if out, refused, err := f.read(readArgs{checkout: c}); err != nil || refused != "" ||
+		!strings.Contains(out, ". A git-fetch brings the head up to GitHub; read again after it") || strings.Contains(out, "brings the checkout up") {
+		t.Errorf("a base gone from GitHub: %v %q\n%s", err, refused, out)
+	}
+
+	// No base recorded, and the head gone with none recorded: the base is fetched, no commits are
+	// handed out, and part: files is named (finding 2).
+	pr := pull(sha('h'))
+	pr["state"] = "closed"
+	f = newPartsForge(t, pr)
+	f.tips["main"] = sha('m')
+	c = recordedAs(map[string]string{}, true, true)
+	if out, refused, err := f.read(readArgs{checkout: c}); err != nil || refused != "" ||
+		!strings.Contains(out, ". A git-fetch brings the base up to GitHub; read again after it") ||
+		!strings.Contains(out, "part: files lists the files it changed") || strings.Contains(out, "the commits to diff") {
+		t.Errorf("no base recorded, the head gone: %v %q\n%s", err, refused, out)
+	}
+}
+
 // A MERGED PULL REQUEST'S BASE IS ITS OWN BASE COMMIT (review 1, finding 2, decided; Scott's
 // second review, finding 3): once merged with a merge commit, the base branch holds the head, and
 // the diff of the two branches is empty. So the commits handed out, and the command, take the
