@@ -1416,3 +1416,114 @@ func TestARefTheTaskWritesDoesntMakeItsCommitUpstream(t *testing.T) {
 		}
 	}
 }
+
+// advanceBranch puts one more commit on origin's branch, from a scratch clone of from (the branch
+// it starts at where it is new), and returns its sha.
+func advanceBranch(t *testing.T, origin, from, branch, msg string) string {
+	t.Helper()
+	work := t.TempDir()
+	wr, err := git.PlainClone(work, false, &git.CloneOptions{URL: origin, ReferenceName: plumbing.NewBranchReferenceName(from)})
+	if err != nil {
+		t.Fatalf("clone origin: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(work, msg+".txt"), []byte(msg+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt, err := wr.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	sig := &object.Signature{Name: "t", Email: "t@invalid", When: time.Now()}
+	h, err := wt.Commit(msg, &git.CommitOptions{Author: sig, Committer: sig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := config.RefSpec("refs/heads/" + from + ":refs/heads/" + branch)
+	if err := wr.Push(&git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}}); err != nil {
+		t.Fatalf("push to origin: %v", err)
+	}
+	return h.String()
+}
+
+// THE RUNNER RECORDS WHAT IT PUT AT EACH mirror/<branch>, by name, when it opens the workspace
+// and at each fetch, and nothing else moves the record: not a ref the task's shell writes in its
+// checkout (`git update-ref`), and not a push, which moves no mirror/* ref. A read compares the
+// pull request with this record and diffs it, never the refs the task can move.
+func TestARefreshRecordsWhatItPutAtEachMirrorBranch(t *testing.T) {
+	origin := initRepo(t)
+	feature := advanceBranch(t, origin, "main", "feature", "feature")
+	main := commitHash(t, origin, "refs/heads/main")
+	m := NewMirrors(t.TempDir(), TokenAuth(""))
+	repos := []Repo{{Repo: runner.Repo{Repo: "acme/svc", From: "main"}, Remote: origin}}
+	ws, err := m.Open(context.Background(), "p1", repos, t.TempDir(), Author{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := ws.Trees[0]
+	recorded := func(branch, want string) {
+		t.Helper()
+		got, ok := tree.Recorded(branch)
+		if want == "" && ok || want != "" && (!ok || got != want) {
+			t.Errorf("Recorded(%q) = %q, %v; want %q", branch, got, ok, want)
+		}
+	}
+	recorded("main", main)
+	recorded("feature", feature)
+
+	moved := advanceBranch(t, origin, "feature", "feature", "more")
+	mirror, err := m.Ensure(context.Background(), origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tree.Refresh(mirror); err != nil {
+		t.Fatal(err)
+	}
+	recorded("feature", moved)
+	recorded("main", main)
+
+	// The task's shell points its mirror/feature elsewhere: the record is what the runner put there.
+	if err := tree.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.NewRemoteReferenceName("mirror", "feature"), plumbing.NewHash(main))); err != nil {
+		t.Fatal(err)
+	}
+	recorded("feature", moved)
+
+	// A branch made at the forge after the refresh is not recorded until the next one.
+	late := advanceBranch(t, origin, "main", "late", "late")
+	recorded("late", "")
+	if mirror, err = m.Ensure(context.Background(), origin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tree.Refresh(mirror); err != nil {
+		t.Fatal(err)
+	}
+	recorded("late", late)
+
+	// A push to a new branch at the forge records nothing: no mirror/* ref moved.
+	if err := os.WriteFile(filepath.Join(tree.Dir, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deliver(t, ws, &runner.Launch{ID: "p1"}, "work", "pushed"); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	if commitAt(t, origin, "refs/heads/pushed") == "" {
+		t.Fatal("the push did not land")
+	}
+	recorded("pushed", "")
+}
+
+// commitHash is the commit a ref of a repository is at.
+func commitHash(t *testing.T, repoDir, ref string) string {
+	t.Helper()
+	r, err := git.PlainOpen(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := r.Reference(plumbing.ReferenceName(ref), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h.Hash().String()
+}

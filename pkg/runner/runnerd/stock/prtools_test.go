@@ -2,6 +2,12 @@ package stock
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +15,7 @@ import (
 	"github.com/signadot/tony-format/go-tony/ir"
 
 	"go.viff.dev/viff/pkg/runner"
+	"go.viff.dev/viff/pkg/runner/runnerd/delivery"
 	"go.viff.dev/viff/pkg/runner/runnerd/viff"
 	"go.viff.dev/viff/pkg/runner/runnerd/workspace"
 	"go.viff.dev/viff/pkg/systems"
@@ -170,5 +177,130 @@ func TestThePullRequestCommentsAreOfferedAsTheirSteps(t *testing.T) {
 		if err != nil || !refused || !strings.Contains(out, "needs a body") {
 			t.Errorf("%s with no body: %q %v %v", tl.Name, out, refused, err)
 		}
+	}
+}
+
+// THE READ TOOLS OFFER THE NEW ARGUMENTS, and none of them is a field of the step: github-read-pr
+// takes the parts threads, files, commits and checks, `before` and `commit`, and neither the part
+// diff nor `path` (the runner never diffs); the issue reads take `before` and no `commit`. The
+// step derived with them is the one derived without. What the tool is given reaches the runner's
+// read: through the task's channel to a runner reading a fake GitHub, `before` and `commit` read
+// what they name, and the part diff is refused as a later change's.
+func TestTheReadToolsOfferTheNewArguments(t *testing.T) {
+	ws := &workspace.Workspace{Branch: "viff/auto/t1",
+		Trees: []*workspace.Tree{{Repo: workspace.Repo{Repo: runner.Repo{Repo: "acme/app", From: "main"}, Remote: "https://github.com/acme/app.git"}}}}
+	names := []string{"app"}
+	pr := readPRToolFor(nil, ws, names)
+	enum, _ := pr.Params["part"].(map[string]any)["enum"].([]string)
+	for _, p := range []string{"threads", "files", "commits", "checks"} {
+		if !slices.Contains(enum, p) {
+			t.Errorf("github-read-pr's parts %v lack %s", enum, p)
+		}
+	}
+	if slices.Contains(enum, "diff") {
+		t.Errorf("github-read-pr's parts %v offer diff", enum)
+	}
+	if _, ok := pr.Params["path"]; ok {
+		t.Errorf("github-read-pr takes path")
+	}
+	for _, name := range []string{"before", "commit"} {
+		if _, ok := pr.Params[name]; !ok {
+			t.Errorf("github-read-pr takes no %s", name)
+		}
+		if !strings.Contains(pr.Description, "`"+name+"`") {
+			t.Errorf("github-read-pr's description does not say what %s is", name)
+		}
+	}
+	issue := githubIssueVerb(nil, ws, names, githubIssueReadTool, delivery.OpGitHubIssueRead, task.StepGitHubIssueRead)
+	lin := linearIssueVerb(nil, linearIssueReadTool, delivery.OpLinearIssueRead, task.StepLinearIssueRead)
+	for _, tool := range []viff.Tool{issue, lin} {
+		if _, ok := tool.Params["before"]; !ok {
+			t.Errorf("%s takes no before", tool.Name)
+		}
+		for _, name := range []string{"path", "commit"} {
+			if _, ok := tool.Params[name]; ok {
+				t.Errorf("%s takes %s", tool.Name, name)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		tool       viff.Tool
+		base, with map[string]any
+	}{
+		{pr, map[string]any{"pr": 7}, map[string]any{"commit": "abc1234", "offset": 4000.0}},
+		{pr, map[string]any{"pr": 7}, map[string]any{"commit": "abc1234"}},
+		{pr, map[string]any{"pr": 7}, map[string]any{"part": "threads", "before": "PRRT_kw1"}},
+		{issue, map[string]any{"issue": 7}, map[string]any{"part": "comments", "before": 3040.0}},
+		{lin, map[string]any{"issue": "ENG-7"}, map[string]any{"part": "comments", "before": "5f1c-2a"}},
+	} {
+		without, ok := tc.tool.Fields(tc.base)
+		in := maps.Clone(tc.base)
+		maps.Copy(in, tc.with)
+		if with, ok2 := tc.tool.Fields(in); !ok || !ok2 || !maps.Equal(with, without) {
+			t.Errorf("%s with %v: the step's fields %v, want %v", tc.tool.Name, tc.with, with, without)
+		}
+	}
+
+	// Through the channel to a runner.
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var out any
+		switch r.URL.Path {
+		case "/repos/acme/app/pulls/7":
+			out = map[string]any{"number": 7, "title": "t", "state": "open", "comments": 3, "commits": 1,
+				"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "acme/app"}}, "head": map[string]any{"ref": "f", "sha": strings.Repeat("a", 40), "repo": map[string]any{"full_name": "acme/app"}}}
+		case "/repos/acme/app/issues/7/comments":
+			out = []map[string]any{{"id": 800, "created_at": "t", "body": "first"}, {"id": 801, "created_at": "t", "body": "second"}, {"id": 802, "created_at": "t", "body": "third"}}
+			if r.URL.Query().Get("page") != "1" {
+				out = []any{}
+			}
+		case "/repos/acme/app/pulls/7/commits":
+			out = []map[string]any{{"sha": "abc1234" + strings.Repeat("0", 33), "commit": map[string]any{"message": "the message", "author": map[string]any{"name": "Ana", "date": "d"}}}}
+			if r.URL.Query().Get("page") != "1" {
+				out = []any{}
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer forge.Close()
+	l := &runner.Launch{ID: "t1", Prompt: "p", Environment: systems.Environment{Systems: systems.Systems{"github": {{
+		Attributes: map[string]string{"repo": "github.com/acme/app"}, Verbs: everyVerb("github")}}}},
+		Autonomy: task.Autonomy{{Then: task.Then{Mode: task.ThenAllow}}}}
+	s := &delivery.Server{Log: io.Discard, Ceilings: map[string]systems.Ceiling{"github": systems.Open()}, Services: delivery.Services{GitHubAPI: forge.URL}}
+	near, far, err := delivery.SocketPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		s.Serve(delivery.Task{ID: l.ID, Launch: l, Workspace: ws, Credential: func(workspace.Repo) (string, error) { return "tok", nil }}, near)
+	}()
+	conn, err := net.FileConn(far)
+	far.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := delivery.NewClient(conn)
+	defer func() { cl.Close(); <-served }()
+	read := readPRToolFor(cl, ws, names)
+	do := func(in map[string]any) string {
+		in["repo"], in["pr"] = "app", 7.0
+		out, _, err := read.Do(t.Context(), task.ToolUse{Name: read.Name, Input: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := do(map[string]any{"part": "comments", "before": "802"}); !strings.Contains(out, "just before comment 802: 2 here, comment 800 to comment 801") {
+		t.Errorf("before: %q", out)
+	}
+	if out := do(map[string]any{"commit": "abc1234"}); !strings.Contains(out, "commit abc1234"+strings.Repeat("0", 33)+" by Ana, d, its message as its author wrote it:\n    the message") {
+		t.Errorf("commit: %q", out)
+	}
+	if out := do(map[string]any{"part": "diff"}); !strings.Contains(out, "a later change gives the diff on the task's own checkout") {
+		t.Errorf("part diff: %q", out)
 	}
 }

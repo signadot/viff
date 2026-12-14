@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -702,4 +703,80 @@ func TestATaskReadsAndUpdatesLinearIssuesThroughTheRunner(t *testing.T) {
 			t.Errorf("a read the row does not name: %+v", rep)
 		}
 	})
+}
+
+// `before` IS READ ON ALL THREE READS, through the runner as a task asks it (the ops table, the
+// misread check, the step): a GitHub issue's comments, a pull request's conversation and a Linear
+// issue's comments, each the items just older than the one named, oldest first. Linear's comments
+// that share a second keep Linear's listing order (ENG-1389), and an id not among them is
+// refused naming the call that starts again. The issue's overview names `before`.
+func TestABeforeIsReadOnAllThreeReads(t *testing.T) {
+	comments := func(r *http.Request, first int) []map[string]any {
+		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		out := []map[string]any{}
+		for i := (page - 1) * per; per > 0 && page > 0 && i < min(page*per, 120); i++ {
+			out = append(out, map[string]any{"id": first + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": strings.Repeat("c", 400)})
+		}
+		return out
+	}
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var out any
+		switch r.URL.Path {
+		case "/repos/acme/app/issues/5":
+			out = map[string]any{"number": 5, "title": "an issue", "state": "open", "comments": 120, "repository_url": "https://api.github.com/repos/acme/app"}
+		case "/repos/acme/app/issues/5/comments":
+			out = comments(r, 5000)
+		case "/repos/acme/app/pulls/7":
+			out = map[string]any{"number": 7, "title": "a pr", "state": "open", "comments": 120, "head": map[string]any{"ref": "f"}, "base": map[string]any{"ref": "main"}}
+		case "/repos/acme/app/issues/7/comments":
+			out = comments(r, 7000)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer forge.Close()
+	linearAPI := tiedIssue(t, 4, "b")
+	s := &Server{Log: io.Discard, Services: Services{GitHubAPI: forge.URL, LinearAuth: Holds("lin_api_x"), LinearAPI: linearAPI.URL},
+		Ceilings: performs("github", "github-issue", "linear-issue")}
+	tk := Task{ID: "b1", Workspace: githubTree("acme/app", "https://github.com/acme/app.git"), Launch: within([]string{"acme/app"}, "github", "github-issue", "linear-issue"),
+		Credential: func(workspace.Repo) (string, error) { return "tok", nil }, ResultBudget: 32 << 10, hints: newReadHints()}
+	ask := func(req Request) Reply { return s.answer(tk, frame(t, req)) }
+
+	rep := ask(Request{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "5", "part": "comments", "before": "5100", "limit": "3"}})
+	if !rep.OK || !strings.Contains(rep.Out, "120 comment(s) on the issue, oldest first, just before comment 5100: 3 here, comment 5097 to comment 5099\n97 older before comment 5097: read back with part: comments, before: 5097") {
+		t.Errorf("github-issue.read before 5100: %+v", rep)
+	}
+	rep = ask(Request{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "5"}})
+	if !rep.OK || !strings.Contains(rep.Out, "or back from the oldest here with part: comments, before: 50") {
+		t.Errorf("the issue's overview names no before: %+v", rep)
+	}
+	rep = ask(Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "comments", "before": "7002"}})
+	if !rep.OK || !strings.Contains(rep.Out, "120 comment(s) on the conversation, oldest first, just before comment 7002: 2 here, comment 7000 to comment 7001") ||
+		!strings.HasSuffix(rep.Out, "\nthat is the first of them") {
+		t.Errorf("github-read-pr part comments before 7002: %+v", rep)
+	}
+
+	// Linear, the ties kept in Linear's order: the items before the one named in the read's order,
+	// which is the reverse of Linear's listing.
+	var order []string
+	for k := len(eng1389) - 1; k >= 0; k-- {
+		order = append(order, eng1389[k][1])
+	}
+	at := len(order) / 2
+	rep = ask(Request{Op: OpLinearIssueRead, Fields: map[string]string{"issue": "ENG-1389", "part": "comments", "before": order[at], "limit": "4"}})
+	held := regexp.MustCompile(`\(comment ([0-9a-f]+)\): b`).FindAllStringSubmatch(rep.Out, -1)
+	var got []string
+	for _, m := range held {
+		got = append(got, m[1])
+	}
+	if !rep.OK || strings.Join(got, " ") != strings.Join(order[at-4:at], " ") ||
+		!strings.Contains(rep.Out, fmt.Sprintf("just before comment %s: 4 here, comment %s to comment %s", order[at], order[at-4], order[at-1])) {
+		t.Errorf("linear-issue.read before %s: got %v, want %v\n%+v", order[at], got, order[at-4:at], rep)
+	}
+	if rep := ask(Request{Op: OpLinearIssueRead, Fields: map[string]string{"issue": "ENG-1389", "part": "comments", "before": "nope"}}); rep.Refused != "no comment nope among the comments of ENG-1389; read them from the first with part: comments" {
+		t.Errorf("a Linear before not among them: %+v", rep)
+	}
 }

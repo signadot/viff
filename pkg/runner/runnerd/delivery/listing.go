@@ -71,6 +71,11 @@ type listing[T any] struct {
 	of     func(T) item
 	hints  *readHints
 	pages  map[int][]item
+	// per is how many items a page of it holds, readPage unless the listing says otherwise.
+	per int
+	// matches is whether an item's id is the one a read named, where that is not their being
+	// equal: a commit named by the first digits of its id.
+	matches func(id, named string) bool
 	// byID is whether the listing's ids rise in the order it lists them, so a place in it is
 	// found by comparing ids: true of comments, false of reviews.
 	byID bool
@@ -83,7 +88,7 @@ type listing[T any] struct {
 // newListing is the listing at target. byID says its ids rise in the order it lists them: GitHub's
 // issue comments and comments on a diff, and not a pull request's reviews.
 func newListing[T any](ctx context.Context, hc *http.Client, token, target string, of func(T) item, hints *readHints, byID bool) *listing[T] {
-	return &listing[T]{ctx: ctx, hc: hc, token: token, target: target, of: of, hints: hints, pages: map[int][]item{}, byID: byID}
+	return &listing[T]{ctx: ctx, hc: hc, token: token, target: target, of: of, hints: hints, pages: map[int][]item{}, byID: byID, per: readPage}
 }
 
 // page is page p of the listing, from 1.
@@ -91,7 +96,7 @@ func (l *listing[T]) page(p int) ([]item, error) {
 	if items, ok := l.pages[p]; ok {
 		return items, nil
 	}
-	batch, err := listingPage[T](l.ctx, l.hc, l.token, l.target, p)
+	batch, err := listingPage[T](l.ctx, l.hc, l.token, l.target, p, l.per)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +108,7 @@ func (l *listing[T]) page(p int) ([]item, error) {
 	}
 	l.pages[p] = items
 	l.checkOrder(p)
-	if len(items) < readPage {
+	if len(items) < l.per {
 		l.hints.put(l.target+"\x00end", strconv.Itoa(p))
 	}
 	return items, nil
@@ -188,7 +193,7 @@ func (l *listing[T]) first(at func(p int) (bool, error), start int) (int, error)
 func (l *listing[T]) end() (int, error) {
 	return l.first(func(p int) (bool, error) {
 		items, err := l.page(p)
-		return len(items) < readPage, err
+		return len(items) < l.per, err
 	}, l.hint("end"))
 }
 
@@ -198,7 +203,7 @@ func (l *listing[T]) count() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return (e-1)*readPage + len(l.pages[e]), nil
+	return (e-1)*l.per + len(l.pages[e]), nil
 }
 
 func idOf(it item) int64 {
@@ -246,7 +251,7 @@ func (l *listing[T]) byIDs(after string) (p, i int, found bool, err error) {
 func (l *listing[T]) byPlace(after string) (p, i int, found bool, err error) {
 	on := func(p int) (int, bool) {
 		for k, it := range l.pages[p] {
-			if it.id == after {
+			if it.id == after || l.matches != nil && l.matches(it.id, after) {
 				return k + 1, true
 			}
 		}
@@ -279,7 +284,7 @@ func (l *listing[T]) byPlace(after string) (p, i int, found bool, err error) {
 		if k, ok := on(q); ok {
 			return q, k, true, nil
 		}
-		if len(items) < readPage {
+		if len(items) < l.per {
 			return 0, 0, false, nil
 		}
 	}
@@ -317,10 +322,10 @@ func (l *listing[T]) past(after string, enough func([]item) bool) (items []item,
 	if err != nil {
 		return nil, 0, false, false, false, err
 	}
-	upTo = (p-1)*readPage + i
+	upTo = (p-1)*l.per + i
 	items = append(items, cur[i:]...)
 	for {
-		if len(cur) < readPage {
+		if len(cur) < l.per {
 			return items, upTo, true, gone, false, nil
 		}
 		if enough(items) {
@@ -334,6 +339,43 @@ func (l *listing[T]) past(after string, enough func([]item) bool) (items []item,
 	}
 }
 
+// before reads the items just before the one whose id is before, back towards the first until
+// enough of them are read or the first is: what a page of a part read back needs. The id is found
+// as past finds an after: by the ids in a listing in id order, so one no longer listed (gone) is
+// read back from the last item made before it, and by its place in one that is not, where one not
+// among them is not found. older is how many items come before those read.
+func (l *listing[T]) before(id string, enough func([]item) bool) (items []item, older int, found, gone bool, err error) {
+	var p, i int // the items before id end on page p, before its item i
+	if l.byID {
+		if p, i, found, err = l.byIDs(id); err != nil {
+			return nil, 0, false, false, err
+		}
+		if cur := l.pages[p]; i > 0 && cur[i-1].id == id {
+			i--
+		} else {
+			// Not listed: the items before it are those made before it, from the first made after
+			// it back, or from the end of the listing where none was.
+			gone = true
+		}
+		found = true
+	}
+	if !l.byID || l.disordered {
+		if p, i, found, err = l.byPlace(id); err != nil || !found {
+			return nil, 0, false, false, err
+		}
+		i, gone = i-1, false
+	}
+	items = append(items, l.pages[p][:i]...)
+	for ; p > 1 && !enough(items); p-- {
+		batch, err := l.page(p - 1)
+		if err != nil {
+			return nil, 0, false, false, err
+		}
+		items = append(append([]item{}, batch...), items...)
+	}
+	return items, (p - 1) * l.per, true, gone, nil
+}
+
 // newest reads the listing from page last back, the newest first, until enough items are read
 // or its first page is: what an overview's window on the part needs. A listing longer than last
 // (items made since it was counted) is read on past it. older is how many items come before
@@ -345,7 +387,7 @@ func (l *listing[T]) newest(last int, enough func([]item) bool) (items []item, o
 			return nil, 0, err
 		}
 		items = append(items, batch...)
-		if len(batch) < readPage {
+		if len(batch) < l.per {
 			break
 		}
 	}
@@ -357,5 +399,5 @@ func (l *listing[T]) newest(last int, enough func([]item) bool) (items []item, o
 		items = append(append([]item{}, batch...), items...)
 		last = p
 	}
-	return items, (last - 1) * readPage, nil
+	return items, (last - 1) * l.per, nil
 }
