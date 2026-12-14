@@ -772,6 +772,11 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	if rep := s.answer(tk, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "diff"}})); rep.Refused != want {
 		t.Errorf("read-pr part diff: %+v", rep)
 	}
+	// `path` went with the diff: it is refused by name, not read as the whole files list (Scott's
+	// fourth review, remainder 1).
+	if rep := s.answer(tk, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "files", "path": "a.go"}})); !strings.HasPrefix(rep.Error, "github.read-pr reads no `path`") {
+		t.Errorf("read-pr with path: %+v", rep)
+	}
 	if n != 0 {
 		t.Errorf("the forge was asked %d times", n)
 	}

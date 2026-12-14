@@ -326,7 +326,7 @@ func issueOfURL(u string) int {
 // composed to. A request whose arguments make no read is said why.
 func readRequest(tk Task, req Request) (readArgs, string) {
 	f := map[string]string{}
-	for _, name := range []string{"part", "after", "before", "comment", "review", "commit", "path"} {
+	for _, name := range []string{"part", "after", "before", "comment", "review", "commit"} {
 		if req.op == nil || slices.Contains(req.op.takes, name) {
 			f[name] = req.Field(name)
 		}
