@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"go.viff.dev/viff/pkg/entity"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -162,27 +161,6 @@ func aboutAComment(refs []entity.Ref) bool {
 	return false
 }
 
-// githubApp is the app the environment names, nil where it names none. Partly named is refused:
-// a deployment that set two of the three meant the app, and falling back to the token would hide
-// that the third is missing.
-func githubApp() (*github.AppAuth, error) {
-	a := github.AppAuth{
-		AppID:          secret("GITHUB_APP_ID"),
-		InstallationID: secret("GITHUB_APP_INSTALLATION_ID"),
-		PrivateKey:     []byte(secret("GITHUB_APP_PRIVATE_KEY")),
-	}
-	set := 0
-	for _, v := range []string{a.AppID, a.InstallationID, string(a.PrivateKey)} {
-		if v != "" {
-			set++
-		}
-	}
-	switch set {
-	case 0:
-		return nil, nil
-	case 3:
-		return &a, nil
-	}
-	return nil, errors.New("github: GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY " +
-		"name an app together, and only some are set")
-}
+// githubApp is the app the environment names, nil where it names none, and refused where it
+// names only part of one (github.AppFromEnv).
+func githubApp() (*github.AppAuth, error) { return github.AppFromEnv(github.EnvApp, secret) }

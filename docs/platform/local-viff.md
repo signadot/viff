@@ -181,7 +181,7 @@ viff reads what it offers now.
   `env` (with both, `settings: {provider: {default: …}}` in the section).
 - **repositories**: a `repos:` section (the mirrors' directory), `git` ceilings naming the
   repositories and what may be pushed (`push: {ref: "refs/heads/viff/**"}`), and `GITHUB_TOKEN` in
-  `env`. A spawn then names its checkout, `git: {repo: …, from: main, fetch: {}}`.
+  `env` (or a GitHub App's three variables, [the runner's environment](../reference/runnerd.md#configuration)). A spawn then names its checkout, `git: {repo: …, from: main, fetch: {}}`.
 
 ## On macOS
 

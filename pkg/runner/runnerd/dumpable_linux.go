@@ -9,3 +9,9 @@ import "golang.org/x/sys/unix"
 func undumpable() error {
 	return unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
 }
+
+// Undumpable makes the runner's own process non-dumpable, as a task's process makes itself: what
+// the runner was started with (its credentials, in its environment) and what it holds in memory
+// are then refused to a process of the same uid, which a task is where no sandbox gives it a pid
+// namespace of its own. A program the runner starts is dumpable again from its exec.
+func Undumpable() error { return undumpable() }

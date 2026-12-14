@@ -32,7 +32,8 @@ data:
     # since this file is every cluster's, and gives it its token (VIFF_TOKEN_FILE). The runner
     # does not start without both.
     # One bare mirror per repository, on the state volume, shared by the tasks. The forge is
-    # github.com, and the token is GITHUB_TOKEN (the viff-runner Secret, below).
+    # github.com, and the token is GITHUB_TOKEN (the viff-runner Secret, below), or the GitHub
+    # App's that `runnerAsApp` gives the runner the keys of.
     repos:
       mirrors: /state/mirrors
     # The secret store (docs/reference/runnerd.md, "The secret store"): the projected volume
@@ -195,6 +196,10 @@ spec:
         #
         #   kubectl -n viff create secret generic viff-runner \
         #     --from-literal=gitToken=<PAT>
+        #
+        # Or no token at all: `runnerAsApp` adds the GitHub App's three keys from viff-github,
+        # the runner mints its own installation tokens, and this one is ignored beside them
+        # (deploy/README.md, The runners as Apps).
         - name: GITHUB_TOKEN
           valueFrom:
             secretKeyRef: {name: viff-runner, key: gitToken, optional: true}

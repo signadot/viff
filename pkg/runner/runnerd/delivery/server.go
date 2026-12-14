@@ -57,9 +57,15 @@ type Services struct {
 	LinearAPI  string // "" is Linear's own
 	// GitHubAPI is the API of the forge the runner's repos are on: github.com's (GitHubAPI),
 	// an Enterprise Server's, or a test's.
-	GitHubAPI  string
-	SlackToken Credential
-	SlackAPI   string // "" is Slack's own
+	GitHubAPI string
+	// GitHubReview is what the runner reviews a pull request with, where that is another
+	// account than the one it pushes and opens pull requests with (Task.Credential): GitHub
+	// refuses an approval from a pull request's author, and a task's pull request is the
+	// runner's. Nil, a review is made with the task's Credential, and so cannot approve what a
+	// task opened.
+	GitHubReview Credential
+	SlackToken   Credential
+	SlackAPI     string // "" is Slack's own
 	// Viff carries a task's request to the viff instance the runner serves, a verb of the viff system
 	// (viff.go); nil for a runner with no viff to reach, or no token of its own to reach it with.
 	Viff Viff
@@ -164,7 +170,8 @@ type Task struct {
 	// side that relayed no answers, where such an act is refused.
 	Answered func(st task.Step, decision string) (by string, differ []string, ok bool)
 	// Credential is the secret a push to one of the task's repositories is made with, or why
-	// there is none. The runner decides; its own forge token is the usual answer.
+	// there is none. The runner decides; its own forge token, or the installation token of the
+	// GitHub App it acts as, read at each act, is the usual answer.
 	Credential func(repo workspace.Repo) (string, error)
 	// ResultBudget is how many bytes a read composes its result to for this task's doer (the
 	// runner's `resultBudget`, Channel.Open): what the doer keeps of a tool's result whole. 0 is

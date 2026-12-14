@@ -26,7 +26,8 @@ data:
     # since this file is every cluster's, and gives it its token (VIFF_TOKEN_FILE). The runner
     # does not start without both.
     # One bare mirror per repository, on the state volume, shared by the tasks. The forge is
-    # github.com, and the token is GITHUB_TOKEN (the viff-runner Secret, below).
+    # github.com, and the token is GITHUB_TOKEN (the viff-runner Secret, below), or the GitHub
+    # App's that `runnerAsApp` gives the runner the keys of.
     repos:
       mirrors: /state/mirrors
     # The secret store, as deploy/viff-runner has it: the projected volume below, read by the
@@ -146,7 +147,8 @@ spec:
         - name: HOME
           value: /tmp
         # What this runner pushes with: the same token viff-runner pushes with, held by a
-        # different process. The task never sees it.
+        # different process. The task never sees it. With `runnerAsApp` it is the GitHub App's
+        # keys instead, and this is ignored beside them (deploy/README.md, The runners as Apps).
         - name: GITHUB_TOKEN
           valueFrom:
             secretKeyRef: {name: viff-runner, key: gitToken, optional: true}

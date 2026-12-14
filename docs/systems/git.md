@@ -96,7 +96,8 @@ person is refused at the push.
 uses the git credential that git finds where the iod runs.
 
 **The task** holds no credential. The runner fetches and pushes from its own mirror, with its
-token for the forge, which it reads from `GITHUB_TOKEN`.
+token for the forge: `GITHUB_TOKEN`, or the installation token of the GitHub App its environment
+names, which it mints and renews itself ([the runner's environment](../reference/runnerd.md#configuration)).
 
 **The operator** sets a limit on what any task may push, in the runner's configuration, under
 each doer whose tasks may use it. A repository on another forge than the runner's is refused.

@@ -191,6 +191,11 @@ build:
     codexSecretKey: ""
     claudeSecretKey: ""
     issuerSecretKey: ""
+    # The GitHub App the runners review pull requests as (viff-github-review): an entry holding
+    # GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PRIVATE_KEY, of another app than
+    # githubSecretKey's. "" and a runner's review is made as whoever it opens pull requests as,
+    # which GitHub refuses as an approval of one a task opened (deploy/README.md, The GitHub App).
+    runnerReviewSecretKey: ""
     # The runners' secret store (viff-runner-secrets): an entry whose keys are the store's
     # names, each a file at /secrets/<key> in the three runners, for a credential no other
     # Secret holds. The Linear and Slack tokens reach the store from their own Secrets, so this
@@ -279,6 +284,11 @@ build:
     # record) is written as the app. Needs githubSecretKey's entry to carry the app, and every
     # repository either iod mirrors to be in its installation (deploy/README.md, The GitHub App).
     gitAsApp: false
+    # The runners fetch, push, open pull requests and file AS THE GITHUB APP too: the same three
+    # keys from viff-github, in each runner that is on, in place of the `viff-runner` PAT
+    # (`runnerSecretKey`), which is ignored beside them and can then go. Every repository a
+    # runner's ceiling lets a task name has to be in the app's installation.
+    runnerAsApp: false
 
     # The issues `git issue` keeps inside a repository, reflected as `git-issue:*`.
     #
@@ -622,6 +632,23 @@ build:
       kind: ExternalSecret
       metadata:
         name: viff-issuer
+    patch: !delete null
+
+  - if: '.[ runnerReviewSecretKey != "" ]'
+    match:
+      kind: ExternalSecret
+      metadata:
+        name: viff-github-review
+    patch:
+      spec:
+        dataFrom:
+        - extract:
+            key: $[runnerReviewSecretKey]
+  - if: '.[ runnerReviewSecretKey == "" ]'
+    match:
+      kind: ExternalSecret
+      metadata:
+        name: viff-github-review
     patch: !delete null
 
   - if: '.[ runnerStoreKey != "" ]'
@@ -1893,6 +1920,120 @@ build:
                 valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_INSTALLATION_ID}}
               - name: GITHUB_APP_PRIVATE_KEY
                 valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_PRIVATE_KEY}}
+
+  # The runners as GitHub Apps: the app they push and open pull requests as (runnerAsApp), its
+  # keys from the github iod's Secret as the git iod's are above, and the app they review as
+  # (runnerReviewSecretKey), from its own. One patch per runner per knob, as their resources are.
+  # The reviewer's keys are optional, so a runner starts before its entry has synced, with no
+  # reviewer; the three come from one Secret, so it never sees some of them.
+  - if: '.[ runner && runnerAsApp ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: viff-runner
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: viff-runner
+              env: !key(name)
+              - name: GITHUB_APP_ID
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_ID}}
+              - name: GITHUB_APP_INSTALLATION_ID
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_INSTALLATION_ID}}
+              - name: GITHUB_APP_PRIVATE_KEY
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_PRIVATE_KEY}}
+  - if: '.[ runner && runnerReviewSecretKey != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: viff-runner
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: viff-runner
+              env: !key(name)
+              - name: GITHUB_REVIEW_APP_ID
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID, optional: true}}
+              - name: GITHUB_REVIEW_APP_INSTALLATION_ID
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID, optional: true}}
+              - name: GITHUB_REVIEW_APP_PRIVATE_KEY
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY, optional: true}}
+  - if: '.[ codexRunner && runnerAsApp ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: codex-runner
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: codex-runner
+              env: !key(name)
+              - name: GITHUB_APP_ID
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_ID}}
+              - name: GITHUB_APP_INSTALLATION_ID
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_INSTALLATION_ID}}
+              - name: GITHUB_APP_PRIVATE_KEY
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_PRIVATE_KEY}}
+  - if: '.[ codexRunner && runnerReviewSecretKey != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: codex-runner
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: codex-runner
+              env: !key(name)
+              - name: GITHUB_REVIEW_APP_ID
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID, optional: true}}
+              - name: GITHUB_REVIEW_APP_INSTALLATION_ID
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID, optional: true}}
+              - name: GITHUB_REVIEW_APP_PRIVATE_KEY
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY, optional: true}}
+  - if: '.[ claudeRunner && runnerAsApp ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: claude-runner
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: claude-runner
+              env: !key(name)
+              - name: GITHUB_APP_ID
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_ID}}
+              - name: GITHUB_APP_INSTALLATION_ID
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_INSTALLATION_ID}}
+              - name: GITHUB_APP_PRIVATE_KEY
+                valueFrom: {secretKeyRef: {name: viff-github, key: GITHUB_APP_PRIVATE_KEY}}
+  - if: '.[ claudeRunner && runnerReviewSecretKey != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: claude-runner
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: claude-runner
+              env: !key(name)
+              - name: GITHUB_REVIEW_APP_ID
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID, optional: true}}
+              - name: GITHUB_REVIEW_APP_INSTALLATION_ID
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID, optional: true}}
+              - name: GITHUB_REVIEW_APP_PRIVATE_KEY
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY, optional: true}}
 
   # The github iod's credential, as the slack iod's above.
   - if: '.[ iodTokens && githubIod ]'

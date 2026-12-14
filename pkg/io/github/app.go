@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -49,6 +50,47 @@ type AppAuth struct {
 	AppID          string
 	InstallationID string
 	PrivateKey     []byte
+	// Permissions is the most a token is minted with, by GitHub's names (`contents: write`,
+	// `pull_requests: write`): each token has these and no others, each at this level or the
+	// installation's, whichever is less. Nil is everything the installation has, which is what
+	// an app made for one program has anyway; a program that shares an app with others names
+	// what it does, so the token it holds can do no more than that.
+	Permissions map[string]string
+}
+
+// The variables an app is named by, by what it is for: the app a program acts as (EnvApp), and
+// the app a runner reviews pull requests as (EnvReviewApp), which is another, since GitHub
+// refuses an approval from a pull request's author.
+const (
+	EnvApp       = "GITHUB_APP"
+	EnvReviewApp = "GITHUB_REVIEW_APP"
+)
+
+// AppEnvs is the three variables that name an app under prefix: its id, its installation's id,
+// and its private key, the PEM.
+func AppEnvs(prefix string) []string {
+	return []string{prefix + "_ID", prefix + "_INSTALLATION_ID", prefix + "_PRIVATE_KEY"}
+}
+
+// AppFromEnv is the app the environment names under prefix, nil where it names none. Partly
+// named is refused: a deployment that set two of the three meant the app, and falling back to a
+// token would hide that the third is missing.
+func AppFromEnv(prefix string, getenv func(string) string) (*AppAuth, error) {
+	envs := AppEnvs(prefix)
+	a := AppAuth{AppID: getenv(envs[0]), InstallationID: getenv(envs[1]), PrivateKey: []byte(getenv(envs[2]))}
+	set := 0
+	for _, v := range []string{a.AppID, a.InstallationID, string(a.PrivateKey)} {
+		if v != "" {
+			set++
+		}
+	}
+	switch set {
+	case 0:
+		return nil, nil
+	case 3:
+		return &a, nil
+	}
+	return nil, fmt.Errorf("github: %s, %s and %s name an app together, and only some are set", envs[0], envs[1], envs[2])
 }
 
 // installation mints installation tokens: a JWT signed with the app's key, exchanged at
@@ -56,6 +98,7 @@ type AppAuth struct {
 // before it expires, so a pass costs no exchange.
 type installation struct {
 	appID, id string
+	most      map[string]string // AppAuth.Permissions
 	key       *rsa.PrivateKey
 	base      string
 	cl        *http.Client
@@ -80,7 +123,12 @@ func newInstallation(a AppAuth, base string, cl *http.Client) (*installation, er
 	if err != nil {
 		return nil, fmt.Errorf("github: app %s: %w", a.AppID, err)
 	}
-	return &installation{appID: a.AppID, id: a.InstallationID, key: key, base: base, cl: cl, now: time.Now}, nil
+	for name, level := range a.Permissions {
+		if levels[level] == 0 {
+			return nil, fmt.Errorf("github: app %s: permission %s is %q, and a level is read, write or admin", a.AppID, name, level)
+		}
+	}
+	return &installation{appID: a.AppID, id: a.InstallationID, most: a.Permissions, key: key, base: base, cl: cl, now: time.Now}, nil
 }
 
 // parseKey reads the private key GitHub generates (PKCS#1), or the same key re-encoded as PKCS#8.
@@ -128,10 +176,26 @@ func (i *installation) mint(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A token narrower than the installation names its permissions in the exchange. What it
+	// names is read from the installation at each mint, so a permission the installation is
+	// given later is the next token's, and one it never had is not asked for, which GitHub
+	// would refuse the whole exchange over.
+	var asked io.Reader
+	if i.most != nil {
+		scope, err := i.scope(ctx, jwt)
+		if err != nil {
+			return err
+		}
+		b, _ := json.Marshal(map[string]any{"permissions": scope})
+		asked = bytes.NewReader(b)
+	}
 	url := i.base + "/app/installations/" + i.id + "/access_tokens"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, asked)
 	if err != nil {
 		return fmt.Errorf("github: %w", err)
+	}
+	if asked != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -156,6 +220,48 @@ func (i *installation) mint(ctx context.Context) error {
 	}
 	i.token, i.expires = got.Token, got.ExpiresAt
 	return nil
+}
+
+// levels orders a permission's levels, least first.
+var levels = map[string]int{"read": 1, "write": 2, "admin": 3}
+
+// scope is what a token is minted with: each permission of i.most the installation has, at the
+// lesser of the two levels. None in common is refused, since the token would do nothing.
+func (i *installation) scope(ctx context.Context, jwt string) (map[string]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, i.base+"/app/installations/"+i.id, nil)
+	if err != nil {
+		return nil, fmt.Errorf("github: %w", err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	resp, err := i.cl.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("github: reading app %s's installation %s: %w", i.appID, i.id, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var got struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &got) != nil {
+		return nil, fmt.Errorf("github: reading app %s's installation %s: %s: %s", i.appID, i.id, resp.Status, strings.TrimSpace(string(body)))
+	}
+	scope := map[string]string{}
+	for name, level := range i.most {
+		has := got.Permissions[name]
+		switch {
+		case levels[has] == 0:
+		case levels[has] < levels[level]:
+			scope[name] = has
+		default:
+			scope[name] = level
+		}
+	}
+	if len(scope) == 0 {
+		return nil, fmt.Errorf("github: app %s's installation %s has none of the permissions asked of it", i.appID, i.id)
+	}
+	return scope, nil
 }
 
 // slug is the app's name on GitHub, which its bot acts as (`<slug>[bot]`): GET /app, as the app.

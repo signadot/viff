@@ -181,7 +181,8 @@ func (c *Channel) Autonomy() task.Autonomy {
 // write to, and a task that can call for a credential itself is a task that delivers without
 // passing its gate.
 //
-// credential is what a push to a repository is made with — the runner's forge token, or why
+// credential is what a push to a repository is made with — the runner's forge token or its
+// GitHub App's, as it is at that act, or why
 // there is none. services is what the runner holds for the systems beyond it (Services), and
 // ceilings the operator's bounds on each system (Server.Ceilings). resultBudget is the bytes a read
 // composes its result to for the task's doer (Task.ResultBudget), 0 for the default.
