@@ -780,6 +780,31 @@ func TestPartThreadsGroupsDiffCommentsWithResolvedState(t *testing.T) {
 	}
 }
 
+// A THREAD PAST ITS FIRST 100 COMMENTS SAYS WHERE THE REST ARE (Scott's third review, point 3):
+// among the comments on the diff after the last held, with other threads' comments, each naming
+// the comment it replies to; the call it names is one the read takes.
+func TestAThreadPastItsFirstHundredCommentsSaysWhereTheRestAre(t *testing.T) {
+	var nodes []string
+	for i := range 100 {
+		nodes = append(nodes, fmt.Sprintf(`{"databaseId":%d,"createdAt":"t","body":"c","author":{"login":"bo"},"replyTo":{"databaseId":1000}}`, 1000+i))
+	}
+	var th ghThread
+	if err := json.Unmarshal([]byte(`{"id":"PRRT_kw1","path":"a.go","line":3,"comments":{"totalCount":103,"nodes":[`+strings.Join(nodes, ",")+`]}}`), &th); err != nil {
+		t.Fatal(err)
+	}
+	want := "\n  and 3 more comment(s) in this thread, not read here: they are among the comments on the diff after comment 1099, with other threads' comments, " +
+		"each naming the comment it replies to; read them with part: diff-comments, after: 1099"
+	it := threadItem(th)
+	for _, text := range []string{it.text, it.short} {
+		if !strings.HasSuffix(text, want) {
+			t.Errorf("the thread ends %q", text[max(0, len(text)-300):])
+		}
+	}
+	if !takes(OpGitHubReadPR, "after", "1099") || ReadRefusal(OpGitHubReadPR, map[string]string{"part": "diff-comments", "after": "1099"}) != "" {
+		t.Errorf("the call it names is not one the read takes")
+	}
+}
+
 // A HEAD BRANCH GONE FROM GITHUB NAMES NO FETCH (review 1, finding 1): a merged pull request
 // whose branch was deleted, the usual end of one, has no mirror/<head>, and no fetch brings a
 // branch GitHub no longer has. So the overview and part: files say the branch is gone, name no

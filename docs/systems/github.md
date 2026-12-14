@@ -159,8 +159,9 @@ listing by place, never by comparing ids, and names or counts every item a page 
   thread by its id, resolved or not (and by whom), outdated, its file and line, and its comments
   in order, each by the id `comment` reads it by and `github-reply-comment` answers, with the one
   it replies to. A thread too long for the result is its line with each comment named, never cut;
-  past a thread's first 100 comments the rest are counted, naming `part: diff-comments` past the
-  last held. `diff-comments` stays beside it: the same comments as one list, by id.
+  past a thread's first 100 comments the rest are counted, and the read says they are among the
+  comments on the diff after the last held (`part: diff-comments` past it), with other threads'
+  comments, each naming the comment it replies to. `diff-comments` stays beside it: the same comments as one list, by id.
 - **`files`**: each file changed, in the order GitHub lists them, with its status and the lines
   it adds and removes, a rename as `old -> new`; the file's path is its id. GitHub lists a pull
   request's first 3000 files: past them the rest are counted, and a task with a shell is given

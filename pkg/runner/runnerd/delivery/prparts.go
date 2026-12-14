@@ -626,7 +626,10 @@ func threadItem(th ghThread) item {
 		last = c.DatabaseID
 	}
 	if more := th.Comments.TotalCount - len(th.Comments.Nodes); more > 0 {
-		rest := fmt.Sprintf("\n  and %d more comment(s) in this thread, not read here: part: diff-comments, after: %d", more, last)
+		// The rest are later in the flat list, among other threads' comments: said so, and not as if
+		// the call read this thread's alone.
+		rest := fmt.Sprintf("\n  and %d more comment(s) in this thread, not read here: they are among the comments on the diff after comment %d, "+
+			"with other threads' comments, each naming the comment it replies to; read them with part: diff-comments, after: %d", more, last, last)
 		whole, short = whole+rest, short+rest
 	}
 	return item{id: th.ID, text: "\n" + whole, short: "\n" + short}
