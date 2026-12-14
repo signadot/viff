@@ -23,15 +23,15 @@ import (
 //     first); `description`, the description alone; `comments`, the comments a page at a time,
 //     oldest first; on a pull request also `reviews`, `diff-comments` (those on lines of its
 //     diff), `threads` (the same comments by thread, with whether each is resolved), `files`,
-//     `commits` and `checks`, a page at a time the same way, and `diff`, one body.
+//     `commits` and `checks`, a page at a time the same way. `diff` is refused as a later part:
+//     the runner never diffs, and a later change gives the diff on the task's own checkout.
 //   - `after`: a part's page from past the item with this id, one the last result named.
 //   - `before`: a part's page of the items just before the item with this id, in the part's order
 //     (oldest first; a pull request's files in GitHub's order, its checks by name).
 //   - `limit`: the most items a page holds; the budget alone where it is 0.
 //   - `comment`, `review`, `commit`: one comment, review or commit's message whole, by its id.
-//   - `offset`: one body (the description, the diff, a comment, a review, a commit's message)
-//     from this byte on, for a body larger than a result.
-//   - `path`: with `part: diff`, the diff of one file.
+//   - `offset`: one body (the description, a comment, a review, a commit's message) from this
+//     byte on, for a body larger than a result.
 
 // stubsNamed is how many of the items a part's page or window does not hold it still names, each
 // on a stub line with its id and size, the nearest to the page first; the rest are counted, and
@@ -41,26 +41,31 @@ const stubsNamed = 100
 // readParts is what each read gives now as a `part`, and the parts a later change of the runner
 // gives, which are refused by name rather than read as nothing.
 var readParts = map[string]struct{ gives, later []string }{
-	OpGitHubReadPR:    {gives: []string{"description", "comments", "reviews", "diff-comments", "threads", "files", "commits", "checks", "diff"}},
+	OpGitHubReadPR:    {gives: []string{"description", "comments", "reviews", "diff-comments", "threads", "files", "commits", "checks"}, later: []string{"diff"}},
 	OpGitHubIssueRead: {gives: []string{"description", "comments"}, later: []string{"links"}},
 	OpLinearIssueRead: {gives: []string{"description", "comments"}, later: []string{"links"}},
 }
 
+// laterWhy is what the refusal of a later part says of what brings it, where it is more than
+// that a later change does.
+var laterWhy = map[string]string{
+	"diff": "a later change gives the diff on the task's own checkout. The overview and part: files give the commits to diff it by there",
+}
+
 // bodies are the parts that are one body, read on by `offset` and not by an item's id.
-var bodies = map[string]string{"description": "the description is one body: read on in it with `offset`",
-	"diff": "the diff is one body: read on in it with `offset`, or one file of it with `path`"}
+var bodies = map[string]string{"description": "the description is one body: read on in it with `offset`"}
 
 // readArgs is what a read is asked for beside its step: see the rule above.
 type readArgs struct {
-	part, after, before, comment, review, commit, path string
-	limit, offset                                      int
+	part, after, before, comment, review, commit string
+	limit, offset                                int
 	// budget is the bytes the result is composed to (Task.ResultBudget).
 	budget int
 	// hints is where the task's reads last saw the items they returned (Task.hints), nil for
 	// none: where a read looks first for its place in a long listing.
 	hints *readHints
 	// checkout is what the task's checkout holds of a pull request's branches, as the runner
-	// recorded it, and how its diff is read: nil where there is no checkout to say anything of.
+	// recorded it: nil where there is no checkout to say anything of.
 	checkout *prCheckout
 }
 
@@ -82,10 +87,9 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 		return readArgs{}, fmt.Sprintf("%s takes no read's arguments", op)
 	}
 	a := readArgs{part: strings.TrimSpace(f["part"]), after: strings.TrimSpace(f["after"]), before: strings.TrimSpace(f["before"]),
-		comment: strings.TrimSpace(f["comment"]), review: strings.TrimSpace(f["review"]), commit: strings.TrimSpace(f["commit"]),
-		path: strings.TrimSpace(f["path"])}
+		comment: strings.TrimSpace(f["comment"]), review: strings.TrimSpace(f["review"]), commit: strings.TrimSpace(f["commit"])}
 	pr := op == OpGitHubReadPR
-	for _, only := range []struct{ name, v string }{{"review", a.review}, {"commit", a.commit}, {"path", a.path}} {
+	for _, only := range []struct{ name, v string }{{"review", a.review}, {"commit", a.commit}} {
 		if only.v != "" && !pr {
 			return a, fmt.Sprintf("this read takes no `%s`", only.name)
 		}
@@ -106,8 +110,9 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 	}
 	if a.part != "" && !slices.Contains(parts.gives, a.part) {
 		if slices.Contains(parts.later, a.part) {
-			return a, fmt.Sprintf("this read does not give the part %q yet: a later change of the runner brings it. The parts it gives: %s",
-				a.part, strings.Join(parts.gives, ", "))
+			brings := cmp.Or(laterWhy[a.part], "a later change of the runner brings it")
+			return a, fmt.Sprintf("this read does not give the part %q yet: %s. The parts it gives: %s",
+				a.part, brings, strings.Join(parts.gives, ", "))
 		}
 		return a, fmt.Sprintf("this read has no part %q. The parts it gives: %s", a.part, strings.Join(parts.gives, ", "))
 	}
@@ -165,12 +170,10 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 		return a, fmt.Sprintf("`limit` is the most items a page holds, and `%s` reads one whole: read on in it with `offset`", whole)
 	case a.limit != 0 && isBody:
 		return a, "`limit` is the most items a page holds, and " + body
-	case a.path != "" && a.part != "diff":
-		return a, "`path` is one file of the diff: give it with `part: diff`"
 	case a.offset != 0 && whole == "" && !isBody:
 		with := "`part: description` or `comment`"
 		if pr {
-			with = "`part: description`, `part: diff`, `comment`, `review` or `commit`"
+			with = "`part: description`, `comment`, `review` or `commit`"
 		}
 		return a, "`offset` reads on in one body: give it with " + with
 	}

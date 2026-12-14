@@ -91,7 +91,7 @@ branch this run did not push whatever the rows say.
 | `github-create-pr` | opens a pull request from a branch the task pushed into a base, as a draft when it says `draft: true`; if one is already open from that branch, it finds that one | `github.create-pr`, with `repo`, `base`, `head`, `draft` |
 | `github-update-pr` | changes the open pull request from a branch the task pushed: its title, body or base. What it does not name stays as it is. | `github.update-pr`, with `repo`, `head`, and `base` when it moves the base |
 | `github-list-prs` | reads the open pull requests, most recently changed first: each one's number, title, author, branches, last change, and whom a review is requested from. It stops at 500 and says so. | `github.list-prs`, with `repo` |
-| `github-read-pr` | reads one pull request by its number: its fields (its base and head branches, each with the commit it is at, and a head from a fork as the fork's `owner:branch`), whom a review is requested from, the issues a merge would close, what it changes (files, lines and commits), whether the task's checkout has its commits, the reviews given so far, what CI says of its head (every check run and commit status: failing and unfinished by name and link, passing and skipped counted), its description, and its comments, oldest first: those on its conversation, then those on lines of its diff. Each review and comment has its id, and one on the diff its file and line and the comment it replies to; an outdated one names the line it was made on. As much as fits is held whole, and the rest named by id ([how much a read holds](#how-much-a-read-holds)). It also takes `part` (`description`; `comments`, the conversation; `reviews`; `diff-comments`, the comments on lines of its diff; `threads`, the same comments by review thread; `files`; `commits`; `checks`; `diff`), `after`, `before`, `limit`, `comment` (of either kind), `review`, `commit`, `path` and `offset`, none of them a field of its step ([the parts of a pull request](#the-parts-of-a-pull-request)). | `github.read-pr`, with `repo`, `pr` |
+| `github-read-pr` | reads one pull request by its number: its fields (its base and head branches, each with the commit it is at, and a head from a fork as the fork's `owner:branch`), whom a review is requested from, the issues a merge would close, what it changes (files, lines and commits), whether the task's checkout has its commits, the reviews given so far, what CI says of its head (every check run and commit status: failing and unfinished by name and link, passing and skipped counted), its description, and its comments, oldest first: those on its conversation, then those on lines of its diff. Each review and comment has its id, and one on the diff its file and line and the comment it replies to; an outdated one names the line it was made on. As much as fits is held whole, and the rest named by id ([how much a read holds](#how-much-a-read-holds)). It also takes `part` (`description`; `comments`, the conversation; `reviews`; `diff-comments`, the comments on lines of its diff; `threads`, the same comments by review thread; `files`; `commits`; `checks`), `after`, `before`, `limit`, `comment` (of either kind), `review`, `commit` and `offset`, none of them a field of its step ([the parts of a pull request](#the-parts-of-a-pull-request)). | `github.read-pr`, with `repo`, `pr` |
 | `github-comment-pr` | comments on a pull request's conversation, by its number, open, closed or merged. A number that is an issue is refused, naming `github-issue-comment`, and one that is nothing is refused as no pull request. | `github.comment-pr`, with `repo`, `pr` |
 | `github-reply-comment` | replies in the thread of an inline review comment, by the pull request's number and the comment's id. A reply to a reply goes into its thread, and the answer names both: `replied in the thread of comment 900 (902 is a reply in it)`. A conversation comment has no thread and is refused, naming `github-comment-pr`; so is a comment whose thread is on another pull request than `pr`, and an id that is no comment. | `github.reply-comment`, with `repo`, `pr`, `comment` |
 | `github-close-pr` | closes a pull request without merging it, by its number. It takes no comment: a task says why with `github-comment-pr` first. One already closed is left as it is, and the answer says so. A merged one is refused, since a close undoes no merge. A number that is an issue is refused, naming `github-issue-close`, and one that is nothing is refused as no pull request. | `github.close-pr`, with `repo`, `pr` |
@@ -130,15 +130,14 @@ The arguments beside a read's step, the same on `github-issue-read` and `linear-
 
 | Argument | What it does |
 |---|---|
-| `part` | `description`, the description alone; `comments`, the comments a page at a time, oldest first (on a pull request, those on its conversation). On a pull request also `reviews`, `diff-comments` (the comments on lines of its diff), `threads`, `files`, `commits` and `checks`, a page at a time the same way, and `diff`, one body ([the parts of a pull request](#the-parts-of-a-pull-request)). Omitted, the overview. The part a later version brings (`links` on an issue) is refused by name, and so is a part no read has. |
+| `part` | `description`, the description alone; `comments`, the comments a page at a time, oldest first (on a pull request, those on its conversation). On a pull request also `reviews`, `diff-comments` (the comments on lines of its diff), `threads`, `files`, `commits` and `checks`, a page at a time the same way ([the parts of a pull request](#the-parts-of-a-pull-request)). Omitted, the overview. The parts a later version brings (`diff` on a pull request, `links` on an issue) are refused by name, and so is a part no read has. |
 | `after` | with a part of items (`comments`, `reviews`, `diff-comments`), a page from past the item with this id, one a result named. On GitHub, the comments of a conversation and on a diff are listed in the order made and their ids rise through the listing, so an id no longer listed (a comment deleted since) reads on from the first comment made after it, and the page says so; one with none made after it is refused, naming `part: <part>` with no `after`, the call that starts again. Reviews are listed by when each was submitted, and a review's id is given when it is started, so their ids do not rise through the listing: a review's `after` is found by its place, and one not among them, once every page has been looked at, is refused the same way. A listing of comments found out of id order is searched by place as reviews are. On Linear an id not among the comments is refused the same way. |
-| `before` | with a part of items, the items just before the one with this id, in the part's order (oldest first; `files` in GitHub's order, `checks` by name), up to `limit` or the budget; the page names the `before` that reads further back (its oldest item), or says it reached the first. Not given with `after`, nor with `description` or `diff`, which are one body. An overview's part names it too, beside `after`. The id is found as `after`'s is: a GitHub comment no longer listed reads back from the last comment made before it, and says so; elsewhere (reviews, threads, files, commits, checks, Linear's comments) an id not among them is refused, naming the call that starts again. |
+| `before` | with a part of items, the items just before the one with this id, in the part's order (oldest first; `files` in GitHub's order, `checks` by name), up to `limit` or the budget; the page names the `before` that reads further back (its oldest item), or says it reached the first. Not given with `after`, nor with `description`, which is one body. An overview's part names it too, beside `after`. The id is found as `after`'s is: a GitHub comment no longer listed reads back from the last comment made before it, and says so; elsewhere (reviews, threads, files, commits, checks, Linear's comments) an id not among them is refused, naming the call that starts again. |
 | `limit` | the most items a page holds; omitted or 0, as many as fit the result (the budget alone). A negative one is refused. |
 | `comment` | one comment whole, by its id. On a pull request, a comment of its conversation or of its diff; a comment of another pull request or issue is refused, saying where it is. |
 | `review` | on a pull request, one review whole, by its id: who, when, what they decided and said. |
 | `commit` | on a pull request, one commit's whole message, by 7 to 40 digits of its id, found among the pull request's commits; digits that name several are refused, naming them, and a commit not in it is refused. The same digits name a commit as `after` or `before` in `part: commits`, refused the same way where they name several. |
-| `path` | with `part: diff`, the diff of one file. It is a file's name, read literally (`:(exclude)a.go` is a file of that name); one with no change says so. |
-| `offset` | with `part: description`, `part: diff`, `comment`, `review` or `commit`, the body from this byte on, for one larger than a result: the result says `bytes K-M of N; the rest with offset: M`. |
+| `offset` | with `part: description`, `comment`, `review` or `commit`, the body from this byte on, for one larger than a result: the result says `bytes K-M of N; the rest with offset: M`. |
 
 A page ends between items and says the `after` that reads on, which is the last item it
 covered. The runner remembers, for each task, where its reads found each item: a page of a
@@ -163,10 +162,10 @@ listing by place, never by comparing ids, and names or counts every item a page 
   past a thread's first 100 comments the rest are counted, naming `part: diff-comments` past the
   last held. `diff-comments` stays beside it: the same comments as one list, by id.
 - **`files`**: each file changed, in the order GitHub lists them, with its status and the lines
-  it adds and removes, a rename as `old -> new`; the file's path is its id. GitHub lists a pull request's first 3000 files: past
-  them the rest are counted, and `part: diff`, which holds every file, is named; where there is
-  no diff here (a fork, or a checkout without the pull request's commits), the read says no read
-  here lists them.
+  it adds and removes, a rename as `old -> new`; the file's path is its id. GitHub lists a pull
+  request's first 3000 files: past them the rest are counted, and a task with a shell is given
+  `git diff --name-status <base>...<head>` of the checkout's commits; any other task is told
+  GitHub lists no more and no read here does.
 - **`commits`**: each commit with its author, date and whole message; one too long for the page is
   named with `commit: <id>`. GitHub lists a pull request's first 250 commits: past them the rest
   are counted, and a task with a shell is given `git log <base>..<head>` of the checkout's
@@ -177,41 +176,41 @@ listing by place, never by comparing ids, and names or counts every item a page 
   its link, under the counts of them all. A check run's id is `run-<id>` and a status's
   `status-<id>`; a check no longer listed (one run again is a new one) is refused, naming
   `part: checks`. The overview counts every check too, and names the failing first.
-- **`diff`**: the diff of the pull request, `git diff <base>...<head>`, of one file with `path`,
-  read on with `offset`.
 
-THE DIFF IS THE CHECKOUT'S, NEVER THE FORGE'S, and a read never fetches: bringing commits into a
-checkout is `git.fetch`, which an environment gives or withholds. The runner records the commit
-it puts at each `mirror/<branch>` of a task's checkout when it opens the workspace and at each
-fetch for the task; a push records nothing, and the checkout's own refs, which the task can move,
-are never read back. `part: diff` is the diff of the commits recorded at `mirror/<base>` and
-`mirror/<head>`, which the runner computes by running git on its own mirror (no sandbox reaches
-it), never in the checkout, whose configuration the task can write: with no global or system
-configuration, no textconv, no external diff, and literal paths.
+`diff` is refused by name, as a later part: THE RUNNER NEVER DIFFS. The diff is the task's
+checkout's, computed in the task's own process, and a later change gives a task without a shell
+a tool for it; a read never fetches either: bringing commits into a checkout is `git.fetch`,
+which an environment gives or withholds. The runner records the commit it puts at each
+`mirror/<branch>` of a task's checkout when it opens the workspace and at each fetch for the
+task; a push records nothing, and the checkout's own refs, which the task can move, are never
+read back.
 
-The overview, `part: files` and `part: diff` compare the pull request with that record: its
-head commit with `mirror/<head>`'s, and its base branch's tip on GitHub with `mirror/<base>`'s.
-Where both are as on GitHub, one line says so with their ids. Where either differs, or the runner
-gave the checkout no such ref, or a recorded commit is no longer in the mirror (a force push, then
-a collection), the read says which, with both ids, and names `git-fetch`, or says the task cannot
-fetch where its environment does not give `git.fetch`. A stale `part: diff` is still the diff of
-the recorded commits, under that notice; it is refused only where there is nothing to diff. For a
-task with a shell, the overview and `part: files` also print `git diff <base id>...<head id>`,
-whose output is `part: diff`'s. A pull request whose head is in another repository (a fork, or one
-gone) is never matched by its branch's name: it has no diff and no command, and the read says
-why.
+The overview and `part: files` compare the pull request with that record: its head commit with
+`mirror/<head>`'s, and its base branch's tip on GitHub with `mirror/<base>`'s. Where both are as
+on GitHub, one line says so with their ids. Where either differs, or the runner gave the
+checkout no such ref, the read says which, with both ids, and names `git-fetch`, or says the task
+cannot fetch where its environment does not give `git.fetch`. Every task is given the two
+commits to diff the pull request by in its checkout, stale or not, under that notice; a task with
+a shell is also given `git diff <base id>...<head id>`. Nothing is looked for in the runner's
+mirror: a recorded commit is one the checkout was given. A pull request whose head is in another
+repository (a fork, or one gone) is never matched by its branch's name: it has no commits here
+and no command, and the read says why.
 
 A head branch that is gone from GitHub (deleted, as a merged pull request's branch often is) is
 not something a fetch can bring: where the checkout does not have the head as on GitHub, the read
 looks for the branch on GitHub and, where it is gone, says so and names no `git-fetch`. Where the
-checkout still has an older head of it, `part: diff` is the diff of that; where it has none,
-`part: diff` is refused, naming `part: files`.
+checkout still has an older head of it, its commits are given under the notice; where it has
+none, the read names `part: files`. A closed or merged pull request whose branch is on GitHub at
+another commit than the pull request's head (pushed to since, or over) is said to be at another
+commit (no ancestry is looked at): the checkout's `mirror/<head>` is not the pull request's head,
+and no fetch brings it, so the read gives no commits to diff and names `part: files`, which lists
+what the pull request changed as GitHub has it. An open pull request's branch is not looked at
+that way: GitHub may not have caught up with a push yet.
 
 A merged pull request's base branch holds its head, so the diff of the two branches would be
-empty. Its `part: diff`, and the command, are instead from the base commit GitHub gives the pull
-request (its `base.sha`), by its id, to the recorded `mirror/<head>`: what the pull request
-changed. The read says so; where the runner's mirror does not have that commit, `part: diff` is
-refused, naming `git-fetch`.
+empty. Its base commit, given and in the command, is instead the one GitHub gives the pull
+request (its `base.sha`), by its id: what the pull request changed is from there. The checkout may
+not have that commit; the read says so, and that a `git-fetch` brings it.
 
 The overview names the issues a merge would close (GitHub's `closingIssuesReferences`), `#12`
 in this repository and `owner/other#3` in another, or says it closes none; into a branch that is

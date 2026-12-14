@@ -12,14 +12,15 @@ import (
 )
 
 // THE PARTS OF A PULL REQUEST THAT CHANGE 2 BRINGS, each under the rule of read.go: `files`,
-// `commits` and `checks` from GitHub's REST listings, `threads` from its GraphQL, and `diff`
-// from the runner's mirror (prcheckout.go). Each pages by `after` and `before`, finding its
-// place in the listing by place and never by comparing ids or assuming GitHub's order.
+// `commits` and `checks` from GitHub's REST listings, and `threads` from its GraphQL. Each pages
+// by `after` and `before`, finding its place in the listing by place and never by comparing ids
+// or assuming GitHub's order. The runner gives no diff: the overview and `part: files` hand the
+// task the commits to diff in its own checkout (prcheckout.go).
 
 // filesPer is how many files a page of `/pulls/{n}/files` asks for: GitHub's most.
 const filesPer = 100
 
-// filesMost is the most files GitHub lists for a pull request; the diff holds every one.
+// filesMost is the most files GitHub lists for a pull request; the checkout's diff holds every one.
 const filesMost = 3000
 
 // ghFile is a file a pull request changes, as GitHub lists it.
@@ -42,15 +43,17 @@ func fileItem(f ghFile) item {
 }
 
 // filesPart is `part: files`: the files pull request p changes, a page at a time, from past
-// a.after or just before a.before, under the checkout's notice and, for a task with a shell, the
-// `git diff` that gives their diff. GitHub lists at most filesMost; the rest are counted, and
-// part: diff, which holds every file, is named where there is a diff here.
+// a.after or just before a.before, under the checkout's notice, the commits to diff them by in
+// the checkout and, for a task with a shell, the `git diff` of them. GitHub lists at most
+// filesMost; the rest are counted, and for a task with a shell the `git diff` that lists them is
+// named.
 func filesPart(ctx context.Context, hc *http.Client, token, one string, p ghPR, title string, v checkoutView, c *prCheckout, a readArgs) (string, string, error) {
 	head := title
 	if v.notice != "" {
 		head += "\n" + v.notice
 	}
-	if cmd := v.command(c, ""); cmd != "" {
+	head += v.idsLine("them")
+	if cmd := v.command(c); cmd != "" {
 		head += "\nto diff them in the checkout: " + cmd
 	}
 	files := part{noun: "file(s)", by: "file", name: "files", order: "in the order GitHub lists them"}
@@ -62,9 +65,9 @@ func filesPart(ctx context.Context, hc *http.Client, token, one string, p ghPR, 
 	}
 	files.total = total
 	if p.ChangedFiles > total && total >= filesMost {
-		rest := "part: diff holds every file"
-		if !v.diffable {
-			rest = "GitHub lists no more, and no read here does"
+		rest := "GitHub lists no more, and no read here does"
+		if cmd := v.command(c); cmd != "" {
+			rest = fmt.Sprintf("in the checkout, git diff --name-status %s...%s lists every one", v.base, v.head)
 		}
 		files.end = fmt.Sprintf("; GitHub lists %d of the %d files changed, and %d more are not listed: %s", total, p.ChangedFiles, p.ChangedFiles-total, rest)
 	}
@@ -91,23 +94,20 @@ func filesPart(ctx context.Context, hc *http.Client, token, one string, p ghPR, 
 }
 
 // changes is the overview's line of what pull request p changes, and the parts that read it.
-func changes(p ghPR, v checkoutView) string {
-	diff := "the diff: part: diff"
-	if !v.diffable {
-		diff = "the diff: none here"
-	}
-	return fmt.Sprintf("%d file(s) changed, +%d -%d: part: files; %s; %d commit(s): part: commits",
-		p.ChangedFiles, p.Additions, p.Deletions, diff, p.Commits)
+func changes(p ghPR) string {
+	return fmt.Sprintf("%d file(s) changed, +%d -%d: part: files; %d commit(s): part: commits",
+		p.ChangedFiles, p.Additions, p.Deletions, p.Commits)
 }
 
-// checkoutLines is the overview's lines of the checkout: its notice, and for a task with a shell
-// the `git diff` of the pull request.
+// checkoutLines is the overview's lines of the checkout: its notice, the commits to diff the pull
+// request by in it, and for a task with a shell the `git diff` of them.
 func checkoutLines(v checkoutView, c *prCheckout) string {
 	var b strings.Builder
 	if v.notice != "" {
 		b.WriteString("\n" + v.notice)
 	}
-	if cmd := v.command(c, ""); cmd != "" {
+	b.WriteString(v.idsLine("it"))
+	if cmd := v.command(c); cmd != "" {
 		b.WriteString("\nto diff it in the checkout: " + cmd)
 	}
 	return b.String()
@@ -251,7 +251,7 @@ func commitsPart(ctx context.Context, hc *http.Client, token, at, one string, p 
 		if err != nil {
 			return "", "", err
 		}
-		if cmd := v.command(a.checkout, ""); cmd != "" {
+		if cmd := v.command(a.checkout); cmd != "" {
 			rest = fmt.Sprintf("in the checkout, git log %s..%s lists every one", v.base, v.head)
 		}
 		commits.end = fmt.Sprintf("; GitHub lists %d of the %d commits, and %d more are not listed: %s", total, p.Commits, p.Commits-total, rest)

@@ -14,7 +14,7 @@ import (
 // a ceiling decide is the same with or without them.
 
 // readParams is a read's own parameters with the arguments every read takes beside them; a pull
-// request's read also takes `review`, `commit` and `path`. An id is a number at GitHub for a
+// request's read also takes `review` and `commit`. An id is a number at GitHub for a
 // comment or a review, and text elsewhere: `after` and `before` are text, since a part's ids are
 // of its own kind (a thread's, a file's path, a commit's, a check's).
 func readParams(op string, own map[string]any) map[string]any {
@@ -25,7 +25,7 @@ func readParams(op string, own map[string]any) map[string]any {
 	params := maps.Clone(own)
 	parts := []string{"description", "comments"}
 	if op == delivery.OpGitHubReadPR {
-		parts = append(parts, "reviews", "diff-comments", "threads", "files", "commits", "checks", "diff")
+		parts = append(parts, "reviews", "diff-comments", "threads", "files", "commits", "checks")
 	}
 	params["part"] = map[string]any{"type": "string", "enum": parts}
 	params["after"] = map[string]any{"type": "string"}
@@ -36,7 +36,6 @@ func readParams(op string, own map[string]any) map[string]any {
 	if op == delivery.OpGitHubReadPR {
 		params["review"] = id
 		params["commit"] = map[string]any{"type": "string"}
-		params["path"] = map[string]any{"type": "string"}
 	}
 	return params
 }
@@ -56,13 +55,12 @@ func readTakes(op string) string {
 			"resolved, outdated, and its file and line), `part: files` (each file changed, in the order GitHub lists them, with its status and " +
 			"lines added and removed), `part: commits` (each with its whole message) and `part: checks` (every " +
 			"check run and commit status on its head, by name, with its state and link) read those a page at a " +
-			"time, oldest first where no other order is said. `part: diff` is the diff of the commits the runner gave your checkout at " +
-			"mirror/<base> and mirror/<head>, computed by the runner, with `path` for one file; a pull request " +
-			"whose head is in another repository (a fork) has none. The overview, `part: files` and `part: diff` " +
-			"say whether your checkout has the pull request's commits, and which side is behind and what brings " +
-			"it where it is not (git-fetch); with a shell, the overview and `part: files` also give the " +
-			"`git diff` of the same commits by their ids. The overview names the issues a merge would close."
-		bodies = "(the description, the diff, a comment, a review, a commit's message)"
+			"time, oldest first where no other order is said. The overview and `part: files` say whether your " +
+			"checkout has the pull request's commits, which side is behind and what brings it where it is not " +
+			"(git-fetch), and give the two commits to diff it by in your checkout; with a shell, also the " +
+			"`git diff` of them by their ids. A pull request whose head is in another repository (a fork) has " +
+			"none. This read gives no diff itself. The overview names the issues a merge would close."
+		bodies = "(the description, a comment, a review, a commit's message)"
 	}
 	return "With no `part`, you read " + of + " overview: as much as fits of each part, the newest first, and " +
 		"every item it does not hold named on a line with its id, its size and the call that reads it, or counted " +
@@ -79,7 +77,7 @@ func readTakes(op string) string {
 func readFields(op string, in map[string]any) (map[string]string, string) {
 	names := []string{"part", "after", "before", "limit", "comment", "offset"}
 	if op == delivery.OpGitHubReadPR {
-		names = append(names, "review", "commit", "path")
+		names = append(names, "review", "commit")
 	}
 	fields := map[string]string{}
 	for _, name := range names {

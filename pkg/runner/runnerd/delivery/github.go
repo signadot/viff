@@ -486,7 +486,7 @@ func login(u *ghUser) string {
 // each review and comment it does not hold named by its id with the call that reads it whole.
 // Each comment carries its id, which is what github.reply-comment answers by. `part` reads its
 // description alone, or its conversation, its reviews, the comments on its diff (flat, or by
-// thread), its files, its commits or its checks a page at a time, or its diff (prparts.go);
+// thread), its files, its commits or its checks a page at a time (prparts.go);
 // `comment` one comment of either kind whole, `review` one review, and `commit` one commit's
 // message. What other people wrote is indented under the line that says whose it is, so nothing
 // in a description or a comment passes for a line of the read's own.
@@ -535,15 +535,12 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	case a.part == "description":
 		out, refused := descriptionRead(title, p.Body, a)
 		return out, refused, nil
-	case a.part == "files" || a.part == "diff":
+	case a.part == "files":
 		v, err := a.checkout.view(ctx, hc, token, at, p)
-		switch {
-		case err != nil:
+		if err != nil {
 			return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
-		case a.part == "files":
-			return filesPart(ctx, hc, token, one, p, title, v, a.checkout, a)
 		}
-		return a.checkout.diffPart(ctx, v, title, a)
+		return filesPart(ctx, hc, token, one, p, title, v, a.checkout, a)
 	case a.part == "comments" && a.before != "":
 		conversation.total = p.Comments
 		out, found, err := readBack(newListing(ctx, hc, token, fmt.Sprintf("%s/issues/%d/comments", at, n), issueComment, a.hints, true), conversation, a, room)
@@ -658,7 +655,7 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 		return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
 	closes, threads, cerr := closingIssues(ctx, hc, token, api, owner, repo, n)
-	fields += "\n" + closesLine(p, owner, repo, closes, cerr) + "\n" + changes(p, v) + checkoutLines(v, a.checkout)
+	fields += "\n" + closesLine(p, owner, repo, closes, cerr) + "\n" + changes(p) + checkoutLines(v, a.checkout)
 	diff.aside = "; part: threads reads them grouped by thread, with whether each is resolved"
 	if cerr == nil {
 		diff.aside = fmt.Sprintf("; part: threads reads them grouped in their %d thread(s), with whether each is resolved", threads)
@@ -862,7 +859,7 @@ func (s *Server) githubRead(ctx context.Context, tk Task, req Request) (asked, R
 			}
 			var refused string
 			env := tk.environment()
-			read.checkout = mirrorCheckout(t, s.Mirrors, t.Repo.Remote, env.Gives(task.StepCommandsRun), env.Gives(task.StepGitFetch))
+			read.checkout = treeCheckout(t, env.Gives(task.StepCommandsRun), env.Gives(task.StepGitFetch))
 			if out, refused, err = ReadGitHubPR(ctx, s.http(), tok, s.Services.GitHubAPI, owner, name, n, read); refused != "" {
 				return Reply{Refused: refused}
 			}

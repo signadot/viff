@@ -98,9 +98,10 @@ type Tree struct {
 	Delivered string
 	// upstream is the commit the runner put at each `mirror/<branch>` of the checkout, by the
 	// branch's name, as it last wrote them, at open and at each refresh: what a delivery's
-	// commits are measured beyond (AuthoredWork), and what a read of a pull request compares and
-	// diffs (Recorded). Kept here rather than read back from the checkout's mirror/* refs, which
-	// the task can point anywhere. A push records nothing: it moves no mirror/* ref.
+	// commits are measured beyond (AuthoredWork), and what a read of a pull request compares
+	// and hands out to diff in the checkout (Recorded). Kept here rather than read back from the
+	// checkout's mirror/* refs, which the task can point anywhere. A push records nothing: it
+	// moves no mirror/* ref.
 	upstream map[string]plumbing.Hash
 
 	// repo is the checkout. There is no credential beside it, on either side of the process
@@ -359,7 +360,7 @@ func tidy(ctx context.Context, dir string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", dir,
 		"-c", "gc.auto=6700", "-c", "gc.autoDetach=false", "gc", "--auto", "--quiet")
-	cmd.Env = gitEnv()
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	out, gcErr := cmd.CombinedOutput()
@@ -368,13 +369,6 @@ func tidy(ctx context.Context, dir string) error {
 	}
 	// Whether or not it ran to the end: it may have packed the refs before it stopped.
 	return errors.Join(gcErr, stripPeels(dir))
-}
-
-// gitEnv is the whole environment the runner runs the git binary with, on its own mirrors only:
-// PATH alone of the runner's, and no global or system configuration, so git reads the mirror's
-// configuration and no other, and no credential.
-func gitEnv() []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1"}
 }
 
 // stripPeels rewrites a bare repository's `packed-refs` without its peel lines, and without the

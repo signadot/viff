@@ -181,23 +181,29 @@ func TestThePullRequestCommentsAreOfferedAsTheirSteps(t *testing.T) {
 }
 
 // THE READ TOOLS OFFER THE NEW ARGUMENTS, and none of them is a field of the step: github-read-pr
-// takes the parts threads, files, commits, checks and diff, `before`, `path` and `commit`; the
-// issue reads take `before` and neither of the others. The step derived with them is the one
-// derived without. What the tool is given reaches the runner's read: through the task's channel
-// to a runner reading a fake GitHub, `before` and `commit` read what they name, and `path` is
-// read by the op (a runner with no checkout to diff refuses the diff, not the argument).
+// takes the parts threads, files, commits and checks, `before` and `commit`, and neither the part
+// diff nor `path` (the runner never diffs); the issue reads take `before` and no `commit`. The
+// step derived with them is the one derived without. What the tool is given reaches the runner's
+// read: through the task's channel to a runner reading a fake GitHub, `before` and `commit` read
+// what they name, and the part diff is refused as a later change's.
 func TestTheReadToolsOfferTheNewArguments(t *testing.T) {
 	ws := &workspace.Workspace{Branch: "viff/auto/t1",
 		Trees: []*workspace.Tree{{Repo: workspace.Repo{Repo: runner.Repo{Repo: "acme/app", From: "main"}, Remote: "https://github.com/acme/app.git"}}}}
 	names := []string{"app"}
 	pr := readPRToolFor(nil, ws, names)
 	enum, _ := pr.Params["part"].(map[string]any)["enum"].([]string)
-	for _, p := range []string{"threads", "files", "commits", "checks", "diff"} {
+	for _, p := range []string{"threads", "files", "commits", "checks"} {
 		if !slices.Contains(enum, p) {
 			t.Errorf("github-read-pr's parts %v lack %s", enum, p)
 		}
 	}
-	for _, name := range []string{"before", "path", "commit"} {
+	if slices.Contains(enum, "diff") {
+		t.Errorf("github-read-pr's parts %v offer diff", enum)
+	}
+	if _, ok := pr.Params["path"]; ok {
+		t.Errorf("github-read-pr takes path")
+	}
+	for _, name := range []string{"before", "commit"} {
 		if _, ok := pr.Params[name]; !ok {
 			t.Errorf("github-read-pr takes no %s", name)
 		}
@@ -221,7 +227,7 @@ func TestTheReadToolsOfferTheNewArguments(t *testing.T) {
 		tool       viff.Tool
 		base, with map[string]any
 	}{
-		{pr, map[string]any{"pr": 7}, map[string]any{"part": "diff", "path": "a/b.go", "offset": 4000.0}},
+		{pr, map[string]any{"pr": 7}, map[string]any{"commit": "abc1234", "offset": 4000.0}},
 		{pr, map[string]any{"pr": 7}, map[string]any{"commit": "abc1234"}},
 		{pr, map[string]any{"pr": 7}, map[string]any{"part": "threads", "before": "PRRT_kw1"}},
 		{issue, map[string]any{"issue": 7}, map[string]any{"part": "comments", "before": 3040.0}},
@@ -294,7 +300,7 @@ func TestTheReadToolsOfferTheNewArguments(t *testing.T) {
 	if out := do(map[string]any{"commit": "abc1234"}); !strings.Contains(out, "commit abc1234"+strings.Repeat("0", 33)+" by Ana, d, its message as its author wrote it:\n    the message") {
 		t.Errorf("commit: %q", out)
 	}
-	if out := do(map[string]any{"part": "diff", "path": "a/b.go"}); !strings.Contains(out, "there is nothing here to diff") || strings.Contains(out, "reads no") {
-		t.Errorf("path: %q", out)
+	if out := do(map[string]any{"part": "diff"}); !strings.Contains(out, "a later change gives the diff on the task's own checkout") {
+		t.Errorf("part diff: %q", out)
 	}
 }

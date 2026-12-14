@@ -248,7 +248,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			"by ana, main at b0b0 <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
 			"review requested from zed, teams platform\n" +
 			"a merge closes no issue\n" +
-			"0 file(s) changed, +0 -0: part: files; the diff: none here; 0 commit(s): part: commits\n" +
+			"0 file(s) changed, +0 -0: part: files; 0 commit(s): part: commits\n" +
 			"the checkout is behind the pull request: the runner gave this checkout no mirror/main (the pull request's base); " +
 			"the runner gave this checkout no mirror/f7 (the pull request's head). This task cannot bring them: its environment gives no git.fetch\n" +
 			"2 review(s), oldest first\n" +
@@ -757,7 +757,8 @@ func TestTheSameReadIsComposedToEachDoersBudget(t *testing.T) {
 }
 
 // A PART A LATER CHANGE GIVES IS REFUSED BY NAME, not read as nothing, and before the forge is
-// asked: an issue's links. The pull request's threads, files, commits, checks and diff are read.
+// asked: an issue's links, and a pull request's diff, which a later change gives on the task's own
+// checkout. The pull request's threads, files, commits and checks are read.
 func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	var n int
 	forge := prForge(t, "why", 0, 0, 0, 0, 0, func(int) string { return "" }, &n)
@@ -768,10 +769,14 @@ func TestAPartOfALaterChangeIsRefusedByName(t *testing.T) {
 	if rep := s.answer(tk, frame(t, Request{Op: OpGitHubIssueRead, Fields: map[string]string{"repo": "app", "issue": "7", "part": "links"}})); rep.Refused != want {
 		t.Errorf("github-issue.read part links: %+v", rep)
 	}
+	want = `this read does not give the part "diff" yet: a later change gives the diff on the task's own checkout. The overview and part: files give the commits to diff it by there. The parts it gives: description, comments, reviews, diff-comments, threads, files, commits, checks`
+	if rep := s.answer(tk, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": "diff"}})); rep.Refused != want {
+		t.Errorf("read-pr part diff: %+v", rep)
+	}
 	if n != 0 {
 		t.Errorf("the forge was asked %d times", n)
 	}
-	for _, p := range []string{"threads", "files", "commits", "checks", "diff"} {
+	for _, p := range []string{"threads", "files", "commits", "checks"} {
 		rep := s.answer(tk, frame(t, Request{Op: OpGitHubReadPR, Fields: map[string]string{"repo": "app", "pr": "7", "part": p}}))
 		if strings.Contains(rep.Refused, "later change") || strings.Contains(rep.Error, "later change") {
 			t.Errorf("read-pr part %s is refused as a later change's: %+v", p, rep)
