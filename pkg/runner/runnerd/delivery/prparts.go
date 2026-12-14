@@ -114,7 +114,7 @@ func checkoutLines(v checkoutView, c *prCheckout) string {
 }
 
 // closingQuery asks for the issues a merge of a pull request would close, a page at a time, and
-// how many review threads it has.
+// nothing else: a failure of another field would cost the line too.
 const closingQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -123,15 +123,14 @@ const closingQuery = `query($owner: String!, $name: String!, $number: Int!, $aft
         pageInfo { hasNextPage endCursor }
         nodes { number repository { nameWithOwner } }
       }
-      reviewThreads(first: 1) { totalCount }
     }
   }
 }`
 
 // closingIssues is the issues a merge of pull request n of owner/repo would close, each by its id
-// (`#12` in this repository, `owner/other#3` in another), every page of them, and how many review
-// threads it has: GitHub's GraphQL `closingIssuesReferences`.
-func closingIssues(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int) (ids []string, threads int, err error) {
+// (`#12` in this repository, `owner/other#3` in another), every page of them: GitHub's GraphQL
+// `closingIssuesReferences`.
+func closingIssues(ctx context.Context, hc *http.Client, token, api, owner, repo string, n int) (ids []string, err error) {
 	after := any(nil)
 	for range 100 {
 		var data struct {
@@ -149,21 +148,17 @@ func closingIssues(ctx context.Context, hc *http.Client, token, api, owner, repo
 							} `json:"repository"`
 						} `json:"nodes"`
 					} `json:"closingIssuesReferences"`
-					Threads struct {
-						TotalCount int `json:"totalCount"`
-					} `json:"reviewThreads"`
 				} `json:"pullRequest"`
 			} `json:"repository"`
 		}
 		vars := map[string]any{"owner": owner, "name": repo, "number": n, "after": after}
 		if err := githubGraphQL(ctx, hc, token, api, closingQuery, vars, &data); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if data.Repository == nil || data.Repository.PullRequest == nil {
-			return nil, 0, fmt.Errorf("GitHub's GraphQL has no pull request #%d at %s/%s", n, owner, repo)
+			return nil, fmt.Errorf("GitHub's GraphQL has no pull request #%d at %s/%s", n, owner, repo)
 		}
 		pr := data.Repository.PullRequest
-		threads = pr.Threads.TotalCount
 		for _, i := range pr.Closing.Nodes {
 			if i.Number == 0 {
 				// A null node, one the token may not see: no issue to name.
@@ -176,11 +171,11 @@ func closingIssues(ctx context.Context, hc *http.Client, token, api, owner, repo
 			ids = append(ids, id)
 		}
 		if !pr.Closing.PageInfo.HasNextPage {
-			return ids, threads, nil
+			return ids, nil
 		}
 		after = pr.Closing.PageInfo.EndCursor
 	}
-	return nil, 0, fmt.Errorf("GitHub's GraphQL listed the issues pull request #%d closes past 100 pages", n)
+	return nil, fmt.Errorf("GitHub's GraphQL listed the issues pull request #%d closes past 100 pages", n)
 }
 
 // closesLine is the overview's line of the issues a merge of pull request p would close, as GitHub

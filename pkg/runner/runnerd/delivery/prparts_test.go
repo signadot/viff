@@ -277,11 +277,12 @@ func TestPartFilesListsEveryFileUnderTheRule(t *testing.T) {
 }
 
 // closingPages answers GitHub's GraphQL for the overview: the issues a merge closes, 100 of this
-// repository's on a first page and one of acme/other's on a second, through an opaque cursor, and
-// threads review threads.
-func closingPages(threads int) func(string, map[string]any) string {
+// repository's on a first page and one of acme/other's on a second, through an opaque cursor. A
+// query that asks for anything else (the review threads' count, which the overview no longer
+// asks beside it: Scott's third review, point 2) is refused.
+func closingPages() func(string, map[string]any) string {
 	return func(query string, vars map[string]any) string {
-		if !strings.Contains(query, "closingIssuesReferences") {
+		if !strings.Contains(query, "closingIssuesReferences") || strings.Contains(query, "reviewThreads") {
 			return `{"data":null,"errors":[{"message":"unexpected query"}]}`
 		}
 		var nodes []string
@@ -299,8 +300,8 @@ func closingPages(threads int) func(string, map[string]any) string {
 		default:
 			return `{"data":null,"errors":[{"message":"a cursor it did not give"}]}`
 		}
-		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":101,"pageInfo":{"hasNextPage":%v,"endCursor":%q},"nodes":[%s]},"reviewThreads":{"totalCount":%d}}}}}`,
-			next, cursor, strings.Join(nodes, ","), threads)
+		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":101,"pageInfo":{"hasNextPage":%v,"endCursor":%q},"nodes":[%s]}}}}}`,
+			next, cursor, strings.Join(nodes, ","))
 	}
 }
 
@@ -317,7 +318,7 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 	pr["review_comments"] = 5
 	f := newPartsForge(t, pr)
 	f.tips["main"], f.tips["f"] = b1, h2
-	f.graphql = closingPages(4)
+	f.graphql = closingPages()
 	for i := range 5 {
 		f.diffComments = append(f.diffComments, map[string]any{"id": 900 + i, "user": map[string]any{"login": "bo"}, "created_at": "t", "body": "x", "path": "a.go", "line": i + 1})
 	}
@@ -341,7 +342,7 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 		"\nthe checkout is behind the pull request: mirror/f is at " + h1 + ", and its head on GitHub is at " + h2 + "; mirror/main at " + b1 + ", as on GitHub. A git-fetch brings the checkout up to GitHub",
 		"\nthe commits to diff it by in the checkout: base " + b1 + ", head " + h1 + "\n",
 		"\nto diff it in the checkout: git diff " + b1 + "..." + h1 + "\n",
-		"\n5 comment(s) on the diff, oldest first; part: threads reads them grouped in their 4 thread(s), with whether each is resolved",
+		"\n5 comment(s) on the diff, oldest first; part: threads reads them grouped by thread, with whether each is resolved",
 	} {
 		if !strings.Contains(full, want) {
 			t.Errorf("the overview lacks %q:\n%s", want, full)
@@ -369,7 +370,7 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 	if !strings.Contains(failed, "\nissues a merge would close: not read (GitHub's GraphQL: API rate limit exceeded)\n") {
 		t.Errorf("a GraphQL failure is not said:\n%s", failed)
 	}
-	norm := regexp.MustCompile(`(?m)^(a merge closes|issues a merge would close).*$|; part: threads reads them grouped[^,]*`)
+	norm := regexp.MustCompile(`(?m)^(a merge closes|issues a merge would close).*$`)
 	if norm.ReplaceAllString(failed, "") != norm.ReplaceAllString(full, "") {
 		t.Errorf("a GraphQL failure changed the rest of the overview:\n%s\nwas:\n%s", failed, full)
 	}
@@ -377,7 +378,7 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 	// Into a branch that is not the default: GitHub closes the issues only on a merge into it.
 	pr["base"] = map[string]any{"ref": "release", "sha": b1, "repo": map[string]any{"full_name": "acme/app", "default_branch": "main"}}
 	f.tips["release"] = b1
-	f.graphql = closingPages(4)
+	f.graphql = closingPages()
 	out := overview(recordedAs(map[string]string{"release": b1, "f": h2}, true, true))
 	if !strings.Contains(out, ", acme/other#3 (GitHub closes them only on a merge into main, the default branch of acme/app, and this pull request is into release)\n") {
 		t.Errorf("into a branch that is not the default:\n%s", out)
@@ -390,10 +391,10 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 // none; a closed one has no line, and GitHub's GraphQL is not asked.
 func TestTheClosesLineSaysWhatGitHubLists(t *testing.T) {
 	none := func(string, map[string]any) string {
-		return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviewThreads":{"totalCount":0}}}}}`
+		return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`
 	}
 	one := func(string, map[string]any) string {
-		return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":12,"repository":{"nameWithOwner":"acme/app"}}]},"reviewThreads":{"totalCount":0}}}}}`
+		return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":12,"repository":{"nameWithOwner":"acme/app"}}]}}}}}`
 	}
 	for _, tc := range []struct {
 		state   string
@@ -632,7 +633,7 @@ func threadsGraphQL(t *testing.T, threads []string) func(string, map[string]any)
 		m := first.FindStringSubmatch(query)
 		if m == nil {
 			if strings.Contains(query, "closingIssuesReferences") {
-				return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviewThreads":{"totalCount":0}}}}}`
+				return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`
 			}
 			return `{"data":null,"errors":[{"message":"unexpected query"}]}`
 		}

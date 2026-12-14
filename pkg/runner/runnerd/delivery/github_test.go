@@ -171,8 +171,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			// Both branches are on GitHub, so a fetch would bring them.
 			_ = json.NewEncoder(w).Encode(map[string]any{"ref": strings.TrimPrefix(path, "/repos/acme/app/git/"), "object": map[string]any{"type": "commit", "sha": "b0b0"}})
 		case path == "/graphql":
-			_, _ = w.Write([]byte(`{"data": {"repository": {"pullRequest": {"closingIssuesReferences": {"totalCount": 0, "pageInfo": {"hasNextPage": false}, "nodes": []},
-				"reviewThreads": {"totalCount": 2}}}}}`))
+			_, _ = w.Write([]byte(`{"data": {"repository": {"pullRequest": {"closingIssuesReferences": {"totalCount": 0, "pageInfo": {"hasNextPage": false}, "nodes": []}}}}}`))
 		case path == "/repos/acme/app/pulls/7/reviews":
 			if r.URL.Query().Get("page") != "1" {
 				_, _ = w.Write([]byte(`[]`))
@@ -257,7 +256,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 			"The description, as its author wrote it:\n    why\n    and how\n" +
 			"1 comment(s) on the conversation, oldest first\n" +
 			"2026-10-21T09:00:00Z bo (comment 800): is this the\n    right base?\n" +
-			"3 comment(s) on the diff, oldest first; part: threads reads them grouped in their 2 thread(s), with whether each is resolved\n" +
+			"3 comment(s) on the diff, oldest first; part: threads reads them grouped by thread, with whether each is resolved\n" +
 			"2026-10-21T10:00:00Z bo (comment 900, on a/b.go:12): rename this\n" +
 			"2026-10-21T12:00:00Z ana (comment 902, on a/b.go:12, in reply to 900): done\n" +
 			"2026-10-21T13:00:00Z zed (comment 903, on a/old.go, outdated: line 40 when it was made): and this"
