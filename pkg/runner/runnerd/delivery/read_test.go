@@ -181,6 +181,12 @@ func TestAReadsArgumentsAreCheckedBeforeAnythingIsAsked(t *testing.T) {
 		{OpGitHubIssueRead, map[string]string{"part": "reviews"}, `this read has no part "reviews". The parts it gives: description, comments`},
 		{OpGitHubIssueRead, map[string]string{"after": "3040"}, "`after` reads on in a part"},
 		{OpGitHubIssueRead, map[string]string{"part": "comments", "after": "the second one"}, "`after` is the id of the item to read on past, as a result named it, a number, and \"the second one\" is none"},
+		// An id that is no number, with no part or a body's part, is told what `after` and `before`
+		// are given with, not that the id is no number (Scott's fourth review, remainder 4).
+		{OpGitHubReadPR, map[string]string{"before": "x"}, "`before` reads back in a part"},
+		{OpGitHubReadPR, map[string]string{"after": "x"}, "`after` reads on in a part"},
+		{OpGitHubReadPR, map[string]string{"part": "description", "before": "x"}, "`before` reads back past an item, and the description is one body"},
+		{OpGitHubIssueRead, map[string]string{"part": "description", "after": "x"}, "`after` reads on past an item, and the description is one body"},
 		{OpGitHubIssueRead, map[string]string{"limit": "-1"}, "`limit` is the most items a page holds, a whole number from 0, and \"-1\" is none"},
 		{OpGitHubIssueRead, map[string]string{"limit": "many"}, "`limit` is the most items a page holds"},
 		{OpGitHubIssueRead, map[string]string{"part": "comments", "offset": "10"}, "`offset` reads on in one body"},

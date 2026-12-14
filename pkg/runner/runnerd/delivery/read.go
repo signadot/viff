@@ -122,6 +122,9 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 		if id.v == "" {
 			continue
 		}
+		if _, isBody := bodies[id.part]; (id.name == "after" || id.name == "before") && (id.part == "" || isBody) {
+			continue // refused below, saying what `after` or `before` is given with
+		}
 		if ok, kind := readID(op, id.part, id.v); !ok {
 			what := "a comment's id"
 			switch id.name {
