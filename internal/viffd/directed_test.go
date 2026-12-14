@@ -235,5 +235,13 @@ func TestAQuestionIsNotAnswerableBeforeItIsPosed(t *testing.T) {
 		if q := questionDoc(t, srv, qid); q["status"] != mirror.QuestionPending {
 			t.Fatalf("round %d: one ballot of two settled the question: %+v", i, q)
 		}
+		// The round is over, and so is its firing: the subject leaves the condition, which
+		// orphans the question. Left waiting at the gate, each round's firing was one more for
+		// the reconciler to walk in every round after, so a question took longer to raise each
+		// time, and on a loaded machine the later ones outran the wait.
+		entitytest.Set(t, srv.Store, subject, entity.Obj{"stage": "closed"}.Payload())
+		if q := settledQuestion(t, srv, qid); q["status"] != mirror.QuestionOrphaned {
+			t.Fatalf("round %d: the question of a subject that left the condition: %+v, want it orphaned", i, q)
+		}
 	}
 }
