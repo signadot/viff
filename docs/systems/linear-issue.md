@@ -60,10 +60,10 @@ spawn:
 | `linear-issue-close` | closes an issue, by its identifier: the issue moves to its team's completed state | `linear-issue.close`, with `issue` |
 
 Every verb is a step, the reads too: what Linear holds is not the task's until it is read, and
-a row can keep a task from it. A title, a description and a comment are other people's words,
+an autonomy row can keep a task from it. A title, a description and a comment are other people's words,
 and they come into the task's context as written, indented, and composed to the doer's result
 budget as GitHub's are ([github](github.md#how-much-a-read-holds)); a read's arguments are not
-of its step. In a row or a shape, `team` is the team's key
+of its step. In an autonomy row or a shape, `team` is the team's key
 and `issue` is the identifier, as a person types them, so `list: {team: ENG}` gives one team's
 list and `read: {issue: !glob "ENG-*"}` that team's issues.
 
@@ -72,7 +72,7 @@ identifier an issue had before it moved to another team, with the issue under it
 identifier; the step was decided on the name the task gave, so `update`, `read`, `comment` and
 `close` refuse such a name and say the identifier the issue has. An issue or a team that is not
 there, or that the credential cannot see, is a refusal too, which the task plans again on. A script calls the same tools with `viff-call-tool`, and the
-same environment and rows decide them.
+same environment and autonomy rows decide them.
 
 ## Where the credential lives
 

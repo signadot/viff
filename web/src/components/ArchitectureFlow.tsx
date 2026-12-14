@@ -18,7 +18,6 @@ const COLOR = {
   brand: '#6FB8E0',
   auto: '#3BD79A',
   ask: '#FFC24B',
-  park: '#94A2C6',
   line: '#2a3a49',
 } as const;
 
@@ -84,7 +83,6 @@ function VNode(props: NodeProps) {
         <div className="vn-gate">
           <span style={{ color: COLOR.auto }}>● auto</span>
           <span style={{ color: COLOR.ask }}>● ask</span>
-          <span style={{ color: COLOR.park }}>● park</span>
         </div>
       ) : (
         <div className="vn-lines">{data.lines?.map((line) => <div key={line}>{line}</div>)}</div>

@@ -39,7 +39,7 @@ func OnDoc(src []byte, in codec.Format) (entity.Payload, error) {
 		return nil, err
 	}
 	if n = ir.Uncomment(n); n == nil || n.Type != ir.ArrayType {
-		return nil, fmt.Errorf("a list of rows, each {match, then}: the first whose match the answer meets runs its then")
+		return nil, fmt.Errorf("a list of follow-ups, each {match, then}: the first whose match the answer meets runs its then")
 	}
 	return n, nil
 }

@@ -11,7 +11,7 @@
  *
  * Concept: viff is a reactive runtime, so the page shows it running —
  * a live reaction feed streams events, pulses travel the mesh in the
- * three gate colours (auto green / ask amber / park slate), and the
+ * the signal colours (auto green / ask amber / hold slate), and the
  * reactive loop glows as its signal circulates.
  * =================================================================== */
 
@@ -116,7 +116,7 @@ body.homepage::before { display: none !important; }
 .viff-home .chip { font-size: 10.5px; padding: 3px 8px; border-radius: 6px; letter-spacing: .04em; border: 1px solid; white-space: nowrap; }
 .viff-home .chip.auto { color: var(--viff-auto); border-color: rgba(var(--viff-auto-rgb),.4); background: rgba(var(--viff-auto-rgb),.1); }
 .viff-home .chip.ask  { color: var(--viff-ask);  border-color: rgba(var(--viff-ask-rgb),.4);  background: rgba(var(--viff-ask-rgb),.1); }
-.viff-home .chip.park { color: var(--viff-park); border-color: rgba(var(--viff-park-rgb),.4); background: rgba(var(--viff-park-rgb),.1); }
+.viff-home .chip.hold { color: var(--viff-hold); border-color: rgba(var(--viff-hold-rgb),.4); background: rgba(var(--viff-hold-rgb),.1); }
 
 /* ---- "what viff does": charter + flow ---- */
 .viff-home .example-grid { display: grid; grid-template-columns: 0.92fr 1.08fr; gap: 44px; align-items: start; margin-top: 36px; }
@@ -157,7 +157,7 @@ body.homepage::before { display: none !important; }
 .viff-home .gate .meta { margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--viff-line-soft); font-family: var(--mono); font-size: 11.5px; color: var(--viff-ink-faint); display: flex; justify-content: space-between; position: relative; z-index: 1; }
 .viff-home .g-auto { --g: var(--viff-auto); --g-rgb: var(--viff-auto-rgb); }
 .viff-home .g-ask  { --g: var(--viff-ask);  --g-rgb: var(--viff-ask-rgb); }
-.viff-home .g-park { --g: var(--viff-park); --g-rgb: var(--viff-park-rgb); }
+.viff-home .g-hold { --g: var(--viff-hold); --g-rgb: var(--viff-hold-rgb); }
 
 /* ---- split (quick start / loop) ---- */
 .viff-home .split { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; }
@@ -188,7 +188,7 @@ body.homepage::before { display: none !important; }
 .viff-home .store-core { fill: rgba(var(--viff-brand-rgb), .08); stroke: rgba(var(--viff-brand-rgb),.4); }
 .viff-home .gate-dot-a { fill: var(--viff-auto); filter: drop-shadow(0 0 4px rgba(var(--viff-auto-rgb),.9)); }
 .viff-home .gate-dot-k { fill: var(--viff-ask);  filter: drop-shadow(0 0 4px rgba(var(--viff-ask-rgb),.9)); }
-.viff-home .gate-dot-p { fill: var(--viff-park); }
+.viff-home .gate-dot-p { fill: var(--viff-hold); }
 @media (prefers-reduced-motion: reduce){ .viff-home .loop-flow { animation: none; stroke-dasharray: none; opacity: .5; } }
 
 /* ---- systems: a hub-and-spoke diagram (viff = store at centre) ---- */
@@ -200,7 +200,7 @@ body.homepage::before { display: none !important; }
 .viff-home .sys-name { fill: var(--viff-ink); font-family: var(--sans); font-size: 16px; font-weight: 620; }
 .viff-home .sys-sub { fill: var(--viff-ink-faint); font-family: var(--mono); font-size: 12px; }
 .viff-home .sys-dot { fill: var(--viff-auto); filter: drop-shadow(0 0 5px rgba(var(--viff-auto-rgb),.9)); }
-.viff-home .sys-chip.own .sys-dot { fill: var(--viff-park); filter: none; }
+.viff-home .sys-chip.own .sys-dot { fill: var(--viff-hold); filter: none; }
 
 .viff-home .spoke { fill: none; stroke: var(--viff-line); stroke-width: 1.5; }
 .viff-home .spoke-in { fill: none; stroke: var(--viff-brand); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 2 15; animation: viff-flin 2.6s linear infinite; filter: drop-shadow(0 0 3px rgba(var(--viff-brand-rgb),.8)); }
@@ -221,7 +221,7 @@ body.homepage::before { display: none !important; }
 .viff-home .sys-legend i { width: 22px; height: 0; border-top: 2px dashed; display: inline-block; }
 .viff-home .sys-legend .in i { border-color: var(--viff-brand); }
 .viff-home .sys-legend .out i { border-color: var(--viff-auto); }
-.viff-home .sys-legend .own i { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--viff-park); }
+.viff-home .sys-legend .own i { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--viff-hold); }
 @media (prefers-reduced-motion: reduce) { .viff-home .spoke-in, .viff-home .spoke-out, .viff-home .core-pulse { animation: none; } .viff-home .spoke-in, .viff-home .spoke-out { stroke-dasharray: none; opacity: .5; } }
 
 /* stacked fallback for narrow screens (SVG viewBox would shrink text too far) */

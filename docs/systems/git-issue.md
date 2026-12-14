@@ -54,9 +54,9 @@ spawn:
 
 Only a push leaves the task. So the autonomy above lets the agent file, comment, close and pull
 freely, and asks before the issues reach `github.com/acme/app`; the `git` block gives no push, so
-the task has no `git-push` at all. In a row or a shape, `repo` is the repository as
+the task has no `git-push` at all. In an autonomy row or a shape, `repo` is the repository as
 `host/owner/name`, however the spawn named it. A script calls the same tools with
-`viff-call-tool`, and the same environment and rows decide them.
+`viff-call-tool`, and the same environment and autonomy rows decide them.
 
 ## Where the credential lives
 

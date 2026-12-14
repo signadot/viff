@@ -16,7 +16,7 @@ GitHub itself says beside it, at `github.acme.app.pr."<n>"`.
 [node](../glossary.md#node) that a question is about:
 
 - the subject that a [rule](../glossary.md#rule) selects;
-- one row of a listing;
+- one entry of a listing;
 - one event of a watch.
 
 Each of those questions carries an address, and the address says the depth. There is no fixed
@@ -517,7 +517,7 @@ The store guards such a write, so the CLI does not:
 | `votes[2]` where two stand | refuses it at the patch, naming the length |
 
 `pkg/entity/arraywrite_test.go` tests all three answers, so each go-tony upgrade checks them again.
-Why the CLI relies on the third row is under
+Why the CLI relies on the third row of that table is under
 [Why it is this way](../design/reference-entities.md#the-cli-and-array-writes).
 
 A precondition applies to an element write as to any other write. It is about the *element* the

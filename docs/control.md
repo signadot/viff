@@ -75,10 +75,10 @@ viff flow resume  -charter repos.viff.drift                                  # t
 
 ### `-args`: the listing as flags
 
-`-args` prints each row of the listing as the flags that name it, one row to a line, quoted so
+`-args` prints each entry of the listing as the flags that name it, one entry to a line, quoted so
 that a shell and `xargs` read it back. So an act reaches what the listing showed.
 
-The row of a task is `-task <id>`. The row of a suspension is `-charter … -subject …`. A `grep`
+The entry of a task is `-task <id>`. The entry of a suspension is `-charter … -subject …`. A `grep`
 picks one kind:
 
 ```sh
@@ -86,9 +86,9 @@ viff flow -args | grep -v '^-task ' | xargs -L1 viff flow resume               #
 viff flow -subject demo.pr.2 -args | grep '^-task ' | xargs -L1 viff flow cancel     # end every run about PR 2
 ```
 
-### The rows of the listing
+### The entries of the listing
 
-The listing has rows of two kinds.
+The listing has entries of two kinds.
 
 | Kind | Fields |
 |---|---|
@@ -106,7 +106,7 @@ A suspension says four things:
   that have yet to start their next work (`launches`);
 - whether it names a rule that stands.
 
-A suspension usually holds work that is not running yet, so it is a row of its own, and not a
+A suspension usually holds work that is not running yet, so it is an entry of its own, and not a
 field on a task.
 
 ### What a narrowed listing shows
@@ -114,8 +114,8 @@ field on a task.
 A narrowed listing shows what an act with the same flags reaches. A flag that is absent is
 `*`.
 
-- The task rows are the live tasks that a suspension in those words would hold.
-- The suspension row is the one that a resume in those words would lift. It is the record the
+- The task entries are the live tasks that a suspension in those words would hold.
+- The suspension entry is the one that a resume in those words would lift. It is the record the
   flags spell. It is not a wider record that holds the same work.
 
 For example, `-subject demo.pr.2` lists `*:*@demo.pr."2"` and not `:review@*`. And

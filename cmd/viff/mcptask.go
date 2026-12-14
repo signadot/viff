@@ -51,7 +51,7 @@ type taskRunIn struct {
 
 type taskAutonomyIn struct {
 	ID       string `json:"id" jsonschema:"the running task's id"`
-	Autonomy string `json:"autonomy" jsonschema:"the whole new autonomy, as a tony list of rows; it decides only within the task's environment"`
+	Autonomy string `json:"autonomy" jsonschema:"the whole new autonomy, as a tony list of autonomy rows; it decides only within the task's environment"`
 }
 
 type flowTaskIn struct {
@@ -353,11 +353,11 @@ func (m *mcpServer) taskAutonomy(ctx context.Context, _ *mcp.CallToolRequest, in
 		return nil, nil, err
 	}
 	if strings.TrimSpace(in.Autonomy) == "" {
-		return nil, nil, fmt.Errorf("task autonomy wants the whole autonomy: its rows")
+		return nil, nil, fmt.Errorf("task autonomy wants the whole autonomy: its autonomy rows")
 	}
 	body := api.SetAutonomy{By: m.me}
 	if err := codec.UnmarshalStrict([]byte(in.Autonomy), &body.Autonomy, mcpIn); err != nil {
-		return nil, nil, fmt.Errorf("%q is not an autonomy, a list of rows: %w", in.Autonomy, err)
+		return nil, nil, fmt.Errorf("%q is not an autonomy, a list of autonomy rows: %w", in.Autonomy, err)
 	}
 	if err := checkAutonomy(body.Autonomy); err != nil {
 		return nil, nil, err

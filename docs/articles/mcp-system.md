@@ -96,8 +96,8 @@ sequenceDiagram
 - **What is sent is the step.** The call's arguments are read into the step as structure, and
   what goes to the server is that structure written back as JSON: nothing reaches the server
   that the step didn't say, and a `null` argument stays a `null` (Linear reads `assignee: null`
-  as unassign and no `assignee` as unchanged, so the two are two different steps). A shape or a
-  row matches the arguments **open**, as tony matches an object: `{team: ENG}` admits a call
+  as unassign and no `assignee` as unchanged, so the two are two different steps). A shape or an
+  autonomy row matches the arguments **open**, as tony matches an object: `{team: ENG}` admits a call
   with any other argument beside it. A ceiling that has to pin an argument names it.
 - **One session per task and server**, opened at the first call and closed with the task. A
   server that ended an idle session (mcp.signadot.com does, after 30 minutes) gets a new one,
@@ -146,7 +146,7 @@ named. Worth deciding once a few tasks have run on both; not decided here.
 | Limitation | Why | What lifts it |
 |---|---|---|
 | **Remote servers only** (streamable HTTP) | the runner would start a stdio server outside any sandbox, as the runner's user, next to its own tokens | `secret-exec`'s sandbox (below) |
-| **The approver is asked about the arguments, but not shown them yet** | the arguments are now a field of the step (`arguments`), so rows match on them and an answer performs only the call it was given about (`275art3x`); a question shows only the tool and the verb today | the question showing a step's fields (`q3k89kva`) |
+| **The approver is asked about the arguments, but not shown them yet** | the arguments are now a field of the step (`arguments`), so autonomy rows match on them and an answer performs only the call it was given about (`275art3x`); a question shows only the tool and the verb today | the question showing a step's fields (`q3k89kva`) |
 | **Very long arguments are refused** | the step is carried whole, in the task's events, its snapshot and a question's record, so arguments past 64 KiB are refused | a digest of long values in the step, open |
 | **Responses are bounded** | the runner reads 8 MiB of a response at most, and passes 256 KiB of a result on; a response past the bound fails the call | |
 | **A cut response is a failed call** | the current protocol (2026-07-28) dropped resumption by event id; the call fails rather than being sent again, and whether the server did it isn't known. Only a server still on the older protocol resumes | |

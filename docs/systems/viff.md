@@ -46,7 +46,7 @@ spawn:
 | `viff-charter-remove` | `viff charter -r`, `viff_charter_remove` | removes a package at a `path`, or one rule, level or schedule of it, as the person. What it wrote stays. `at` as `viff charter` takes it. | `viff.charter-remove` |
 
 The ask is the person's, not the task's. Its `from` names them, with the task beside them, and
-nothing waits on it. Its rows run as that person when it settles. A spawn in any of them
+nothing waits on it. Its [follow-ups](../glossary.md#follow-up-of-an-ask) run as that person when it settles. A spawn in any of them
 is held within the task when the ask is raised: an environment no wider than the task's, less
 `viff.charter-install`, an autonomy no looser, and an agent naming the model provider the task's own named (none, where that named none), and it runs on the task's runner. An answer in any of them is refused,
 since it would be the person's, on any ask that waits on them, another task's gate among them. A task that needs the answer to
@@ -56,7 +56,7 @@ which says whether it was answered.
 A task reads and writes with the data tools as the person: what they cannot see, the task cannot
 either, and what they may not write is refused in viff's words.
 
-A row decides these steps by what they carry. `viff.ask-create` carries the ask's `to`,
+An autonomy row decides these steps by what they carry. `viff.ask-create` carries the ask's `to`,
 `labels` and `on` as the ask has them. Each data step carries its address as `path`, and
 `viff.data-put` carries the `value` it writes:
 
@@ -68,14 +68,14 @@ autonomy:
 - {then: allow}
 ```
 
-The first row refuses a raise with a row that raises a further ask. The second lets writes under
+The first autonomy row refuses a raise with a follow-up that raises a further ask. The second lets writes under
 `scratch` go unasked, and the third asks before every other write or removal.
 
 A step at an address reaches everything under it: a read of `play` returns `play.secret`, a
 read of the root returns all of viff, and a write at an address can change what lies under it.
-In the step's address, `*` is any one child and `..` any depth. So a row reads `path` toward
-refusing: a row that allows matches a step whose whole reach lies under its pattern, and a row
-that denies or asks matches a step that reaches anything under it. With these rows, a read of
+In the step's address, `*` is any one child and `..` any depth. So an autonomy row reads `path` toward
+refusing: an autonomy row that allows matches a step whose whole reach lies under its pattern, and an autonomy row
+that denies or asks matches a step that reaches anything under it. With these autonomy rows, a read of
 `play.notes` is allowed, and a read of `play.secret.x`, `play`, `play.*` or the root is denied:
 
 ```tony
@@ -84,7 +84,7 @@ that denies or asks matches a step that reaches anything under it. With these ro
 - {match: {system: viff, verb: data-get}, then: deny}
 ```
 
-An address the runner cannot read is refused before any row decides it.
+An address the runner cannot read is refused before any autonomy row decides it.
 
 A task reads the charters with `viff-charter-get`, asks whether its own would install with
 `viff-charter-check`, and installs and removes them with `viff-charter-install` and
@@ -116,7 +116,7 @@ viff-call-tool viff-ask-create -question "Post these release notes for v1.3 in #
     autonomy: [{then: allow}], environment: {systems: {slack: {post: {channel: deploys}}}}}}}]'
 ```
 
-The row above runs on the task's runner, with an environment that gives no more of Slack than
+The follow-up above runs on the task's runner, with an environment that gives no more of Slack than
 the task's, and an autonomy no looser. A spawn whose doer the task's runner does not offer, or
 naming a channel the task's environment does not give, is refused when the ask is raised. So what follows the ask can do no
 more than the task could have done itself: the ask lets the task end now and leave the post to

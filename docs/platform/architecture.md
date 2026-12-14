@@ -76,7 +76,7 @@ nine minutes and runs with `VIFF_LONG_SCENARIOS=1`.
 
 **`task`** is the task runtime. A `Task` runs a *driver*: the viff agent's loop, a script, or
 one you write. A `Supervisor` governs it: a step outside the task's `Environment` is refused,
-and the rows of its `Autonomy` decide the rest, the last deciding a step that no other matches. The task emits a stream of events. The stream has a cursor, keeps a
+and the autonomy rows of its `Autonomy` decide the rest, the last deciding a step that no other matches. The task emits a stream of events. The stream has a cursor, keeps a
 bounded number of events, and can be resumed. The task posts its gate decisions to a registry.
 
 **`pkg/runner/runnerd`** hosts a runner's tasks. `runnerd` serves it over HTTP, with each task in a

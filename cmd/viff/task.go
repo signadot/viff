@@ -883,7 +883,7 @@ type taskAutonomyConfig struct {
 	*cli.Command
 	// Not "from JSON": codec.ReadFile takes the dialect from the suffix, so a .tony policy is
 	// as readable as a .json one — and tony is what the rest of the CLI writes.
-	File string `cli:"name=file aliases=f desc='load the autonomy from FILE (a list of rows; .tony/.json/.yaml)'"`
+	File string `cli:"name=file aliases=f desc='load the autonomy from FILE (a list of autonomy rows; .tony/.json/.yaml)'"`
 	As   string `cli:"name=as desc='operator identity to attribute the change to (recorded on the read plane)'"`
 }
 
@@ -894,7 +894,7 @@ func taskAutonomyCmd() *cli.Command {
 		panic(err)
 	}
 	return cli.NewCommandAt(&cfg.Command, "autonomy").
-		WithSynopsis("autonomy <id> (<rows> | --file <autonomy.tony>) — replace the autonomy of a running task").
+		WithSynopsis("autonomy <id> (<autonomy-rows> | --file <autonomy.tony>) — replace the autonomy of a running task").
 		WithOpts(opts...).WithRun(cfg.run)
 }
 
@@ -915,17 +915,17 @@ func (cfg *taskAutonomyConfig) run(cc *cli.Context, args []string) error {
 	var body api.SetAutonomy
 	switch {
 	case cfg.File != "" && len(args) >= 2:
-		return fmt.Errorf("%w: task autonomy takes the rows or --file, not both", cli.ErrUsage)
+		return fmt.Errorf("%w: task autonomy takes the autonomy rows or --file, not both", cli.ErrUsage)
 	case cfg.File != "":
 		if err := codec.ReadFileStrict(cfg.File, &body.Autonomy); err != nil {
 			return fmt.Errorf("task autonomy: %s is not an autonomy: %w", cfg.File, err)
 		}
 	case len(args) >= 2:
 		if err := codec.UnmarshalStrict([]byte(strings.Join(args[1:], " ")), &body.Autonomy, codec.Tony); err != nil {
-			return fmt.Errorf("%w: task autonomy: %q is not an autonomy, a list of rows: %v", cli.ErrUsage, strings.Join(args[1:], " "), err)
+			return fmt.Errorf("%w: task autonomy: %q is not an autonomy, a list of autonomy rows: %v", cli.ErrUsage, strings.Join(args[1:], " "), err)
 		}
 	default:
-		return fmt.Errorf("%w: task autonomy wants the whole autonomy: its rows, or --file", cli.ErrUsage)
+		return fmt.Errorf("%w: task autonomy wants the whole autonomy: its autonomy rows, or --file", cli.ErrUsage)
 	}
 	if err := checkAutonomy(body.Autonomy); err != nil {
 		return err

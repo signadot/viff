@@ -32,12 +32,12 @@ your sentence to an *agent* instead ([the local runner](../reference/up.md#the-l
 echo '{prompt: "Summarize this bug report in one line: the login page fails after a password reset.", environment: {systems: {network: {mode: open}}}}' |
   viff task run -f -
 viff task say <id> "also say which browser it fails in"   # new instructions, while it runs
-viff task autonomy <id> --file autonomy.tony              # new rows, from a file you write
+viff task autonomy <id> --file autonomy.tony              # new autonomy rows, from a file you write
 ```
 
 An agent's run takes two more verbs. `say` gives the agent new instructions. `autonomy` replaces
 the task's autonomy, which says what it does unasked, at the task's next boundary. The file
-holds a list of rows, which the next section describes.
+holds a list of autonomy rows, which the next section describes.
 
 ## The environment and the autonomy
 
@@ -47,9 +47,9 @@ pushing, calling a sub-agent. Two parts of the spawn decide them.
 - Its **environment** says what the task may do at all: each system it names, with the verbs it
   gives. A step outside it is refused, and nobody is asked. `files: {write: {}}` gives file
   writes; `files: {}`, a block naming no verb, gives every verb of `files`.
-- Its **autonomy** says, among those, what happens at each: a list of rows, the first that
+- Its **autonomy** says, among those, what happens at each: a list of autonomy rows, the first that
   matches a step deciding it, `allow`, `ask` or `deny`. With no autonomy every step is asked
-  about, so the last row, the default, is the one place a run is made unattended.
+  about, so the last autonomy row, the default, is the one place a run is made unattended.
 
 One system is viff itself. A spawn that gives `viff` lets the task raise asks, read and write
 data, and read and install charters, as the person it runs for and only while it runs. It needs
@@ -81,14 +81,14 @@ viff question
 viff question approve run-f3e31ed0390f~d1 --as you@example.com
 ```
 
-The row names nobody to answer, so the question is on the docket, and anyone who may answer it
+The autonomy row names nobody to answer, so the question is on the docket, and anyone who may answer it
 can. Here that is you.
 
-`autonomy[0]` is the row that decided. The last row, `then: deny`, is the default: it decides
-whatever no row above matched. The network is a system too, and `mode: open` gives the task the
+`autonomy[0]` is the autonomy row that decided. The last autonomy row, `then: deny`, is the default: it decides
+whatever no autonomy row above matched. The network is a system too, and `mode: open` gives the task the
 host's network, the only one `viff up` builds.
 
-To have the task ask about one kind of step, write a row for it. This spawn gives the task the
+To have the task ask about one kind of step, write an autonomy row for it. This spawn gives the task the
 shell, asks before each command, and gives the question ten minutes:
 
 ```sh
@@ -123,7 +123,7 @@ command never runs, and the agent hears the refusal and plans again.
 `run --attach` streams the transcript and asks you in the terminal. Anyone the gate waits on can
 answer it from anywhere by its id; anyone who may read the task can watch it, and anyone who holds
 control over it can steer it: in a shared viff that is the team, not only whoever started the run.
-[The autonomy](../reference/tasks.md#the-autonomy) has the rows in full.
+[The autonomy](../reference/tasks.md#the-autonomy) has the autonomy rows in full.
 
 ## The answer
 

@@ -30,10 +30,10 @@ var (
 			text("due", "when it settles if nobody answers: an RFC 3339 date or a duration from now (48h)"),
 			text("on_silence", "with due: the option it settles on if nobody answers by then, proceed or deny (the default)"),
 			{Name: "on", Type: "string", TaskNote: held,
-				Desc: "what follows its answer, on the asker's authority, as a tony list of rows read in order: each " +
+				Desc: "what follows its answer, on the asker's authority, as a tony list of follow-ups read in order: each " +
 					"{match: <a tony match over the answer, {verdict: proceed} or {by: deadline}; absent, any answer>, " +
 					"then: <one key: {spawn: <a spawn, as a charter writes one>}, {answer: {ask: <id>, choice: <option>}} " +
-					"or {ask: {name: …, question: …}}; null or {} does nothing>}. The first row that matches runs its then."},
+					"or {ask: {name: …, question: …}}; null or {} does nothing>}. The first follow-up that matches runs its then."},
 			text("about", "the path the ask is about, as a kinded path"),
 			text("keep", "how long it stands once settled, as a duration (72h); absent, a week"),
 			text("label", "what the ask says about itself, name=value, comma-separated (team=payments,kind=deploy)"),

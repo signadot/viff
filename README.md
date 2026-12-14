@@ -9,16 +9,17 @@ You install a *charter*. A charter is a list of rules, and each rule has a condi
 action. Viff keeps a shared store of *data*, which anyone may observe. When data changes, viff
 finds the rules that match and does the work with agents.
 
-Every reaction passes a *gate*. A gate has one of three modes:
+Every reaction passes a *gate*. A gate has one of two modes:
 
 | Mode | What happens |
 |---|---|
 | `auto` | the action runs |
-| `ask` | a person or an agent must approve first |
-| `park` | the action is held |
+| `ask` | a person or an agent must approve first; a no, or silence past the deadline, stops it |
 
-You set the mode for each action. The agents that do the work stay observable, and you can
-steer them while they run.
+You set the mode for each action. To hold work without deciding it, you *suspend* it:
+`viff flow suspend` holds the firings, tasks and questions about a charter or a subject until
+somebody resumes them ([control](docs/control.md)). The agents that do the work stay
+observable, and you can steer them while they run.
 
 ```
 data changes ──▶ trigger matches ──▶ gate resolves ──▶ action fires
