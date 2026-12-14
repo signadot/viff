@@ -293,7 +293,9 @@ func closingPages(threads int) func(string, map[string]any) string {
 			}
 			next, cursor = true, "Y3Vyc29yOnYyOpHOAAA"
 		case "Y3Vyc29yOnYyOpHOAAA":
-			nodes = append(nodes, `{"number":3,"repository":{"nameWithOwner":"acme/other"}}`)
+			// A null node, as one the token cannot see may be: named as nothing (Scott's second review,
+			// finding 4).
+			nodes = append(nodes, `{"number":3,"repository":{"nameWithOwner":"acme/other"}}`, `null`)
 		default:
 			return `{"data":null,"errors":[{"message":"a cursor it did not give"}]}`
 		}
@@ -379,6 +381,47 @@ func TestTheOverviewSaysWhatTheCheckoutHasAndWhatAMergeCloses(t *testing.T) {
 	out := overview(recordedAs(map[string]string{"release": b1, "f": h2}, true, true))
 	if !strings.Contains(out, ", acme/other#3 (GitHub closes them only on a merge into main, the default branch of acme/app, and this pull request is into release)\n") {
 		t.Errorf("into a branch that is not the default:\n%s", out)
+	}
+}
+
+// THE CLOSES LINE SAYS WHAT GITHUB LISTS, AND ONLY WHERE A MERGE IS TO COME (Scott's third review,
+// point 1): an open pull request with none listed reads "GitHub lists no issue this merge closes";
+// a merged one names the issues GitHub lists as closed by it, and says nothing where there are
+// none; a closed one has no line, and GitHub's GraphQL is not asked.
+func TestTheClosesLineSaysWhatGitHubLists(t *testing.T) {
+	none := func(string, map[string]any) string {
+		return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviewThreads":{"totalCount":0}}}}}`
+	}
+	one := func(string, map[string]any) string {
+		return `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":12,"repository":{"nameWithOwner":"acme/app"}}]},"reviewThreads":{"totalCount":0}}}}}`
+	}
+	for _, tc := range []struct {
+		state   string
+		merged  bool
+		graphql func(string, map[string]any) string
+		want    string
+	}{
+		{"open", false, none, "\nGitHub lists no issue this merge closes\n"},
+		{"open", false, one, "\na merge closes: #12\n"},
+		{"closed", true, one, "\nGitHub lists these issues as closed by it: #12\n"},
+		{"closed", true, none, ""},
+		{"closed", false, one, ""},
+	} {
+		pr := pull(sha('a'))
+		pr["state"], pr["merged"] = tc.state, tc.merged
+		f := newPartsForge(t, pr)
+		f.graphql = tc.graphql
+		out, refused, err := f.read(readArgs{})
+		if err != nil || refused != "" {
+			t.Fatalf("%s merged %v: %v %q", tc.state, tc.merged, err, refused)
+		}
+		closes := regexp.MustCompile(`(?m)^.*(closes|closed by it).*$`).FindString(out)
+		if tc.want != "" && !strings.Contains(out, tc.want) || tc.want == "" && closes != "" {
+			t.Errorf("%s merged %v: the closes line is %q, want %q", tc.state, tc.merged, closes, tc.want)
+		}
+		if asked := slices.Contains(f.asked, "/graphql"); tc.state == "closed" && !tc.merged && asked {
+			t.Errorf("a closed pull request asked GitHub's GraphQL what it closes")
+		}
 	}
 }
 

@@ -654,8 +654,16 @@ func ReadGitHubPR(ctx context.Context, hc *http.Client, token, api, owner, repo 
 	if err != nil {
 		return "", "", fmt.Errorf("reading pull request #%d of %s/%s: %w", n, owner, repo, err)
 	}
-	closes, threads, cerr := closingIssues(ctx, hc, token, api, owner, repo, n)
-	fields += "\n" + closesLine(p, owner, repo, closes, cerr) + "\n" + changes(p) + checkoutLines(v, a.checkout)
+	var closes []string
+	threads, cerr := 0, error(nil)
+	if p.Merged || p.State != "closed" {
+		// A pull request closed unmerged closes nothing, and has no line of it.
+		closes, threads, cerr = closingIssues(ctx, hc, token, api, owner, repo, n)
+	}
+	if line := closesLine(p, owner, repo, closes, cerr); line != "" {
+		fields += "\n" + line
+	}
+	fields += "\n" + changes(p) + checkoutLines(v, a.checkout)
 	diff.aside = "; part: threads reads them grouped by thread, with whether each is resolved"
 	if cerr == nil {
 		diff.aside = fmt.Sprintf("; part: threads reads them grouped in their %d thread(s), with whether each is resolved", threads)

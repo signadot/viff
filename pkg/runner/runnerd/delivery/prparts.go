@@ -165,6 +165,10 @@ func closingIssues(ctx context.Context, hc *http.Client, token, api, owner, repo
 		pr := data.Repository.PullRequest
 		threads = pr.Threads.TotalCount
 		for _, i := range pr.Closing.Nodes {
+			if i.Number == 0 {
+				// A null node, one the token may not see: no issue to name.
+				continue
+			}
 			id := fmt.Sprintf("#%d", i.Number)
 			if !strings.EqualFold(i.Repository.NameWithOwner, owner+"/"+repo) {
 				id = i.Repository.NameWithOwner + id
@@ -179,14 +183,24 @@ func closingIssues(ctx context.Context, hc *http.Client, token, api, owner, repo
 	return nil, 0, fmt.Errorf("GitHub's GraphQL listed the issues pull request #%d closes past 100 pages", n)
 }
 
-// closesLine is the overview's line of the issues a merge of pull request p would close: each by
-// its id, or none, and where its base is not the default branch, that GitHub closes them only on
-// a merge into that; where GitHub would not say, that it was not read, and why.
+// closesLine is the overview's line of the issues a merge of pull request p would close, as GitHub
+// lists them: each by its id, or that GitHub lists none, and where its base is not the default
+// branch, that GitHub closes them only on a merge into that; where GitHub would not say, that it
+// was not read, and why. It says no more than GitHub's list: whether the list names every issue a
+// merge closes is GitHub's. A merged pull request has no merge to come: its line is the issues
+// GitHub lists as closed by it, and none where there are none; a closed one has no line.
 func closesLine(p ghPR, owner, repo string, ids []string, err error) string {
-	if err != nil {
+	switch {
+	case p.Merged && err != nil:
+		return fmt.Sprintf("issues GitHub lists as closed by it: not read (%v)", err)
+	case p.Merged && len(ids) > 0:
+		return "GitHub lists these issues as closed by it: " + strings.Join(ids, ", ")
+	case p.Merged || p.State == "closed":
+		return ""
+	case err != nil:
 		return fmt.Sprintf("issues a merge would close: not read (%v)", err)
 	}
-	out := "a merge closes no issue"
+	out := "GitHub lists no issue this merge closes"
 	if len(ids) > 0 {
 		out = "a merge closes: " + strings.Join(ids, ", ")
 		if p.Base != nil && p.Base.Repo != nil && p.Base.Repo.DefaultBranch != "" && p.Base.Ref != p.Base.Repo.DefaultBranch {

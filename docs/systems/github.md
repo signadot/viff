@@ -212,10 +212,13 @@ empty. Its base commit, given and in the command, is instead the one GitHub give
 request (its `base.sha`), by its id: what the pull request changed is from there. The checkout may
 not have that commit; the read says so, and that a `git-fetch` brings it.
 
-The overview names the issues a merge would close (GitHub's `closingIssuesReferences`), `#12`
-in this repository and `owner/other#3` in another, or says it closes none; into a branch that is
-not the default it adds that GitHub closes them only on a merge into the default branch. Where
-GitHub will not say, the line says so and the rest of the read goes on.
+The overview names the issues a merge would close as GitHub lists them (its
+`closingIssuesReferences`), `#12` in this repository and `owner/other#3` in another, or says
+GitHub lists none; it claims no more than that list. Into a branch that is not the default it adds
+that GitHub closes them only on a merge into the default branch. A merged pull request's line names
+the issues GitHub lists as closed by it, and there is none where it lists none; a pull request
+closed unmerged has no such line. Where GitHub will not say, the line says so and the rest of the
+read goes on.
 
 A block that names no verbs gives every verb, the reads and the writes alike. A task that only
 reads names them: `github: [{repo: acme/app, read-pr: {}}]`.

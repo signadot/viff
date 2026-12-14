@@ -247,7 +247,7 @@ func TestATaskReadsPullRequestsThroughTheRunner(t *testing.T) {
 		want := "#7 change 7 (open) https://github.com/acme/app/pull/7\n" +
 			"by ana, main at b0b0 <- f7; created 2026-10-20T09:00:00Z, updated 2026-10-22T09:00:00Z\n" +
 			"review requested from zed, teams platform\n" +
-			"a merge closes no issue\n" +
+			"GitHub lists no issue this merge closes\n" +
 			"0 file(s) changed, +0 -0: part: files; 0 commit(s): part: commits\n" +
 			"the checkout is behind the pull request: the runner gave this checkout no mirror/main (the pull request's base); " +
 			"the runner gave this checkout no mirror/f7 (the pull request's head). This task cannot bring them: its environment gives no git.fetch\n" +
