@@ -448,9 +448,8 @@ func providerOf(a *runner.Agent) string {
 // spendsWithin is why a spawn would spend beyond the task whose launch named provider, or "":
 // its agent names the provider the task's own agent named, none where that named none (each then
 // on its runner's default), and a script, which spends no key, need name none. A provider is whose
-// key a run spends, so a task hands what follows it, and what its charters spawn, no other: this
-// is the bound a spawn's `virtualKey` was, before a runner called its providers with keys of its
-// own. Read as written: a provider still to be bound is not the task's.
+// key a run spends, so a task hands what follows it, and what its charters spawn, no other.
+// Read as written: a provider still to be bound is not the task's.
 func spendsWithin(spec launch.Spec, provider string) string {
 	named := providerOf(spec.Agent)
 	if named == provider || (spec.Script != "" && named == "") {
@@ -701,9 +700,6 @@ func (s *Server) prepare(base entity.Store, id string, spec launch.Spec, sp spaw
 // contract is parsed here as well as at the runner, so a charter that wrote one it cannot mean
 // fails its firing now rather than after a run.
 func launchOf(id string, spec launch.Spec, principal string) (runner.Launch, error) {
-	if err := launch.CheckAnnotations(spec.Agent); err != nil {
-		return runner.Launch{}, err
-	}
 	l := runner.Launch{
 		ID: id, Prompt: spec.Prompt, Script: spec.Script, Agent: spec.Agent, Person: spec.Person,
 		Environment: spec.Environment, Autonomy: spec.Autonomy,

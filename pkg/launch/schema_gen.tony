@@ -41,6 +41,5 @@ define:
   script: .[string]
   subject: .[string]
   timeout: .[string]
-  virtualKey: .[string]
 signature:
   name: viff-launch-spec

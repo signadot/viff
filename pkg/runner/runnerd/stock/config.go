@@ -30,15 +30,9 @@ import (
 )
 
 // annotations is every annotation the viff agent knows, with the type of its value. A
-// configuration may accept any of them. The one it has, a Portkey virtual key, is accepted and
-// ignored: Portkey is gone, and a configuration or a launch that still names one runs on the
-// runner's own key rather than being refused.
-var annotations = map[string]string{"viff.portkey/virtual-key": "string"}
-
-// retiredAnnotations are the annotations the viff agent once acted on and now accepts and
-// ignores. Its offer holds them whatever the configuration lists (Describe), so a viff instance
-// older than the runner, still setting one, is not refused: neither has to ship first.
-var retiredAnnotations = map[string]string{"viff.portkey/virtual-key": "string"}
+// configuration may accept any of them. It knows none now, so a configuration naming one is
+// refused.
+var annotations = map[string]string{}
 
 // The environment variables the runner reads the systems' credentials from; each agent's are its
 // package's (viff.Envs, codex.EnvAPIKey, claude.EnvAPIKey). No configuration names one: a
