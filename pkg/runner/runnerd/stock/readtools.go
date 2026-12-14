@@ -73,7 +73,9 @@ func readTakes(op string) string {
 
 // readFields is the arguments every read takes as a call gives them, as the text a request
 // carries, each only where it is given, and why they make no read, "" where they do. A number
-// given as 0 is not given, as an unset parameter is not (untaken).
+// given as 0 is not given, as an unset parameter is not (untaken). `after` and `before` given as
+// text are carried as given, never trimmed: a file's path is its id, and one may begin or end
+// with a space.
 func readFields(op string, in map[string]any) (map[string]string, string) {
 	names := []string{"part", "after", "before", "limit", "comment", "offset"}
 	if op == delivery.OpGitHubReadPR {
@@ -81,7 +83,11 @@ func readFields(op string, in map[string]any) (map[string]string, string) {
 	}
 	fields := map[string]string{}
 	for _, name := range names {
-		if v := textOf(in[name]); v != "" {
+		v := textOf(in[name])
+		if raw, ok := in[name].(string); ok && (name == "after" || name == "before") {
+			v = raw
+		}
+		if v != "" {
 			fields[name] = v
 		}
 	}

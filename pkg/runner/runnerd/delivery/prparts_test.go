@@ -276,6 +276,23 @@ func TestPartFilesListsEveryFileUnderTheRule(t *testing.T) {
 	}
 }
 
+// A FILE'S PATH IS NAMED AS IT IS (Scott's second review, finding 5): `after` and `before` are not
+// trimmed, so a file whose name begins or ends with a space is a cursor like any other.
+func TestAPathWithSpacesAtItsEndsIsACursor(t *testing.T) {
+	f := newPartsForge(t, pull(sha('a')))
+	f.files = []map[string]any{{"filename": " lead.go", "status": "added"}, {"filename": "mid.go", "status": "added"}, {"filename": "trail.go ", "status": "added"}}
+	a, why := readArgsOf(OpGitHubReadPR, map[string]string{"part": "files", "after": " lead.go"})
+	if why != "" || a.after != " lead.go" {
+		t.Fatalf("after %q: %q", a.after, why)
+	}
+	if out, refused, err := f.read(readArgs{part: "files", after: " lead.go"}); err != nil || refused != "" || !strings.Contains(out, "from past file  lead.go: 2 here, file mid.go to file trail.go ") {
+		t.Errorf("after a leading space: %v %q\n%s", err, refused, out)
+	}
+	if out, refused, err := f.read(readArgs{part: "files", before: "trail.go "}); err != nil || refused != "" || !strings.Contains(out, "just before file trail.go : 2 here, file  lead.go to file mid.go") {
+		t.Errorf("before a trailing space: %v %q\n%s", err, refused, out)
+	}
+}
+
 // closingPages answers GitHub's GraphQL for the overview: the issues a merge closes, 100 of this
 // repository's on a first page and one of acme/other's on a second, through an opaque cursor. A
 // query that asks for anything else (the review threads' count, which the overview no longer

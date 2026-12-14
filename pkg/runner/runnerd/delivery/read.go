@@ -86,7 +86,9 @@ func readArgsOf(op string, f map[string]string) (readArgs, string) {
 	if !ok {
 		return readArgs{}, fmt.Sprintf("%s takes no read's arguments", op)
 	}
-	a := readArgs{part: strings.TrimSpace(f["part"]), after: strings.TrimSpace(f["after"]), before: strings.TrimSpace(f["before"]),
+	// `after` and `before` are taken as given, never trimmed: a file's path is its id in part:
+	// files, and one may begin or end with a space.
+	a := readArgs{part: strings.TrimSpace(f["part"]), after: f["after"], before: f["before"],
 		comment: strings.TrimSpace(f["comment"]), review: strings.TrimSpace(f["review"]), commit: strings.TrimSpace(f["commit"])}
 	pr := op == OpGitHubReadPR
 	for _, only := range []struct{ name, v string }{{"review", a.review}, {"commit", a.commit}} {

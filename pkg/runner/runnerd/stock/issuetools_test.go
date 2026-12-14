@@ -377,6 +377,8 @@ func TestAReadsArgumentsAreNotOfItsStep(t *testing.T) {
 		{readPRToolFor(cl, ws, names), delivery.OpGitHubReadPR, map[string]any{"pr": 7},
 			map[string]any{"part": "comments", "after": 3040.0, "limit": 10.0}},
 		{readPRToolFor(cl, ws, names), delivery.OpGitHubReadPR, map[string]any{"pr": 7}, map[string]any{"review": "5", "offset": 8000.0}},
+		// A file's path is carried as given, its spaces too (Scott's second review, finding 5).
+		{readPRToolFor(cl, ws, names), delivery.OpGitHubReadPR, map[string]any{"pr": 7}, map[string]any{"part": "files", "before": " lead.go "}},
 		{githubIssueVerb(cl, ws, names, githubIssueReadTool, delivery.OpGitHubIssueRead, task.StepGitHubIssueRead), delivery.OpGitHubIssueRead,
 			map[string]any{"issue": 7}, map[string]any{"comment": 7292831681.0, "offset": 12.0}},
 		{linearIssueVerb(cl, linearIssueReadTool, delivery.OpLinearIssueRead, task.StepLinearIssueRead), delivery.OpLinearIssueRead,
