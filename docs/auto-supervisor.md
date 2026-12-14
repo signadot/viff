@@ -24,8 +24,7 @@ The supervisor can approve, but the charter stops it from approving everything, 
 This is a simple pattern. For supervision as a live conversation, rather than a rule fixed at
 install, see [resolvers](attached-resolvers.md).
 
-A test drives the charter below through each of its routes
-([`internal/trigger/supervise_test.go`](../internal/trigger/supervise_test.go)). The last section names the gaps.
+The last section names the gaps.
 
 ## Two supervisors, one word
 

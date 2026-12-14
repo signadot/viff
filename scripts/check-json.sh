@@ -50,11 +50,19 @@ cd "$(cd "$(dirname "$0")/.." && pwd)"
 #   internal/viffd/issuer.go        — the same wire format, issued: viff's own discovery document, key
 #                              set and the tokens it signs, which a relying party outside viff
 #                              reads as the specification writes them.
+#   internal/lp/*.go         — the proof trace: the events code built with the proof tag reports,
+#                              one JSON object a line in a file of its own, which the same
+#                              package reads back to check a run against its model. No viff
+#                              surface: nothing serves it and no client reads it.
+#   scripts/gensystems/main.go
+#                            — docs/_data/systems.json, the systems' facts as the docs site's
+#                              build reads its data: JSON by that build's convention. It is
+#                              generated from the tony documents, which stay the source.
 #
 # The source connectors are the shape to copy: JSON stops at the
 # package boundary. What they hand back is an entity.Payload, and what they serve is rendered
 # by codec like everything else — so no viff surface acquires a second dialect from this.
-allow='pkg/runner/runnerd/viff/llm\.go|pkg/runner/runnerd/viff/anthropic\.go|pkg/runner/runnerd/viff/modeltest/model\.go|pkg/codec/codec.go|pkg/io/slack/[a-z]+\.go|pkg/io/linear/[a-z]+\.go|pkg/io/github/[a-z]+\.go|pkg/runner/runnerd/delivery/github\.go|pkg/runner/runnerd/codex/rpc\.go|pkg/runner/runnerd/claude/wire\.go|pkg/runner/runnerd/mcpclient/[a-z]+\.go|pkg/idptest/idp\.go|internal/viffd/issuer\.go'
+allow='pkg/runner/runnerd/viff/llm\.go|pkg/runner/runnerd/viff/anthropic\.go|pkg/runner/runnerd/viff/modeltest/model\.go|pkg/codec/codec.go|pkg/io/slack/[a-z]+\.go|pkg/io/linear/[a-z]+\.go|pkg/io/github/[a-z]+\.go|pkg/runner/runnerd/delivery/github\.go|pkg/runner/runnerd/codex/rpc\.go|pkg/runner/runnerd/claude/wire\.go|pkg/runner/runnerd/mcpclient/[a-z]+\.go|pkg/idptest/idp\.go|internal/viffd/issuer\.go|internal/lp/[a-z_]+\.go|scripts/gensystems/main\.go'
 
 # git ls-files, not a filesystem walk: the tree carries untracked worktree copies and
 # scratch dirs, and a guard that trips on those is a guard people learn to ignore.
