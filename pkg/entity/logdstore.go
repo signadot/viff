@@ -58,8 +58,8 @@ const writeBudget = 30 * time.Second
 // commits it got AND the deadline, so nobody reads a truncated catch-up as a complete one.
 //
 // It is the budget of Since. A caller that would rather wait than ask again says its own with
-// SinceWithin: a replay is not cancelled at logd when it is given up on here, so asking again
-// pays for the same replay twice.
+// SinceWithin: asking again pays for the same replay twice, since it starts over at logd (and
+// before go-tony v0.0.257 the first was not stopped either).
 const replayBudget = 15 * time.Second
 
 // Every entity renders under the store's one root, and nothing under that root is served by

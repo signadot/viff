@@ -120,11 +120,13 @@ func (r *Rules) look(rev queue.Rev) (edge.Look, error) {
 // docd builds the instance as it stood there before it sends the first commit. While docd
 // compacts the file that state is in, that took more than the store's own fifteen seconds on
 // staging, every time, for as long as the compaction ran: 25 to 40 minutes, seven times in a
-// day (git-issue 8rpr511ph12kr9e545ng). A replay given up on is not stopped at docd, so each
-// attempt after the first started another whole-instance read beside the ones still running,
-// and none of them was ever waited for. Waited for, one finishes. Nothing else can be done
+// day (git-issue 8rpr511ph12kr9e545ng). Each attempt after the first started the
+// whole-instance read over, and on go-tony before v0.0.257, which did not stop a replay given
+// up on, beside the ones still running; none of them was ever waited for. Waited for, one
+// finishes. Nothing else can be done
 // meanwhile, since the walk cannot pass a commit it has not read, and the window is read
-// one at a time (r.mu).
+// one at a time (r.mu). A window that runs out of time anyway is not asked for again until as
+// long again has passed (viffd's backoff).
 const WindowBudget = 5 * time.Minute
 
 func (r *Rules) window() time.Duration {

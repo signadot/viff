@@ -224,14 +224,20 @@ func (f *firings) start(ctx context.Context, idle time.Duration) error {
 // stands), so the pause is what an idle server costs.
 const loopPause = 20 * time.Millisecond
 
-// After a round that stopped at a commit and stepped nothing, the loop waits stuckFirst before
-// the next, and twice as long after each such round after that, up to stuckMost. A round that
-// gets anywhere ends the wait.
+// After rounds that stopped at the same commit, the loop holds off before the next: not at all
+// after the first, which may have met a blip, then stuckFirst, doubling up to stuckMost. A
+// round that stopped at another commit starts again from the first, and a round that did not
+// stop at one ends the holding off.
 //
-// It waited for the next commit, which on a busy store is a second away. On staging a commit
-// could not be read for as long as docd compacted the file it was in, and the loop asked for
-// it every fifteen seconds for half an hour, each time a new whole-instance replay that docd
-// ran to the end beside the ones before (git-issue 8rpr511ph12kr9e545ng).
+// And it holds off at least as long as the round took. A round that stopped because its window
+// of commits ran out of time (bind.WindowBudget) met a store that could not replay it in
+// minutes, and asked again at once it starts that replay over; on go-tony before v0.0.257,
+// which did not stop a replay given up on, beside the one still running.
+//
+// It used to look again at the next commit, which on a busy store is a second away. On staging
+// a window could not be read for as long as docd compacted the file it was in, and the loop
+// asked for it every fifteen seconds for half an hour, each time a new whole-instance replay
+// that docd ran to the end beside the ones before (git-issue 8rpr511ph12kr9e545ng).
 const (
 	stuckFirst = 15 * time.Second
 	stuckMost  = 5 * time.Minute
@@ -239,22 +245,27 @@ const (
 
 // backoff is how long the reconciler's loop holds off after rounds that stopped at a commit.
 type backoff struct {
-	wait  time.Duration
+	at    int64         // the commit the last round stopped at
+	wait  time.Duration // what the rounds stopped there have earned
 	until time.Time
 }
 
-// after is told how a round ended, at now, and answers how long the loop now holds off: longer
-// than the last time after a round that stepped nothing and stopped at a commit, and not at all
-// after any other.
-func (b *backoff) after(did int, err error, now time.Time) time.Duration {
+// after is told how a round ended, how long it took, and when, and answers how long the loop
+// now holds off.
+func (b *backoff) after(did int, err error, took time.Duration, now time.Time) time.Duration {
 	var stuck *obligation.StuckError
-	if did > 0 || !errors.As(err, &stuck) {
+	if !errors.As(err, &stuck) {
 		*b = backoff{}
 		return 0
 	}
-	b.wait = min(max(2*b.wait, stuckFirst), stuckMost)
-	b.until = now.Add(b.wait)
-	return b.wait
+	if did > 0 || stuck.Commit != b.at {
+		b.at, b.wait = stuck.Commit, 0 // it got somewhere first
+	} else {
+		b.wait = min(max(2*b.wait, stuckFirst), stuckMost)
+	}
+	hold := max(b.wait, took)
+	b.until = now.Add(hold)
+	return hold
 }
 
 // holds says whether the loop is still holding off at now.
@@ -316,15 +327,15 @@ func (f *firings) run(ctx context.Context, idle time.Duration) {
 			}
 			seen, last = now, time.Now()
 			did, err := f.engine.Once(0)
-			if wait := held.after(did, err, time.Now()); wait > 0 {
-				fmt.Fprintf(os.Stderr, "viff: a round of the reconciler: %v (the next in %s)\n", err, wait)
+			if wait := held.after(did, err, time.Since(last), time.Now()); wait >= time.Second {
+				fmt.Fprintf(os.Stderr, "viff: a round of the reconciler: %v (the next in %s)\n", err, wait.Round(time.Second))
 			} else if err != nil {
 				fmt.Fprintf(os.Stderr, "viff: a round of the reconciler: %v\n", err)
 			}
 			// A round that stepped something looks again at once, whether or not a firing
 			// went wrong in it: the ones it stepped have their next steps. One that stepped
-			// nothing and went wrong waits to be woken, and does not spin; one that stepped
-			// nothing because it stopped at a commit waits out the backoff too.
+			// nothing and went wrong waits to be woken, and does not spin. One that stopped at
+			// a commit waits out the backoff as well, whatever it stepped.
 			if did > 0 || (err == nil && f.engine.Stale()) {
 				seen = -1 // look again at once
 				continue

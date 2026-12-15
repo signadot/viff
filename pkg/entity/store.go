@@ -210,9 +210,10 @@ type Narrow struct {
 // SinceWithin is store.Since given budget to finish in, where the store takes one, and
 // store.Since otherwise.
 //
-// It is for a caller that would rather wait for a long replay than give up and ask again. A
-// replay given up on here goes on at docd to the end, so asking again does not start it over:
-// it starts a second one. The reconciler's window read is such a caller (bind.Rules).
+// It is for a caller that would rather wait for a long replay than give up and ask again.
+// Asked again, docd starts the replay over from nothing; and before go-tony v0.0.257 it did not
+// stop the one given up on either, so asking again ran a second beside it. The reconciler's
+// window read is such a caller (bind.Rules).
 func SinceWithin(store Store, budget time.Duration, from int64, at ...*kpath.KPath) ([]Commit, error) {
 	if w, ok := store.(interface {
 		SinceWithin(budget time.Duration, from int64, at ...*kpath.KPath) ([]Commit, error)
