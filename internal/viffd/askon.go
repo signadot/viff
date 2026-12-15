@@ -42,7 +42,7 @@ func onRecord(on entity.Payload, asker string, now time.Time) (entity.Payload, e
 		return nil, nil
 	}
 	if on.Type != ir.ArrayType {
-		return nil, fmt.Errorf("on is a list of rows, each {match, then}: the first whose match the answer meets runs its then")
+		return nil, fmt.Errorf("on is a list of follow-ups, each {match, then}: the first whose match the answer meets runs its then")
 	}
 	rows := make([]*ir.Node, 0, len(on.Values))
 	for i, row := range on.Values {

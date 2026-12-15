@@ -11,7 +11,7 @@ Five entities carry the whole flow, and each field that changes is written by ex
 |---|---|
 | `repos.viff.drift.at` | the cursor — where the review has got to, and what it has claimed |
 | `repos.viff.drift.range.<to>` | one review, of `from..to`: its standing set, its report, its state. Addressed by its FAR end — see below |
-| `repos.viff.drift.finding.<symbol>` | the ledger — one row per symbol, open or resolved |
+| `repos.viff.drift.finding.<symbol>` | the ledger — one entry per symbol, open or resolved |
 | `repos.viff.merge.proposal.*` | a delivered branch, the base it was cut from, and what became of it |
 | `repos.viff.merge.train.<tip>` | the batch somebody is asked about, one per tip of main |
 
@@ -56,12 +56,12 @@ sequenceDiagram
     git->>cur: a new tip is reflected
     cur->>cur: claim writes covering = the tip
     cur->>rng: open-range derives the range
-    rng->>led: gather asks for the rows still open
+    rng->>led: gather asks for the entries still open
     led-->>rng: they land as `outstanding`
     rng->>run: review-range spawns over from..to
     run->>git: the branch is pushed, if the tree changed
     run->>rng: the answer lands as the report
-    rng->>led: one row per symbol
+    rng->>led: one entry per symbol
     rng->>cur: advance steps the cursor on
 ```
 
@@ -73,8 +73,8 @@ sequenceDiagram
    a subject of its own, and therefore a task id of its own.
 4. The range APPEARING is what fires `gather`, whose subject is the range and whose condition is
    `!not.has-path stage`. Nothing prompts the ledger — it is read, not asked: the rule's own
-   action carries `!list-paths` over the rows whose `status` is `open`.
-5. Those rows land on the range as `outstanding`, beside `stage: gathered` — the latch that lets
+   action carries `!list-paths` over the entries whose `status` is `open`.
+5. Those entries land on the range as `outstanding`, beside `stage: gathered` — the latch that lets
    the next rule fire, and the reason gathering and spawning are two rules rather than one: a
    spawn's strings bind against the payload that FIRED it, so one action doing both would hand
    the task the payload from before its own write.
@@ -83,7 +83,7 @@ sequenceDiagram
    tree changed. A review that found nothing leaves no branch.
 8. The answer comes back: `onDone` writes `report`, `status: done`, `stage: reviewed`.
 9. The same hook writes the ledger through `!each` with `id: .[item.symbol]`, so a verdict lands ON
-   the row it is about rather than beside it. This is the one arrow into the ledger.
+   the entry it is about rather than beside it. This is the one arrow into the ledger.
 10. `advance` steps the cursor onto `covering` and back to `idle` — but only once that range is in
     the done set, so a failed review stops the line here.
 
@@ -119,7 +119,7 @@ sequenceDiagram
 15. The landing task rebases each car onto the tip and fast-forwards it in, then pushes main. The
     rebase is what makes a batch of siblings land as a batch rather than as its first car.
 16. Main moving is a new tip, which is arrow 1 again — and the review that follows reads main,
-    finds the comment accurate, and reports the finding `resolved`, overwriting the row from
+    finds the comment accurate, and reports the finding `resolved`, overwriting the entry from
     arrow 9.
 
 **Arrows 7 and 11 are in that order for a reason, and it is the opposite of what it looks like.**
@@ -185,7 +185,7 @@ who wants the span can have it.
 ```mermaid
 stateDiagram-v2
     [*] --> derived: open-range — {from, to}
-    derived --> gathered: gather — outstanding = ledger's open rows
+    derived --> gathered: gather — outstanding = ledger's open entries
     gathered --> reviewed: review-range onDone — report, status done
     gathered --> failed: onFailed — status failed
     gathered --> derived: onCancelled — stage cleared, so it gathers again
@@ -231,7 +231,7 @@ from before its own write.
 ## The finding: a claim about main, keyed by symbol
 
 `repos.viff.drift.finding.<symbol>`, written by the review's `onDone` through `!each` with `id:`.
-The address is the symbol alone, so a later verdict lands **on** the row rather than beside it.
+The address is the symbol alone, so a later verdict lands **on** the entry rather than beside it.
 
 ```mermaid
 stateDiagram-v2
@@ -246,7 +246,7 @@ stateDiagram-v2
     end note
 ```
 
-One row, after the fix landed and the review that followed confirmed it — `at` is where it was
+One entry, after the fix landed and the review that followed confirmed it — `at` is where it was
 confirmed, `proposedAt` where the fix was proposed:
 
 ```tony
@@ -391,11 +391,11 @@ derive:
 - path: [repos, viff, drift, finding]
   value: !each
     over: .[data.findings]
-    id: .[item.symbol]          # `key:` here would be one row per (review, symbol)
+    id: .[item.symbol]          # `key:` here would be one entry per (review, symbol)
     value: {symbol: .[item.symbol], status: .[item.status], …}
 ```
 
-With `key:`, a later review's `resolved` lands beside the open row and nothing a review says can
+With `key:`, a later review's `resolved` lands beside the open entry and nothing a review says can
 ever close one. With `id:`, it lands on it. Either way the key must be a SOLE reference rooted at
 the element — no literals, no text with a reference in it.
 
@@ -412,7 +412,7 @@ PATCHED, by rules whose subject it is, which is recursion inside one stratum —
 what `docs/examples/level-ping-pong.yaml` exists to show.
 
 The relaxation worth knowing: a KEYED derive may carry the state its key is a function of, which
-is why the range can hold `{from, to}` and the ledger row can hold its own `status`.
+is why the range can hold `{from, to}` and the ledger entry can hold its own `status`.
 
 ### A read in a condition wakes the rule; a read in an action does not
 

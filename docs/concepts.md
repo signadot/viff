@@ -76,7 +76,9 @@ merge. You read the data with `viff data` and follow its changes with `viff watc
 the prompt that says what to do. A task runs on a runner, which holds the credentials for the
 systems the task uses. Its environment says which systems and repositories it may reach. The fix
 rule's task gets one: the pull request's repository, at the pull request's branch, which it may
-push. Its autonomy says which of its steps go ahead and which ask first. You watch and steer
+push. Its autonomy says which of its steps go ahead and which ask first. It is a list of
+[autonomy rows](glossary.md#autonomy-row), each naming some steps and saying `allow`, `ask`
+or `deny` to them. You watch and steer
 tasks with `viff task` ([tasks](reference/tasks.md)).
 
 **Ask.** An ask goes to the people it names, and they answer from the CLI, Slack or a pull

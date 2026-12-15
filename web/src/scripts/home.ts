@@ -50,17 +50,17 @@ function runReactionFeed(): Cleanup {
   const feed = document.getElementById('viff-feed');
   if (!feed) return noop;
 
-  // [subject, what changed, what viff did, gate mode]
-  const events: [string, string, string, 'auto' | 'ask' | 'park'][] = [
+  // [subject, what changed, what viff did, gate mode, or hold for a suspension]
+  const events: [string, string, string, 'auto' | 'ask' | 'hold'][] = [
     ['github.pr.42', 'checks failed', 'agent started', 'auto'],
     ['task.fix-ci.a91', 'pushed branch', 'checks rerun', 'auto'],
     ['github.pr.42', 'checks passed', 'merge to main?', 'ask'],
     ['linear.ENG-204', 'moved to review', 'comment posted', 'auto'],
-    ['slack.#eng', 'deploy window shut', 'release held', 'park'],
+    ['release.7', 'suspended · robin', 'deploy held', 'hold'],
     ['git.main', 'tag deploy/prod.7', 'image built', 'auto'],
     ['github.pr.57', 'opened by robin', 'reviewer asked', 'ask'],
     ['question.q-18', 'approved · dana', 'merge done', 'auto'],
-    ['secret.api-key', 'rotation due', 'rotate key?', 'park'],
+    ['secret.api-key', 'rotation due', 'rotate key?', 'ask'],
     ['github.issue.88', 'labeled bug', 'triage agent', 'auto'],
   ];
 

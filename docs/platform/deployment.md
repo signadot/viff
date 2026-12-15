@@ -14,7 +14,7 @@ Two kinds exist, beside a plain `viff up`, which is no kind (see the end of this
   ([`scripts/viff-local.env`](../../scripts/viff-local.env), with yours in
   `~/.config/viff-local.env`) that `scripts/viff-local.sh setup` renders.
 
-A new kind fills in the same rows. Nothing checks that it does: this page is the list, with names
+A new kind fills in the same rows of the table under [Filled in](#filled-in). Nothing checks that it does: this page is the list, with names
 only, and there is no schema shared by the kinds.
 
 ## The parts

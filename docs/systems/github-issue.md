@@ -65,7 +65,7 @@ was renamed is still this repository, and its issues are acted on. So a doer giv
 close a pull request.
 
 The reads are steps too, as a Slack read is: what the tracker holds is not the task's until it
-is read, and a row can keep a task from it. A title, a description and a comment are other
+is read, and an autonomy row can keep a task from it. A title, a description and a comment are other
 people's words, and they come into the task's context as written, indented, and composed to the
 doer's result budget as a pull request's are ([github](github.md#how-much-a-read-holds)). A
 read's arguments (`part`, `after`, `before`, `limit`, `comment`, `offset`) are not of its step: who may
@@ -81,9 +81,9 @@ a `list` made straight after a `create` or a `close` may not show it yet, where 
 issue by its number does.
 
 Every verb is a step, because each one uses the runner's credential. So an environment can leave
-any of them out (above, `comment`), and an autonomy can refuse or ask about any it gives. In a
-row or a shape, `repo` is the repository as `host/owner/name`, and `issue` is the number. A
-script calls the same tools with `viff-call-tool`, and the same environment and rows decide
+any of them out (above, `comment`), and an autonomy can refuse or ask about any it gives. In an
+autonomy row or a shape, `repo` is the repository as `host/owner/name`, and `issue` is the number. A
+script calls the same tools with `viff-call-tool`, and the same environment and autonomy rows decide
 them.
 
 ## Where the credential lives

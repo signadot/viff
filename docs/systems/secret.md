@@ -62,7 +62,7 @@ the environment's both, so it cannot name a secret a task has none of.
 **The command is a list, and the step is one line.** The tool takes `argv` as a list of arguments,
 never a shell line, and the runner runs that list. The step's `argv` is the list spelled as one
 line, each argument quoted where it holds a space, a quote or a character a shell reads (`npm
-publish --tag 'a b'`), so a shape, a row and a person approving read a command line as they read
+publish --tag 'a b'`), so a shape, an autonomy row and a person approving read a command line as they read
 `commands.run`'s, and anchor their patterns as they do there (`!regexp "^npm publish "`). Where one
 argument ends is never in doubt: `npm "publish --registry evil"` spells as `npm 'publish --registry
 evil'`, which no pattern on the bare line admits.
@@ -102,12 +102,12 @@ outside, where tony's own object match would let it by. A shape that says nothin
 none, and `env: null` gives any. `LD_PRELOAD` and its family are admitted as any name is: a ceiling
 that admits a command admits what that command does with the secret, by construction, and a
 variable that changes what the command does adds nothing the ceiling has not granted. It is the
-offer's and the spawn's to name the variables one by one, and a row's to deny one.
+offer's and the spawn's to name the variables one by one, and an autonomy row's to deny one.
 
-A row reads `env` as tony reads an object: `env: {LD_PRELOAD: null}` is every call that gives
-`LD_PRELOAD`, whatever else it gives. An `allow` row reads it as a shape does, the call's variables
-lying among those the row names; a `deny` or an `ask` row reads it as above, the call giving one of
-them. Each errs toward refusing, as a row on an address does
+An autonomy row reads `env` as tony reads an object: `env: {LD_PRELOAD: null}` is every call that gives
+`LD_PRELOAD`, whatever else it gives. An `allow` autonomy row reads it as a shape does, the call's variables
+lying among those the autonomy row names; a `deny` or an `ask` autonomy row reads it as above, the call giving one of
+them. Each errs toward refusing, as an autonomy row on an address does
 ([autonomy](../reference/gates.md)).
 
 **The output is two streams.** The command's stdout and stderr each come to the task's process on
@@ -149,7 +149,7 @@ other signal: a command that wants a graceful end gets one from its own timeout.
 
 ## From a shell
 
-A script calls the three tools with `viff-call-tool`, and the same environment and rows decide
+A script calls the three tools with `viff-call-tool`, and the same environment and autonomy rows decide
 the call. `viff-secret-exec` is the call and everything around it, for a command that is to
 read as if it ran in place:
 
@@ -169,7 +169,7 @@ the stream's file, so its output is whole up to the file's 16 MiB cut.
 | the command's | it exited |
 | 124 | the run's timeout killed it |
 | 125 | `viff-secret-exec` failed, or the run ended another way; stderr says how |
-| 126 | the call was refused, by a row or by the runner; stderr says why |
+| 126 | the call was refused, by an autonomy row or by the runner; stderr says why |
 | 128 + the signal's number | a signal to `viff-secret-exec` ended the run |
 
 On SIGINT, SIGTERM or SIGHUP it kills the run with `secret-exec-kill`, or gives the call up

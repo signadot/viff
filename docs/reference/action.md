@@ -202,7 +202,7 @@ A spawn answers four questions, and each is a field:
 | what is the work | `prompt` or `script` | a prompt, the job in text, for an agent; or a script, which is the work and its own doer. Exactly one. |
 | who does it | `agent` | for a prompt, the agent that does it (`agent: {name: viff}`), with its settings; absent is viff's default agent |
 | what it works in | `environment` | the variables its shell is given (`vars`), and the systems it may use (`systems`): the whole of what the task may do |
-| what each step gets | `autonomy` | one ordered list of rows over the task's steps: the first row that matches a step denies it, asks about it, or allows it, and the last row decides every step no row above matched |
+| what each step gets | `autonomy` | one ordered list of autonomy rows over the task's steps: the first autonomy row that matches a step denies it, asks about it, or allows it, and the last autonomy row decides every step no autonomy row above matched |
 
 The spawn can also carry a [contract](#the-answer-contract) (`answer`) that the result must
 satisfy.
@@ -224,7 +224,7 @@ among them with the agent's settings (the viff agent's `provider`).
 task's shell, by name: how a script gets data from the subject without splicing it into its
 text, `vars: {BRANCH: $[subject.value.head]}`. A runner refuses a name it owns. `systems` is what
 the task may do, one block per [system](../systems/README.md), and it is the whole of it: a step
-no block gives is refused before any row is read. A block names the verbs it gives, each with its
+no block gives is refused before any autonomy row is read. A block names the verbs it gives, each with its
 shapes; a block that names no verb gives every verb of its system, the network apart.
 
 | System | What its block does |
@@ -241,23 +241,23 @@ it. What it may do beyond its workspace is call the task's tools from its shell 
 `viff-call-tool`: `git-push`, `github-create-pr` and `git-fetch` for the repositories its
 environment gives, their issue trackers' verbs (`git-issue-create`, `github-issue-comment`,
 `linear-issue-close`, …), Slack's (`slack-post`, `slack-read`, …), and `question-ask`. Each call
-is an action of the task, and the same step an agent's use of the tool is, so the same rows
+is an action of the task, and the same step an agent's use of the tool is, so the same autonomy rows
 decide it. A refusal is an answer the script reads, not the end of its run.
 
 **The autonomy.** A step is what a task is about to do, a verb of a
 [system](../systems/README.md): `git.push`, `github.create-pr`, `files.write`, `commands.run`,
 `agent.call-sub-agent`, the trackers' and Slack's acts, and a connection under a network of
 `allow`, `network.tcp-client` ([the table](tasks.md#the-autonomy)). A step outside the
-environment is refused first. `autonomy` is one ordered list of rows over the rest: the first row
-that matches a step decides it, and the last row, which names no step, decides every step no row
-above matched. With no autonomy, every step is asked about: the last row is the one place a run
+environment is refused first. `autonomy` is one ordered list of autonomy rows over the rest: the first autonomy row
+that matches a step decides it, and the last autonomy row, which names no step, decides every step no autonomy row
+above matched. With no autonomy, every step is asked about: the last autonomy row is the one place a run
 is made unattended. A firing that already answered its own `gates` allows the steps it decided,
-`{match: {system: git, verb: push}, then: allow}`, and does not ask again for each action. A row
-on the network allows or denies, since a connection can't wait for an answer, and the default row
-doesn't decide a connection: a host the environment's `tcp-client` shapes give is reached unless a
-row on the network denies it.
+`{match: {system: git, verb: push}, then: allow}`, and does not ask again for each action. An autonomy row
+on the network allows or denies, since a connection can't wait for an answer, and the default autonomy row
+doesn't decide a connection: a host the environment's `tcp-client` shapes give is reached unless an
+autonomy row on the network denies it.
 
-Each row poses its question, or refuses, at the step it matches, at every boundary of the
+Each autonomy row poses its question, or refuses, at the step it matches, at every boundary of the
 task, and not once for the firing:
 
 ```tony
@@ -277,8 +277,8 @@ autonomy:
 
 | Field | What it does |
 |---|---|
-| `name` | what the question names, and what a hook's `onDenied` refers to; absent, the row is named by its place, `autonomy[0]`. Two rows of one name are refused, and so are `turn`, `ask`, `question-ask` and `environment`, the questions that are no row's |
-| `match` | the step's `system`, which every row but the default names, its `verb`, left out for any of the system's, and the step's fields: `repo`, `from`, `ref`, `delete` and `force` for `git.push`, and `exists` and `own`, which the runner fills from the forge; `repo`, `base`, `head`, `draft` and `own` for `github.create-pr`; `repo`, `head`, `base` and `own` for `github.update-pr`; `path` for `files.write`; `command` for `commands.run`; `agent` for `agent.call-sub-agent`; `repo` and `issue` for a tracker's acts, `team` for a Linear filing; `channel`, and `thread` or `emoji`, for Slack's; `host` and `port` for `network.tcp-client`. Each [system's page](../systems/README.md) lists its verbs and their fields. A field left out matches anything. Each field is a tony match pattern: a value matches itself, `null` any value, `!glob "refs/heads/*"` a glob whose `*` stops at a `/`, `!regexp "^refs/heads/viff/"` a Go regexp, and `!or [a, b]` either ([the autonomy](tasks.md#the-autonomy)). A field is written as the runner spells it: `repo` as `host/owner/name` in lower case (`github.com/acme/app`), `ref` a full ref (`refs/heads/main`), `base` and `head` a branch's name (`main`), `delete` and `force` `true` or `false`, unquoted, a Linear `team` or `issue` uppercase, a Slack `channel` lowercase with no `#`; a pattern it is never spelled as is refused. A field the step does not have is refused, and so is a `$`: a match is a pattern over what the task does, not bound by the firing. A row with no `match` is the default, and it is last. A row that can match nothing the environment gives is refused, since it would never decide. |
+| `name` | what the question names, and what a hook's `onDenied` refers to; absent, the autonomy row is named by its place, `autonomy[0]`. Two autonomy rows of one name are refused, and so are `turn`, `ask`, `question-ask` and `environment`, the questions that are no autonomy row's |
+| `match` | the step's `system`, which every autonomy row but the default names, its `verb`, left out for any of the system's, and the step's fields: `repo`, `from`, `ref`, `delete` and `force` for `git.push`, and `exists` and `own`, which the runner fills from the forge; `repo`, `base`, `head`, `draft` and `own` for `github.create-pr`; `repo`, `head`, `base` and `own` for `github.update-pr`; `path` for `files.write`; `command` for `commands.run`; `agent` for `agent.call-sub-agent`; `repo` and `issue` for a tracker's acts, `team` for a Linear filing; `channel`, and `thread` or `emoji`, for Slack's; `host` and `port` for `network.tcp-client`. Each [system's page](../systems/README.md) lists its verbs and their fields. A field left out matches anything. Each field is a tony match pattern: a value matches itself, `null` any value, `!glob "refs/heads/*"` a glob whose `*` stops at a `/`, `!regexp "^refs/heads/viff/"` a Go regexp, and `!or [a, b]` either ([the autonomy](tasks.md#the-autonomy)). A field is written as the runner spells it: `repo` as `host/owner/name` in lower case (`github.com/acme/app`), `ref` a full ref (`refs/heads/main`), `base` and `head` a branch's name (`main`), `delete` and `force` `true` or `false`, unquoted, a Linear `team` or `issue` uppercase, a Slack `channel` lowercase with no `#`; a pattern it is never spelled as is refused. A field the step does not have is refused, and so is a `$`: a match is a pattern over what the task does, not bound by the firing. An autonomy row with no `match` is the default, and it is last. An autonomy row that can match nothing the environment gives is refused, since it would never decide. |
 | `then` | `deny`, `ask` or `allow`; or `{ask: {…}}`, an ask with its shape |
 | `then.ask.need` | how many approvals the step takes; absent is one |
 | `then.ask.answerers` | who is asked, in the grammar a rule's gate uses (`user:…`, `group:…`, `$principal`); absent is the docket |
@@ -287,7 +287,7 @@ autonomy:
 
 The runner reads the step, the approvals, the answerers and the deadline's duration, and says
 which gate matched. Viff adds the rest when it poses the question. See
-[a gate's question](tasks.md#a-rows-question).
+[a gate's question](tasks.md#an-autonomy-rows-question).
 
 What a run may do is its environment, and the runner refuses the rest and asks nobody. The
 environment lies within the runner's ceilings: a runner publishes, for each system it holds, the
@@ -296,7 +296,7 @@ the spawn when the rule is installed, naming the ceiling, as does one its sandbo
 The runner holds the environment to its ceilings again at the launch and at each act
 ([the viff runner](runnerd.md#what-it-offers)). The autonomy is the dial over the rest.
 
-An unknown step in a row, an agent no runner offers, a setting no runner offering it takes, or an
+An unknown step in an autonomy row, an agent no runner offers, a setting no runner offering it takes, or an
 unknown field inside `spawn:` (`runner:` among them: viff routes a spawn to a runner that offers
 its doer, [runners](../runners.md#where-a-spawn-runs)) fails the spawn when the rule is installed.
 Viff does not fall back to a default, and it drops nothing.
@@ -308,7 +308,7 @@ Viff does not fall back to a default, and it drops nothing.
 | `credential` | `{audience: <name>}` asks viff for a token that vouches for the task to a system outside viff: the rule's gate let this work through. It is for a rule's own spawn, of a rule that writes a gate, `mode: auto` included. See [a credential for what a gate let through](gates.md#a-credential-for-what-a-gate-let-through). |
 | `retain` | how many of the task's events viff keeps for a reader who attaches late. Absent is the default. |
 
-A spawn names no resolver. A question goes to the people a row or a gate names, and each of
+A spawn names no resolver. A question goes to the people an autonomy row or a gate names, and each of
 them grants the [resolver](../attached-resolvers.md) that answers for them (`viff resolver
 grant`). Viff refuses a `resolver:` on a spawn at install.
 
@@ -392,10 +392,10 @@ spawn:
   - {then: allow}
 ```
 
-The environment gives the push to `main` and no other, so no row has to refuse the rest. The
+The environment gives the push to `main` and no other, so no autonomy row has to refuse the rest. The
 script runs in the workspace its `git` blocks checked out, with its `vars` in its shell.
 Its calls to `viff-call-tool` are the task's actions. Each is a step, as an agent's call is: the
-same rows decide it, and the task's record shows it. So a row written for an agent's push holds
+same autonomy rows decide it, and the task's record shows it. So an autonomy row written for an agent's push holds
 this push too. A call
 the runner declines is an answer on the call's output, and the script decides what it means:
 `viff-call-tool git-push -branch "$BRANCH" -delete || true` is a sweep that one declined ref does

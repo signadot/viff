@@ -198,7 +198,7 @@ described or unreadable, and how to find out why; or each runner that failed the
 
 A spawn that writes `runner:` is refused for the field: where work runs is viff's to say.
 
-What follows a task's ask, the rows of its `on`, runs on the task's runner, as it was checked when the
+What follows a task's ask, the [follow-ups](glossary.md#follow-up-of-an-ask) of its `on`, runs on the task's runner, as it was checked when the
 task raised the ask ([the viff system](systems/viff.md)).
 
 ### Not the agent
@@ -236,7 +236,7 @@ installed now. So it keeps answering for a runner that somebody removed. An oper
 wants the answer then, and `viff runner` does not show that case.
 
 `viff ps` reads the `mirror.task.instance` mirror. It does not ask each installed runner. So
-when one runner is down, you lose live detail and not rows.
+when one runner is down, `viff ps` still lists its tasks, and loses only their live detail.
 
 ## What a restart does
 

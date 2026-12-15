@@ -101,13 +101,13 @@ such a gate with `mode: auto`, because `auto` asks nobody.
 | `*` | everyone |
 | `group:<name>` | a group |
 | `via:mirror.resolvers.<name>` | a resolver |
-| `$principal` | whom a task acts for: in an `ask` row of a task's autonomy only (below) |
+| `$principal` | whom a task acts for: in an `ask` autonomy row of a task only (below) |
 
 A gate that names nobody asks the docket.
 
 **`$principal`** is whom a task acts for: whoever ran it as themselves, the asker of an ask whose
-`then` it runs, or the subject's owner for a spawn `as: subject`. It goes in an `ask` row of
-the task's [autonomy](tasks.md#the-autonomy):
+`then` it runs, or the subject's owner for a spawn `as: subject`. It goes in an `ask` [autonomy row](../glossary.md#autonomy-row)
+of the task's [autonomy](tasks.md#the-autonomy):
 `{match: {system: git, verb: push}, then: {ask: {answerers: [$principal]}}}`. Viff puts that
 person in its place when it poses the question, so the record names them. It is one answerer
 with one ballot: `answerers: [$principal, group:payments], need: 2` takes the person and one
@@ -163,7 +163,7 @@ asks nobody in that case.
 questions can match on them: a resolver, or a charter that posts each question carrying a
 `slack: <channel>` label to that Slack channel. A label is a name and a value that the charter's author and the reader
 agree on. Viff itself reads nothing into a label and routes nothing by one. A name holding a
-space is refused at install. An `ask` row of a task's autonomy takes the same field.
+space is refused at install. An `ask` autonomy row of a task takes the same field.
 
 ### The tally
 
@@ -184,7 +184,7 @@ The engine asks exactly what was written, and acts on the one answer that comes 
 ### The answer is written first
 
 The answer that settles a question is written on its record as `followed` before anything else
-happens: before an ask runs the row of its `on` that the answer meets, and before the firing or
+happens: before an ask runs the [follow-up](../glossary.md#follow-up-of-an-ask) that the answer meets, and before the firing or
 the task hears it. It holds the answer as the answered record spells it (`verdict`, `by`, `at`, and `via`,
 `why`, `say`, `edit` and `authenticated` where the answer has them). The first one
 written settles the question, so two answers landing together cannot disagree. The second is
@@ -321,7 +321,7 @@ it posts the question.
 Whoever may write the record may move the date.
 
 Do not write `within` and `atFrom` together. `at` is the instant the engine worked out and
-wrote; a rule never writes it. An `ask` row of a task's autonomy has `within` only, because there
+wrote; a rule never writes it. An `ask` autonomy row of a task has `within` only, because there
 is no record for it to read a date from.
 
 ### A question outlives the viff instance that asked it

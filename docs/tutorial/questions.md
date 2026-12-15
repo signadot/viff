@@ -30,7 +30,7 @@ viff ask deploy -q "Deploy the release to staging?" --to ana@example.com --due 1
 | `-q` | the question |
 | `--to` | who may answer. Without it, anyone may. |
 | `--due` | when it settles if nobody answers, as a date or a duration from now. Without it, it waits until somebody answers. |
-| `--on` | what runs after the answer, on your authority: rows, each a `match` on the answer and a `then`. This one row meets a yes (`{verdict: proceed}`), and its `then` is a spawn, written as a charter's is. Here it is a script, run as written, with the host's network; a `prompt` gives the job to an agent instead, and `autonomy` says what it may do unasked. Without `--on`, the ask only records the answer. |
+| `--on` | what runs after the answer, on your authority: follow-ups, each a `match` on the answer and a `then`. This one follow-up meets a yes (`{verdict: proceed}`), and its `then` is a spawn, written as a charter's is. Here it is a script, run as written, with the host's network; a `prompt` gives the job to an agent instead, and `autonomy` says what it may do unasked. Without `--on`, the ask only records the answer. |
 
 The name, `deploy`, is yours. The id adds a suffix, and commands take either one.
 
@@ -80,7 +80,7 @@ viff question deploy-b8a7d6bea9e3 --answer proceed --as ana@example.com
 viff ask deploy          # answer: yes
 ```
 
-Bob is not asked, so he may not answer. He may not even read the ask. Ana's yes met the row,
+Bob is not asked, so he may not answer. He may not even read the ask. Ana's yes met the follow-up,
 which ran its spawn as a task that acts for you:
 
 ```sh
@@ -143,5 +143,5 @@ Each answer is a ballot. It says who chose what, and whether viff authenticated 
 their word. `viff watch mirror ask '*'` follows every ask you can read, and a rule can select an
 ask as it selects any other data.
 
-[Asking](../asking.md) has the rest: asks that answer other asks, a row for a no or for silence, how long an
+[Asking](../asking.md) has the rest: asks that answer other asks, a follow-up for a no or for silence, how long an
 ask stands, and who may read it. Next, [tasks](tasks.md).

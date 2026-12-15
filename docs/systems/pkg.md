@@ -40,12 +40,12 @@ The task's tool is `pkg-install`, and each use of it is the step `pkg.install`, 
 
 **A shape that pins the package is installed before the process starts.** A shape whose fields
 are single literals, the package named, is the spawner's own word: the runner installs it into
-the task's root during the launch, no row asked, and a failure refuses the launch, naming the
+the task's root during the launch, no autonomy row asked, and a failure refuses the launch, naming the
 package. A shape with a pattern anywhere pins nothing: it admits installs the task asks for as it
 runs, each decided by the autonomy.
 
 **The step carries what the call asked and no more.** An install that names no `version` takes
-the index's candidate, and the answer says exactly what landed — but the step a row or a shape
+the index's candidate, and the answer says exactly what landed — but the step an autonomy row or a shape
 decides has no `version` field then, so a shape that pins the version refuses a call that names
 another or none. A ceiling that must pin versions forces the task to name them.
 
@@ -108,9 +108,9 @@ and filled once per image:
 
 ## The question
 
-A row that asks about an install asks about the package, the version and the name, and the
+An autonomy row that asks about an install asks about the package, the version and the name, and the
 answer performs that install and no other. What the act resolved beyond the call — the candidate
-version, the commands' names — is the answer's to report, not the row's to decide.
+version, the commands' names — is the answer's to report, not the autonomy row's to decide.
 
 ## The runner's configuration
 
@@ -147,7 +147,7 @@ agents:
   ceiling gives none.
 - **`base` is the operator's installs,** laid into every task's root before its process starts,
   each at the index's candidate under its own commands' names; the ceiling does not bound them
-  and no row is asked. It is `pkg`'s key alone.
+  and no autonomy row is asked. It is `pkg`'s key alone.
 - **The equivalent of `brew update`** is the runner refreshing the index, which it does when the
   lists are a day old; a version is pinned by naming it, and moving the default is the
   operator's (another suite, a snapshot repository, a new image), never a task's.

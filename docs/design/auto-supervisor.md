@@ -4,7 +4,7 @@ The reasons behind [An automatic supervisor](../auto-supervisor.md). They are fo
 
 ## Why `then: allow` for the supervisor
 
-`then: allow` as the supervisor's last row is consistent with the design, not lax. With its writes and commands refused
+`then: allow` as the supervisor's last autonomy row is consistent with the design, not lax. With its writes and commands refused
 by gates, there is nothing left to ask about. If a person had to confirm each `read_file`, the questions would pile up, and
 people would stop reading the questions that matter.
 

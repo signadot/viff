@@ -69,7 +69,7 @@ The config keys are `perms.admins`, `perms.child-grants` and `--reseed-perms`, i
 
 ## The seed
 
-`system:seed` writes the seed at start, each row once. A row that stands is left as it is, and
+`system:seed` writes the seed at start, each grant once. A grant that stands is left as it is, and
 this includes an operator's edit.
 
 | at | level | to |
@@ -82,7 +82,7 @@ this includes an operator's edit.
 | `mirror.ask.*`, the docket | child-owner, read | everyone |
 | `mirror.ask.*` | read-write | `user:*`, `agent:*` |
 
-Two `child-grants` stand beside the rows:
+Two `child-grants` stand beside the seed's grants:
 
 | at | `child-grants` | effect |
 |---|---|---|
@@ -106,7 +106,7 @@ viff's built-in clock and calendar) is installed as the system and acts as the s
   ([up](../reference/up.md)).
 - **What the system makes under `mirror` carries the system's record.** Examples are a task that
   a system rule spawns, and the clock and calendar that the base charter derives. The record
-  stops the row's `child-owner` line from reaching inside the node.
+  stops the seed's `child-owner` grant from reaching inside the node.
 - **An iod takes the nodes its claims name** for its installer, at install. A claim names its
   levels up to its first glob. What the iod reflects beneath is owned through those nodes. Viff
   refuses an iod over a node that somebody else owns. So two iods that share a node share an
@@ -197,8 +197,8 @@ seals its record for them. Who may change what stands is checked when the reques
 - a rule that a request adds needs neither.
 
 **A package takes its address.** Installing at `repos.viff.git-issue` writes an owner record there
-for the installer. So every row that the package's rules derive beneath that address is owned
-through that one record. The rows do not each carry their own record. Viff refuses somebody
+for the installer. So every node that the package's rules derive beneath that address is owned
+through that one record. The nodes do not each carry their own record. Viff refuses somebody
 else who installs at the same address, and says who owns it.
 
 The one place a rule may not read is the perms mirror. `mirror.perms` is the system's, with

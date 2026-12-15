@@ -32,7 +32,7 @@ Viff has a Go type called `Supervisor`, and it is not the supervisor of this pag
 
 | | what it decides | who writes it |
 |---|---|---|
-| `task.Supervisor` (+ a `Resolver`) | whether *one step* inside a running task proceeds | Go code, per runtime. It applies the task's [autonomy](reference/tasks.md#the-autonomy) within what its environment gives: a row that asks asks whom it names, and a [resolver](attached-resolvers.md) they grant may answer for them. |
+| `task.Supervisor` (+ a `Resolver`) | whether *one step* inside a running task proceeds | Go code, per runtime. It applies the task's [autonomy](reference/tasks.md#the-autonomy) within what its environment gives: an autonomy row that asks asks whom it names, and a [resolver](attached-resolvers.md) they grant may answer for them. |
 | the supervisor here | whether *a firing* proceeds. This is the question at the level of the charter that a gate would put to a person. | a rule of a charter, which you can install over the wire |
 
 An automatic supervisor of the second kind needs nothing new. A charter can already do each
@@ -150,7 +150,7 @@ tool to write with or run. So the supervisor cannot write the field that routes 
 Its one way to reach the store is its final message. The `answer` field gives that message a
 type: `decision` is one of three words, or the run fails and `onFailed` takes over. A
 supervisor that talks instead of deciding gets no vote. Its environment gives it the network
-and nothing to write with, so the one row of its autonomy, `then: allow`, lets it read without
+and nothing to write with, so its one autonomy row, `then: allow`, lets it read without
 asking anybody: there is nothing else it could do.
 
 **The remit belongs to the charter.** `land-auto` requires three things, and the supervisor
@@ -284,7 +284,7 @@ supervisor. Three things show the result:
   `assess`-style rules that write to different fields, with `land-auto` requiring both.
 - **The inside is a different layer.** The supervisor here decides whether a change lands, by
   writing to the subject. What the *worker* agent may do while it produces the change is the
-  other layer of supervision: the rows of the run's autonomy, which ask whom they name, and the
+  other layer of supervision: the run's autonomy rows, which ask whom they name, and the
   [resolvers](attached-resolvers.md) those people grant. The two layers compose. This charter decides
   about the change. A resolver decides about the actions taken to produce it.
 

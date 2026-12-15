@@ -211,9 +211,9 @@ own question ([perms.md](perms.md#grants)).
 **What you may say about its questions.** Two things, and they answer different questions:
 
 - The spawn's `autonomy` is *which* of its steps are refused, asked about or allowed, and what
-  each question takes to settle. It is a list of rows: a `match` over a step's system, verb and
+  each question takes to settle. It is a list of autonomy rows: a `match` over a step's system, verb and
   params, and a `then`. For an ask, the `then` carries `need`, `within`, `default`,
-  `answerers` and `labels` ([a row's question](reference/tasks.md#a-rows-question)).
+  `answerers` and `labels` ([an autonomy row's question](reference/tasks.md#an-autonomy-rows-question)).
 
   ```tony
   # check.tony

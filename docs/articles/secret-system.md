@@ -167,7 +167,7 @@ sequenceDiagram
 1. The agent calls `slack-post`. The call goes over the task's channel to the runner, with no
    token on it.
 2. The runner works out the step (`slack.post`, `channel: deploys`) and checks it against the
-   environment. The autonomy's `ask` row puts the question to a person, and the runner checks
+   environment. The `ask` autonomy row puts the question to a person, and the runner checks
    that it relayed that person's answer itself. It does not take the task's word for it.
 3. The runner checks the ceiling: `post` to `deploys` is within it.
 4. The runner reads `/secrets/slack-bot` **now**, posts, and returns the message's `ts` and link.
@@ -185,7 +185,7 @@ publishing a package, signing an artifact, running a migration. `secret-exec` is
 
 **The operator** lists, for each doer, which secrets a task may run a command with and which
 commands. `name` is the secret's file in the store, and `as` is the environment variable the
-command sees it under, so a row reads "npm-token, as NPM_TOKEN, for this command":
+command sees it under, so an entry reads "npm-token, as NPM_TOKEN, for this command":
 
 ```tony
 agents:
