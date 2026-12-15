@@ -383,7 +383,7 @@ ceiling. Inside a run it stops these:
 | a script | `question` alone: the script is one action, and its commands and files are no step |
 
 For `files` and `commands` that is the call as the doer
-names it ([advisory](../systems/inside.md#a-row-on-files-or-commands-is-advisory)). The runner
+names it ([advisory](../systems/inside.md#an-autonomy-row-on-files-or-commands-is-advisory)). The runner
 reads its ceilings again at each act, so a ceiling tightened after a launch holds from then on. A
 script offer takes no settings: a script names what runs it in its own `#!` line. With
 `agents.codex` the runner offers `agent: codex`, with `model` and `effort`, intercepting
@@ -413,16 +413,16 @@ for the `viff` agent.
 | for more permissions | `request_permissions` | `files.write` on each path it would write |
 
 A request that is several steps goes ahead only where each of them would on its own: a patch
-touching `a.go` and `db/b.sql` is refused by a row, the environment or a ceiling that refuses
-either, wherever the row stands, and asked about by a row on `!regexp "^db/"`. Each row that asks about
+touching `a.go` and `db/b.sql` is refused by an autonomy row, the environment or a ceiling that refuses
+either, wherever the autonomy row stands, and asked about by an autonomy row on `!regexp "^db/"`. Each autonomy row that asks about
 any of its steps asks once, and every answer must be yes. A codex launch's environment gives
 `commands` and `files`, its shell and its edits, or the launch is refused where it is written
-(the offer `requires` them): codex cannot run without them, and a row may deny them. An
+(the offer `requires` them): codex cannot run without them, and an autonomy row may deny them. An
 approved command runs inside codex's own sandbox, and the
 action's exec frame carries what it printed and how it exited. A refused one is declined, and
 the model is told why, so it plans around the refusal rather than retrying it. The thread runs
 under codex's `untrusted` approval policy, so codex asks about every command it does not know
-to be read-only and every patch. Under rows that allow `commands` and `files`, viff
+to be read-only and every patch. Under autonomy rows that allow `commands` and `files`, viff
 answers yes at once, and the run is unattended but narrated and on the record, action by action.
 
 ```tony
@@ -481,21 +481,21 @@ ordinary action, so the environment and the autonomy decide it, the docket lists
 | a question for the person (AskUserQuestion), where the environment gives `question.ask` | `ask` | `question.ask`: decided by the autonomy, then put to them, on the docket |
 
 An edit through a symlink is decided on the path Claude names and on the file of the workspace
-it lands on, and goes ahead only where both would, as a patch of codex's does: a row, the
-environment or a ceiling on `!regexp "^db/"` decides a write through `docs/link → ../db`, wherever the row stands. The
+it lands on, and goes ahead only where both would, as a patch of codex's does: an autonomy row, the
+environment or a ceiling on `!regexp "^db/"` decides a write through `docs/link → ../db`, wherever the autonomy row stands. The
 workspace is the task's filesystem: where a write can land at all is the sandbox's to bound. A
 file a command writes (`echo x > db/x.sql`, a build, a generator) is Claude's Bash and so
-`commands.run` alone; no `files` row sees it
-([advisory](../systems/inside.md#a-row-on-files-or-commands-is-advisory)). A command in
+`commands.run` alone; no `files` autonomy row sees it
+([advisory](../systems/inside.md#an-autonomy-row-on-files-or-commands-is-advisory)). A command in
 the background is refused, since its output would reach nobody; Claude is told to run it in
 the foreground.
 
 A claude launch's environment gives `commands` and `files`, its shell and its edits, or the
 launch is refused where it is written (the offer `requires` them): Claude cannot run without
-them, and a row may deny them. An allowed call runs, and the
+them, and an autonomy row may deny them. An allowed call runs, and the
 action's exec frame carries what it printed. A refused one is denied with the reason, which the
 model reads as the call's result, so it plans around the refusal rather than retrying it.
-Under rows that allow `commands` and `files`, viff answers yes at once, and the run is
+Under autonomy rows that allow `commands` and `files`, viff answers yes at once, and the run is
 unattended but narrated and on the record, action by action.
 
 ```tony
@@ -516,7 +516,7 @@ The runner owns the session. Claude is started with none of a workspace's or a u
 (`--setting-sources ""`), so a `.claude/settings.json` in a repository cannot allow a tool or
 add a hook; with one setting of the runner's, an `ask` rule on every tool that is a step, so
 the commands Claude's own list calls read-only (`date`, `ls`, …) are asked about like any
-other and a `commands` row sees every one; with no MCP server but the runner's
+other and a `commands` autonomy row sees every one; with no MCP server but the runner's
 (`--strict-mcp-config`); and with the tools named above and its reads (Read, Glob, Grep) and
 nothing else (`--tools`), so sub-agents, the web and the rest are not in the session at all. A
 tool the runner has no step for is refused.

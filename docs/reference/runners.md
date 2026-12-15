@@ -24,7 +24,7 @@ beside it; viff removes both at the next describe. One an older viff wrote with 
 is a registration this viff instance can't read: `viff runner` lists it with why, it is no runner at the
 door and takes no spawn, and `viff runner add` under its name, with its `subject`, replaces it.
 
-A listing row (`viff runner`) also says `offers`, the names of the doers the runner described,
+A listing entry (`viff runner`) also says `offers`, the names of the doers the runner described,
 an agent's name or `script`, empty where it has described none.
 
 The `name` is the whole of the address. It may not contain `/`, because it is a segment of
@@ -70,7 +70,7 @@ viff task run -f <spawn>                 run a spawn there: its `runner:` names 
 | Route | What it does |
 |---|---|
 | `GET /runners` | lists the runners. `?probe=true` adds a live `reach` for each runner. |
-| `POST /runners` | installs a runner. `?probe=false` skips the check. The answer is `201` and the runner's row as the listing shows it, with what the runner described and `reach`, plus `warning` when the runner is unreachable (`api.RunnerRow`). |
+| `POST /runners` | installs a runner. `?probe=false` skips the check. The answer is `201` and the runner's entry as the listing shows it, with what the runner described and `reach`, plus `warning` when the runner is unreachable (`api.RunnerRow`). |
 | `GET /runners/{name}` | returns the registration |
 | `GET /runners/{name}/check` | returns `{at, url, reach}`, and `why` when the URL is not a runner or did not prove it is the one registered; records what the runner said, or removes what it said before where it did not prove itself |
 | `POST /runners/hello` | the check, asked by the runner itself with its own token: viff finds the registration by the token's subject and describes the runner now, retrying briefly a url nothing answers at. The answer is the check's: `200` when the runner was described, even when it says `not verified`, since what is wrong is then its token, which trying again will not fix; `503` when nothing answered at its url, or another describe of it is in flight, so the runner's backoff keeps announcing until viff has heard what it is. A token no registration names, and a runner's name with no token, are refused `401` at the door; anyone else gets `400`. One describe in flight per registration. |

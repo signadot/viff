@@ -44,7 +44,7 @@ server the environment gives is one tool of the task's, named `mcp-<server>-<too
 with `server`, `tool` and `arguments`.
 
 **The arguments are a field of the step, whole.** `arguments` is the call's arguments as an
-object, held as given, so a shape and a row decide a call by them, and a person asked about a
+object, held as given, so a shape and an autonomy row decide a call by them, and a person asked about a
 call is asked about these arguments. A `null` is a `null` and never an absent argument: a server
 may read the two apart (an issue's `assignee: null` unassigns it, where no `assignee` leaves it as
 it is).
@@ -74,14 +74,14 @@ wider than the ceiling, and refused.
 There `!not` applies to `null`, which as a pattern is any value, so it asks for an `id` that no
 value can be, and admits no call: not one with an `id`, and not one without.
 
-**An answer performs the call it was about, and no other.** A row that asks about a call asks
+**An answer performs the call it was about, and no other.** An autonomy row that asks about a call asks
 about the server, the tool and the arguments, and the answer the runner relays performs that
 call. An act naming the same decision with other arguments is refused, naming the argument that
 differs (`arguments.assignee`) and never its value, and the answer is kept for the call it was
 about.
 
 **A server's word for which tools read and which write is not trusted.** A server may describe a
-tool as read-only; the ceiling names tools, and the environment's shapes and the rows decide by
+tool as read-only; the ceiling names tools, and the environment's shapes and the autonomy rows decide by
 them. Where a server keeps the line itself, naming that is a second bound under the ceiling: Linear
 serves its read tools alone at `https://mcp.linear.app/mcp/readonly`, and a key made with read
 permission only reads whatever tool is called. A runner that names the read-only endpoint as one
@@ -115,7 +115,7 @@ and is offered to a script: a call with no arguments passes the check. A tool wh
 ## The call
 
 What is sent is the step. The tool writes the arguments as a JSON object and the runner reads
-the step from those bytes, as the tool does, so the arguments a row decides on and an answer is
+the step from those bytes, as the tool does, so the arguments an autonomy row decides on and an answer is
 bound to are the arguments sent, and nothing else is sent. An agent's wire reads every number as
 a float, so a float that is a whole number is sent whole (`3`, never `3.0`). A call whose
 arguments are over 64 KiB is refused, since the step is carried whole in the task's events, its
@@ -140,7 +140,7 @@ must act on outside the call, such as a signed url to upload a file to (Linear's
 
 ## The question
 
-A row that asks about a call asks about the server, the tool and the arguments, and the answer
+An autonomy row that asks about a call asks about the server, the tool and the arguments, and the answer
 performs that call and no other. The question's record carries the step's fields, arguments and
 all, and `viff question <id>` shows them. The Slack ask names the server and the tool and not
 the arguments; the binding holds whatever a person is shown.

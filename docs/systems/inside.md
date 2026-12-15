@@ -7,8 +7,8 @@ offers `git`.
 
 | System | Verb | Params | What the runner does |
 |---|---|---|---|
-| `files` | `write` | `path` | stops a write the agent asks for before it happens ([advisory](#a-row-on-files-or-commands-is-advisory)) |
-| `commands` | `run` | `command` | stops a command before it runs, and matches the command as one string ([advisory](#a-row-on-files-or-commands-is-advisory)) |
+| `files` | `write` | `path` | stops a write the agent asks for before it happens ([advisory](#an-autonomy-row-on-files-or-commands-is-advisory)) |
+| `commands` | `run` | `command` | stops a command before it runs, and matches the command as one string ([advisory](#an-autonomy-row-on-files-or-commands-is-advisory)) |
 | `agent` | `call-sub-agent` | `agent` | stops a call to a sub-agent, a child run inside the runner |
 
 ## What a charter sees
@@ -18,7 +18,7 @@ each step is an event that names the verb and its params ([tasks](../reference/t
 
 ## What a charter writes
 
-An environment and rows. The environment gives the systems, the autonomy says what happens to
+An environment and autonomy rows. The environment gives the systems, the autonomy says what happens to
 each act within them:
 
 ```tony
@@ -58,11 +58,11 @@ environment:
 
 Under `allow`, each connection is the step `network.tcp-client`, with `host` (lower case, no
 trailing dot) and `port`, decided as a step is: outside the shapes it is refused, saying what
-they are; within them a row on the network allows or denies it. A connection can't wait for an
-answer, so a row on the network never asks, and the default row doesn't decide a connection: the
-shapes are what the task reaches, and a host they give is reached unless a row on the network
+they are; within them an autonomy row on the network allows or denies it. A connection can't wait for an
+answer, so an autonomy row on the network never asks, and the default autonomy row doesn't decide a connection: the
+shapes are what the task reaches, and a host they give is reached unless an autonomy row on the network
 denies it (`{match: {system: network, host: api.github.com}, then: deny}`), whatever the default
-row says. The runner's network ceiling holds after the rows. A replaced autonomy decides the
+autonomy row says. The runner's network ceiling holds after the autonomy rows. A replaced autonomy decides the
 next connection. What the proxy refused is on the task's record, under `refused`, by destination
 and how often.
 
@@ -73,17 +73,17 @@ A runner says which modes its sandbox builds, under the network's `builds`. One 
 tasks unconfined, such as `viff up`'s or one on macOS, builds only `open`, so a spawn there says
 `network: {mode: open}` and is refused without it ([what it offers](../reference/runnerd.md#what-it-offers)).
 
-## A row on files or commands is advisory
+## An autonomy row on files or commands is advisory
 
-A row on `files` or `commands` decides the act as the agent names it. It does not decide every
+An autonomy row on `files` or `commands` decides the act as the agent names it. It does not decide every
 way to the same result:
 
 - A write through the shell, such as `echo x > db/x.sql`, is a `commands.run` step. It is not a
-  `files.write` step, so a row on `files` with `path: !regexp "^db/"` does not see it.
+  `files.write` step, so an autonomy row on `files` with `path: !regexp "^db/"` does not see it.
 - A `command` pattern matches the whole command string. `!regexp "^git push"` matches
   `git push origin x`, but not `cd x && git push`; `!regexp "git push"` matches both.
 
-So treat these rows as advice the runner checks, not as a wall. What must hold, write where the
+So treat these autonomy rows as advice the runner checks, not as a wall. What must hold, write where the
 runner does it: a push is the runner's own act (`git.push`), and the network is built into the
 run. Enforcing `files` and `commands` in the kernel is planned in issue bst6zbs0.
 

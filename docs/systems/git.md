@@ -38,7 +38,7 @@ that passed, or move a branch forward, with no task.
 A task gets a repository with a `git` block in its environment. The runner checks the
 repository out from the branch that `from` names, onto a branch of the task's own. The block's
 verbs say what the task may do with it, and its push shapes which pushes are within reach; a
-push no shape matches is refused before any row is read. The autonomy then decides among what
+push no shape matches is refused before any autonomy row is read. The autonomy then decides among what
 the environment gives:
 
 ```tony
@@ -80,12 +80,12 @@ deleting, of any branch. A charter that ships writes its push shapes instead.
 
 A push sends what the task **committed**, and nothing it left uncommitted. Each commit carries
 trailers that name the task. The runner first puts the work in its own mirror, so a push that
-does not reach the remote is tried again, not lost. In a row, `repo` is the repository as `host/owner/name` in lower
+does not reach the remote is tried again, not lost. In an autonomy row, `repo` is the repository as `host/owner/name` in lower
 case, `from` is the branch the checkout started at, and `ref` is a full ref such as
 `refs/heads/main`, however the spawn wrote them. A pattern on a field is a tony one:
 `!glob "refs/heads/*"` is every branch, since a glob's `*` stays within one `/`, and
 `!regexp "^refs/"` is every ref. A script calls the same
-tools with `viff-call-tool`, and the same rows decide them. The trailers a commit must end with
+tools with `viff-call-tool`, and the same autonomy rows decide them. The trailers a commit must end with
 are in its environment as `VIFF_TRAILERS`, the lines a commit message's last paragraph holds, so
 it commits with `git commit -m <subject> -m "$VIFF_TRAILERS"`. A trailer naming another task or
 person is refused at the push.
@@ -117,7 +117,7 @@ agents:
 
 Viff refuses to install a spawn whose environment gives a push beyond the ceiling, every shape
 within one of the ceiling's, saying what the ceiling gives. A ceiling lists what it allows, so
-`!regexp "^refs/heads/release/"` is beyond this one, written nowhere. A row wider than the environment installs:
+`!regexp "^refs/heads/release/"` is beyond this one, written nowhere. An autonomy row wider than the environment installs:
 what is fixed at install is that the task has `git.push` at all, and each push is decided at the
-act, by the row and then by the ceiling, which the runner reads again
+act, by the autonomy row and then by the ceiling, which the runner reads again
 ([the viff runner](../reference/runnerd.md#what-it-offers)).

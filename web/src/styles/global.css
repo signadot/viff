@@ -1,7 +1,7 @@
 /* ===================================================================
  * viff.dev — theme.
- * Steel-ink neutrals from the viff logo; the three gate modes as the
- * signal accents (auto green / ask amber / park slate). Dark-first,
+ * Steel-ink neutrals from the viff logo; the two gate modes and held
+ * work as the signal accents (auto green / ask amber / hold slate). Dark-first,
  * with a full light palette. Fonts: Inter (text), JetBrains Mono (code).
  * =================================================================== */
 
@@ -21,10 +21,10 @@
   --brand-ghost: rgba(111,184,224,.12);
   --auto:       #3BD79A;
   --ask:        #FFC24B;
-  --park:       #94A2C6;
+  --hold:       #94A2C6;
   --auto-rgb:   59,215,154;
   --ask-rgb:    255,194,75;
-  --park-rgb:   148,162,198;
+  --hold-rgb:   148,162,198;
   --brand-rgb:  111,184,224;
   --sel:        rgba(111,184,224,.26);
   --on-brand:   #04131b; /* text on a brand-filled button (light-blue in dark mode) */
@@ -48,10 +48,10 @@
   --brand-ghost: rgba(31,102,148,.10);
   --auto:       #0C9463;
   --ask:        #A86E12;
-  --park:       #55638A;
+  --hold:       #55638A;
   --auto-rgb:   12,148,99;
   --ask-rgb:    168,110,18;
-  --park-rgb:   85,99,138;
+  --hold-rgb:   85,99,138;
   --brand-rgb:  31,102,148;
   --sel:        rgba(31,102,148,.16);
   --on-brand:   #ffffff; /* text on a brand-filled button (dark-blue in light mode) */
@@ -149,7 +149,7 @@ h1,h2,h3,h4 { color: var(--ink); letter-spacing: -.02em; line-height: 1.18; font
 .codelang { color: var(--brand); letter-spacing: .06em; text-transform: lowercase; }
 .codebar::before {
   content: ""; width: 10px; height: 10px; border-radius: 50%;
-  background: var(--park); box-shadow: 15px 0 0 var(--ask), 30px 0 0 var(--auto); margin-right: 26px;
+  background: var(--hold); box-shadow: 15px 0 0 var(--ask), 30px 0 0 var(--auto); margin-right: 26px;
 }
 .copybtn {
   margin-left: auto; font-family: var(--font-mono); font-size: 11px; cursor: pointer;
@@ -181,8 +181,8 @@ h1,h2,h3,h4 { color: var(--ink); letter-spacing: -.02em; line-height: 1.18; font
   --viff-ink-dim: var(--ink-dim);    --viff-ink-faint: var(--ink-faint);
   --viff-brand: var(--brand);        --viff-brand-bright: var(--brand-bright);
   --viff-brand-ghost: var(--brand-ghost);
-  --viff-auto: var(--auto);          --viff-ask: var(--ask);          --viff-park: var(--park);
-  --viff-auto-rgb: var(--auto-rgb);  --viff-ask-rgb: var(--ask-rgb);  --viff-park-rgb: var(--park-rgb);
+  --viff-auto: var(--auto);          --viff-ask: var(--ask);          --viff-hold: var(--hold);
+  --viff-auto-rgb: var(--auto-rgb);  --viff-ask-rgb: var(--ask-rgb);  --viff-hold-rgb: var(--hold-rgb);
   --viff-brand-rgb: var(--brand-rgb);
   --viff-shadow: var(--shadow);      --viff-shadow-lift: var(--shadow);
 }

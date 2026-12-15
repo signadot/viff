@@ -26,7 +26,7 @@ policy. Nothing here decides anything about the engine, its charter, or how a
 Each of the settings has its own name, and none of them is "policy". What runs a task is its
 [runner](glossary.md#runner). What it may reach at all is its
 [environment](glossary.md#environment), fixed when it starts. How much of that it may do without
-asking is its [autonomy](glossary.md#autonomy): the rows that name the steps it refuses, asks
+asking is its [autonomy](glossary.md#autonomy): the autonomy rows that name the steps it refuses, asks
 about or allows.
 
 | meaning | interface | wire | flag |
@@ -55,29 +55,29 @@ Task control is the durable form of the in-process `Supervisor`, which enforces 
 
 In process, viff enforces the contract by interception. The loop cannot `Execute` an action
 until `Supervisor.Check` returns proceed. `Supervisor.Check` derives the step, refuses it
-if the environment does not give it, asks the autonomy which row decides it, and for an ask calls `Resolver.Resolve`. Viff is trusted because it runs the loop
+if the environment does not give it, asks the autonomy which autonomy row decides it, and for an ask calls `Resolver.Resolve`. Viff is trusted because it runs the loop
 itself.
 
 On a [runner](glossary.md#runner), the same supervisor runs in the task's process, and the
 runner holds the line around it. Each verb that crosses a credential (a push, a pull request, a
 tracker's or Slack's act) is performed by the runner's own process, which decides it again by
 the task's environment, its current autonomy and the runner's own ceiling before anything moves, and fills the facts only
-it knows (a push's `exists` and `own`). An act a row asks about is performed on an answer the
+it knows (a push's `exists` and `own`). An act an autonomy row asks about is performed on an answer the
 runner itself relayed to the task, about that call, once per act; the task's process holds the
 model, and its word that a question was answered is not taken. A change of autonomy goes to the runner first, which
-refuses a row reaching nothing in the task's environment; what the task's process says of it is
+refuses an autonomy row reaching nothing in the task's environment; what the task's process says of it is
 not what holds the line, since that is the process the autonomy constrains.
 Viff holds the spawn to the runner's offer at install, and its record is what the runner
-reports: every call, the row that decided it, and whoever answered.
+reports: every call, the autonomy row that decided it, and whoever answered.
 
-So there is one control contract, and what a row guarantees depends on who performs its step:
+So there is one control contract, and what an autonomy row guarantees depends on who performs its step:
 
-| the step | who performs it | what a row is |
+| the step | who performs it | what an autonomy row is |
 |---|---|---|
 | a verb the runner performs (`git.push`, `github.create-pr`, a tracker's, Slack's) | the runner, with its credential | **a bound**: refused there is prevented |
 | a verb the runner stops inside the run (`files.write`, `commands.run`, `agent.call-sub-agent`) | the agent, as it proposed it | **a prompt** over what the agent proposes, until a seam below the task makes it a bound ([inside](systems/inside.md)) |
 
-Rows, the resolver, boundaries and the terminal are the same wherever the task runs.
+Autonomy rows, the resolver, boundaries and the terminal are the same wherever the task runs.
 
 ## The loop is a state machine
 
@@ -215,7 +215,7 @@ POST   /tasks/{id}/cancel   {reason?, by?}                 end it, and say why
 POST   /tasks/{id}/pause    {by?}                          the operator's hold (docs/control.md)
 POST   /tasks/{id}/resume   {by?}
 PUT    /tasks/{id}/autonomy {autonomy, by?}                replace the autonomy
-       204 applied · 400 a row it cannot decide · 410 it has ended
+       204 applied · 400 an autonomy row it cannot decide · 410 it has ended
 ```
 
 A control call that was applied answers `204`. A task the runner does not host answers `404`.
@@ -231,7 +231,7 @@ and the stock runner (`pkg/runner/runnerd`) when it reads. Each is in the schema
 | Route | Type | Schema name |
 |---|---|---|
 | `GET /describe` | `runner.Description` | its parts: `viff-runner-agent-offer`, `viff-runner-setting` and `viff-runner-system`, a ceiling and `builds` being blocks in an environment's form |
-| `POST /tasks` | `runner.Launch` | `viff-runner-launch`, with `viff-runner-agent` and `viff-runner-provenance`; the environment is blocks per system (systems.Environment), and the autonomy the task's own rows (task.Autonomy) |
+| `POST /tasks` | `runner.Launch` | `viff-runner-launch`, with `viff-runner-agent` and `viff-runner-provenance`; the environment is blocks per system (systems.Environment), and the autonomy the task's own autonomy rows (task.Autonomy) |
 | `POST /tasks/{id}/say` | `runner.SayRequest` | `viff-runner-say` |
 | `POST /tasks/{id}/cancel` | `runner.CancelRequest` | `viff-runner-cancel` |
 | `POST /tasks/{id}/pause`, `…/resume` | `runner.PauseRequest`, `runner.ResumeRequest` | `viff-runner-pause`, `viff-runner-resume` |
@@ -251,8 +251,8 @@ run without what it asked for.
 | `id` | the task's id. Viff mints it, so that it matches the task's record. |
 | `prompt` or `script` | the one job: a prompt, for an agent, or a script, which does its own work. Exactly one. |
 | `agent` | the agent a prompt is for, written flat: `{name: <agent>, <setting>: …, annotations: {…}}`. Viff always names it: it binds its default agent to a prompt that names none before the launch, and a runner refuses a prompt's launch with no agent. Each setting is one the offer declares; `annotations` are viff's or the runner's to write, and the runner refuses one it does not know. A script takes none. |
-| `environment` | what the run may reach: `vars` for its shell, and `systems`, a block per system or repository (`git`, `git-issue`, `network`, …) giving the verbs and their shapes. A step outside it is refused before any row is read. Fixed when the run starts, and within the runner's ceilings. |
-| `autonomy` | what happens to each step within the environment: rows, each a `match` on a step's system, verb and fields and a `then` of `deny`, `ask` or `allow`, the last with no match. An ask's shape rides whole (`need`, `answerers`, `within`, `default`, `labels`); the runner reads the first three and never `default` or `labels`, which are viff's ([a row's question](reference/tasks.md#a-rows-question)). Absent asks about every step. |
+| `environment` | what the run may reach: `vars` for its shell, and `systems`, a block per system or repository (`git`, `git-issue`, `network`, …) giving the verbs and their shapes. A step outside it is refused before any autonomy row is read. Fixed when the run starts, and within the runner's ceilings. |
+| `autonomy` | what happens to each step within the environment: autonomy rows, each a `match` on a step's system, verb and fields and a `then` of `deny`, `ask` or `allow`, the last with no match. An ask's shape rides whole (`need`, `answerers`, `within`, `default`, `labels`); the runner reads the first three and never `default` or `labels`, which are viff's ([an autonomy row's question](reference/tasks.md#an-autonomy-rows-question)). Absent asks about every step. |
 | `answer` | the answer contract, a tony match pattern. A runner that cannot enforce one refuses the launch; a script takes none. |
 | `timeout` | how long the task may run, as a duration. Time spent waiting for an answer does not count; time paused does. |
 | `converse` | the run is a conversation: when the agent goes quiet, the person gets the turn as a question, and the run ends when they end it. Only for an offer whose `converse` is true. |
@@ -261,10 +261,10 @@ run without what it asked for.
 | `provenance` | `{principal?, subject?, chain?}`: on whose account, and about what. A record, never authority. |
 | `credential` | the token viff signed for the task when its rule's gate passed ([gates](reference/gates.md#a-credential-for-what-a-gate-let-through)). It carries a secret. The runner hands it to the task as a file named by `VIFF_CREDENTIAL_FILE`, and never says it back. |
 
-A row's ask rides whole, but what silence settles on and its `labels` are viff's to act on,
+An autonomy row's ask rides whole, but what silence settles on and its `labels` are viff's to act on,
 and a runner reads neither. What stays in viff and is not sent is
 whom it acts for, and whom its questions naming nobody are held out to. The
-runner says which row matched; viff adds the rest when it poses the question.
+runner says which autonomy row matched; viff adds the rest when it poses the question.
 
 **A launch is idempotent by id while the task runs.** A second launch of a live id answers `200`
 with the task that is running. A launch of an id whose task has ended is a new run.
@@ -293,7 +293,7 @@ Viff keeps its high-water cursor on the task's record. On a restart, it knows wh
 | `exec` | `tool, step?, fields?, text, err` | `lastAction`, `lastOutput` + journal; `step` and `fields` name the call, as its `decision` did |
 | `pending` | `id, gate, step, fields, tool, action, text, options?, deadline?, answerers?` | `pending {id, gate}` — viff routes it to a Resolver; `options` (each `{id, need}`) and `deadline` (`{within}`) shape the question as a charter gate's would, defaulting to proceed or deny at one each |
 | `withdrawn` | `id, text` | clears `pending`, and the question leaves the docket then, `text` saying why (a say, a pause, a cancel, a deadline), not when the task ends; only the question the task is waiting on |
-| `decision` | `id, gate, step?, fields?, choice, proceed, by, text` | clears `pending`; records the resolution — `choice` is the option, `proceed` the same as yes or no; `gate` is the autonomy's row that decided the call, whether it allowed, denied or asked, or `environment` for a step outside it |
+| `decision` | `id, gate, step?, fields?, choice, proceed, by, text` | clears `pending`; records the resolution — `choice` is the option, `proceed` the same as yes or no; `gate` is the autonomy row that decided the call, whether it allowed, denied or asked, or `environment` for a step outside it |
 | `child` | `child, status` | flow-tracking (sub-task spawn/join) |
 | `autonomy` | `text, by` | records a change of autonomy: `text` is the autonomy in one line, `2 row(s), default ask` |
 | `status` | `text: running\|paused\|done\|failed\|cancelled`, `by?`, `err?`, `orphaned?` | `status`, `paused`; on terminal `result` (CAS-once), read from `GET /tasks/{id}`, and `err`, why it ended, which the status alone never says |

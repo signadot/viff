@@ -84,7 +84,7 @@ can propose, and a person marks the proposal ready.
 
 `own` on a pull request is the runner's word that the head's tip is a commit this task made, as
 it is on a push ([git](git.md#what-a-task-can-do)). The runner refuses a pull request from a
-branch this run did not push whatever the rows say.
+branch this run did not push whatever the autonomy rows say.
 
 | Tool | What it does | Step |
 |---|---|---|
@@ -101,7 +101,7 @@ is refused. Its commits carry the task's trailers, so the iod's copy of the pull
 tied to the task that made it. A script calls the same tools with `viff-call-tool`.
 
 The reads are steps too, as a Slack read is: what the forge holds is not the task's until it is
-read, and a row can keep a task from it. A description, a review and a comment are other
+read, and an autonomy row can keep a task from it. A description, a review and a comment are other
 people's words, and they come into the task's context as written, each indented under the
 line that says whose it is, so none of it reads as a line of the read's own.
 
@@ -147,7 +147,7 @@ requests, and Linear's comments are walked page by page. So walking a long threa
 as many requests as it has pages, not one walk of it per result. A Linear page that stopped
 short of the newest comment cannot count those past it, and says `more than N`. Arguments that do not make one read (`after` without `part`, `comment` with `part`, a
 negative `limit`) are refused before anybody is asked about the step. None of them is a field
-of the step, so a row or a ceiling that gives a task `read-pr` gives it every part of the pull
+of the step, so an autonomy row or a ceiling that gives a task `read-pr` gives it every part of the pull
 request. A pull request that is not there is refused, and the task re-plans on it.
 
 ### The parts of a pull request
@@ -225,7 +225,7 @@ A block that names no verbs gives every verb, the reads and the writes alike. A 
 reads names them: `github: [{repo: acme/app, read-pr: {}}]`.
 
 A comment carries its pull request in its step, and a reply its comment's id as the task gave
-it, so a row or a shape can hold a task to one pull request. A task woken by a review comment
+it, so an autonomy row or a shape can hold a task to one pull request. A task woken by a review comment
 on pull request 71 can answer there and nowhere else:
 
 ```tony
@@ -236,7 +236,7 @@ github:
   reply-comment: {pr: 71}
 ```
 
-or, with a block that gives more, by its rows:
+or, with a block that gives more, by its autonomy rows:
 
 ```tony
 autonomy:
@@ -246,15 +246,15 @@ autonomy:
 - {then: allow}
 ```
 
-The row decides on the `pr` the task named, before the runner reads anything at the forge. The
+The autonomy row decides on the `pr` the task named, before the runner reads anything at the forge. The
 runner then checks that the comment's thread is on that pull request, and refuses a reply whose
 thread is on another, so a task held to 71 cannot reply on 72 by naming 72's comment.
 
-A close carries its pull request in its step as a comment does, so the same shapes and rows
+A close carries its pull request in its step as a comment does, so the same shapes and autonomy rows
 hold it: `close-pr: {pr: 71}` gives a task the close of that one pull request. Unlike
 `update-pr`, it does not ask that the pull request be from a branch the task pushed: a task
 given `close-pr` with no `pr` can close any pull request of the repository, so name the `pr`,
-or put an `ask` row on the verb.
+or put an `ask` autonomy row on the verb.
 
 A pull request's conversation is an issue's at GitHub, but a comment on it is this system's
 verb: each `github-issue` verb that names a number refuses a pull request's, naming the verb
@@ -283,7 +283,7 @@ agents:
 ```
 
 Viff refuses to install a spawn whose environment gives proposals beyond the ceiling, saying
-what the ceiling gives; the runner holds each proposal at the act to the environment, the row,
+what the ceiling gives; the runner holds each proposal at the act to the environment, the autonomy row,
 and then the ceiling.
 
 `comment-pr`, `reply-comment` and `close-pr` write at the forge, and a ceiling gives them as it

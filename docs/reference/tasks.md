@@ -47,7 +47,7 @@ is a flag: `--attach`, `--wait`, `--converse`, `--name` and `--as`.
 | Command | What it does |
 |---|---|
 | `say` | gives the agent new instructions |
-| `autonomy` | replaces the [autonomy](../glossary.md#autonomy), what each step gets, with a whole one. The runner checks each row against the task's environment, which is fixed for the run, and applies it at the next [boundary](../glossary.md#boundary), with no restart. A replacement decides among what the environment gives and adds nothing to it: a row that can match nothing the environment gives is refused. |
+| `autonomy` | replaces the [autonomy](../glossary.md#autonomy), what each step gets, with a whole one. The runner checks each autonomy row against the task's environment, which is fixed for the run, and applies it at the next [boundary](../glossary.md#boundary), with no restart. A replacement decides among what the environment gives and adds nothing to it: an autonomy row that can match nothing the environment gives is refused. |
 
 `autonomy --as` names who made the change. `say` is made as whoever `viff` acts as. Both
 commands work wherever the task runs: its runner gets them.
@@ -128,7 +128,7 @@ spawn:
 `environment` is what the run works in, and the runner enforces it. `vars` are variables set in
 the task's shell: how a script gets data from the subject without putting it into its text.
 `systems` is what the task may do, one block per system, and it is the whole of it: a step no
-block gives is refused before any row is read ([systems](../systems/README.md#a-block-gives-verbs)).
+block gives is refused before any autonomy row is read ([systems](../systems/README.md#a-block-gives-verbs)).
 
 | System | What its block says |
 |---|---|
@@ -145,7 +145,7 @@ block gives is refused before any row is read ([systems](../systems/README.md#a-
 A script calls the task's tools from its shell with `viff-call-tool`: `git-push`, `git-fetch`,
 `github-create-pr`, `question-ask`, and the others its environment gives. Each call is an action
 of the task. Viff decides it, and reports it on the event stream, exactly as it does an agent's.
-So a row written for an agent's push also holds a push that a script makes. A refused call is
+So an autonomy row written for an agent's push also holds a push that a script makes. A refused call is
 an answer the script reads (a non-zero exit, and the reason on stdout). It does not end the
 run.
 
@@ -163,7 +163,7 @@ call to a sub-agent, asking a person (`question.ask`), a connection under a netw
 Reading a file or listing a directory is no step, and nothing decides before it.
 
 A step outside the environment is refused first, saying what the environment gives. Within it, a
-spawn's `autonomy` says what happens to each step. It is one ordered list of rows. The first row
+spawn's `autonomy` says what happens to each step. It is one ordered list of autonomy rows. The first autonomy row
 that matches a step decides it.
 
 ```tony
@@ -174,45 +174,45 @@ autonomy:
 - {then: ask}
 ```
 
-| Row | What it says |
+| Autonomy row | What it says |
 |---|---|
-| `then: deny` | the step is refused in the row's name, and nobody is asked |
+| `then: deny` | the step is refused in the autonomy row's name, and nobody is asked |
 | `then: ask` | the step waits for a person first. `{ask: {…}}` says how: who is asked, how many ballots, and how long the question stands. It starts nothing of its own: the task waits on the answer, and what it does about a yes is the step |
 | `then: allow` | the step goes ahead |
-| the last row, with no `match` | what every step no row above matched gets: the task's dial |
+| the last autonomy row, with no `match` | what every step no autonomy row above matched gets: the task's dial |
 
-**No autonomy asks on every step.** A spawn that writes none is decided by the default row
-alone, `{then: ask}`, so each step the environment gives waits for a person. The last row is the
+**No autonomy asks on every step.** A spawn that writes none is decided by the default autonomy row
+alone, `{then: ask}`, so each step the environment gives waits for a person. The last autonomy row is the
 one place a run is made unattended: `{then: allow}` lets every step the environment gives go
-ahead unasked, and the rows above it are the exceptions.
+ahead unasked, and the autonomy rows above it are the exceptions.
 
-**The environment is what the task may do; the autonomy decides among it.** A row never gives
+**The environment is what the task may do; the autonomy decides among it.** An autonomy row never gives
 a step the environment does not: "never `main`" is a `git` block whose push shapes leave `main`
-out, and "no shell" is an environment with no `commands`. A row that can match nothing the
+out, and "no shell" is an environment with no `commands`. An autonomy row that can match nothing the
 environment gives is refused where it is written, since it would never decide.
 
 **A connection is decided too.** Under `network: {mode: allow}`, the task's proxy decides each
 connection as the step `network.tcp-client`: outside the environment's `tcp-client` shapes it is
-refused, and within them a row on the network allows or denies it. A connection can't wait for an
-answer, so such a row never asks, and the default row doesn't decide a connection: a host the
-shapes give is reached unless a row on the network denies it. What the proxy refused is on the
+refused, and within them an autonomy row on the network allows or denies it. A connection can't wait for an
+answer, so such an autonomy row never asks, and the default autonomy row doesn't decide a connection: a host the
+shapes give is reached unless an autonomy row on the network denies it. What the proxy refused is on the
 task's record. Under `open` or `none` there is nothing to decide
 ([the network](../systems/inside.md#the-network)).
 
 **A script is one action, and not a step.** It runs whatever the autonomy says. What is decided
 is each call it makes.
 
-**An agent asks before a step it chose.** Its reads run freely. Under rows that `ask` on
+**An agent asks before a step it chose.** Its reads run freely. Under autonomy rows that `ask` on
 `files`, `commands`, `git` and `agent`, each write, command, push and call to a sub-agent waits
 until somebody approves it. Approving a command the agent made up is a real decision.
 
-**A row on `files` or `commands` is advisory.** It decides the act as the doer names it. A
+**An autonomy row on `files` or `commands` is advisory.** It decides the act as the doer names it. A
 write through the shell is a `commands.run` step, not `files.write`, and a `command` pattern
 matches the whole string, so `git push*` misses `cd x && git push`. A push is the runner's own
 act, and the network is built into the run
-([files, commands and agent](../systems/inside.md#a-row-on-files-or-commands-is-advisory)).
+([files, commands and agent](../systems/inside.md#an-autonomy-row-on-files-or-commands-is-advisory)).
 
-An `allow` row is how a charter says "the firing already decided this":
+An `allow` autonomy row is how a charter says "the firing already decided this":
 `{match: {system: git, verb: push}, then: allow}`. The rule's own `gates:` run before the
 action, once for each firing. The allow stops the same decision from being made twice. A runner
 that ignored a spawn's `autonomy:` would silently disobey a charter that asks to be asked.
@@ -229,11 +229,11 @@ viff question                              # task questions, and engine gates th
 viff question approve run-f3e31ed0390f~d1 --as you@example.com  # or: task approve run-… run-…~d1
 ```
 
-A question names the row that asked it: the row's `name`, or its place in the list, such as
-`autonomy[1]`. Its clock, its default and its `need` are the row's, whatever the runner sends.
-`turn`, `ask` and `question-ask` name the questions that are no row's, a conversation's turn and
-a task's own. `environment` names the refusal of a step outside the environment, which no row
-decides. So no row takes one of those four names.
+A question names the autonomy row that asked it: the autonomy row's `name`, or its place in the list, such as
+`autonomy[1]`. Its clock, its default and its `need` are the autonomy row's, whatever the runner sends.
+`turn`, `ask` and `question-ask` name the questions that are no autonomy row's, a conversation's turn and
+a task's own. `environment` names the refusal of a step outside the environment, which no autonomy row
+decides. So no autonomy row takes one of those four names.
 The `~` between the task and the gate needs no quotes, in a shell or in a URL.
 
 **Viff checks who may answer before it delivers the answer** ([tasks and
@@ -249,10 +249,10 @@ error, and the agent makes a new plan. Without an identity, `attach` only stream
 the `viff question` command that answers. It is the same question either way: it stays in
 `viff question`, and anybody who may answer it can, by id, from anywhere.
 
-### A row's question
+### An autonomy row's question
 
-An `ask` row poses the same record that a charter gate poses. It says how many ballots settle
-it, what silence settles on, and how long it stands. It is a row of a spawn's `autonomy:`, a
+An `ask` autonomy row poses the same record that a charter gate poses. It says how many ballots settle
+it, what silence settles on, and how long it stands. It is an autonomy row of a spawn's `autonomy:`, a
 charter's or one given to `task run`:
 
 ```tony
@@ -271,7 +271,7 @@ charter's or one given to `task run`:
 ```
 
 `match` names a step by its system and, if it wants to, by its verb and the step's params. A
-verb or a param the row leaves out matches anything: `{system: git}` is every git call. Each
+verb or a param the autonomy row leaves out matches anything: `{system: git}` is every git call. Each
 param is a tony match pattern:
 
 - **A plain value matches itself.** `true`, `false` and a port are written unquoted. A plain
@@ -284,16 +284,16 @@ param is a tony match pattern:
   so `!regexp "git push"` is every command with a push in it.
 - **`!or [a, b]` takes either.** `!and` and `!not` work as they do in tony.
 - **An address is a list of segments,** `[play, secret]` or `play.secret`, each a name, `*` for
-  any one, or a pattern over one. A step at an address reaches everything under it, so a row
-  that allows matches only a step whose whole reach lies under the pattern, and a row that
+  any one, or a pattern over one. A step at an address reaches everything under it, so an autonomy row
+  that allows matches only a step whose whole reach lies under the pattern, and an autonomy row that
   denies or asks matches one that reaches anything under it ([viff](../systems/viff.md)).
 
-The verb can be a pattern too: `verb: !or [fetch, push]`. The last row names no step, and is
-what a call of a named verb gets when no row above matched it. Viff refuses an autonomy that ends with a named step, or that puts a row
+The verb can be a pattern too: `verb: !or [fetch, push]`. The last autonomy row names no step, and is
+what a call of a named verb gets when no autonomy row above matched it. Viff refuses an autonomy that ends with a named step, or that puts an autonomy row
 with no match before the end.
 
 Each step is a verb of a system, written `<system>.<verb>`. The tool a doer calls for it is
-`<system>-<verb>`: `git-push` is the call, and `git.push` is the step a row matches. The step's
+`<system>-<verb>`: `git-push` is the call, and `git.push` is the step an autonomy row matches. The step's
 params are the verb's:
 
 | Step | Params |
@@ -319,7 +319,7 @@ A runner's tools are checked against these documents when it starts.
 An ask's `need`, `within`, `default`, `answerers` and `labels` mean what `need`, `deadline`,
 `answerers` and `labels` mean on a [charter gate](gates.md#gates-whether-it-proceeds). Viff
 refuses them the same way when they cannot be posed as written: at the spawn, or at
-`task autonomy`, and never in the middle of a run. A row's question is answered `proceed` or
+`task autonomy`, and never in the middle of a run. An autonomy row's question is answered `proceed` or
 `deny`, so `default` is one of the two. It also refuses a param the step does not have,
 a pattern its field is never spelled as, and a system or a verb that no document describes. A
 `repo` is `host/owner/name` in lower case (`github.com/acme/app`), a
@@ -328,18 +328,18 @@ branch names (`main`), `delete`, `force`, `exists` and `own` are `true` or `fals
 uppercase (`ENG`, `ENG-42`), and a Slack `channel` is lowercase with no `#` (`deploys`). A
 param written `null` is refused rather than dropped: to match any value, leave it out.
 
-**Whom a row asks.** A row that names nobody asks the docket. `answerers: [$principal]` asks
+**Whom an autonomy row asks.** An autonomy row that names nobody asks the docket. `answerers: [$principal]` asks
 whom the task acts for, which for a run you start is you. Viff refuses `$principal` for a task
 that acts for nobody: one run as the system, or a rule's task without `as: subject`. A task that
-acts for somebody else asks them with every question that names nobody: a task an ask's row
-starts asks its asker, and a spawn `as: subject` asks the subject's owner. The task's record shows it, as
-`answerers: [$principal]` beside `actsFor:`. A row's answerers are checked as a gate's are
+acts for somebody else asks them with every question that names nobody: a task an ask's
+[follow-up](../glossary.md#follow-up-of-an-ask) starts asks its asker, and a spawn `as: subject` asks the subject's owner. The task's record shows it, as
+`answerers: [$principal]` beside `actsFor:`. An autonomy row's answerers are checked as a gate's are
 ([gates](gates.md#gates-whether-it-proceeds)): a group it names has to exist, as
 `group:release` does above only where somebody made it, and `need` can be no more than the
 people it names.
 
 **A run that asks before its one command.** An agent told to run the tests runs a command, which
-is `commands.run`. So a row over it stops the command before it runs:
+is `commands.run`. So an autonomy row over it stops the command before it runs:
 
 ```sh
 cat > tests.tony <<'EOF'
@@ -373,7 +373,7 @@ viff task get run-4e919ce01f99                                   # status: done
 
 The environment gives a checkout of acme/app that the task may only fetch, and `commands`. So
 the run has the repository and a shell, and nothing else: no `write_file`, no sub-agent, no push.
-The last row is the dial. It lets a fetch go, and decides no command, since the `shell` row
+The last autonomy row is the dial. It lets a fetch go, and decides no command, since the `shell` autonomy row
 matches every command.
 
 If nobody answers, the deadline settles the question on `deny` after ten minutes. The command
@@ -391,7 +391,7 @@ and does not settle it. Both times are on the record, and the earlier one fires 
 
 A task can ask the person it runs for. The `question-ask` tool poses a question and waits until
 it is answered, and the answer is the tool's result. It is the step `question.ask`, the task's
-where its environment gives `question` (`question: {}`), and a row such as
+where its environment gives `question` (`question: {}`), and an autonomy row such as
 `{match: {system: question}, then: allow}` lets it put the question unasked. An agent has it
 as a tool, and a script calls it with `viff-call-tool question-ask`. The question is an ordinary ask: on the docket, in
 `viff question`, in Slack, answerable from any of them, and withdrawn if the task is cancelled.
@@ -436,12 +436,12 @@ An autonomy row on `question` decides the asking as any autonomy row decides its
 A task that asks as the person it runs for, and goes on, uses the
 [viff system](../systems/viff.md)'s `viff-ask-create`, as they would use `viff ask`. The
 ask's `from` is `{principal: <them>, task: <this task>}`, and it stands after the task ends. Its
-rows run as them when it settles, and the task reads it back with `viff-ask-get` to see
-whether it was answered. A spawn in any of its rows is held within the task:
+follow-ups run as them when it settles, and the task reads it back with `viff-ask-get` to see
+whether it was answered. A spawn in any of its follow-ups is held within the task:
 an environment no wider than the task's, less `viff.charter-install`, an autonomy no looser, the task's runner (`runner:`
-names it). An answer in any of its rows is
+names it). An answer in any of its follow-ups is
 refused, at any depth: it would be theirs, on any ask that waits on them. Once raised, the ask is theirs, and they change it as any
-of their own. The task's record carries its launch, `environment`, so a restart that resumes the task holds a row's spawn within
+of their own. The task's record carries its launch, `environment`, so a restart that resumes the task holds a follow-up's spawn within
 it as before.
 
 A task may also install charters as that person, with `viff-charter-install`. A spawn among
@@ -488,12 +488,12 @@ and with no `commands` in its environment the agent has no shell to run it in. S
 | You want | You write |
 |---|---|
 | to run it as a command | `script: "go test ./..."` |
-| to keep the agent and not be asked | `commands: {}` in the environment, and a row allowing what it may do, `{match: {system: commands}, then: allow}` |
-| to change how it is decided after the task starts | `task autonomy <id>` with the rows, each reaching what the task's environment gives |
+| to keep the agent and not be asked | `commands: {}` in the environment, and an autonomy row allowing what it may do, `{match: {system: commands}, then: allow}` |
+| to change how it is decided after the task starts | `task autonomy <id>` with the autonomy rows, each reaching what the task's environment gives |
 
 A rule meets the same problem from the other side. Its gates approve *the firing*, not the
-actions that the agent then chooses. The rule says it already decided with `allow` rows on the
-spawn, and asks with rows about the steps it did not decide. Viff takes the charter's word for
+actions that the agent then chooses. The rule says it already decided with `allow` autonomy rows on the
+spawn, and asks with autonomy rows about the steps it did not decide. Viff takes the charter's word for
 that.
 
 ## The mirror
@@ -636,7 +636,7 @@ viff flow cancel  -task review@demo.pr.2      # end that run (destructive)
 ```
 
 `say` and `cancel` answer with how many tasks they reached, the selection, and the verb.
-`suspend` and `resume` answer with the row they held or lifted.
+`suspend` and `resume` answer with the suspension they held or lifted.
 
 ```tony
 affected: 1

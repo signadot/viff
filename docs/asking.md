@@ -20,10 +20,10 @@ record, on one docket.
 | **on silence** | the option the ask settles on at its date if nobody answers: `deny`, unless you say `--on-silence proceed` |
 | **question** | an ask as the person asked sees it: one that waits on you. `viff question` lists them |
 | **docket** | every pending ask you can read, whoever raised it and whoever it waits on. `viff question --all` lists it |
-| **on** | what follows the answer: a list of rows, read in order. Each row is a `match` on the answer and a `then`. The first row whose match the answer meets runs its `then` ([what follows](#what-follows-the-answer)). Absent, or met by no row, the ask is a **vote** |
-| **then** | what a row runs, as one key: `{spawn: {…}}` is a task, written as a charter's spawn is (`prompt` or `script`, `agent`, `environment`, `autonomy`, …) and meaning only what it says; `{answer: {ask: <id>, choice: <option>}}` answers another ask as you; `{ask: {…}}` raises another ask. `null` or `{}` runs nothing |
+| **on** | what follows the answer: a list of [follow-ups](glossary.md#follow-up-of-an-ask), read in order. Each follow-up is a `match` on the answer and a `then`. The first follow-up whose match the answer meets runs its `then` ([what follows](#what-follows-the-answer)). Absent, or met by no follow-up, the ask is a **vote** |
+| **then** | what a follow-up runs, as one key: `{spawn: {…}}` is a task, written as a charter's spawn is (`prompt` or `script`, `agent`, `environment`, `autonomy`, …) and meaning only what it says; `{answer: {ask: <id>, choice: <option>}}` answers another ask as you; `{ask: {…}}` raises another ask. `null` or `{}` runs nothing |
 | **answer** | what is written back: `yes` or `no` |
-| **ran** | what the row that met the answer ran: `{row, at}` and the task it started, the answer or ask it made, or why it failed |
+| **ran** | what the follow-up that met the answer ran: `{row, at}`, where `row` is the follow-up's place in `on`, and the task it started, the answer or ask it made, or why it failed |
 | **edit** | which version of your ask an answer agreed to: 1 as first asked, and one more each time you change what it asks |
 | **labels** | what the ask says about itself, for whoever watches asks: `--label team=payments,kind=deploy`. Viff routes nothing by them |
 
@@ -60,7 +60,7 @@ viff ask land -q "Merge ask-ui into main of acme/app? No answer in 48h is a yes.
   --to dana@example.com --due 48h --on-silence proceed --on @on.tony
 ```
 
-`on.tony` has one row. Its match, `{verdict: proceed}`, meets a yes, and its `then` is what
+`on.tony` has one follow-up. Its match, `{verdict: proceed}`, meets a yes, and its `then` is what
 follows: an agent given the prompt, in an environment that gives it the network, the shell, and
 a checkout of acme/app that it may fetch and push to `main` without a rewrite. The autonomy runs the shell and the fetch unasked, and asks you before the push. A spawn
 means only what it says: one that names no network has none, and viff checks it against the
@@ -75,8 +75,8 @@ Dana answers it like any ask: `viff question <id> --answer proceed` for yes, or 
 You do not answer your own ask, unless you named yourself in `--to`.
 
 `--due` takes a date (`2026-10-02T17:00:00Z`) or a duration from now. If Dana answers yes, the
-ask gets `answer: yes`, and the row's `then` runs as a task for you. A no gets `answer: no`,
-meets no row, and runs nothing. No answer by the date settles on `deny`, unless you said
+ask gets `answer: yes`, and the follow-up's `then` runs as a task for you. A no gets `answer: no`,
+meets no follow-up, and runs nothing. No answer by the date settles on `deny`, unless you said
 otherwise. Here silence means nobody objects, so `--on-silence proceed` makes silence a yes. You
 choose it when you ask, and it stays when the date moves.
 
@@ -111,7 +111,7 @@ The script fast-forwards the checkout's `release` to `main`, and the runner push
 the runner's act, with the runner's credential, so the script asks for it with
 `viff-call-tool git-push`, and the `git` block gives that one push.
 
-A prompt lets an agent choose its own actions, so that task's own rows ask you. A script is
+A prompt lets an agent choose its own actions, so that task's own autonomy rows ask you. A script is
 what you wrote, so its autonomy lets it run as you wrote it.
 
 A `then` may also answer another ask, or raise one, as you ([composing asks](#composing-asks)).
@@ -122,9 +122,9 @@ written.
 
 ## What follows the answer
 
-`on` is a list of rows. When the ask settles, viff reads the rows in order, and the first row
-whose `match` meets the answer runs its `then`. No later row runs. A row with no `match` meets
-every answer, so it belongs last. A row whose `then` is `null` or `{}` runs nothing, and the rows
+`on` is a list of follow-ups. When the ask settles, viff reads the follow-ups in order, and the first follow-up
+whose `match` meets the answer runs its `then`. No later follow-up runs. A follow-up with no `match` meets
+every answer, so it belongs last. A follow-up whose `then` is `null` or `{}` runs nothing, and the follow-ups
 after it do not run either.
 
 The `match` is a tony match pattern, the one `viff data --if` takes. It is matched against the
@@ -139,7 +139,7 @@ answer as the ask's record holds it under `followed`:
 
 So `{verdict: proceed}` meets a yes, and `{verdict: deny}` meets a no, answered or by silence.
 `{by: deadline}` meets silence alone, and `{verdict: !not proceed}` meets anything but a yes.
-Rows can tell an answered no from silence:
+Follow-ups can tell an answered no from silence:
 
 ```tony
 - match: {verdict: proceed}
@@ -148,13 +148,13 @@ Rows can tell an answered no from silence:
   then: {ask: {name: ship-lead, question: "Nobody answered: ship the hotfix?", to: [lead@example.com]}}
 ```
 
-A yes runs the first row. Silence at the date runs the second. An answered no meets neither, so
+A yes runs the first follow-up. Silence at the date runs the second. An answered no meets neither, so
 it runs nothing.
 
 ## Composing asks
 
 A `then` may be one more act of yours: an answer to another ask, or another ask. Viff makes it
-as you when the answer meets its row. It gives you no right you do not already have. The answer
+as you when the answer meets its follow-up. It gives you no right you do not already have. The answer
 is only the condition.
 
 **Your answer waits on somebody else's.** Alice asks you to ship the hotfix. You will say yes,
@@ -191,8 +191,8 @@ and `ship` still waits on you. If `ship` needs two proceeds, yours is one ballot
 for another.
 
 **Asks chain.** `{ask: {…}}` takes what `viff ask` takes (name, question, to, due,
-onSilence, on, about, labels, keep), and raises that ask as you when its row is met. A `due`
-that is a duration counts from the answer. Its own rows may answer or ask in turn. Here Dana's
+onSilence, on, about, labels, keep), and raises that ask as you when its follow-up is met. A `due`
+that is a duration counts from the answer. Its own follow-ups may answer or ask in turn. Here Dana's
 yes asks Ann to deploy, and Ann's yes answers `ship`:
 
 ```sh
@@ -227,17 +227,17 @@ viff ask ship -q "Ship the hotfix?" --to ann@example.com --due 4h \
 ```
 
 `viff ask ship` then reads `ran: {row: 0, asked: {id: ship-lead-…}}`. An ask withdrawn before
-anybody answered runs nothing. The message in Slack shows each row: what it meets, and what it
+anybody answered runs nothing. The message in Slack shows each follow-up: what it meets, and what it
 runs.
 
 ## How long it stands
 
 An ask that has settled, answered or not, stays for a week and is then removed. That holds for
 every ask on the docket, whoever raised it. For your own ask, `--keep 72h` sets another time.
-`viff ask` shows when it goes, as `expires`. A task its row started stays as tasks do.
+`viff ask` shows when it goes, as `expires`. A task its follow-up started stays as tasks do.
 
 An ask settles once, on the first answer that settles it. Viff writes that answer on the ask as
-`followed` before the row it meets runs, and before whoever asked hears it. So what runs,
+`followed` before the follow-up it meets runs, and before whoever asked hears it. So what runs,
 what the asker hears and what the ask says are that one answer's. An answer that lands after it
 is refused, and the refusal names whose answer stands. If the answer cannot reach whoever waits
 on the ask, `followed` says why, as `undelivered`. The answer still stands: it reaches them when
@@ -312,8 +312,8 @@ so a merge gate shows the step it would merge.
 ![viff tui: a rule's gate waiting on you, with its options](images/tui/question.png)
 
 The screen is two panes under a command line. On the left, the explorer lists each section
-with its rows under it. On the right, the content shows a section as a table, or the row the
-cursor is on. `:` takes a command by name (`:tasks`, `:data repos.viff`, `:view timeline`),
+with its entries under it. On the right, the content shows a section as a table, or the entry
+the cursor is on. `:` takes a command by name (`:tasks`, `:data repos.viff`, `:view timeline`),
 and tab completes it. `?` lists every command and key. A pane that holds more than it shows
 says where it is (`1-40 of 97`), and `J`/`K` scroll it.
 
@@ -378,7 +378,7 @@ behalf.
 Once an ask has an answer, it does not change, even before the answer reaches you. Anything more
 is a new ask.
 
-In Slack, the message says who asked and what each row runs, and a reply answers that edit. The
+In Slack, the message says who asked and what each follow-up runs, and a reply answers that edit. The
 message is drawn again when the ask changes. A reply to the old words is refused. A reply to the
 new message answers what it now says.
 
@@ -391,11 +391,11 @@ Nobody but you writes your ask. It is yours, and nobody owns a place above it.
 
 What follows runs before your wait is released, and a spawn has run once it is launched.
 
-A task's `viff-ask-create` is your ask too, when the task runs for you. Its rows run with your
+A task's `viff-ask-create` is your ask too, when the task runs for you. Its follow-ups run with your
 authority, so a spawn in any of them is held within the task: its environment no wider than the
 task's, less installing charters (`viff.charter-install`), its autonomy no looser, its agent naming the model provider the task's own agent named (none, where that named none; a
 script names none), on the task's runner. The
-same holds for an ask a row raises, and for its rows. An answer in any of them is refused: it
+same holds for an ask a follow-up raises, and for its follow-ups. An answer in any of them is refused: it
 would be yours, on any ask that waits on you, another task's gate among them. A task cannot
 raise past what you let it do. Once raised, the ask is yours to change as any of yours.
 

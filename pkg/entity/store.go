@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"time"
+
 	"github.com/signadot/tony-format/go-tony/ir"
 	"github.com/signadot/tony-format/go-tony/ir/kpath"
 )
@@ -78,6 +80,9 @@ type Store interface {
 	//
 	// `at` NARROWS WHAT IT COSTS, not just what it returns — the base document and the log range
 	// are both read at that path — so a caller watching one slice should ask about one slice.
+	//
+	// It is given what the store's own budget is (replayBudget for docd). SinceWithin is how a
+	// caller says another.
 	Since(from int64, at ...*kpath.KPath) (commits []Commit, err error)
 	// Rev returns the current store revision, syncing with the store if it must.
 	Rev() int64
@@ -200,4 +205,20 @@ type Narrow struct {
 	// checks it against has to have caught up to that commit first (Attribution.ensure). Its
 	// error ends the listing, unanswered.
 	Served func(rev int64) error
+}
+
+// SinceWithin is store.Since given budget to finish in, where the store takes one, and
+// store.Since otherwise.
+//
+// It is for a caller that would rather wait for a long replay than give up and ask again.
+// Asked again, docd starts the replay over from nothing; and before go-tony v0.0.257 it did not
+// stop the one given up on either, so asking again ran a second beside it. The reconciler's
+// window read is such a caller (bind.Rules).
+func SinceWithin(store Store, budget time.Duration, from int64, at ...*kpath.KPath) ([]Commit, error) {
+	if w, ok := store.(interface {
+		SinceWithin(budget time.Duration, from int64, at ...*kpath.KPath) ([]Commit, error)
+	}); ok {
+		return w.SinceWithin(budget, from, at...)
+	}
+	return store.Since(from, at...)
 }

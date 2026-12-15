@@ -65,7 +65,7 @@ func (echoExecutor) Execute(_ context.Context, tu task.ToolUse) (task.StepResult
 | `d.Describe(…)` | what the runner offers, which `GET /describe` answers, in `version: 2`: one agent, `sample`, taking no settings. Each offer says which networks it builds, under its network's `builds`. The sample runs its tasks unconfined, so it builds only `open`. Viff does not install a runner that offers nothing, or whose offer leaves out what network it builds. |
 | `d.HTTPHandler()` | the HTTP routes of the contract, and `GET /describe` |
 | `build` | a `runnerd.Builder`. It makes one task from one `runner.Launch`. The launch carries what the spawn said: the prompt or the script, the agent and its settings, the environment, and the autonomy. |
-| `task.NewSupervisor` | decides what happens before each action of the task. A step outside `l.Environment` is refused. Within it, `l.Autonomy`'s first row that matches the step denies it, asks about it or allows it, and the last row decides what no row above matched. A person answers an ask with `viff question`. An action that is no step (`task.StepOf`), such as the sample's `do`, asks nobody. `SetCeilings` gives the runner's own line over each system, read after the autonomy: a system the runner states no ceiling for is closed, so a runner says what it leaves open (`systems.Open()`), as the sample does for `commands`. |
+| `task.NewSupervisor` | decides what happens before each action of the task. A step outside `l.Environment` is refused. Within it, `l.Autonomy`'s first autonomy row that matches the step denies it, asks about it or allows it, and the last autonomy row decides what no autonomy row above matched. A person answers an ask with `viff question`. An action that is no step (`task.StepOf`), such as the sample's `do`, asks nobody. `SetCeilings` gives the runner's own line over each system, read after the autonomy: a system the runner states no ceiling for is closed, so a runner says what it leaves open (`systems.Open()`), as the sample does for `commands`. |
 | `Next` | the driver. It returns the next action and `true`, or `false` when the work is done. An error fails the task. |
 | `Execute` | the executor. It carries out one action. The driver receives its `StepResult` as `prev` at the next call. |
 
@@ -105,7 +105,7 @@ viff schema viff-runner-launch
 viff-runner-launch:
   agent: .[nullable(viff-runner-agent)]   # {name, <setting>: …, annotations}; viff always names it for a prompt
   answer: .[tony-base:ir]
-  autonomy: !irtype {}                 # the rows {name, match, then}; absent asks about every step
+  autonomy: !irtype {}                 # the autonomy rows {name, match, then}; absent asks about every step
   converse: .[bool]
   credential: .[string]
   environment: !irtype {}              # {vars, systems}: what the task may reach

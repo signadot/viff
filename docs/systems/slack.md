@@ -74,7 +74,7 @@ tasks on a runner post as one bot, so the line says which task wrote each messag
 reads the line with the message, so a rule can tie a message back to its task. A reaction has
 no such line.
 
-A script calls the same tools with `viff-call-tool`, and the same rows decide them:
+A script calls the same tools with `viff-call-tool`, and the same autonomy rows decide them:
 
 ```sh
 viff-call-tool slack-post -channel deploys -text "v1.3 is rolling out"

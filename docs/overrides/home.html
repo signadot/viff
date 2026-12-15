@@ -88,12 +88,12 @@
       <div class="reveal">
         <div class="kicker"><span class="no">02</span><span class="eyebrow">Every reaction passes a gate</span></div>
         <div class="section-head"><h2>You set how far the work goes on its own.</h2>
-          <p>Each action a rule can take carries a gate. Its mode is the one dial between full autonomy and a full stop — set per action, changed any time.</p></div>
+          <p>Each action a rule can take carries a gate. Its mode says whether the action runs or waits for an answer — set per action, changed any time. And any work can be suspended, whatever its mode.</p></div>
       </div>
       <div class="gate-grid">
         <div class="gate g-auto reveal"><div class="signal"><b></b></div><h3>auto</h3><p class="what">The action runs. No one is asked — work moves at machine speed where you trust it to.</p><div class="meta"><span>mode: auto</span><span>&rarr; runs</span></div></div>
         <div class="gate g-ask reveal"><div class="signal"><b></b></div><h3>ask</h3><p class="what">A person or an agent must approve first. The question reaches them wherever they are — CLI, Slack, a pull request.</p><div class="meta"><span>mode: ask</span><span>&rarr; awaits answer</span></div></div>
-        <div class="gate g-park reveal"><div class="signal"><b></b></div><h3>park</h3><p class="what">The action is held. Nothing fires, nothing is lost — it waits in the open until you release or retire it.</p><div class="meta"><span>mode: park</span><span>&rarr; held</span></div></div>
+        <div class="gate g-hold reveal"><div class="signal"><b></b></div><h3>suspend</h3><p class="what">Not a mode but an act, on any work. Suspend a charter or a subject and its firings, tasks and questions hold. Nothing fires and nothing is lost until you resume.</p><div class="meta"><span>viff flow suspend</span><span>&rarr; held</span></div></div>
       </div>
     </div>
   </section>
@@ -228,11 +228,11 @@
     ['task.fix-ci.a91', 'pushed branch', 'checks rerun', 'auto'],
     ['github.pr.42', 'checks passed', 'merge to main?', 'ask'],
     ['linear.ENG-204', 'moved to review', 'comment posted', 'auto'],
-    ['slack.#eng', 'deploy window shut', 'release held', 'park'],
+    ['release.7', 'suspended · robin', 'deploy held', 'hold'],
     ['git.main', 'tag deploy/prod.7', 'image built', 'auto'],
     ['github.pr.57', 'opened by robin', 'reviewer asked', 'ask'],
     ['question.q-18', 'approved · dana', 'merge done', 'auto'],
-    ['secret.api-key', 'rotation due', 'rotate key?', 'park'],
+    ['secret.api-key', 'rotation due', 'rotate key?', 'ask'],
     ['github.issue.88', 'labeled bug', 'triage agent', 'auto']
   ];
   var feed = document.getElementById('viff-feed'), idx = 0, MAX = 7;

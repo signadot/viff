@@ -74,7 +74,7 @@ ceiling admits installs by pattern (`{install: {pkg: !glob "*"}}`) the way it pi
 a ref. The shapes then sort themselves into two kinds:
 
 - **A pinned shape — every field a single literal, the package named — is installed before the
-  process starts**, with no row asked: the spawner already said exactly what lands, as with a
+  process starts**, with no autonomy row asked: the spawner already said exactly what lands, as with a
   checkout. A failure refuses the launch, naming the package. The operator's `base` is installed
   the same way, under the packages' own command names.
 - **A shape with a pattern anywhere** admits installs the task asks for **as it runs**, each one

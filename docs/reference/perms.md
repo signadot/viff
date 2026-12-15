@@ -36,7 +36,7 @@ Every place that takes a name reads this grammar, and refuses what it does not r
 - the config's `user:` and `agent:`;
 - a grant line and a `child-grants`;
 - a group's members;
-- a gate's `answerers`, and an `ask` row's;
+- a gate's `answerers`, and an `ask` autonomy row's;
 - a resolver grant's `answer` line.
 
 The rules of the grammar:
@@ -83,7 +83,7 @@ them with `viff perms`.
 
 | field | meaning |
 |---|---|
-| `owner` | the principal who owns the node. It is absent on a record that only holds grants (a seed row). |
+| `owner` | the principal who owns the node. It is absent on a record that only holds grants (a seed grant). |
 | `grants` | a list of lines. `[]` grants nothing. |
 | `child-grants` | permission levels mapped to grantees: the grants a record made beneath this node starts with. Viff copies it when that record is written, unless the creation gives grants of its own. It is not a fallback: a change to it touches nothing that exists. The nearest `child-grants` up the tree applies, and the root's is the last. It never holds `answer`, which only the party a resolver answers for can grant. |
 | `under` | an address. Whoever co-owns that node co-owns this one. Viff writes it on a question: what asked it. |
@@ -613,7 +613,7 @@ with no record above it starts with: `{read: ["*"]}` unless the config says othe
 `viff` has the system's record, with no grants. That record keeps the root's grants out of
 viff's own half.
 
-Who owns the root, how the config sets it, and the rows viff writes at start (the seed) are in
+Who owns the root, how the config sets it, and the grants viff writes at start (the seed) are in
 [the root and the config](../platform/perms.md#the-root-and-the-config), in the repository.
 
 ## `viff perms`

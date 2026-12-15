@@ -86,7 +86,7 @@ See [Data](reference/entities.md).
 
 ### entity
 
-An entity is the data at one address: the subject of a rule, a row of a listing, an event of a
+An entity is the data at one address: the subject of a rule, an entry of a listing, an event of a
 watch. "Entity" is the word of the code (`entity.Entity`). The docs say [data](#data).
 
 See [Data](reference/entities.md).
@@ -292,8 +292,8 @@ See [Strata](strata.md#derive-identity-not-state).
 
 `spawn` starts a [task](#task). Its fields say what the work is, who does it, what it works in
 and how each step is decided: `prompt` or `script`, `agent`, `environment`, `autonomy`, `answer`,
-`timeout` and `runner`. `viff task run -f <file>` and a row of an ask's `on`, `then: {spawn: …}`,
-take the same spawn.
+`timeout` and `runner`. `viff task run -f <file>` and a [follow-up](#follow-up-of-an-ask) of an ask,
+`then: {spawn: …}`, take the same spawn.
 
 Also written: launch spec (the Go type `launch.Spec`).
 
@@ -417,15 +417,16 @@ See [The gates of a rule](reference/gates.md#gates-whether-it-proceeds).
 
 ### gate (of a task)
 
-A gate of a task is a row of its [autonomy](#autonomy) that asks:
+A gate of a task is an [autonomy row](#autonomy-row) that asks:
 `{name: release, match: {system: git, verb: push, ref: refs/heads/main}, then: {ask: {answerers: [user:ana@example.com]}}}`.
 Its `match` names a [step](#step-of-a-task) by its system and verb and narrows it by the
-step's fields; the row asks before the task takes such a step. A step its
-[environment](#environment) does not give is refused before any row is read, and nobody is asked.
+step's fields; the autonomy row asks before the task takes such a step. A step its
+[environment](#environment) does not give is refused before any autonomy row is read, and nobody
+is asked.
 
 The question of such a gate has the id `<task id>~d<n>`.
 
-See [Tasks](reference/tasks.md#a-rows-question).
+See [Tasks](reference/tasks.md#an-autonomy-rows-question).
 
 ### gate (raised by a worker)
 
@@ -449,6 +450,16 @@ mode is not `auto`, and a task raises one with its `question-ask` tool. Once it 
 keep, a week unless said otherwise, and is then removed.
 
 See [Asking](asking.md).
+
+### follow-up (of an ask)
+
+A follow-up is one entry of an ask's `on`: a `match` on the answer and a `then`, which is a spawn,
+an answer to another ask, or another ask. When the ask settles, viff reads its follow-ups in
+order, and the first whose `match` meets the answer runs. An ask with no follow-up that
+meets the answer is a vote. The ask's record says which one ran, by its place in the list:
+`ran: {row: 0, …}`.
+
+See [Asking](asking.md#what-follows-the-answer).
 
 ### question
 
@@ -627,23 +638,34 @@ See [Control](control.md#a-hold-on-a-run).
 <a id="policy"></a>
 ### autonomy
 
-The autonomy of a task is an ordered list of rows over its steps. Each row names steps by
-system, verb and fields, each field a tony match pattern (a value, `null` for any, `!glob`,
-`!regexp`, `!or`), and says what happens to them: `deny`, `ask` or `allow`. The first row
-that matches a step decides it. The last row names no step and decides every step that no row
-above matched: it is the task's dial.
+The autonomy of a task is an ordered list of [autonomy rows](#autonomy-row) over its steps.
+The first autonomy row that matches a step decides it. The last names no step and decides every
+step that no autonomy row above matched: it is the task's dial.
 
-A task with no autonomy asks on every step, so the last row is the one place a run is made
-unattended. The autonomy decides among what the task's [environment](#environment) gives and
-never adds to it: a step outside the environment is refused before any row is read, and a row
-that can match nothing the environment gives is refused where it is written. Under a network of
-`allow`, each connection is decided too, and a row on the network allows or denies, never asks.
-The autonomy can be replaced while the task runs:
-`viff task autonomy <id> '[{match: {system: commands}, then: allow}, {then: ask}]'`. A row on
-`files` or `commands` is advisory: it decides the act as the agent names it, and a write through
-the shell is a command ([why](systems/inside.md#a-row-on-files-or-commands-is-advisory)).
+A task with no autonomy asks on every step, so the last autonomy row is the one place a run is
+made unattended. The autonomy decides among what the task's [environment](#environment) gives
+and never adds to it: a step outside the environment is refused before any autonomy row is
+read, and an autonomy row that can match nothing the environment gives is refused where it is
+written. Under a network of `allow`, each connection is decided too, and an autonomy row on the
+network allows or denies, never asks. The autonomy can be replaced while the task runs:
+`viff task autonomy <id> '[{match: {system: commands}, then: allow}, {then: ask}]'`.
 
 Also written: the dial.
+
+See [Tasks](reference/tasks.md#the-autonomy).
+
+### autonomy row
+
+An autonomy row is one entry of a task's [autonomy](#autonomy):
+`{name: release, match: {system: git, verb: push}, then: ask}`. Its `match` names
+[steps](#step-of-a-task) by system, verb and fields, each field a tony match pattern (a value,
+`null` for any, `!glob`, `!regexp`, `!or`), and its `then` says what happens to them: `deny`,
+`ask` or `allow`. The autonomy row with no `match` is the default, and it is last. An autonomy
+row that asks is a [gate of the task](#gate-of-a-task).
+
+An autonomy row on `files` or `commands` is advisory: it decides the act as the agent names it,
+and a write through the shell is a command
+([why](systems/inside.md#an-autonomy-row-on-files-or-commands-is-advisory)).
 
 See [Tasks](reference/tasks.md#the-autonomy).
 
@@ -692,7 +714,7 @@ that step: the repository and ref of a push, the path of a write, the command of
 sub-agent called, and under a network of `allow` a connection, `network.tcp-client`. An autonomy
 row's `match` names a step and narrows it by its fields. A script's own run is no step; the calls it makes are.
 
-See [Tasks](reference/tasks.md#a-rows-question).
+See [Tasks](reference/tasks.md#an-autonomy-rows-question).
 
 ### event stream
 
@@ -1110,6 +1132,8 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 
 + [autonomy](#autonomy)
 
++ [autonomy row](#autonomy-row)
+
 + [ballot](#ballot)
 
 + [baseline charter](#baseline-charter)
@@ -1175,6 +1199,8 @@ See [tombstone](platform/glossary.md#tombstone), in the repository.
 + [first sight](#first-sight)
 
 + [flow](#flow)
+
++ [follow-up (of an ask)](#follow-up-of-an-ask)
 
 + [frame (of an event stream)](#frame-of-an-event-stream)
 

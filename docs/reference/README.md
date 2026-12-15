@@ -124,7 +124,7 @@ and `-if` kept none of it.
 | `question <id> -answer <option> -as <who> [-say <text>] [-force]` | answer by option. A yes-or-no question's options are `proceed` and `deny`; a selection's are its doers. A question that needs more than one voice records the ballot and says where the tally stands (`1 of 2 for proceed`). `-force` answers one a resolver serves for you. |
 | `question approve <id> [-say <text>]` · `deny <id> [-say <text>]` | the two default options, as verbs. Also `y`, `yes` · `n`, `no`; `-s` for `-say`. |
 | `question -watch [-since <rev>] [-notify]` | a line when a question starts waiting on you, and when it settles. Runs until stopped. `-since` replays from a revision, as far back as the store keeps its log. `-notify` also says it on the desktop (D-Bus on Linux and the BSDs, Notification Center on macOS): urgent when a question starts waiting, closed when it settles, one summary for what stood when the watch opened ([asking](../asking.md)). |
-| `tui [--at <address>] [--every 2s] [--all] [--config] [--commands]` | a terminal screen of the questions waiting on you, the tasks, the data an address at a time, the charters installed and the runners, answered and cancelled in place: the explorer on the left, a section's table or one row on the right, `:` for a command by name, `?` for every key; the config's `tui:` section sets its sections, bookmarks and keys ([asking](../asking.md), [example](examples/tui/viff.tony)). |
+| `tui [--at <address>] [--every 2s] [--all] [--config] [--commands]` | a terminal screen of the questions waiting on you, the tasks, the data an address at a time, the charters installed and the runners, answered and cancelled in place: the explorer on the left, a section's table or one entry on the right, `:` for a command by name, `?` for every key; the config's `tui:` section sets its sections, bookmarks and keys ([asking](../asking.md), [example](examples/tui/viff.tony)). |
 
 ### ask (asks)
 
@@ -134,9 +134,9 @@ Your own questions to somebody, with a date ([asking](../asking.md)).
 |---|---|
 | `ask` | your asks: each with its id, question, who is asked, its date, its `status`, and its answer, `pending` until it settles. One that settled with no answer (`orphaned`) says `why`. |
 | `ask <name\|id>` | that one, and whom it waits on. A name used for two asks is refused with both ids. Whoever it asks answers with `question <id> -answer`. |
-| `ask [<name>] -question (-q) <text> [-to <who>,…] [-due <when> [-on-silence proceed\|deny]] [-on <rows>] [-about <path>] [-label <name>=<value>,…] [-keep <duration>]` | ask it, under an id derived from the name, or `run-<nonce>` without one. `-to` uses the grammar of a grant. `-due` is RFC 3339 or a duration from now (`48h`). `-on-silence` is the option it settles on when nobody answers by then: `deny` (the default) or `proceed`. `-label` is what the ask says about itself for whoever watches asks (`team=payments,kind=deploy`). `-on` is what follows the answer: rows read in order, each `{match, then}`, the first whose match meets the answer running its `then`, which is one key, `{spawn: {...}}` (a spawn as a charter writes one), `{answer: {ask, choice}}` or `{ask: {...}}`, or `null` for nothing; `-` / `@<file>` reads it ([asking](../asking.md#what-follows-the-answer)). `-keep` is how long it stands once settled (default a week). |
+| `ask [<name>] -question (-q) <text> [-to <who>,…] [-due <when> [-on-silence proceed\|deny]] [-on <follow-ups>] [-about <path>] [-label <name>=<value>,…] [-keep <duration>]` | ask it, under an id derived from the name, or `run-<nonce>` without one. `-to` uses the grammar of a grant. `-due` is RFC 3339 or a duration from now (`48h`). `-on-silence` is the option it settles on when nobody answers by then: `deny` (the default) or `proceed`. `-label` is what the ask says about itself for whoever watches asks (`team=payments,kind=deploy`). `-on` is what follows the answer: [follow-ups](../glossary.md#follow-up-of-an-ask) read in order, each `{match, then}`, the first whose match meets the answer running its `then`, which is one key, `{spawn: {...}}` (a spawn as a charter writes one), `{answer: {ask, choice}}` or `{ask: {...}}`, or `null` for nothing; `-` / `@<file>` reads it ([asking](../asking.md#what-follows-the-answer)). `-keep` is how long it stands once settled (default a week). |
 | `ask <name\|id> -due <when>` | move its date while it waits; asks nothing again |
-| `ask <name\|id> -on <rows>` · `-to <who>,…` | change what it asks while it waits. It is asked again, and answers to the earlier version do not count. |
+| `ask <name\|id> -on <follow-ups>` · `-to <who>,…` | change what it asks while it waits. It is asked again, and answers to the earlier version do not count. |
 | `ask <name\|id> -withdraw` | take it back: off the docket, and removed |
 | `ask -watch [-since <rev>] [-notify]` | a line when an ask of yours is made, made again, settled or withdrawn. What waits on you is `question -watch`. `-notify` also says on the desktop when an ask of yours is answered ([asking](../asking.md)). |
 
@@ -173,7 +173,7 @@ them, installs at the path. A directory of charter files is several packages
 | `task run … -name <label> -as <who>` | what the run is called, and who it is. What it is about, what it may reach and do, and its answer are keys of the spawn (`subject`, `environment`, `autonomy`, `answer`); where it runs is viff's to say |
 | `task get <id>` · `task attach <id>` | the operator's view, for any backend. `attach` prompts for each gate, and for a question asked in words, with an identity. |
 | `task cancel <id>` · `task say <id> <text…>` | end it · tell it something |
-| `task autonomy <id> <rows> [-as <who>]` · `task autonomy <id> -file <f>` | replace its autonomy with a whole one, each row reaching what its environment gives |
+| `task autonomy <id> <autonomy-rows> [-as <who>]` · `task autonomy <id> -file <f>` | replace its autonomy with a whole one, each autonomy row reaching what its environment gives |
 | `task approve\|deny <id> <decision> [-say <text>]` | answer its gate (also `y`, `yes`, `n`, `no`) |
 
 [Tasks](tasks.md) has the whole task surface.
@@ -204,7 +204,7 @@ nothing.
 | `flow -charter <address>[:<rule>]` | a charter, and one rule of it: `repos.viff.drift:claim`, `:review` (baseline's), `'*'` (every charter) |
 | `flow … -r` (`-recursive`) | and every charter installed beneath the address |
 | `flow -subject <address>` | a selector, `*` open in any segment: `demo.pr.*`, `demo.*.1`, `'*'`. Quote it. |
-| `flow … -args` | each row as the flags that name it, for `xargs -L1` |
+| `flow … -args` | each entry as the flags that name it, for `xargs -L1` |
 | `flow suspend -task <id> \| [-charter …] [-subject …] -why <text> [-as <who>]` | hold that run at its next boundary, or suspend the work about a charter and a subject until resumed |
 | `flow resume -task <id> \| [-charter …] [-subject …] [-as <who>]` | lift the hold or the suspension. `-task` is refused while a suspension holds the run. |
 | `flow say -task \| -charter \| -subject <text…>` | an instruction to what they name |

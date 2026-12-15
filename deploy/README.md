@@ -525,11 +525,11 @@ succeeds. Each reopens for the next round rather than multiplying. The pieces on
   answer; viffd renders and installs the reconciler as the system at start, after
   the iods are restored ([up](../docs/reference/up.md)).
 - **Registrations held to the admin, readable by all.** The deployment's repopulate script
-  replaces the rows under
+  replaces the seed's grants under
   `mirror.runners` so that `user:admin@viff` alone creates beneath it, and everyone reads the
   node and what is registered: writing a registration vouches for a runner ([who the runner
   is](../docs/runners.md#who-the-runner-is)), and on this deployment that is the admin's act.
-  The seed's own row, `owner` beneath `mirror.runners` to everyone, is the open viff's and
+  The seed's own grant, `owner` beneath `mirror.runners` to everyone, is the open viff's and
   stands on a deployment that skips this.
 - **The git iod** with `-tree .viff/charters -out` (on), registered with its out place
   (the deployment's repopulate script), and `child-owner` under `repos` for `agent:git-iod`, so

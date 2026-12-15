@@ -9,9 +9,9 @@
  * tables, admonitions). The landing page's own styles live in home.css.
  *
  * The identity is viff's: steel-ink neutrals carried from the logo
- * (#8A94A1 wordmark, #1F2A37->#667383 ring) and the three gate modes as
- * a signal palette — auto (go/green), ask (attention/amber), park
- * (held/slate). Colour appears where the product's meaning is.
+ * (#8A94A1 wordmark, #1F2A37->#667383 ring) and a signal palette — the
+ * two gate modes, auto (go/green) and ask (attention/amber), and work
+ * held by a suspension (hold/slate). Colour appears where the product's meaning is.
  * =================================================================== */
 
 /* ---- palette: dark is the default mode (mkdocs color_mode: dark) ---- */
@@ -32,10 +32,10 @@
   --viff-brand-ghost: rgba(111,184,224,0.13);
   --viff-auto:       #3BD79A;
   --viff-ask:        #FFC24B;
-  --viff-park:       #94A2C6;
+  --viff-hold:       #94A2C6;
   --viff-auto-rgb:   59, 215, 154;
   --viff-ask-rgb:    255, 194, 75;
-  --viff-park-rgb:   148, 162, 198;
+  --viff-hold-rgb:   148, 162, 198;
   --viff-brand-rgb:  111, 184, 224;
   --viff-nav-bg:     rgba(8,13,19,0.80);
   --viff-grid:       rgba(255,255,255,0.035);
@@ -59,10 +59,10 @@
   --viff-brand-ghost: rgba(36,106,148,0.10);
   --viff-auto:       #0E9A68;
   --viff-ask:        #B07512;
-  --viff-park:       #566589;
+  --viff-hold:       #566589;
   --viff-auto-rgb:   14, 154, 104;
   --viff-ask-rgb:    176, 117, 18;
-  --viff-park-rgb:   86, 101, 137;
+  --viff-hold-rgb:   86, 101, 137;
   --viff-brand-rgb:  36, 106, 148;
   --viff-nav-bg:     rgba(12,21,30,0.90);
   --viff-grid:       rgba(20,30,41,0.045);

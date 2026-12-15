@@ -49,7 +49,7 @@ type askConfig struct {
 	To        string `cli:"name=to desc='who is asked: a name or a comma-separated list, in the grammar a grant uses; absent, anyone may answer'"`
 	Due       string `cli:"name=due desc='when it settles if nobody answers: an RFC 3339 date or a duration from now (48h)'"`
 	OnSilence string `cli:"name=on-silence desc='with --due: the option it settles on if nobody answers by then, proceed or deny (the default)'"`
-	On        string `cli:"name=on desc='what follows its answer, on your authority: a list of rows read in order, each {match: <a tony match over the answer, {verdict: proceed} or {by: deadline}; absent, any>, then: <one key: {spawn: …}, {answer: {ask: <id>, choice: <option>}} or {ask: {…}}; null or {} does nothing>}, the first that matches running its then; - reads it from stdin, @<file> from a file'"`
+	On        string `cli:"name=on desc='what follows its answer, on your authority: a list of follow-ups read in order, each {match: <a tony match over the answer, {verdict: proceed} or {by: deadline}; absent, any>, then: <one key: {spawn: …}, {answer: {ask: <id>, choice: <option>}} or {ask: {…}}; null or {} does nothing>}, the first that matches running its then; - reads it from stdin, @<file> from a file'"`
 	About     string `cli:"name=about desc='the path the ask is about, as a kinded path'"`
 	Keep      string `cli:"name=keep desc='how long it stands once settled, as a duration (72h); absent, a week'"`
 	Label     string `cli:"name=label desc='what the ask says about itself for whoever watches asks: name=value, comma-separated (team=payments,kind=deploy)'"`
@@ -68,7 +68,7 @@ func askCmd() *cli.Command {
 	return cli.NewCommandAt(&cfg.Command, "ask").
 		WithAliases("asks").
 		WithSynopsis("ask — asking somebody something: bare lists your asks, <name|id> shows one, " +
-			"[<name>] -q <question> [--to <who>] [--due <when>] [--on <rows>] [--keep <duration>] asks, <name|id> --withdraw takes back, --watch follows").
+			"[<name>] -q <question> [--to <who>] [--due <when>] [--on <follow-ups>] [--keep <duration>] asks, <name|id> --withdraw takes back, --watch follows").
 		WithOpts(opts...).
 		WithRun(cfg.run)
 }

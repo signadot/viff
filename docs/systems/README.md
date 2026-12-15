@@ -29,11 +29,11 @@ A verb is written three ways, one for each reader:
 | Spelling | Example | Who reads it |
 |---|---|---|
 | the tool, `<system>-<verb>` | `git-issue-push` | the task that calls it: an agent, or a script with `viff-call-tool` |
-| the step, `<system>.<verb>` | `git-issue.push` | the task's environment, which gives it, and its [autonomy](../glossary.md#autonomy), whose rows match it by its params |
-| the row, `{system, verb, <params>}` | `{system: git-issue, verb: push, repo: github.com/acme/app}` | the author of a spawn, and the operator who writes the runner's [ceiling](../glossary.md#ceiling) |
+| the step, `<system>.<verb>` | `git-issue.push` | the task's environment, which gives it, and its [autonomy](../glossary.md#autonomy), whose autonomy rows match it by its params |
+| the autonomy row, `{system, verb, <params>}` | `{system: git-issue, verb: push, repo: github.com/acme/app}` | the author of a spawn, and the operator who writes the runner's [ceiling](../glossary.md#ceiling) |
 
 A task's events and its questions name the step and its params. So you can see what the task
-called, which row decided it, and what happened.
+called, which autonomy row decided it, and what happened.
 
 ## A block gives verbs
 
