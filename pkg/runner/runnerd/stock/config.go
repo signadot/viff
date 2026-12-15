@@ -516,6 +516,12 @@ var (
 	}
 	// reviewPermissions is a review of a pull request, and nothing else.
 	reviewPermissions = map[string]string{"metadata": "read", "pull_requests": "write"}
+	// forgeRequires and reviewRequires are what each App's installation cannot lack, at the
+	// first mint or any after: metadata, which every installation has, says nothing of whether
+	// one can push or review. The forge's App that cannot push is no forge; past that, what it
+	// lacks (pull requests, issues) is refused at the act that needs it.
+	forgeRequires  = map[string]string{"contents": "write"}
+	reviewRequires = map[string]string{"pull_requests": "write"}
 )
 
 // mintTimeout bounds one exchange of an App's assertion for a token, which an act waits on about
@@ -530,7 +536,8 @@ const mintTimeout = 30 * time.Second
 // Each App's first token is minted here, so one that cannot mint is a runner that does not
 // start; after that a token is minted again shortly before it lapses, at the act that needs it.
 // A token is minted with what a runner does and no more (forgePermissions, reviewPermissions),
-// whatever else the App's installation may do.
+// whatever else the App's installation may do; and an installation that cannot do its role's
+// part (forgeRequires, reviewRequires) mints nothing, at the start or any mint after it.
 //
 // With the forge's App, GITHUB_TOKEN is not what the runner acts with, and the log says so: a
 // deployment adds the App's keys first, and drops the token once it has seen the App work.
@@ -559,22 +566,29 @@ func AppsFromEnv(ctx context.Context, c Config, t *Tokens, getenv func(string) s
 			github.AppEnvs(github.EnvApp)[0], github.AppEnvs(github.EnvReviewApp)[0], app.AppID)
 	}
 	api := c.services(*t).GitHubAPI
-	mint := func(a *github.AppAuth, most map[string]string) (delivery.Credential, error) {
-		a.Permissions = most
+	mint := func(a *github.AppAuth, most, requires map[string]string) (delivery.Credential, error) {
+		a.Permissions, a.Requires = most, requires
 		first, cancel := context.WithTimeout(ctx, mintTimeout)
 		defer cancel()
 		tok, err := github.NewAppToken(first, *a, api, nil)
 		if err != nil {
 			return nil, err
 		}
+		// A failure is said here as well as returned: an act carries it to the task, but a
+		// fetch of a launch's mirror turns it into no auth (workspace.CredentialAuth), and
+		// GitHub's "authentication required" would be all that showed of it.
 		return func() (string, error) {
 			ctx, cancel := context.WithTimeout(ctx, mintTimeout)
 			defer cancel()
-			return tok.Token(ctx)
+			t, err := tok.Token(ctx)
+			if err != nil {
+				fmt.Fprintf(log, "runnerd: no GitHub token: %v\n", err)
+			}
+			return t, err
 		}, nil
 	}
 	if app != nil {
-		if t.GitApp, err = mint(app, forgePermissions); err != nil {
+		if t.GitApp, err = mint(app, forgePermissions, forgeRequires); err != nil {
 			return err
 		}
 		fmt.Fprintf(log, "runnerd: git and GitHub as app %s's installation %s\n", app.AppID, app.InstallationID)
@@ -584,7 +598,7 @@ func AppsFromEnv(ctx context.Context, c Config, t *Tokens, getenv func(string) s
 		}
 	}
 	if review != nil {
-		if t.GitHubReview, err = mint(review, reviewPermissions); err != nil {
+		if t.GitHubReview, err = mint(review, reviewPermissions, reviewRequires); err != nil {
 			return err
 		}
 		fmt.Fprintf(log, "runnerd: pull request reviews as app %s's installation %s\n", review.AppID, review.InstallationID)

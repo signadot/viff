@@ -1957,11 +1957,11 @@ build:
             - name: viff-runner
               env: !key(name)
               - name: GITHUB_REVIEW_APP_ID
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID}}
               - name: GITHUB_REVIEW_APP_INSTALLATION_ID
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID}}
               - name: GITHUB_REVIEW_APP_PRIVATE_KEY
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY}}
   - if: '.[ codexRunner && runnerAsApp ]'
     match:
       kind: Deployment
@@ -1993,11 +1993,11 @@ build:
             - name: codex-runner
               env: !key(name)
               - name: GITHUB_REVIEW_APP_ID
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID}}
               - name: GITHUB_REVIEW_APP_INSTALLATION_ID
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID}}
               - name: GITHUB_REVIEW_APP_PRIVATE_KEY
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY}}
   - if: '.[ claudeRunner && runnerAsApp ]'
     match:
       kind: Deployment
@@ -2029,11 +2029,11 @@ build:
             - name: claude-runner
               env: !key(name)
               - name: GITHUB_REVIEW_APP_ID
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_ID}}
               - name: GITHUB_REVIEW_APP_INSTALLATION_ID
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_INSTALLATION_ID}}
               - name: GITHUB_REVIEW_APP_PRIVATE_KEY
-                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY, optional: true}}
+                valueFrom: {secretKeyRef: {name: viff-github-review, key: GITHUB_APP_PRIVATE_KEY}}
 
   # The github iod's credential, as the slack iod's above.
   - if: '.[ iodTokens && githubIod ]'

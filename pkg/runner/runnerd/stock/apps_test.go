@@ -174,10 +174,13 @@ func TestARunnerWithNoAppActsWithItsToken(t *testing.T) {
 }
 
 // What a runner does not start with: an App named in part, one where the forge is no GitHub, a
-// reviewer that is the App the runner opens pull requests as, and an App GitHub mints nothing for.
+// reviewer that is the App the runner opens pull requests as, an App GitHub mints nothing for,
+// and one whose installation cannot do its role's part: metadata, which every installation has,
+// is not enough.
 func TestAnAppTheRunnerCannotActAsStopsItsStart(t *testing.T) {
 	var api appsAPI
 	url := api.serve(t)
+	every := api.has
 	key := appKey(t)
 	github11 := [3]string{github.EnvApp, "11", "101"}
 	for _, c := range []struct {
@@ -186,23 +189,37 @@ func TestAnAppTheRunnerCannotActAsStopsItsStart(t *testing.T) {
 		getenv func(string) string
 		refuse bool
 		want   string
+		has    map[string]string
 	}{
 		{"an app with no key", Config{Repos: &Repos{Mirrors: "/m"}},
 			func(n string) string {
 				return map[string]string{"GITHUB_APP_ID": "11", "GITHUB_APP_INSTALLATION_ID": "101"}[n]
 			},
-			false, "only some are set"},
+			false, "only some are set", nil},
 		{"a reviewer with only an id", Config{Repos: &Repos{Mirrors: "/m"}},
 			func(n string) string { return map[string]string{"GITHUB_REVIEW_APP_ID": "22"}[n] },
-			false, "GITHUB_REVIEW_APP_INSTALLATION_ID"},
-		{"a forge on this filesystem", Config{Repos: &Repos{Mirrors: "/m", Forge: "/srv/forge"}}, appsEnv(key, github11), false, "no GitHub"},
-		{"no repos", Config{}, appsEnv(key, github11), false, "no GitHub"},
+			false, "GITHUB_REVIEW_APP_INSTALLATION_ID", nil},
+		{"a forge on this filesystem", Config{Repos: &Repos{Mirrors: "/m", Forge: "/srv/forge"}}, appsEnv(key, github11), false, "no GitHub", nil},
+		{"no repos", Config{}, appsEnv(key, github11), false, "no GitHub", nil},
 		{"one app for both", Config{Repos: &Repos{Mirrors: "/m"}},
-			appsEnv(key, github11, [3]string{github.EnvReviewApp, "11", "303"}), false, "name one app"},
-		{"a key that is no key", Config{Repos: &Repos{Mirrors: "/m"}}, appsEnv("not a key", github11), false, "not PEM"},
-		{"an app GitHub refuses", Config{Repos: &Repos{Mirrors: "/m"}}, appsEnv(key, github11), true, "Bad credentials"},
+			appsEnv(key, github11, [3]string{github.EnvReviewApp, "11", "303"}), false, "name one app", nil},
+		{"a key that is no key", Config{Repos: &Repos{Mirrors: "/m"}}, appsEnv("not a key", github11), false, "not PEM", nil},
+		{"an app GitHub refuses", Config{Repos: &Repos{Mirrors: "/m"}}, appsEnv(key, github11), true, "Bad credentials", nil},
+		{"an author that cannot push", Config{Repos: &Repos{Mirrors: "/m"}}, appsEnv(key, github11), false,
+			"has contents: read, and what it is used for needs contents: write",
+			map[string]string{"metadata": "read", "contents": "read", "pull_requests": "write", "issues": "write"}},
+		{"an author with no contents", Config{Repos: &Repos{Mirrors: "/m"}}, appsEnv(key, github11), false,
+			"has contents: none", map[string]string{"metadata": "read", "pull_requests": "write"}},
+		{"a reviewer that cannot review", Config{Repos: &Repos{Mirrors: "/m"}},
+			appsEnv(key, [3]string{github.EnvReviewApp, "22", "202"}), false,
+			"has pull_requests: none", map[string]string{"metadata": "read", "issues": "write"}},
 	} {
-		api.refuse = c.refuse
+		api.mu.Lock()
+		api.refuse, api.has = c.refuse, c.has
+		if c.has == nil {
+			api.has = every
+		}
+		api.mu.Unlock()
 		tokens := Tokens{GitHubAPI: url}
 		err := AppsFromEnv(context.Background(), c.cfg, &tokens, c.getenv, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -297,5 +314,27 @@ func TestTheRunnerActsWithWhatItReadAfterTheEnvironmentIsEmptied(t *testing.T) {
 	defer api.mu.Unlock()
 	if len(api.posted) != 1 || api.posted[0]["auth"] != "Bearer xoxb-runners-own" {
 		t.Errorf("the post was made with %v, want the token the runner read before it emptied its environment", api.posted)
+	}
+}
+
+// A token the runner cannot mint after its start is said in its log, and not only to the act
+// that asked: a launch's fetch makes no auth of it, and GitHub's refusal of that would not say
+// why. An installation that lost what its role needs is one such.
+func TestATokenNotMintedIsLogged(t *testing.T) {
+	var api appsAPI
+	cfg := Config{Repos: &Repos{Mirrors: "/m"}}
+	tokens := Tokens{GitHubAPI: api.serve(t)}
+	var log bytes.Buffer
+	if err := AppsFromEnv(context.Background(), cfg, &tokens, appsEnv(appKey(t), [3]string{github.EnvApp, "11", "101"}), &log); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	api.has = map[string]string{"metadata": "read", "contents": "read"}
+	api.mu.Unlock()
+	if _, err := tokens.forge()(); err == nil || !strings.Contains(err.Error(), "needs contents: write") {
+		t.Fatalf("a mint after the installation lost contents write: %v", err)
+	}
+	if !strings.Contains(log.String(), "runnerd: no GitHub token:") || !strings.Contains(log.String(), "needs contents: write") {
+		t.Errorf("the log does not say why there is no token:\n%s", log.String())
 	}
 }

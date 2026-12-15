@@ -2,6 +2,7 @@ package github
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -14,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +59,12 @@ type AppAuth struct {
 	// an app made for one program has anyway; a program that shares an app with others names
 	// what it does, so the token it holds can do no more than that.
 	Permissions map[string]string
+	// Requires is what a token cannot do its program's work without, each at least at its
+	// level: a mint whose installation grants less is refused, so a program given an app that
+	// cannot do its part does not start, and one whose app loses that part later fails each
+	// act with why, where it would otherwise act with a token GitHub refuses. Each is among
+	// Permissions, at no more than its level there.
+	Requires map[string]string
 }
 
 // The variables an app is named by, by what it is for: the app a program acts as (EnvApp), and
@@ -99,6 +108,7 @@ func AppFromEnv(prefix string, getenv func(string) string) (*AppAuth, error) {
 type installation struct {
 	appID, id string
 	most      map[string]string // AppAuth.Permissions
+	needs     map[string]string // AppAuth.Requires
 	key       *rsa.PrivateKey
 	base      string
 	cl        *http.Client
@@ -143,7 +153,12 @@ func newInstallation(a AppAuth, base string, cl *http.Client) (*installation, er
 			return nil, fmt.Errorf("github: app %s: permission %s is %q, and a level is read, write or admin", a.AppID, name, level)
 		}
 	}
-	return &installation{appID: a.AppID, id: a.InstallationID, most: a.Permissions, key: key, base: base, cl: cl, now: time.Now}, nil
+	for name, level := range a.Requires {
+		if levels[level] == 0 || levels[a.Permissions[name]] < levels[level] {
+			return nil, fmt.Errorf("github: app %s: permission %s is required at %q, and is not asked for at that level", a.AppID, name, level)
+		}
+	}
+	return &installation{appID: a.AppID, id: a.InstallationID, most: a.Permissions, needs: a.Requires, key: key, base: base, cl: cl, now: time.Now}, nil
 }
 
 // parseKey reads the private key GitHub generates (PKCS#1), or the same key re-encoded as PKCS#8.
@@ -278,7 +293,8 @@ func (i *installation) mint(ctx context.Context) (string, time.Time, error) {
 var levels = map[string]int{"read": 1, "write": 2, "admin": 3}
 
 // scope is what a token is minted with: each permission of i.most the installation has, at the
-// lesser of the two levels. None in common is refused, since the token would do nothing.
+// lesser of the two levels. None in common is refused, since the token would do nothing, as is a
+// scope short of what i.needs.
 func (i *installation) scope(ctx context.Context, jwt string) (map[string]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, i.base+"/app/installations/"+i.id, nil)
 	if err != nil {
@@ -312,6 +328,13 @@ func (i *installation) scope(ctx context.Context, jwt string) (map[string]string
 	}
 	if len(scope) == 0 {
 		return nil, fmt.Errorf("github: app %s's installation %s has none of the permissions asked of it", i.appID, i.id)
+	}
+	for _, name := range slices.Sorted(maps.Keys(i.needs)) {
+		if level := i.needs[name]; levels[scope[name]] < levels[level] {
+			has := cmp.Or(got.Permissions[name], "none")
+			return nil, fmt.Errorf("github: app %s's installation %s has %s: %s, and what it is used for needs %s: %s",
+				i.appID, i.id, name, has, name, level)
+		}
 	}
 	return scope, nil
 }

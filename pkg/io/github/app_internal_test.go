@@ -243,6 +243,30 @@ func TestATokenIsMintedWithNoMoreThanIsNamed(t *testing.T) {
 	if err := mint(map[string]string{"contents": "everything"}); err == nil {
 		t.Error("a level that is none was taken")
 	}
+	// What a token cannot do without is refused short of its level, whatever else it has.
+	needs := func(most, requires map[string]string) error {
+		inst, err := newInstallation(AppAuth{AppID: "1", InstallationID: "2", PrivateKey: p, Permissions: most, Requires: requires}, srv.URL, srv.Client())
+		if err != nil {
+			return err
+		}
+		_, err = inst.authorization(context.Background())
+		return err
+	}
+	if err := needs(map[string]string{"contents": "write", "issues": "write"}, map[string]string{"contents": "write"}); err != nil {
+		t.Errorf("an installation that has what is required: %v", err)
+	}
+	if err := needs(map[string]string{"contents": "write", "issues": "write"}, map[string]string{"issues": "write"}); err == nil ||
+		!strings.Contains(err.Error(), "has issues: read") {
+		t.Errorf("an installation with less than is required: %v", err)
+	}
+	if err := needs(map[string]string{"contents": "write", "pull_requests": "write"}, map[string]string{"pull_requests": "write"}); err == nil ||
+		!strings.Contains(err.Error(), "has pull_requests: none") {
+		t.Errorf("an installation with none of what is required: %v", err)
+	}
+	if err := needs(map[string]string{"contents": "read"}, map[string]string{"contents": "write"}); err == nil ||
+		!strings.Contains(err.Error(), "not asked for") {
+		t.Errorf("a requirement above what is asked: %v", err)
+	}
 }
 
 // A SINGLE READ IS NOT CACHED (git-issue ne9fce9dh12ks1q4qsn0): one pull request or issue, read to
