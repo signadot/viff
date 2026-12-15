@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"go.viff.dev/viff/internal/trigger/edge"
 	"go.viff.dev/viff/internal/trigger/obligation"
@@ -38,6 +39,9 @@ type Rules struct {
 	// Unread is told a commit at which a revision's condition could not be evaluated because
 	// it reads a place where nothing stands: the rule names nobody there. nil tells nobody.
 	Unread func(rev queue.Rev, commit int64, err error)
+	// Window is how long a read of the store's commits may take (commit, below); 0 is
+	// WindowBudget.
+	Window time.Duration
 
 	mu       sync.Mutex
 	triggers map[queue.Rev]rules.Trigger
@@ -109,6 +113,27 @@ func (r *Rules) look(rev queue.Rev) (edge.Look, error) {
 	return edge.Look{Rule: t, Book: obligation.Book(rev), Store: r.as(rev)}, err
 }
 
+// WindowBudget is how long the reconciler waits for a window of the store's commits: minutes,
+// where a read of the store is given seconds.
+//
+// A window is a replay of the whole instance from the commit before the one looked at, and
+// docd builds the instance as it stood there before it sends the first commit. While docd
+// compacts the file that state is in, that took more than the store's own fifteen seconds on
+// staging, every time, for as long as the compaction ran: 25 to 40 minutes, seven times in a
+// day (git-issue 8rpr511ph12kr9e545ng). A replay given up on is not stopped at docd, so each
+// attempt after the first started another whole-instance read beside the ones still running,
+// and none of them was ever waited for. Waited for, one finishes. Nothing else can be done
+// meanwhile, since the walk cannot pass a commit it has not read, and the window is read
+// one at a time (r.mu).
+const WindowBudget = 5 * time.Minute
+
+func (r *Rules) window() time.Duration {
+	if r.Window > 0 {
+		return r.Window
+	}
+	return WindowBudget
+}
+
 // commit is the store's commit numbered n, with what it changed; ok is false where the store
 // has no commit of that number.
 func (r *Rules) commit(n int64) (c entity.Commit, ok bool, err error) {
@@ -117,7 +142,7 @@ func (r *Rules) commit(n int64) (c entity.Commit, ok bool, err error) {
 	if n <= r.from || n > r.through {
 		// Everything after n-1, up to a head read first: what is read is whole up to there.
 		head := r.head()
-		commits, err := r.System.Since(n - 1)
+		commits, err := entity.SinceWithin(r.System, r.window(), n-1)
 		if err != nil {
 			return c, false, err
 		}

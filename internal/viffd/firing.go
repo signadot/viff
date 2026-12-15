@@ -224,6 +224,42 @@ func (f *firings) start(ctx context.Context, idle time.Duration) error {
 // stands), so the pause is what an idle server costs.
 const loopPause = 20 * time.Millisecond
 
+// After a round that stopped at a commit and stepped nothing, the loop waits stuckFirst before
+// the next, and twice as long after each such round after that, up to stuckMost. A round that
+// gets anywhere ends the wait.
+//
+// It waited for the next commit, which on a busy store is a second away. On staging a commit
+// could not be read for as long as docd compacted the file it was in, and the loop asked for
+// it every fifteen seconds for half an hour, each time a new whole-instance replay that docd
+// ran to the end beside the ones before (git-issue 8rpr511ph12kr9e545ng).
+const (
+	stuckFirst = 15 * time.Second
+	stuckMost  = 5 * time.Minute
+)
+
+// backoff is how long the reconciler's loop holds off after rounds that stopped at a commit.
+type backoff struct {
+	wait  time.Duration
+	until time.Time
+}
+
+// after is told how a round ended, at now, and answers how long the loop now holds off: longer
+// than the last time after a round that stepped nothing and stopped at a commit, and not at all
+// after any other.
+func (b *backoff) after(did int, err error, now time.Time) time.Duration {
+	var stuck *obligation.StuckError
+	if did > 0 || !errors.As(err, &stuck) {
+		*b = backoff{}
+		return 0
+	}
+	b.wait = min(max(2*b.wait, stuckFirst), stuckMost)
+	b.until = now.Add(b.wait)
+	return b.wait
+}
+
+// holds says whether the loop is still holding off at now.
+func (b *backoff) holds(now time.Time) bool { return now.Before(b.until) }
+
 func (f *firings) run(ctx context.Context, idle time.Duration) {
 	queueDone := make(chan struct{})
 	defer func() { <-queueDone }()
@@ -268,9 +304,10 @@ func (f *firings) run(ctx context.Context, idle time.Duration) {
 		woke = ch
 	}
 	seen, last := int64(-1), time.Time{}
+	var held backoff
 	for ctx.Err() == nil {
 		due, waits := f.engine.Due() // a firing the cycle throttle held may go
-		if now := head(); now != seen || time.Since(last) >= idle || (waits && !time.Now().Before(due)) {
+		if now := head(); !held.holds(time.Now()) && (now != seen || time.Since(last) >= idle || (waits && !time.Now().Before(due))) {
 			if now != seen {
 				select {
 				case poked <- struct{}{}:
@@ -279,12 +316,15 @@ func (f *firings) run(ctx context.Context, idle time.Duration) {
 			}
 			seen, last = now, time.Now()
 			did, err := f.engine.Once(0)
-			if err != nil {
+			if wait := held.after(did, err, time.Now()); wait > 0 {
+				fmt.Fprintf(os.Stderr, "viff: a round of the reconciler: %v (the next in %s)\n", err, wait)
+			} else if err != nil {
 				fmt.Fprintf(os.Stderr, "viff: a round of the reconciler: %v\n", err)
 			}
 			// A round that stepped something looks again at once, whether or not a firing
 			// went wrong in it: the ones it stepped have their next steps. One that stepped
-			// nothing and went wrong waits to be woken, and does not spin.
+			// nothing and went wrong waits to be woken, and does not spin; one that stepped
+			// nothing because it stopped at a commit waits out the backoff too.
 			if did > 0 || (err == nil && f.engine.Stale()) {
 				seen = -1 // look again at once
 				continue

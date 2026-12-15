@@ -145,6 +145,22 @@ const passEvery = 64
 // store down every firing does, and the round's error is not to be one line for each.
 const saidOfARound = 3
 
+// StuckError is a round that could not look at a commit: the walk stops there, and so does the
+// round, so nothing after the commit is taken and no firing is stepped until a round gets past
+// it. What could not be read is Err.
+//
+// It is its own type because what it calls for is not what a firing that went wrong calls for.
+// A round in which a firing went wrong went on past it; a round that stopped here did nothing,
+// and the next one starts from the same commit, so asking again at once asks the store the same
+// question again (firings.run waits longer each time).
+type StuckError struct {
+	Commit int64
+	Err    error
+}
+
+func (e *StuckError) Error() string { return fmt.Sprintf("looking at commit %d: %v", e.Commit, e.Err) }
+func (e *StuckError) Unwrap() error { return e.Err }
+
 // Once is one round of the engine: it looks at the commits after its cursor, takes what holds
 // given up owe, lets one rule look at the state standing where a gap's record asks it and
 // nothing else was to do, and takes the next step of each record, at most limit steps in all
@@ -222,7 +238,7 @@ func (e *Engine) Once(limit int) (did int, err error) {
 			return did + 1, nil
 		}
 		if err != nil {
-			return did, fmt.Errorf("looking at commit %d: %w", c, err)
+			return did, &StuckError{Commit: c, Err: err}
 		}
 		if took {
 			did++

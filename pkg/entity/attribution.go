@@ -1996,7 +1996,15 @@ func (a *attributed) ListAt(at []string, depth int, pred func(Ref) bool) []Entit
 // brought up to a commit before the commit is judged by it. A replay is judged by the view as it
 // stands — at or past every commit in it — and not by perms as they stood at each commit.
 func (a *attributed) Since(from int64, at ...*kpath.KPath) ([]Commit, error) {
-	commits, err := a.Store.Since(from, at...)
+	return a.narrowAll(a.Store.Since(from, at...))
+}
+
+// SinceWithin is Since with the replay's budget, as the store it reads through takes one.
+func (a *attributed) SinceWithin(budget time.Duration, from int64, at ...*kpath.KPath) ([]Commit, error) {
+	return a.narrowAll(SinceWithin(a.Store, budget, from, at...))
+}
+
+func (a *attributed) narrowAll(commits []Commit, err error) ([]Commit, error) {
 	if IsSystem(a.principal) {
 		return commits, err
 	}

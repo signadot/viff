@@ -56,6 +56,10 @@ const writeBudget = 30 * time.Second
 // Fifteen seconds is what it has always been. It is stated as a name rather than a literal
 // because it is the boundary a caller is told about — a replay cut off here answers with the
 // commits it got AND the deadline, so nobody reads a truncated catch-up as a complete one.
+//
+// It is the budget of Since. A caller that would rather wait than ask again says its own with
+// SinceWithin: a replay is not cancelled at logd when it is given up on here, so asking again
+// pays for the same replay twice.
 const replayBudget = 15 * time.Second
 
 // Every entity renders under the store's one root, and nothing under that root is served by
@@ -1784,6 +1788,11 @@ var ErrReplayTooOld = errors.New("the cursor is older than what the store retain
 //
 // Asking logd is not expensive and it is the only source with standing.
 func (s *LogdStore) Since(from int64, patterns ...*kpath.KPath) ([]Commit, error) {
+	return s.SinceWithin(replayBudget, from, patterns...)
+}
+
+// SinceWithin is Since, given budget to finish in rather than replayBudget.
+func (s *LogdStore) SinceWithin(budget time.Duration, from int64, patterns ...*kpath.KPath) ([]Commit, error) {
 	at := commonPrefix(patterns)
 	s.ensureSynced()
 	// No rev>=from early-out: without a standing watch rev may be stale, so the FromCommit
@@ -1794,7 +1803,7 @@ func (s *LogdStore) Since(from int64, patterns ...*kpath.KPath) ([]Commit, error
 	// Concurrent Since calls need no serialization: each replay is its own id-keyed watch,
 	// so several may be in flight on this session at once, on this same path (see
 	// LogdStore.sess). Since mutates no store state, so they stay independent.
-	ctx, cancel := context.WithTimeout(s.ctx, replayBudget)
+	ctx, cancel := context.WithTimeout(s.ctx, budget)
 	defer cancel()
 	path := s.pathAt(at)
 	fc := from
