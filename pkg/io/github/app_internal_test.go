@@ -7,9 +7,12 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -52,6 +55,137 @@ func TestAnInstallationTokenIsReplacedBeforeItExpires(t *testing.T) {
 	ask("ghs_2") // four left: replaced
 	if minted != 2 {
 		t.Errorf("minted %d, want 2", minted)
+	}
+}
+
+// slowMint is an installation whose exchange waits at GitHub until release is closed, and says on
+// arrived when one got there. minted counts the exchanges.
+func slowMint(t *testing.T) (inst *installation, arrived chan struct{}, release chan struct{}, minted *atomic.Int32) {
+	t.Helper()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
+	arrived, release, minted = make(chan struct{}, 16), make(chan struct{}), new(atomic.Int32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := minted.Add(1)
+		arrived <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token": fmt.Sprintf("ghs_%d", n), "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+		})
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	inst, err = newInstallation(AppAuth{AppID: "1", InstallationID: "2", PrivateKey: p}, srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inst, arrived, release, minted
+}
+
+// EVERY REQUEST THAT FINDS THE TOKEN DUE TAKES ONE EXCHANGE'S RESULT, and the exchange holds no
+// lock while GitHub is slow: a request with nothing to wait for (a refused token dropped) is not
+// kept behind it (git-issue np9fce9dh12ks2q4qsn0).
+func TestRequestsThatFindTheTokenDueShareOneExchange(t *testing.T) {
+	inst, arrived, release, minted := slowMint(t)
+	const askers = 8
+	got := make(chan string, askers)
+	for range askers {
+		go func() {
+			h, err := inst.authorization(context.Background())
+			if err != nil {
+				h = "error: " + err.Error()
+			}
+			got <- h
+		}()
+	}
+	<-arrived
+	// The exchange is at GitHub and not answered. What needs no token does not wait for it.
+	dropped := make(chan struct{})
+	go func() { inst.invalidate("Bearer some-other-token"); close(dropped) }()
+	select {
+	case <-dropped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dropping a token waited on an exchange under way")
+	}
+	// Give the other askers time to find the token due; none starts an exchange of its own.
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	for range askers {
+		if h := <-got; h != "Bearer ghs_1" {
+			t.Errorf("a request was authorized with %q, want the one exchange's token", h)
+		}
+	}
+	if n := minted.Load(); n != 1 {
+		t.Errorf("%d exchanges for %d requests that found the token due, want 1", n, askers)
+	}
+}
+
+// A REQUEST THAT GIVES UP STOPS WAITING, AND THE EXCHANGE IT STARTED GOES ON: the next request
+// takes its token, where an exchange under the first request's context would have failed with
+// it and been started again.
+func TestAnExchangeOutlivesTheRequestThatStartedIt(t *testing.T) {
+	inst, arrived, release, minted := slowMint(t)
+	ctx, giveUp := context.WithCancel(context.Background())
+	failed := make(chan error, 1)
+	go func() { _, err := inst.authorization(ctx); failed <- err }()
+	<-arrived
+	giveUp()
+	select {
+	case err := <-failed:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the request that gave up: %v, want its cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a request that gave up went on waiting for the exchange")
+	}
+	next := make(chan string, 1)
+	go func() { h, _ := inst.authorization(context.Background()); next <- h }()
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	if h := <-next; h != "Bearer ghs_1" {
+		t.Errorf("the next request was authorized with %q, want the token of the exchange the first started", h)
+	}
+	if n := minted.Load(); n != 1 {
+		t.Errorf("%d exchanges, want the 1 the first request started", n)
+	}
+}
+
+// An exchange that fails fails every request waiting on it, and the next request starts another.
+func TestAFailedExchangeIsNotKept(t *testing.T) {
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if asked.Add(1) == 1 {
+			http.Error(w, `{"message":"Service unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_2", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)})
+	}))
+	t.Cleanup(srv.Close)
+	inst, err := newInstallation(AppAuth{AppID: "1", InstallationID: "2", PrivateKey: p}, srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.authorization(context.Background()); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("the exchange GitHub refused: %v, want its 503", err)
+	}
+	if h, err := inst.authorization(context.Background()); err != nil || h != "Bearer ghs_2" {
+		t.Errorf("after a failed exchange: %q, %v; want another, and its token", h, err)
 	}
 }
 

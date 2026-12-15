@@ -104,10 +104,25 @@ type installation struct {
 	cl        *http.Client
 	now       func() time.Time
 
+	// mu guards what is below, and is never held across a round trip to GitHub.
 	mu      sync.Mutex
 	token   string
 	expires time.Time
+	// minting is the exchange under way, nil where there is none: whoever finds the token due
+	// starts one, and everyone who finds it due meanwhile waits for that one.
+	minting *minting
 }
+
+// minting is one exchange, and what it came to once done is closed.
+type minting struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
+// mintWithin bounds one exchange. It is the installation's own bound, since an exchange is under
+// no request's context: the client's timeout, where it has one, may be longer or absent.
+const mintWithin = 30 * time.Second
 
 // refreshBefore is how long before its expiry a token is replaced: long enough that a request
 // started with it does not reach GitHub after it lapsed.
@@ -151,15 +166,51 @@ func parseKey(p []byte) (*rsa.PrivateKey, error) {
 	return rk, nil
 }
 
+// authorization is the token held, or the one an exchange brings where the held one is due.
+//
+// The exchange is the installation's and not the asking request's (git-issue
+// np9fce9dh12ks2q4qsn0). It runs under no lock, so a request that needs no token of it (invalidate)
+// does not wait on GitHub; there is one at a time, and every request that finds the token due
+// takes that one's result. And it runs under a context of its own: a request that gives up stops
+// waiting, and the exchange goes on for the others and for the next to ask, where under that
+// request's context it would have failed and been started again.
 func (i *installation) authorization(ctx context.Context) (string, error) {
 	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.token == "" || !i.now().Add(refreshBefore).Before(i.expires) {
-		if err := i.mint(ctx); err != nil {
-			return "", err
-		}
+	if i.token != "" && i.now().Add(refreshBefore).Before(i.expires) {
+		defer i.mu.Unlock()
+		return "Bearer " + i.token, nil
 	}
-	return "Bearer " + i.token, nil
+	m := i.minting
+	if m == nil {
+		m = &minting{done: make(chan struct{})}
+		i.minting = m
+		go i.exchange(m)
+	}
+	i.mu.Unlock()
+	select {
+	case <-m.done:
+		if m.err != nil {
+			return "", m.err
+		}
+		return "Bearer " + m.token, nil
+	case <-ctx.Done():
+		return "", fmt.Errorf("github: waiting for a token for app %s's installation %s: %w", i.appID, i.id, context.Cause(ctx))
+	}
+}
+
+// exchange runs m, keeps the token it brings, and lets its waiters go.
+func (i *installation) exchange(m *minting) {
+	ctx, cancel := context.WithTimeout(context.Background(), mintWithin)
+	defer cancel()
+	token, expires, err := i.mint(ctx)
+	i.mu.Lock()
+	if err == nil {
+		i.token, i.expires = token, expires
+	}
+	m.token, m.err = token, err
+	i.minting = nil
+	i.mu.Unlock()
+	close(m.done)
 }
 
 func (i *installation) invalidate(authorization string) {
@@ -170,11 +221,13 @@ func (i *installation) invalidate(authorization string) {
 	}
 }
 
-// mint exchanges a fresh JWT for an installation token.
-func (i *installation) mint(ctx context.Context) error {
+// mint exchanges a fresh JWT for an installation token, and says when it lapses. It touches
+// nothing the lock guards.
+func (i *installation) mint(ctx context.Context) (string, time.Time, error) {
+	fail := func(err error) (string, time.Time, error) { return "", time.Time{}, err }
 	jwt, err := i.jwt()
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	// A token narrower than the installation names its permissions in the exchange. What it
 	// names is read from the installation at each mint, so a permission the installation is
@@ -184,7 +237,7 @@ func (i *installation) mint(ctx context.Context) error {
 	if i.most != nil {
 		scope, err := i.scope(ctx, jwt)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		b, _ := json.Marshal(map[string]any{"permissions": scope})
 		asked = bytes.NewReader(b)
@@ -192,7 +245,7 @@ func (i *installation) mint(ctx context.Context) error {
 	url := i.base + "/app/installations/" + i.id + "/access_tokens"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, asked)
 	if err != nil {
-		return fmt.Errorf("github: %w", err)
+		return fail(fmt.Errorf("github: %w", err))
 	}
 	if asked != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -202,24 +255,23 @@ func (i *installation) mint(ctx context.Context) error {
 	req.Header.Set("Authorization", "Bearer "+jwt)
 	resp, err := i.cl.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: minting a token for app %s's installation %s: %w", i.appID, i.id, err)
+		return fail(fmt.Errorf("github: minting a token for app %s's installation %s: %w", i.appID, i.id, err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusCreated {
-		return fmt.Errorf("github: minting a token for app %s's installation %s: %s: %s",
-			i.appID, i.id, resp.Status, strings.TrimSpace(string(body)))
+		return fail(fmt.Errorf("github: minting a token for app %s's installation %s: %s: %s",
+			i.appID, i.id, resp.Status, strings.TrimSpace(string(body))))
 	}
 	var got struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
 	if err := json.Unmarshal(body, &got); err != nil || got.Token == "" {
-		return fmt.Errorf("github: minting a token for app %s's installation %s: no token in the answer",
-			i.appID, i.id)
+		return fail(fmt.Errorf("github: minting a token for app %s's installation %s: no token in the answer",
+			i.appID, i.id))
 	}
-	i.token, i.expires = got.Token, got.ExpiresAt
-	return nil
+	return got.Token, got.ExpiresAt, nil
 }
 
 // levels orders a permission's levels, least first.
