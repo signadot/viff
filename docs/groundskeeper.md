@@ -100,8 +100,27 @@ itself, so it must own the address they install at, or hold `child-owner` above 
 **4. On the repository**, add a webhook to `https://<host>/github/webhook`, with the content type
 `application/json` and the secret that the github iod reads as `GITHUB_WEBHOOK_SECRET`.
 
+**5. Give the runners its keys too**, if their tasks push or open pull requests. A
+[runner](glossary.md#runner) reads the same three variables. With them it fetches, pushes, opens
+pull requests and files issues as the App, and a deployment holds no person's token
+([the runner's environment](reference/runnerd.md#configuration)). The App has to be installed on
+every repository a task may name.
+
+A runner's tokens can do less than the App can. Each has only what a runner does: it writes
+contents, pull requests and issues, and reads checks. It cannot post a status, though the App
+can.
+
+**A second App, to review.** Once tasks open pull requests as the App, the App cannot approve
+them: it is their author. So a runner reads a second App, from `GITHUB_REVIEW_APP_ID`,
+`GITHUB_REVIEW_APP_INSTALLATION_ID` and `GITHUB_REVIEW_APP_PRIVATE_KEY`, and reviews as that
+one. Give it Pull requests, write, and nothing else, and install it on the repositories tasks
+review in. It must not be the first App, and a runner that is given the same one does not start.
+No act uses it yet: a task's review of a pull request is
+[not built](https://github.com/signadot/viff/issues/41).
+
 [The deployment guide](../deploy/README.md#the-github-app) creates viff's own App
-from a manifest and puts its keys on a cluster.
+from a manifest and puts its keys on a cluster, and gives them to
+[the runners](../deploy/README.md#the-runners-as-apps).
 
 ## Three processes, written for viff's own repository
 
