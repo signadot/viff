@@ -267,7 +267,9 @@ here that does it (`github-comment-pr`, `github-read-pr`, `github-update-pr`,
 out half, it needs write access on pull requests and issues.
 
 **The task** holds no credential. The runner opens, updates, reads, comments on and closes pull
-requests with its token for the forge, `GITHUB_TOKEN`. For a GitHub Enterprise Server, set `repos.api: https://<host>/api/v3`
+requests with its token for the forge: `GITHUB_TOKEN`, or the installation token of the GitHub
+App its environment names, and then they are `<app>[bot]`'s
+([the runner's environment](../reference/runnerd.md#configuration)). For a GitHub Enterprise Server, set `repos.api: https://<host>/api/v3`
 in the runner's configuration, and `repos.host` to the host.
 
 **The operator** sets a limit on what any task may propose, in the runner's configuration, under each doer whose tasks may use it:

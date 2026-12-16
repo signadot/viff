@@ -158,7 +158,8 @@ func (m *Mirrors) Dir(repo string) string {
 	return filepath.Join(m.root, hex.EncodeToString(sum[:8]))
 }
 
-// TokenAuth builds the credential from an environment variable, and nothing else does.
+// TokenAuth builds the credential from a token the runner was given (an environment variable,
+// or a GitHub App's installation token: CredentialAuth), and nothing else does.
 //
 // Explicit rather than ambient is the whole point of the change: the git binary would have
 // found a credential helper, an ssh agent, or a `~/.git-credentials` without this function
@@ -175,6 +176,25 @@ func TokenAuth(token string) func(string) transport.AuthMethod {
 		// The username is ignored by every forge that takes a token this way; the token is
 		// the password. Named `x-access-token` because that is what GitHub documents.
 		return &http.BasicAuth{Username: "x-access-token", Password: token}
+	}
+}
+
+// CredentialAuth is TokenAuth over a token read at each use: a GitHub App's installation token
+// lasts an hour, so one read when the runner started is not what a fetch a day later presents.
+// nil is no credential, as an empty token is.
+//
+// A token that cannot be read is no auth, and the fetch then fails at the forge as one with
+// none: this has nowhere to put the reason, so whoever makes token says it where it fails.
+func CredentialAuth(token func() (string, error)) func(string) transport.AuthMethod {
+	return func(remote string) transport.AuthMethod {
+		if token == nil {
+			return nil
+		}
+		t, err := token()
+		if err != nil {
+			return nil
+		}
+		return TokenAuth(t)(remote)
 	}
 }
 

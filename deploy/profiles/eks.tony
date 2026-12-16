@@ -70,6 +70,11 @@ env:
   gitIod: false
   gitMirror: "https://github.com/example/app.git"
   gitAsApp: false
+  # The runners as the same App (`runnerAsApp`), in place of `runnerSecretKey`'s token, and a
+  # second App's entry for the reviews they make (`runnerReviewSecretKey`): deploy/README.md,
+  # The runners as Apps.
+  runnerAsApp: false
+  runnerReviewSecretKey: ""   # "<deployment>/viff/github-review"
   gitIssueIod: false
   githubIod: false
   githubRepos: "example/app"

@@ -91,7 +91,8 @@ them.
 **The iod** needs a token or a GitHub App with write access on issues for its out half.
 
 **The task** holds no credential. The runner files, changes, reads, comments and closes with its
-token for the forge, `GITHUB_TOKEN`. It calls the API of `github.com`, or the one that `repos.api` names.
+token for the forge: `GITHUB_TOKEN`, or the installation token of the GitHub App its environment
+names, and then they are `<app>[bot]`'s ([the runner's environment](../reference/runnerd.md#configuration)). It calls the API of `github.com`, or the one that `repos.api` names.
 
 **The operator** sets a limit on what any task may do with a repository's issues, in the
 runner's configuration, under each doer whose tasks may use it:

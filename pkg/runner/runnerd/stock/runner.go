@@ -204,11 +204,11 @@ func Standalone(c Config, s Secrets, tokens Tokens, sb runnerd.Sandbox, command 
 	var repos *runnerd.Repos
 	if c.Repos != nil {
 		_, forge := c.Repos.forge()
-		repos = runnerd.NewRepos(c.Repos.Mirrors, forge, tokens.Git)
+		repos = runnerd.NewRepos(c.Repos.Mirrors, forge, tokens.forge())
 		// What the last run was approved to push and did not land, tried once more.
 		go repos.ReflectAll(context.Background(), log)
 	} else if len(c.performs()) > 0 {
-		repos = runnerd.NewRepos(filepath.Join(work, "mirrors"), "", "")
+		repos = runnerd.NewRepos(filepath.Join(work, "mirrors"), "", nil)
 	}
 	if repos != nil {
 		repos.Services = c.services(tokens)

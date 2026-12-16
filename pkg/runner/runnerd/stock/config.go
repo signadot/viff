@@ -7,7 +7,10 @@ package stock
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
@@ -15,9 +18,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/pkg/io/github"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd"
 	"go.viff.dev/viff/pkg/runner/runnerd/claude"
@@ -39,7 +44,8 @@ var annotations = map[string]string{}
 // variable is read where the configuration offers what needs it.
 const (
 	// EnvGitHubToken is the runner's token for its forge: what it fetches and pushes with, and
-	// what it acts at GitHub with. It stays in the runner; a task's process never has it.
+	// what it acts at GitHub with. It stays in the runner; a task's process never has it. A
+	// GitHub App named beside it (github.EnvApp, AppsFromEnv) is used in its place.
 	EnvGitHubToken = "GITHUB_TOKEN"
 	// EnvLinearAPIKey is the Authorization header the runner files at Linear with, verbatim: a
 	// personal key bare, an OAuth token as `Bearer …`.
@@ -53,8 +59,9 @@ const (
 // stays in the runner, and no task's shell, nor its process, holds it. The viff agent's are its
 // keys (viff.KeyEnvs), not the base URLs or the Bedrock project beside them, which are no
 // secret; and the Portkey ones it no longer reads, which an environment may still hold.
-var credentials = append(append(append(performedEnvs(), viff.KeyEnvs...), retiredCredentials...),
-	codex.EnvAPIKey, claude.EnvOAuthToken, claude.EnvAPIKey)
+var credentials = append(append(append(append(append(performedEnvs(), viff.KeyEnvs...), retiredCredentials...),
+	codex.EnvAPIKey, claude.EnvOAuthToken, claude.EnvAPIKey),
+	github.AppEnvs(github.EnvApp)...), github.AppEnvs(github.EnvReviewApp)...)
 
 // retiredCredentials are variables the viff agent once read a credential from. It reads them no
 // more, but a runner's environment may still hold them (a Secret not yet emptied), so no
@@ -440,14 +447,28 @@ func (c Config) claudeConfig() *claude.Config {
 }
 
 // Tokens is what the runner holds that a task's process never has, read from its environment:
-// its git token for the forge, its Linear credential and its Slack bot token.
+// its git token for the forge or the GitHub Apps it acts as there, its Linear credential and its
+// Slack bot token.
 type Tokens struct {
 	Git    string
 	Linear string
 	Slack  string
+	// GitApp is the forge's token as a GitHub App's installation mints it, read at each act
+	// (AppsFromEnv); where it is set, Git is not what the runner acts with. GitHubReview is
+	// another App's, which the runner reviews pull requests with (delivery.Services).
+	GitApp, GitHubReview delivery.Credential
 	// LinearAPI, GitHubAPI and SlackAPI move the systems' APIs, for a test; empty is each one's
 	// own, or the one `repos.api` names.
 	LinearAPI, GitHubAPI, SlackAPI string
+}
+
+// forge is what the runner fetches, pushes and acts at its forge with: the App's token where the
+// environment names an App, and its token otherwise.
+func (t Tokens) forge() delivery.Credential {
+	if t.GitApp != nil {
+		return t.GitApp
+	}
+	return delivery.Holds(t.Git)
 }
 
 // services is what the delivery channel performs the acts beyond git's with.
@@ -460,7 +481,8 @@ func (c Config) services(t Tokens) delivery.Services {
 	// The store is the channel's too, for the secret a `secret.exec` runs a command with: one
 	// over no directory where the runner has none, which has no secret.
 	return delivery.Services{LinearAuth: c.credential("linear-issue", t.Linear), LinearAPI: t.LinearAPI, GitHubAPI: api,
-		SlackToken: c.credential("slack", t.Slack), SlackAPI: t.SlackAPI, Secrets: secretstore.Open(c.secretsDir()),
+		GitHubReview: t.GitHubReview,
+		SlackToken:   c.credential("slack", t.Slack), SlackAPI: t.SlackAPI, Secrets: secretstore.Open(c.secretsDir()),
 		MCP: c.mcpClientServers()}
 }
 
@@ -478,6 +500,132 @@ func TokensFromEnv(c Config) Tokens {
 		*p.token(&t) = os.Getenv(p.env)
 	}
 	return t
+}
+
+// What a runner does at GitHub, as the permissions its tokens are minted with: an App's key
+// mints tokens with everything its installation has, on every repository in it, and a runner
+// that shares an App with the iods would otherwise hold a token that can do what they do. A
+// permission the installation lacks is left out, and one it has at a lower level is taken at
+// that (github.AppAuth.Permissions).
+var (
+	// forgePermissions is fetching and pushing (contents, and workflows where a push changes
+	// one), pull requests and issues, and what a read of a pull request shows of its checks.
+	forgePermissions = map[string]string{
+		"metadata": "read", "contents": "write", "workflows": "write", "pull_requests": "write", "issues": "write",
+		"checks": "read", "statuses": "read", "actions": "read",
+	}
+	// reviewPermissions is a review of a pull request, and nothing else.
+	reviewPermissions = map[string]string{"metadata": "read", "pull_requests": "write"}
+	// forgeRequires and reviewRequires are what each App's installation cannot lack, at the
+	// first mint or any after: metadata, which every installation has, says nothing of whether
+	// one can push or review. The forge's App that cannot push is no forge; past that, what it
+	// lacks (pull requests, issues) is refused at the act that needs it.
+	forgeRequires  = map[string]string{"contents": "write"}
+	reviewRequires = map[string]string{"pull_requests": "write"}
+)
+
+// mintTimeout bounds one exchange of an App's assertion for a token, which an act waits on about
+// once an hour.
+const mintTimeout = 30 * time.Second
+
+// AppsFromEnv makes the runner act at GitHub as the Apps its environment names, into t: the one
+// it fetches, pushes, opens pull requests and files with (github.EnvApp, the variables the iods
+// read), and the one it reviews pull requests with (github.EnvReviewApp). Each is three
+// variables, and one named in part is refused, as is an App where the forge is no GitHub.
+//
+// Each App's first token is minted here, so one that cannot mint is a runner that does not
+// start; after that a token is minted again shortly before it lapses, at the act that needs it.
+// A token is minted with what a runner does and no more (forgePermissions, reviewPermissions),
+// whatever else the App's installation may do; and an installation that cannot do its role's
+// part (forgeRequires, reviewRequires) mints nothing, at the start or any mint after it.
+//
+// With the forge's App, GITHUB_TOKEN is not what the runner acts with, and the log says so: a
+// deployment adds the App's keys first, and drops the token once it has seen the App work.
+//
+// The reviewer is another App than the one the runner opens pull requests as, or it is refused:
+// GitHub would refuse its first approval instead. One with no forge App beside it is taken, and
+// reviews what the token's owner opened.
+func AppsFromEnv(ctx context.Context, c Config, t *Tokens, getenv func(string) string, log io.Writer) error {
+	app, err := github.AppFromEnv(github.EnvApp, getenv)
+	if err != nil {
+		return err
+	}
+	review, err := github.AppFromEnv(github.EnvReviewApp, getenv)
+	if err != nil {
+		return err
+	}
+	if app == nil && review == nil {
+		return nil
+	}
+	if !c.atGitHub() {
+		return errors.New("the environment names a GitHub App, and this runner's forge is no GitHub: " + needsGitHub)
+	}
+	if app != nil && review != nil && app.AppID == review.AppID {
+		return fmt.Errorf("%s and %s name one app, %s: GitHub refuses an approval from a pull request's author, "+
+			"so the reviewer is another app than the one the runner opens pull requests as",
+			github.AppEnvs(github.EnvApp)[0], github.AppEnvs(github.EnvReviewApp)[0], app.AppID)
+	}
+	api := c.services(*t).GitHubAPI
+	mint := func(a *github.AppAuth, most, requires map[string]string) (delivery.Credential, error) {
+		a.Permissions, a.Requires = most, requires
+		first, cancel := context.WithTimeout(ctx, mintTimeout)
+		defer cancel()
+		tok, err := github.NewAppToken(first, *a, api, nil)
+		if err != nil {
+			return nil, err
+		}
+		// A failure is said here as well as returned: an act carries it to the task, but a
+		// fetch of a launch's mirror turns it into no auth (workspace.CredentialAuth), and
+		// GitHub's "authentication required" would be all that showed of it.
+		return func() (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, mintTimeout)
+			defer cancel()
+			t, err := tok.Token(ctx)
+			if err != nil {
+				fmt.Fprintf(log, "runnerd: no GitHub token: %v\n", err)
+			}
+			return t, err
+		}, nil
+	}
+	if app != nil {
+		if t.GitApp, err = mint(app, forgePermissions, forgeRequires); err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "runnerd: git and GitHub as app %s's installation %s\n", app.AppID, app.InstallationID)
+		if t.Git != "" {
+			fmt.Fprintf(log, "runnerd: %s is set too, and ignored: the app is used\n", EnvGitHubToken)
+			t.Git = ""
+		}
+	}
+	if review != nil {
+		if t.GitHubReview, err = mint(review, reviewPermissions, reviewRequires); err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "runnerd: pull request reviews as app %s's installation %s\n", review.AppID, review.InstallationID)
+	}
+	return nil
+}
+
+// CredentialEnvs is every variable the runner reads a credential from.
+func CredentialEnvs() []string { return slices.Clone(credentials) }
+
+// DropCredentials takes every variable the runner reads a credential from out of this process's
+// environment, once each has been read (SecretsFromEnv, TokensFromEnv, AppsFromEnv, Held and
+// CheckStart): the runner holds what it read, and nothing it starts afterwards inherits one. A
+// task's process is given a named few of the runner's variables and never these; the programs
+// the runner runs for itself (the package installer's) are given its whole environment, and
+// an App's private key is not theirs to have.
+//
+// It does not change what the process was started with, which the kernel keeps and shows a
+// process of the same user that may look (/proc/<pid>/environ): runnerd.Undumpable is what
+// refuses that on Linux.
+func DropCredentials(unsetenv func(string) error) error {
+	for _, name := range credentials {
+		if err := unsetenv(name); err != nil {
+			return fmt.Errorf("taking %s out of the environment: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // envDefaults is a, the viff agent's section, with the provider and model a launch naming none
@@ -733,13 +881,13 @@ func (c Config) claudeProgram() string {
 // CheckStart refuses what the runner cannot start with, from the environment it starts in
 // (getenv) and the programs it finds (lookPath), given the configuration Held left it: nothing
 // left to offer, an agent whose program is not there. It returns what it lets start and is worth
-// saying: a forge token missing, which a forge on this filesystem does without and a fetch over
+// saying: a forge token missing with no GitHub App in its place, which a forge on this filesystem does without and a fetch over
 // the network finds, an agent left to its own login, and claude's API key shadowed by an OAuth
 // token. A system whose credential is not set, or the viff agent with no model key, is not
 // refused here; the runner runs with it closed (Held).
 func (c Config) CheckStart(getenv func(string) string, lookPath func(string) (string, error)) (warnings []string, err error) {
-	if c.Repos != nil && getenv(EnvGitHubToken) == "" {
-		warnings = append(warnings, EnvGitHubToken+" is not set: a fetch or a push over the network is refused where it reaches for it")
+	if c.Repos != nil && getenv(EnvGitHubToken) == "" && getenv(github.AppEnvs(github.EnvApp)[0]) == "" {
+		warnings = append(warnings, EnvGitHubToken+" is not set, and no GitHub App: a fetch or a push over the network is refused where it reaches for it")
 	}
 	// A provider's base URL is no secret, so a shell may be given it (credentials), unless the
 	// URL itself carries a credential: a user or a password. That one stays in the runner.

@@ -28,6 +28,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -102,6 +104,11 @@ func run(args []string) error {
 		return stock.ServeTask(os.Stdin, os.Stderr)
 	}
 
+	// Before anything is read: what this process was started with, its credentials among it,
+	// is not for another process of its user to read.
+	if err := runnerd.Undumpable(); err != nil {
+		return fmt.Errorf("making the runner non-dumpable: %w", err)
+	}
 	rc, c, err := stock.Load(*config)
 	if err != nil {
 		return err
@@ -147,6 +154,11 @@ func run(args []string) error {
 	}
 	if sb.Name() == "none" {
 		log.Printf("-sandbox none: tasks run unconfined, as this runner's user")
+		if runtime.GOOS != "linux" && slices.ContainsFunc(stock.CredentialEnvs(), func(n string) bool { return os.Getenv(n) != "" }) {
+			log.Printf("-sandbox none: a task can read the credentials this runner was started with " +
+				"(its environment, as `ps -E` shows it), a GitHub App's private key among them; " +
+				"this is for a machine whose tasks are yours")
+		}
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -165,6 +177,16 @@ func run(args []string) error {
 
 	s := stock.SecretsFromEnv(c)
 	tokens := stock.TokensFromEnv(c)
+	// The GitHub Apps the environment names, each minting its first token before the runner
+	// serves anything: one that cannot is a runner that does not start.
+	if err := stock.AppsFromEnv(context.Background(), c, &tokens, os.Getenv, os.Stderr); err != nil {
+		return err
+	}
+	// Every credential is read by here, and the runner holds each: none stays in the
+	// environment for a program the runner starts to inherit.
+	if err := stock.DropCredentials(os.Unsetenv); err != nil {
+		return err
+	}
 	// The systems' documents say what a task may do (package systems); this runner's code claims
 	// what it implements. A verb documented and not implemented is named here, not found by a
 	// task calling it.

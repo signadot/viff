@@ -1,6 +1,8 @@
 package github
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -13,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +53,53 @@ type AppAuth struct {
 	AppID          string
 	InstallationID string
 	PrivateKey     []byte
+	// Permissions is the most a token is minted with, by GitHub's names (`contents: write`,
+	// `pull_requests: write`): each token has these and no others, each at this level or the
+	// installation's, whichever is less. Nil is everything the installation has, which is what
+	// an app made for one program has anyway; a program that shares an app with others names
+	// what it does, so the token it holds can do no more than that.
+	Permissions map[string]string
+	// Requires is what a token cannot do its program's work without, each at least at its
+	// level: a mint whose installation grants less is refused, so a program given an app that
+	// cannot do its part does not start, and one whose app loses that part later fails each
+	// act with why, where it would otherwise act with a token GitHub refuses. Each is among
+	// Permissions, at no more than its level there.
+	Requires map[string]string
+}
+
+// The variables an app is named by, by what it is for: the app a program acts as (EnvApp), and
+// the app a runner reviews pull requests as (EnvReviewApp), which is another, since GitHub
+// refuses an approval from a pull request's author.
+const (
+	EnvApp       = "GITHUB_APP"
+	EnvReviewApp = "GITHUB_REVIEW_APP"
+)
+
+// AppEnvs is the three variables that name an app under prefix: its id, its installation's id,
+// and its private key, the PEM.
+func AppEnvs(prefix string) []string {
+	return []string{prefix + "_ID", prefix + "_INSTALLATION_ID", prefix + "_PRIVATE_KEY"}
+}
+
+// AppFromEnv is the app the environment names under prefix, nil where it names none. Partly
+// named is refused: a deployment that set two of the three meant the app, and falling back to a
+// token would hide that the third is missing.
+func AppFromEnv(prefix string, getenv func(string) string) (*AppAuth, error) {
+	envs := AppEnvs(prefix)
+	a := AppAuth{AppID: getenv(envs[0]), InstallationID: getenv(envs[1]), PrivateKey: []byte(getenv(envs[2]))}
+	set := 0
+	for _, v := range []string{a.AppID, a.InstallationID, string(a.PrivateKey)} {
+		if v != "" {
+			set++
+		}
+	}
+	switch set {
+	case 0:
+		return nil, nil
+	case 3:
+		return &a, nil
+	}
+	return nil, fmt.Errorf("github: %s, %s and %s name an app together, and only some are set", envs[0], envs[1], envs[2])
 }
 
 // installation mints installation tokens: a JWT signed with the app's key, exchanged at
@@ -56,15 +107,32 @@ type AppAuth struct {
 // before it expires, so a pass costs no exchange.
 type installation struct {
 	appID, id string
+	most      map[string]string // AppAuth.Permissions
+	needs     map[string]string // AppAuth.Requires
 	key       *rsa.PrivateKey
 	base      string
 	cl        *http.Client
 	now       func() time.Time
 
+	// mu guards what is below, and is never held across a round trip to GitHub.
 	mu      sync.Mutex
 	token   string
 	expires time.Time
+	// minting is the exchange under way, nil where there is none: whoever finds the token due
+	// starts one, and everyone who finds it due meanwhile waits for that one.
+	minting *minting
 }
+
+// minting is one exchange, and what it came to once done is closed.
+type minting struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
+// mintWithin bounds one exchange. It is the installation's own bound, since an exchange is under
+// no request's context: the client's timeout, where it has one, may be longer or absent.
+const mintWithin = 30 * time.Second
 
 // refreshBefore is how long before its expiry a token is replaced: long enough that a request
 // started with it does not reach GitHub after it lapsed.
@@ -80,7 +148,17 @@ func newInstallation(a AppAuth, base string, cl *http.Client) (*installation, er
 	if err != nil {
 		return nil, fmt.Errorf("github: app %s: %w", a.AppID, err)
 	}
-	return &installation{appID: a.AppID, id: a.InstallationID, key: key, base: base, cl: cl, now: time.Now}, nil
+	for name, level := range a.Permissions {
+		if levels[level] == 0 {
+			return nil, fmt.Errorf("github: app %s: permission %s is %q, and a level is read, write or admin", a.AppID, name, level)
+		}
+	}
+	for name, level := range a.Requires {
+		if levels[level] == 0 || levels[a.Permissions[name]] < levels[level] {
+			return nil, fmt.Errorf("github: app %s: permission %s is required at %q, and is not asked for at that level", a.AppID, name, level)
+		}
+	}
+	return &installation{appID: a.AppID, id: a.InstallationID, most: a.Permissions, needs: a.Requires, key: key, base: base, cl: cl, now: time.Now}, nil
 }
 
 // parseKey reads the private key GitHub generates (PKCS#1), or the same key re-encoded as PKCS#8.
@@ -103,15 +181,51 @@ func parseKey(p []byte) (*rsa.PrivateKey, error) {
 	return rk, nil
 }
 
+// authorization is the token held, or the one an exchange brings where the held one is due.
+//
+// The exchange is the installation's and not the asking request's (git-issue
+// np9fce9dh12ks2q4qsn0). It runs under no lock, so a request that needs no token of it (invalidate)
+// does not wait on GitHub; there is one at a time, and every request that finds the token due
+// takes that one's result. And it runs under a context of its own: a request that gives up stops
+// waiting, and the exchange goes on for the others and for the next to ask, where under that
+// request's context it would have failed and been started again.
 func (i *installation) authorization(ctx context.Context) (string, error) {
 	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.token == "" || !i.now().Add(refreshBefore).Before(i.expires) {
-		if err := i.mint(ctx); err != nil {
-			return "", err
-		}
+	if i.token != "" && i.now().Add(refreshBefore).Before(i.expires) {
+		defer i.mu.Unlock()
+		return "Bearer " + i.token, nil
 	}
-	return "Bearer " + i.token, nil
+	m := i.minting
+	if m == nil {
+		m = &minting{done: make(chan struct{})}
+		i.minting = m
+		go i.exchange(m)
+	}
+	i.mu.Unlock()
+	select {
+	case <-m.done:
+		if m.err != nil {
+			return "", m.err
+		}
+		return "Bearer " + m.token, nil
+	case <-ctx.Done():
+		return "", fmt.Errorf("github: waiting for a token for app %s's installation %s: %w", i.appID, i.id, context.Cause(ctx))
+	}
+}
+
+// exchange runs m, keeps the token it brings, and lets its waiters go.
+func (i *installation) exchange(m *minting) {
+	ctx, cancel := context.WithTimeout(context.Background(), mintWithin)
+	defer cancel()
+	token, expires, err := i.mint(ctx)
+	i.mu.Lock()
+	if err == nil {
+		i.token, i.expires = token, expires
+	}
+	m.token, m.err = token, err
+	i.minting = nil
+	i.mu.Unlock()
+	close(m.done)
 }
 
 func (i *installation) invalidate(authorization string) {
@@ -122,40 +236,107 @@ func (i *installation) invalidate(authorization string) {
 	}
 }
 
-// mint exchanges a fresh JWT for an installation token.
-func (i *installation) mint(ctx context.Context) error {
+// mint exchanges a fresh JWT for an installation token, and says when it lapses. It touches
+// nothing the lock guards.
+func (i *installation) mint(ctx context.Context) (string, time.Time, error) {
+	fail := func(err error) (string, time.Time, error) { return "", time.Time{}, err }
 	jwt, err := i.jwt()
 	if err != nil {
-		return err
+		return fail(err)
+	}
+	// A token narrower than the installation names its permissions in the exchange. What it
+	// names is read from the installation at each mint, so a permission the installation is
+	// given later is the next token's, and one it never had is not asked for, which GitHub
+	// would refuse the whole exchange over.
+	var asked io.Reader
+	if i.most != nil {
+		scope, err := i.scope(ctx, jwt)
+		if err != nil {
+			return fail(err)
+		}
+		b, _ := json.Marshal(map[string]any{"permissions": scope})
+		asked = bytes.NewReader(b)
 	}
 	url := i.base + "/app/installations/" + i.id + "/access_tokens"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, asked)
 	if err != nil {
-		return fmt.Errorf("github: %w", err)
+		return fail(fmt.Errorf("github: %w", err))
+	}
+	if asked != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("Authorization", "Bearer "+jwt)
 	resp, err := i.cl.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: minting a token for app %s's installation %s: %w", i.appID, i.id, err)
+		return fail(fmt.Errorf("github: minting a token for app %s's installation %s: %w", i.appID, i.id, err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusCreated {
-		return fmt.Errorf("github: minting a token for app %s's installation %s: %s: %s",
-			i.appID, i.id, resp.Status, strings.TrimSpace(string(body)))
+		return fail(fmt.Errorf("github: minting a token for app %s's installation %s: %s: %s",
+			i.appID, i.id, resp.Status, strings.TrimSpace(string(body))))
 	}
 	var got struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
 	if err := json.Unmarshal(body, &got); err != nil || got.Token == "" {
-		return fmt.Errorf("github: minting a token for app %s's installation %s: no token in the answer",
-			i.appID, i.id)
+		return fail(fmt.Errorf("github: minting a token for app %s's installation %s: no token in the answer",
+			i.appID, i.id))
 	}
-	i.token, i.expires = got.Token, got.ExpiresAt
-	return nil
+	return got.Token, got.ExpiresAt, nil
+}
+
+// levels orders a permission's levels, least first.
+var levels = map[string]int{"read": 1, "write": 2, "admin": 3}
+
+// scope is what a token is minted with: each permission of i.most the installation has, at the
+// lesser of the two levels. None in common is refused, since the token would do nothing, as is a
+// scope short of what i.needs.
+func (i *installation) scope(ctx context.Context, jwt string) (map[string]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, i.base+"/app/installations/"+i.id, nil)
+	if err != nil {
+		return nil, fmt.Errorf("github: %w", err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	resp, err := i.cl.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("github: reading app %s's installation %s: %w", i.appID, i.id, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var got struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &got) != nil {
+		return nil, fmt.Errorf("github: reading app %s's installation %s: %s: %s", i.appID, i.id, resp.Status, strings.TrimSpace(string(body)))
+	}
+	scope := map[string]string{}
+	for name, level := range i.most {
+		has := got.Permissions[name]
+		switch {
+		case levels[has] == 0:
+		case levels[has] < levels[level]:
+			scope[name] = has
+		default:
+			scope[name] = level
+		}
+	}
+	if len(scope) == 0 {
+		return nil, fmt.Errorf("github: app %s's installation %s has none of the permissions asked of it", i.appID, i.id)
+	}
+	for _, name := range slices.Sorted(maps.Keys(i.needs)) {
+		if level := i.needs[name]; levels[scope[name]] < levels[level] {
+			has := cmp.Or(got.Permissions[name], "none")
+			return nil, fmt.Errorf("github: app %s's installation %s has %s: %s, and what it is used for needs %s: %s",
+				i.appID, i.id, name, has, name, level)
+		}
+	}
+	return scope, nil
 }
 
 // slug is the app's name on GitHub, which its bot acts as (`<slug>[bot]`): GET /app, as the app.

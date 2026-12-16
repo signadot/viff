@@ -24,9 +24,10 @@ type Repos struct {
 	// Forge is where `owner/name` is fetched from: https://github.com, or a directory holding
 	// `owner/name` repositories.
 	Forge string
-	// Token is the runner's token for the forge. Empty is right for a forge on this filesystem,
-	// and refused for one over the network.
-	Token string
+	// Token is the runner's token for the forge, read at each act: one from the environment, or
+	// a GitHub App's installation token, which turns over every hour. Nil is right for a forge
+	// on this filesystem, and refused for one over the network.
+	Token delivery.Credential
 	// Services is what the runner holds for the systems beyond its git token: a Linear
 	// credential and a Slack bot token, which stay here as the token does (package delivery).
 	Services delivery.Services
@@ -43,13 +44,13 @@ type Repos struct {
 const DefaultForge = "https://github.com"
 
 // NewRepos is the repos a runner keeps under mirrors, fetched from forge (DefaultForge when
-// empty) with token.
-func NewRepos(mirrors, forge, token string) *Repos {
+// empty) with token, which is read at each fetch and each act (delivery.Holds for one value).
+func NewRepos(mirrors, forge string, token delivery.Credential) *Repos {
 	if forge == "" {
 		forge = DefaultForge
 	}
 	return &Repos{
-		Mirrors: workspace.NewMirrors(mirrors, workspace.TokenAuth(token)),
+		Mirrors: workspace.NewMirrors(mirrors, workspace.CredentialAuth(token)),
 		Forge:   forge,
 		Token:   token,
 	}
@@ -139,7 +140,7 @@ func (rs *Repos) ReflectAll(ctx context.Context, log io.Writer) {
 func (rs *Repos) reflect(ctx context.Context, remote string, log io.Writer) {
 	ctx, cancel := context.WithTimeout(ctx, workspace.ForgeTimeout)
 	defer cancel()
-	n, err := rs.Mirrors.Reflect(ctx, remote, workspace.TokenAuth(rs.Token)(remote))
+	n, err := rs.Mirrors.Reflect(ctx, remote, workspace.CredentialAuth(rs.Token)(remote))
 	if n > 0 {
 		fmt.Fprintf(log, "runnerd: reflected %d undelivered branch(es) to %s\n", n, remote)
 	}
@@ -148,12 +149,19 @@ func (rs *Repos) reflect(ctx context.Context, remote string, log io.Writer) {
 	}
 }
 
-// credential is what the runner's git work for a repo is done with: its token. Empty is refused
-// for a forge over the network, where it would reach the far side as somebody else's
-// "authentication required".
+// credential is what the runner's git work for a repo is done with: its token, as it is now.
+// None is refused for a forge over the network, where it would reach the far side as somebody
+// else's "authentication required"; and so is one that cannot be read, with why.
 func (rs *Repos) credential(repo workspace.Repo) (string, error) {
-	if rs.Token == "" && strings.Contains(repo.Remote, "://") {
-		return "", fmt.Errorf("this runner has no token for %s, so it cannot reach it", repo.Remote)
+	if rs.Token == nil {
+		if strings.Contains(repo.Remote, "://") {
+			return "", fmt.Errorf("this runner has no token for %s, so it cannot reach it", repo.Remote)
+		}
+		return "", nil
 	}
-	return rs.Token, nil
+	tok, err := rs.Token()
+	if err != nil {
+		return "", fmt.Errorf("this runner's token for %s: %w", repo.Remote, err)
+	}
+	return tok, nil
 }

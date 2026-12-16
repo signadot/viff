@@ -325,7 +325,7 @@ should be passed the Service name directly rather than discovering it.
 | `tailscaleTags` | `""` | `tailscale.com/tags` for both; `""` leaves the operator's `tag:k8s` |
 | `secretStore` | `aws-secretsmanager` | the `ClusterSecretStore` every entry below comes from |
 | `llmSecretKey` | `""` | entry for `viff-llm`; `""` emits no `ExternalSecret` |
-| `gitSecretKey` / `slackSecretKey` / `linearSecretKey` / `githubSecretKey` / `runnerSecretKey` / `codexSecretKey` / `claudeSecretKey` / `issuerSecretKey` / `runnerStoreKey` | `""` | the same, one per credential |
+| `gitSecretKey` / `slackSecretKey` / `linearSecretKey` / `githubSecretKey` / `runnerSecretKey` / `codexSecretKey` / `claudeSecretKey` / `issuerSecretKey` / `runnerStoreKey` / `runnerReviewSecretKey` | `""` | the same, one per credential |
 | `llmProvider` | `""` | `VIFF_LLM_PROVIDER` for viffd and `viff-runner`: `anthropic`, `openai` or `bedrock`; `""` is the one provider `viff-llm` holds a key for |
 | `llmModel` | `""` | `VIFF_LLM_MODEL` for viffd and `viff-runner`; `""` leaves the provider's default |
 | `systemCharter` | `""` | a charter, by path (relative to `deploy/`, or absolute), mounted into viffd and installed at start as the system (`VIFF_SYSTEM_CHARTER`); read at start, so a change takes a restart. The example a deployment copies under `deploy/` is [gate-ask](../docs/reference/examples/gate-ask/gate-ask.tony), with its Slack place filled in |
@@ -567,6 +567,7 @@ cloning one it can reflect nothing from.
 | `gitIssueIod` | `false` | deploy the git-issue connector |
 | `gitIssueMirror` | `""` | its own mirror set, when it differs; `""` follows `gitMirror` |
 | `gitAsApp` | `false` | the git and git-issue iods fetch, and the git iod pushes, as the GitHub App, its keys read from `viff-github`, in place of the `viff-git` PAT |
+| `runnerAsApp` | `false` | the runners fetch, push, open pull requests and file as the GitHub App too, its keys read from `viff-github`, in place of the `viff-runner` PAT, which is ignored beside them ([the runners as Apps](#the-runners-as-apps)) |
 | `githubAlerts` | `false` | the github iod reflects Dependabot alerts at `github.<org>.<name>.alert.<n>`. The App needs Dependabot alerts read, and anyone who reads the repository's entities then reads its alerts ([iod github](../docs/reference/iod.md#github)) |
 | `githubOut` | `false` | the github iod acts back as the App: comments, pull requests, merges, reviews, closes, checks and issues asked for under `github.<org>.<name>.out` |
 | `slackIod` | `false` | deploy the Slack connector (needs the `viff-slack` Secret) |
@@ -658,6 +659,7 @@ are the names each consumer reads:
 | `linearSecretKey` | `viff-linear` | `LINEAR_API_KEY` (the `Authorization` header verbatim), `LINEAR_WEBHOOK_SECRET` | env; `LINEAR_API_KEY` also in the runners, `optional: true` in the pod spec, and as the **file** `linear` in their secret store: a runner without it starts with `linear-issue` closed, and says so |
 | `githubSecretKey` | `viff-github` | `GITHUB_TOKEN`, or `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY` ([The GitHub App](#the-github-app)); and `GITHUB_WEBHOOK_SECRET` | env; **not** optional — no Secret, no start |
 | `runnerSecretKey` | `viff-runner` | `gitToken` | env (`GITHUB_TOKEN`), in the runners and never in the sandbox |
+| `runnerReviewSecretKey` | `viff-github-review` | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, of the App the runners review as ([the runners as Apps](#the-runners-as-apps)) | env (`GITHUB_REVIEW_APP_*`), in the runners and never in the sandbox; **not** optional — set the knob and a runner waits for the Secret rather than starting with no reviewer |
 | `codexSecretKey` | `viff-codex` | `OPENAI_API_KEY` | env, in the codex runner, `optional: true` — a runner without it starts, and its first codex spawn fails; written as each task's Codex login |
 | `claudeSecretKey` | `viff-claude` | `ANTHROPIC_API_KEY` | env, in the claude runner, `optional: true` — a runner without it starts, and its first claude spawn fails, not logged in; handed to each task's claude process |
 | `issuerSecretKey` | `viff-issuer` | `issuer.pem`, an RSA private key in PEM (`openssl genrsa 2048`) | a **file** at `/etc/viff/issuer/issuer.pem`, read by viffd alone: what it signs its own tokens with, the gate credential and the token toward each runner |
@@ -835,6 +837,48 @@ permission. Three are left off on purpose:
   `.github/workflows/*`, and the refusal lands on the input's status.
 
 Changing the app's permissions makes the org owner approve the installation again.
+
+### The runners as Apps
+
+A runner pushes `refs/heads/viff/auto/<task>`, opens pull requests and files issues with its own
+credential, which no task holds. By default that is a person's token (`runnerSecretKey`, the
+`viff-runner` Secret's `gitToken`). Two knobs make it Apps instead:
+
+- **`runnerAsApp: true`** gives each runner the three keys of `viff-github`, the App the iods
+  use. The runner mints its installation tokens itself, so nothing it holds expires, and its
+  work is `<your-app>[bot]`'s. Its log says `git and GitHub as app <id>'s installation <id>`.
+  `GITHUB_TOKEN` beside the keys is ignored, so turn the knob on with `runnerSecretKey` still
+  set, see the App work, and then empty `runnerSecretKey` and revoke the token.
+- **`runnerReviewSecretKey`** names the entry of a second App, which the runners review pull
+  requests as. GitHub refuses an approval from a pull request's author, and every task's pull
+  request is opened by the first App, so only another account approves one. Make it as the
+  first was made, with `pull_requests: write` and `metadata: read` and nothing else, and
+  install it on the repositories tasks review in. Naming the first App's entry here is refused
+  when the runner starts.
+
+Before `runnerAsApp`:
+
+- **The App is installed on every repository a runner's ceiling lets a task name.** A person's
+  token reaches what its owner listed; the App reaches its installation, and a repository
+  outside it fails at the fetch.
+- **Anything that names the token owner's login** (a branch protection, a rule) is looked at:
+  pushes, pull requests and comments become the bot's.
+- **The github iod reviews as the first App**, so its approval of a pull request a runner
+  opened is refused once the runners open them as it.
+
+**What a runner holds of the App.** Its private key, which mints tokens for every repository in
+the installation with everything the App may do. The runner asks for less: each token it mints
+has contents, workflows, pull requests and issues to write, and checks, statuses and actions
+to read, where the installation has them, and nothing else, so a token a runner holds cannot
+set a commit status or do what else the iods' `githubOut` was given. The reviewer's tokens
+have pull requests and nothing else. The key itself is read once: the runner takes it out of
+its own environment before it starts anything, and on Linux refuses other processes of its
+user a look at what it was started with ([what keeps the secrets from the
+task](../docs/reference/runnerd.md#what-keeps-the-secrets-from-the-task)).
+
+With a reviewer, a task can approve a task's pull request, and GitHub counts an approval from
+an account with write access toward required reviews. What keeps a task from approving is its
+autonomy and its runner's ceiling.
 
 ### The model credential (`llmSecretKey`)
 

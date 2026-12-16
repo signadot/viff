@@ -64,7 +64,9 @@ the task has no `git-push` at all. In an autonomy row or a shape, `repo` is the 
 uses the git credential that git finds where the iod runs, as `iod git` does.
 
 **The task** holds no credential. It files, comments and closes in its checkout. The runner
-makes each pull and push from its own mirror, with its git token, `GITHUB_TOKEN`.
+makes each pull and push from its own mirror, with its token for the forge:
+`GITHUB_TOKEN`, or the installation token of the GitHub App its environment names
+([the runner's environment](../reference/runnerd.md#configuration)).
 
 **The operator** sets a limit on what any task may do with the tracker, in the runner's
 configuration, under each doer whose tasks may use it:
