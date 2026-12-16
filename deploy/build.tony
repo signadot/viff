@@ -1924,8 +1924,9 @@ build:
   # The runners as GitHub Apps: the app they push and open pull requests as (runnerAsApp), its
   # keys from the github iod's Secret as the git iod's are above, and the app they review as
   # (runnerReviewSecretKey), from its own. One patch per runner per knob, as their resources are.
-  # The reviewer's keys are optional, so a runner starts before its entry has synced, with no
-  # reviewer; the three come from one Secret, so it never sees some of them.
+  # The reviewer's keys are not optional: set the knob and a runner waits for its Secret rather
+  # than starting with no reviewer, as it fails to start on a reviewer it cannot mint for
+  # (stock.AppsFromEnv). The three come from one Secret, so it never sees some of them.
   - if: '.[ runner && runnerAsApp ]'
     match:
       kind: Deployment
