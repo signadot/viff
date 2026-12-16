@@ -95,6 +95,8 @@ branch this run did not push whatever the autonomy rows say.
 | `github-comment-pr` | comments on a pull request's conversation, by its number, open, closed or merged. A number that is an issue is refused, naming `github-issue-comment`, and one that is nothing is refused as no pull request. | `github.comment-pr`, with `repo`, `pr` |
 | `github-review-pr` | reviews a pull request by its number: `event` is `approve`, `request-changes` or `comment`, with a `body` and `comments` on lines of its diff. The review is the runner's reviewing account's, and its body ends with a line naming the task and whose it is; an approval is of the head the checkout has, and only where it is the pull request's ([reviews](#reviews)). A number that is an issue, or nothing, is refused, and so is a review GitHub will not take, with its reason. | `github.review-pr`, with `repo`, `pr`, `event` |
 | `github-reply-comment` | replies in the thread of an inline review comment, by the pull request's number and the comment's id. A reply to a reply goes into its thread, and the answer names both: `replied in the thread of comment 900 (902 is a reply in it)`. A conversation comment has no thread and is refused, naming `github-comment-pr`; so is a comment whose thread is on another pull request than `pr`, and an id that is no comment. | `github.reply-comment`, with `repo`, `pr`, `comment` |
+| `github-request-review` | asks a person to review a pull request, by its number and their GitHub login (`reviewer`, one a call), with the runner's credential for the repository. GitHub notifies them. A team is not asked ([review requests](#review-requests)). A closed or merged pull request is refused, and so is a reviewer GitHub will not ask (one who cannot see the repository, the pull request's author), with GitHub's reason. A number that is an issue, or nothing, is refused. | `github.request-review`, with `repo`, `pr`, `reviewer` |
+| `github-merge-pr` | merges a pull request by its number, with `method` `merge`, `squash` or `rebase`: the commit the runner gave the checkout as its head, and only where that is its head now ([merges](#merges)). A squash of commits a task made is refused, since a squash may lose their trailers. A head in a fork, one the checkout has no commit of, and a merged or closed pull request are refused, and so is a merge GitHub's rules refuse, with GitHub's reason. A merge into the default branch can close issues. | `github.merge-pr`, with `repo`, `pr`, `base`, `commit`, `method`, and `own`; the runner fills `base`, `commit` (the one that merges) and `own` |
 | `github-close-pr` | closes a pull request without merging it, by its number. It takes no comment: a task says why with `github-comment-pr` first. One already closed is left as it is, and the answer says so. A merged one is refused, since a close undoes no merge. A number that is an issue is refused, naming `github-issue-close`, and one that is nothing is refused as no pull request. | `github.close-pr`, with `repo`, `pr` |
 
 ### Reviews
@@ -142,6 +144,84 @@ operator's `{repo: …}` allows approvals to a block that names them. Give them 
   or the checkout has no commit of it (a branch it never fetched, a head in a fork), an approval
   is refused, naming `git-fetch`. A request for changes or a comment is made on the checkout's
   commit, and the answer says when the head has moved; with none, on the head as GitHub has it.
+
+### Review requests
+
+`github-request-review` asks one person a call to review a pull request, by their GitHub login,
+which the runner lower-cases and takes without a leading `@`. The request is made with the
+credential the runner opens pull requests with. A request notifies a person, so `reviewer` is a
+field of the step, and a row matches a login:
+
+```tony
+autonomy:
+- {match: {system: github, verb: request-review, reviewer: ana}, then: allow}
+- {match: {system: github, verb: request-review}, then: ask}
+```
+
+A team (`org/team`) is refused: a row would have to say how a login matches a team, and a
+request to a team notifies everybody in it. A request for a person GitHub will not ask (one who
+cannot see the repository, the pull request's author) is refused with GitHub's reason. Where
+GitHub takes the request and does not list the person among those a review waits on, the answer
+says so.
+
+### Merges
+
+`github-merge-pr` merges a pull request: `method` is `merge` (a merge commit), `squash` or
+`rebase`. Its step carries the pull request's `base` as GitHub has it, `commit`, the full id of
+the one that would merge, and `own`, whether this task made it, as on `create-pr`. The runner fills all three from the pull
+request before the decision, so a row can let a task merge into a feature branch and ask on
+anything into `main`:
+
+```tony
+github:
+- repo: acme/app
+  merge-pr: {base: !not main, method: merge, own: true}
+```
+
+**A merge is given by naming `merge-pr`.** A `github` block that names no verbs does not give
+it, so no grant written before a task could merge comes to give merges. A runner's ceiling is not
+narrowed so: an operator's `{repo: …}` allows a merge to a block that names it.
+
+**A task merges only a commit the runner brought it.** The runner sends, as the merge's head,
+the commit it last put at the checkout's `mirror/<head>` (at open or at the task's last
+`git-fetch`), or the one the task's own push put at the forge since, and never a ref the task's
+shell can move. GitHub merges only where that is still the pull request's head. So after anybody
+else pushes to the pull request, the task fetches it with `git-fetch` and reads what changed
+before it merges; a merge of a head that moved is refused, naming `git-fetch`. A pull request
+from a fork has no commit in the checkout, and is refused.
+
+**A yes is for one commit.** Where a row asks, the question shows `commit`, and the answer allows a
+merge of that commit and no other. If the task pushes to the pull request, or fetches a new head,
+while the question waits, the merge is refused as another call, differing in `commit`, and is asked
+about again.
+
+**What each method keeps.** `merge` keeps the commits as they are, and the merge commit GitHub
+makes ties them in. `squash` makes one new commit, whose message depends on the repository's
+settings and the number of commits: by default GitHub takes a lone commit's own message, and for
+more than one the pull request's title and a list of the commits. So it may lose the Viff-*
+trailers the task's commits carry, which tie what merged to the task that made it: a squash of a
+pull request any of whose commits carries a `Viff-Task` trailer is refused, naming `merge`, and so is a squash of one with more commits than GitHub lists (250), whose trailers
+cannot all be read. A squash of commits with none, a person's, is the rows' to decide. `rebase` adds
+the commits to the base one by one as new commits, with new ids and an updated committer. A method the repository does not
+allow is refused, naming those it allows.
+
+Branch protection, required reviews and required checks are GitHub's to enforce, and a merge they
+refuse is refused with GitHub's reason. Give merges on purpose, since:
+
+- **A merge can close issues, with no `close` step.** A merge into the default branch of a pull
+  request whose body says `Fixes #12`, or that a person linked to #12, closes #12, and `Fixes
+  owner/other#12` closes an issue in another repository the runner's account can write to. A
+  commit message that says it does the same when it reaches the default branch. A task can write
+  that body with `create-pr` or `update-pr`. Linear's GitHub integration moves a linked Linear
+  issue to Done when its pull request merges, and the runner does not see it. So "no `close`
+  grant" does not mean "no closes". The overview of `github-read-pr` names the issues a merge
+  would close, so whoever is asked can look; the guard is an `ask` row on `merge-pr` (and on a
+  push to the default branch, [git](git.md#what-a-task-can-do)). A charter over the reflected
+  issues sees every close, whatever caused it.
+- **An approval and a merge can meet a one-approval rule alone.** A task given both
+  `review-pr` with `event: approve` and `merge-pr` approves as the runner's reviewing account,
+  which GitHub counts toward a required review, and merges with the other
+  ([reviews](#reviews)). The row on `event` and the row on `merge-pr` are the guards.
 
 A merged pull request takes a comment and nothing else.
 
@@ -270,9 +350,10 @@ the issues GitHub lists as closed by it, and there is none where it lists none; 
 closed unmerged has no such line. Where GitHub will not say, the line says so and the rest of the
 read goes on.
 
-A block that names no verbs gives every verb, the reads and the writes alike, with one exception:
-`review-pr` comes as `{event: comment}`, and a task approves or requests changes only where its
-block names `review-pr` ([reviews](#reviews)). A task that only reads names them: `github: [{repo:
+A block that names no verbs gives every verb, the reads and the writes alike, with two
+exceptions: `review-pr` comes as `{event: comment}`, and a task approves or requests changes only
+where its block names `review-pr` ([reviews](#reviews)); and `merge-pr` does not come at all, and
+a task merges only where its block names it ([merges](#merges)). A task that only reads names them: `github: [{repo:
 acme/app, read-pr: {}}]`.
 
 A comment carries its pull request in its step, and a reply its comment's id as the task gave

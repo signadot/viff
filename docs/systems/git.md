@@ -90,6 +90,13 @@ are in its environment as `VIFF_TRAILERS`, the lines a commit message's last par
 it commits with `git commit -m <subject> -m "$VIFF_TRAILERS"`. A trailer naming another task or
 person is refused at the push.
 
+**A push to the default branch can close issues.** A commit whose message says `Fixes #12`
+closes #12 when it reaches the repository's default branch, by a push with no pull request, and
+`Fixes owner/other#12` closes an issue in another repository the runner's account can write to.
+No `close` step decides that, so "no `close` grant" does not mean "no closes": the guard is an
+`ask` row on a push to the default branch. A merge can close them too
+([merges](github.md#merges)).
+
 ## Where the credential lives
 
 **The iod** needs no credential for a repository on disk. For a mirror of a private remote, it

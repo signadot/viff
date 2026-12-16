@@ -47,7 +47,8 @@ are given: `git-issue: {repo: acme/app, pull: {}}` gives `pull` alone. The netwo
 `network: {mode: open}` is its mode, and under `allow` its `tcp-client` shapes name the hosts.
 One verb comes with less than all of it: a verb's document can say what of it a block naming no
 verb implies, and `github`'s `review-pr` comes as `{event: comment}`, so an approval is given only
-by naming `review-pr` ([reviews](github.md#reviews)).
+by naming `review-pr` ([reviews](github.md#reviews)). And one does not come at all: `github`'s
+`merge-pr` is given only by naming it ([merges](github.md#merges)).
 
 A runner's ceiling is written the same way, and an empty ceiling block allows every verb of its
 system, whole: what a verb implies is a block's, not a ceiling's. A `git` block can be written empty too, and then gives every push, forced or deleting,

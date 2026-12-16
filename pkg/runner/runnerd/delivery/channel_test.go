@@ -567,7 +567,7 @@ func TestAnOpApartIsHandedNoCheckout(t *testing.T) {
 	t.Cleanup(func() { near.Close() })
 	near.SetDeadline(time.Now().Add(20 * time.Second))
 	go s.Serve(Task{ID: "t9", Workspace: &workspace.Workspace{}, Launch: within(nil),
-		created: map[string]bool{}, pushed: map[string]bool{}}, far)
+		created: map[string]bool{}, pushed: map[string]bool{}, landed: map[string]string{}}, far)
 	cl := NewClient(near)
 	for op, want := range map[string]string{
 		"a-test.in-turn": "checkout=true created=true pushed=true launch=true",

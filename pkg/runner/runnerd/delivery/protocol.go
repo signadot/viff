@@ -110,8 +110,13 @@ type Reply struct {
 	Updated []string `tony:"field=updated,omitzero"`
 	// Exists and Own answer a `state` (OpState): the branch is at the forge, and its tip there
 	// is a commit this task made.
-	Exists bool   `tony:"field=exists,omitzero"`
-	Own    bool   `tony:"field=own,omitzero"`
+	Exists bool `tony:"field=exists,omitzero"`
+	Own    bool `tony:"field=own,omitzero"`
+	// Base answers a `merge-state` (OpMergeState), with Own: the branch the pull request is
+	// into, as GitHub has it.
+	Base string `tony:"field=base,omitzero"`
+	// Commit answers a `merge-state` too: the commit the runner would merge as the head.
+	Commit string `tony:"field=commit,omitzero"`
 	Error  string `tony:"field=error,omitzero"`
 	// Streams is how many descriptors ride this frame: a frame of an answer ahead of the final
 	// one, which carries the task's ends of what an act streams (a command's output, under

@@ -40,10 +40,13 @@ var wellFormed = map[string]Request{
 	OpGitHubListPRs: {Fields: map[string]string{"repo": "svc"}},
 	OpGitHubReadPR:  {Fields: map[string]string{"repo": "svc", "pr": "7"}},
 
-	OpGitHubCommentPR:    {Body: "looks right", Fields: map[string]string{"repo": "svc", "pr": "7"}},
-	OpGitHubReplyComment: {Body: "done", Fields: map[string]string{"repo": "svc", "pr": "7", "comment": "4242"}},
-	OpGitHubClosePR:      {Fields: map[string]string{"repo": "svc", "pr": "7"}},
-	OpGitHubReviewPR:     {Body: `{"body": "looks right"}`, Fields: map[string]string{"repo": "svc", "pr": "7", "event": "comment"}},
+	OpGitHubCommentPR:     {Body: "looks right", Fields: map[string]string{"repo": "svc", "pr": "7"}},
+	OpGitHubReplyComment:  {Body: "done", Fields: map[string]string{"repo": "svc", "pr": "7", "comment": "4242"}},
+	OpGitHubClosePR:       {Fields: map[string]string{"repo": "svc", "pr": "7"}},
+	OpGitHubReviewPR:      {Body: `{"body": "looks right"}`, Fields: map[string]string{"repo": "svc", "pr": "7", "event": "comment"}},
+	OpGitHubRequestReview: {Fields: map[string]string{"repo": "svc", "pr": "7", "reviewer": "ana"}},
+	OpGitHubMergePR:       {Fields: map[string]string{"repo": "svc", "pr": "7", "method": "merge"}},
+	OpMergeState:          {Fields: map[string]string{"repo": "svc", "pr": "7", "method": "merge"}},
 
 	OpGitIssuePull:       {Fields: map[string]string{"repo": "svc"}},
 	OpGitIssuePush:       {Fields: map[string]string{"repo": "svc"}},
@@ -120,7 +123,7 @@ func opsTask(t *testing.T, l *runner.Launch) (*Server, Task) {
 				return http.StatusInternalServerError, "", nil
 			}}}
 	tk := Task{ID: "t1", Workspace: ws, Launch: l, Credential: func(workspace.Repo) (string, error) { return "the-runners-own", nil },
-		created: map[string]bool{}, pushed: map[string]bool{}}
+		created: map[string]bool{}, pushed: map[string]bool{}, landed: map[string]string{}}
 	return s, tk
 }
 
@@ -186,8 +189,8 @@ func TestEveryOpAsksAboutADocumentedStep(t *testing.T) {
 		}
 	}
 	slices.Sort(unasked)
-	if !slices.Equal(unasked, []string{OpMCPList, OpState}) {
-		t.Errorf("the ops that ask about no step are %v, want the branch's state and a server's list alone", unasked)
+	if !slices.Equal(unasked, []string{OpMCPList, OpMergeState, OpState}) {
+		t.Errorf("the ops that ask about no step are %v, want the branch's state, a merge's and a server's list alone", unasked)
 	}
 }
 

@@ -28,16 +28,17 @@ import (
 // The tracker in the checkout (git-issue's create, comment and close) is written by the tool
 // itself, as a commit is, and asks the runner nothing: those are in inTheCheckout instead.
 var stepInputs = map[string]map[string]any{
-	pushTool:         {"repo": "svc", "branch": "feature", "force": true},
-	fetchTool:        {"repo": "svc"},
-	createPRTool:     {"repo": "svc", "base": "main", "title": "a change", "body": "why", "draft": true},
-	updatePRTool:     {"repo": "svc", "title": "a change"},
-	listPRsTool:      {"repo": "svc"},
-	readPRTool:       {"repo": "svc", "pr": "7", "part": "comments", "after": "3040", "limit": 10},
-	commentPRTool:    {"repo": "svc", "pr": "7", "body": "looks right"},
-	replyCommentTool: {"repo": "svc", "pr": "7", "comment": "4242", "body": "done"},
-	closePRTool:      {"repo": "svc", "pr": "7"},
-	reviewPRTool:     {"repo": "svc", "pr": "7", "event": "comment", "body": "looks right"},
+	pushTool:          {"repo": "svc", "branch": "feature", "force": true},
+	fetchTool:         {"repo": "svc"},
+	createPRTool:      {"repo": "svc", "base": "main", "title": "a change", "body": "why", "draft": true},
+	updatePRTool:      {"repo": "svc", "title": "a change"},
+	listPRsTool:       {"repo": "svc"},
+	readPRTool:        {"repo": "svc", "pr": "7", "part": "comments", "after": "3040", "limit": 10},
+	commentPRTool:     {"repo": "svc", "pr": "7", "body": "looks right"},
+	replyCommentTool:  {"repo": "svc", "pr": "7", "comment": "4242", "body": "done"},
+	closePRTool:       {"repo": "svc", "pr": "7"},
+	reviewPRTool:      {"repo": "svc", "pr": "7", "event": "comment", "body": "looks right"},
+	requestReviewTool: {"repo": "svc", "pr": "7", "reviewer": "@Ana"},
 
 	"git-issue-pull":       {"repo": "svc"},
 	"git-issue-push":       {"repo": "svc"},
@@ -91,6 +92,11 @@ var stepInputs = map[string]map[string]any{
 // inTheCheckout is the stock tools that are a step and are performed in the task's checkout,
 // by the tool, with no request to the runner: there is no step of the runner's to agree with.
 var inTheCheckout = []string{"git-issue-create", "git-issue-comment", "git-issue-close"}
+
+// ofThePullRequest is the stock tools that are a step whose fields the runner reads from the pull
+// request at GitHub before any decision: the checkout here is at no GitHub, so they are held to
+// the runner's step by a test of their own (TestAMergesStepIsTheRunners).
+var ofThePullRequest = []string{mergePRTool}
 
 // EACH STOCK TOOL'S STEP IS THE STEP THE RUNNER READS FROM ITS REQUEST. The task asks about the
 // tool's step, and the runner performs the act on an answer about the step it reads itself
@@ -172,7 +178,7 @@ func TestEachToolsStepIsTheRunners(t *testing.T) {
 	tools = append(tools, mcpTools(cl, mcpLists(cl, []string{"linear"}, env), nil, io.Discard)...)
 	seen := map[string]bool{}
 	for _, tl := range tools {
-		if tl.Step == "" || slices.Contains(inTheCheckout, tl.Name) {
+		if tl.Step == "" || slices.Contains(inTheCheckout, tl.Name) || slices.Contains(ofThePullRequest, tl.Name) {
 			continue
 		}
 		seen[tl.Name] = true

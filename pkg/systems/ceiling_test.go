@@ -261,3 +261,58 @@ func TestAnImpliedShapeIsOneOfItsVerb(t *testing.T) {
 		}
 	}
 }
+
+// A NAMED VERB comes with no empty block: `merge-pr` is given by a block that names it and by no
+// grant written before it was one. A ceiling's empty block still gives it whole, so Open and an
+// operator's `{repo: …}` stay any call.
+func TestAnEmptyBlockGivesNoMerges(t *testing.T) {
+	merge := FieldsDoc("github.merge-pr", map[string]string{"repo": "github.com/acme/app", "pr": "7", "base": "main", "method": "merge", "own": "true"})
+	e, err := readEnv(t, `systems: {git: [{repo: acme/app}], github: [{repo: acme/app}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Allows("github.merge-pr", merge) {
+		t.Error("an empty block gives a merge")
+	}
+	if _, has := e.Systems["github"][0].Given("github")["merge-pr"]; has {
+		t.Error("an empty block's verbs name merge-pr")
+	}
+	if !e.Allows("github.close-pr", FieldsDoc("github.close-pr", map[string]string{"repo": "github.com/acme/app", "pr": "7"})) {
+		t.Error("an empty block refuses another verb whole")
+	}
+	named, err := readEnv(t, `systems: {git: [{repo: acme/app}], github: [{repo: acme/app, merge-pr: {base: !not main}}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !named.Allows("github.merge-pr", FieldsDoc("github.merge-pr", map[string]string{"repo": "github.com/acme/app", "pr": "7", "base": "feature", "method": "merge", "own": "true"})) {
+		t.Error("a block naming merge-pr refuses a merge it gives")
+	}
+	if named.Allows("github.merge-pr", merge) {
+		t.Error("a block naming merge-pr into anything but main gives one into main")
+	}
+	c := readCeiling(t, `{repo: !glob "github.com/acme/*"}`)
+	for name, ceiling := range map[string]Ceiling{"an operator's {repo: …}": c, "Open": Open()} {
+		if err := ceiling.Contains("github", named.Systems["github"][0]); err != nil {
+			t.Errorf("merges under %s: %v", name, err)
+		}
+		if _, out := ceiling.Refuses("github.merge-pr", merge); out {
+			t.Errorf("%s refuses a merge", name)
+		}
+	}
+}
+
+// A verb is named or has an implied shape, not both: a block that names no verb does not give a
+// named one, so there is no shape for it to give it with.
+func TestANamedVerbImpliesNothing(t *testing.T) {
+	d, _ := Get("github")
+	bad := d
+	bad.Verbs = slices.Clone(d.Verbs)
+	for i := range bad.Verbs {
+		if bad.Verbs[i].Name == "review-pr" {
+			bad.Verbs[i].Named = true
+		}
+	}
+	if err := bad.check(); err == nil || !strings.Contains(err.Error(), "named and implied") {
+		t.Errorf("a named verb with an implied shape: %v", err)
+	}
+}
