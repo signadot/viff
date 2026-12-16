@@ -675,7 +675,8 @@ The environment of a task is what it works in: the variables its shell is given 
 the [systems](#system) it may use (`systems`), one block per system, each naming the verbs it gives
 and their shapes. It is the whole of what the task may do: a step no block gives is refused,
 and the task is offered no tool for a verb it does not give. A block that names no verb gives
-every verb of its system, the network apart, whose `mode` is its reach. It is fixed when the run
+every verb of its system, the network apart, whose `mode` is its reach, and a verb whose document
+implies less of it (`github`'s `review-pr`, as comments) with what it implies. It is fixed when the run
 starts, and it lies within the runner's [ceilings](#ceiling).
 
 See [Tasks](reference/tasks.md#the-doer).

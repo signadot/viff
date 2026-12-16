@@ -1,6 +1,7 @@
 package systems
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,5 +193,71 @@ func TestTheEmptyCeilingBlockAllowsTheWholeSystem(t *testing.T) {
 	g, _ := readEnv(t, `systems: {git: {repo: acme/app}}`)
 	if err := scoped.Contains("git", g.Systems["git"][0]); err == nil || !strings.Contains(err.Error(), "push {} is within no shape") {
 		t.Errorf("an empty git block under a ceiling scoping push: %v", err)
+	}
+}
+
+// A VERB'S IMPLIED SHAPE: an environment's block that names no verb gives `review-pr` as
+// `{event: comment}`, so a block written before a task could approve does not come to give
+// approvals; naming `review-pr: {}` gives them. A ceiling's empty block bounds nothing of the verb,
+// so a block naming approvals is within an operator's `{repo: …}`, and within Open.
+func TestAnEmptyBlockGivesReviewsThatComment(t *testing.T) {
+	review := func(event string) *ir.Node {
+		return FieldsDoc("github.review-pr", map[string]string{"repo": "github.com/acme/app", "pr": "7", "event": event})
+	}
+	e, err := readEnv(t, `systems: {git: [{repo: acme/app}], github: [{repo: acme/app}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.Allows("github.review-pr", review("comment")) {
+		t.Error("an empty block refuses a review that comments")
+	}
+	for _, event := range []string{"approve", "request-changes"} {
+		if e.Allows("github.review-pr", review(event)) {
+			t.Errorf("an empty block gives a review that is %s", event)
+		}
+	}
+	if !e.Allows("github.close-pr", FieldsDoc("github.close-pr", map[string]string{"repo": "github.com/acme/app", "pr": "7"})) {
+		t.Error("an empty block refuses another verb whole")
+	}
+	named, err := readEnv(t, `systems: {git: [{repo: acme/app}], github: [{repo: acme/app, review-pr: {}}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !named.Allows("github.review-pr", review("approve")) {
+		t.Error("a block naming review-pr refuses an approval")
+	}
+	c := readCeiling(t, `{repo: !glob "github.com/acme/*"}`)
+	for name, ceiling := range map[string]Ceiling{"an operator's {repo: …}": c, "Open": Open()} {
+		if err := ceiling.Contains("github", named.Systems["github"][0]); err != nil {
+			t.Errorf("approvals under %s: %v", name, err)
+		}
+		if _, out := ceiling.Refuses("github.review-pr", review("approve")); out {
+			t.Errorf("%s refuses an approval", name)
+		}
+	}
+}
+
+// AN IMPLIED SHAPE is a shape of its verb: one naming what is no field of it, or a value its
+// field's form cannot match, is refused with the document.
+func TestAnImpliedShapeIsOneOfItsVerb(t *testing.T) {
+	d, _ := Get("github")
+	for implied, want := range map[string]string{
+		`{verdict: comment}`: "github.review-pr: implied: .verdict: not a field of review-pr",
+		`{event: Comment}`:   "github.review-pr: implied: .event:",
+	} {
+		bad := d
+		bad.Verbs = slices.Clone(d.Verbs)
+		for i := range bad.Verbs {
+			if bad.Verbs[i].Name == "review-pr" {
+				n, err := parse.Parse([]byte(implied))
+				if err != nil {
+					t.Fatal(err)
+				}
+				bad.Verbs[i].Implied = n
+			}
+		}
+		if err := bad.check(); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", implied, err, want)
+		}
 	}
 }

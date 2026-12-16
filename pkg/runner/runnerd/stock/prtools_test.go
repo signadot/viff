@@ -150,7 +150,7 @@ func TestThePullRequestCommentsAreOfferedAsTheirSteps(t *testing.T) {
 	for _, tl := range repoTools(nil, ws, true) {
 		all = append(all, tl.Name)
 	}
-	for _, want := range []string{"github-comment-pr", "github-reply-comment"} {
+	for _, want := range []string{"github-comment-pr", "github-reply-comment", "github-review-pr"} {
 		if !slices.Contains(all, want) {
 			t.Errorf("a GitHub forge offers %v, want %s among them", all, want)
 		}
@@ -161,6 +161,16 @@ func TestThePullRequestCommentsAreOfferedAsTheirSteps(t *testing.T) {
 	}
 	if f, ok := comment.Fields(map[string]any{"pr": "#71", "body": "x"}); !ok || len(f) != 2 || f["repo"] != "github.com/acme/app" || f["pr"] != "71" {
 		t.Errorf("comment-pr fields %v, %v", f, ok)
+	}
+	review := reviewPRToolFor(nil, ws, []string{"app"})
+	if review.Step != task.StepGitHubReviewPR {
+		t.Fatalf("github-review-pr is the step %q", review.Step)
+	}
+	if f, ok := review.Fields(map[string]any{"pr": "#71", "event": "approve", "body": "x"}); !ok || len(f) != 3 || f["pr"] != "71" || f["event"] != "approve" {
+		t.Errorf("review-pr fields %v, %v", f, ok)
+	}
+	if _, ok := review.Fields(map[string]any{"pr": 71, "event": "lgtm"}); ok {
+		t.Error("a review with no event a review has has fields")
 	}
 	reply := replyCommentToolFor(nil, ws, []string{"app"})
 	if reply.Step != task.StepGitHubReplyComment {

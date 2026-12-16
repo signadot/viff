@@ -386,17 +386,24 @@ func (e Environment) Reaches(system string, verbs []string, params map[string]*i
 }
 
 // THE EMPTY BLOCK. A block that names no verb gives every verb of its system, any call:
-// `files: {}`, `git-issue: {repo: acme/app}`. Once one verb is written, only the verbs written are
-// given. The network is apart: its reach is its mode, and a block of a mode alone gives no
+// `files: {}`, `git-issue: {repo: acme/app}`, except where a verb's document says what of it is
+// implied (Verb.Implied): `review-pr` comes as `{event: comment}`, and an approval is given by
+// naming it. Once one verb is written, only the verbs written are given. A ceiling's empty block
+// is every verb whole: it bounds what a block may give, and the implied shape is the block's. The network is apart: its reach is its mode, and a block of a mode alone gives no
 // connection beyond it (its `tcp-client` shapes are what allow names).
 
 // Given is the verbs a block gives of system, with their shapes: those it names, or, naming
-// none, every verb of the system's document with one shape that names nothing (THE EMPTY BLOCK).
+// none, every verb of the system's document with its implied shape, one that names nothing for
+// most (THE EMPTY BLOCK).
 func (b Block) Given(system string) map[string][]Shape {
-	return given(system, b.Verbs)
+	return given(system, b.Verbs, true)
 }
 
-func given(system string, verbs map[string][]Shape) map[string][]Shape {
+// given is the verbs of a block that names verbs, or of an empty one every verb of the system:
+// with its implied shape where implied (an environment's block, what a task is given), and whole
+// where not (a ceiling's, which bounds what a runner's tasks may be given, so an operator's
+// `{repo: …}` stays every call, and Open is still any).
+func given(system string, verbs map[string][]Shape, implied bool) map[string][]Shape {
 	if len(verbs) > 0 || system == "network" {
 		return verbs
 	}
@@ -404,6 +411,9 @@ func given(system string, verbs map[string][]Shape) map[string][]Shape {
 	out := make(map[string][]Shape, len(d.Verbs))
 	for _, v := range d.Verbs {
 		out[v.Name] = []Shape{{}}
+		if implied {
+			out[v.Name] = []Shape{v.implied()}
+		}
 	}
 	return out
 }

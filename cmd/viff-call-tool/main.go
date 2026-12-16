@@ -1,8 +1,9 @@
 // Command viff-call-tool calls one tool of the task whose workspace it runs in: `question-ask`,
 // `git-push`, `git-fetch`, `github-create-pr`, `github-update-pr`, `github-list-prs`,
-// `github-read-pr`, `github-comment-pr`, `github-reply-comment`, `github-close-pr`, and whatever
-// the task's runner offers. It is the shell's way to what the viff agent and codex have as tools
-// of their own, for a coding agent or a script the environment runs as a program.
+// `github-read-pr`, `github-comment-pr`, `github-reply-comment`, `github-review-pr`,
+// `github-close-pr`, and whatever the task's runner offers. It is the shell's way to what the
+// viff agent and codex have as tools of their own, for a coding agent or a script the
+// environment runs as a program.
 //
 //	viff-call-tool                                 the tools on offer here, with their arguments
 //	viff-call-tool <tool> -help                    one tool's arguments
@@ -190,7 +191,11 @@ func (p param) usage() string {
 	case "boolean":
 		b.WriteString("(or -" + p.name + "=false)")
 	case "array":
-		b.WriteString("<" + orString(p.items) + ">  (repeat for each)")
+		if p.items == "object" {
+			b.WriteString("<document>  (repeat for each)")
+		} else {
+			b.WriteString("<" + orString(p.items) + ">  (repeat for each)")
+		}
 	case "object":
 		b.WriteString("<document>")
 	default:
@@ -370,6 +375,14 @@ func (v *listValue) value() (any, error) {
 				return nil, fmt.Errorf("%q is not a boolean", s)
 			}
 			out = append(out, b)
+		case "object":
+			// Each one a document, as an object parameter is (docValue): a review's comment.
+			d := docValue{s: s}
+			doc, err := d.value()
+			if err != nil {
+				return nil, fmt.Errorf("%q is not a document: %w", s, err)
+			}
+			out = append(out, doc)
 		default:
 			out = append(out, s)
 		}

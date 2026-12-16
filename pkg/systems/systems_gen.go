@@ -356,6 +356,11 @@ func (s *Verb) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["fields"] = ir.FromSlice(slice)
 	}
 
+	// Field: Implied (optional)
+	if s.Implied != nil {
+		irMap["implied"] = s.Implied
+	}
+
 	return ir.FromMap(irMap), nil
 }
 
@@ -415,6 +420,12 @@ func (s *Verb) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 				s.Fields = slice
 			} else {
 				return fmt.Errorf("%s: expected array, got %v", "field \"fields\"", fieldNodeUnwrapped.Type)
+			}
+		case "implied":
+			if gomap.GetUnmapComments(opts...) {
+				s.Implied = fieldNode
+			} else {
+				s.Implied = fieldNodeUnwrapped
 			}
 		default:
 			if gomap.IsStrict(opts...) {

@@ -37,6 +37,7 @@ var stepInputs = map[string]map[string]any{
 	commentPRTool:    {"repo": "svc", "pr": "7", "body": "looks right"},
 	replyCommentTool: {"repo": "svc", "pr": "7", "comment": "4242", "body": "done"},
 	closePRTool:      {"repo": "svc", "pr": "7"},
+	reviewPRTool:     {"repo": "svc", "pr": "7", "event": "comment", "body": "looks right"},
 
 	"git-issue-pull":       {"repo": "svc"},
 	"git-issue-push":       {"repo": "svc"},

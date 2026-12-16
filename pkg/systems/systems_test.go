@@ -27,6 +27,7 @@ func TestTheDocumentsDescribeTheSystems(t *testing.T) {
 		"github.comment-pr":    "repo,pr",
 		"github.reply-comment": "repo,pr,comment",
 		"github.close-pr":      "repo,pr",
+		"github.review-pr":     "repo,pr,event",
 		"git-issue.push":       "repo",
 		"github-issue.comment": "repo,issue",
 		"github-issue.update":  "repo,issue",
@@ -75,7 +76,7 @@ func TestTheDocumentsDescribeTheSystems(t *testing.T) {
 	if ToolName("git", "push") != "git-push" || StepName("git", "push") != "git.push" {
 		t.Error("the names")
 	}
-	if steps := Steps(); steps[0] != "agent.call-sub-agent" || len(steps) != 48 {
+	if steps := Steps(); steps[0] != "agent.call-sub-agent" || len(steps) != 49 {
 		t.Errorf("steps: %v", steps)
 	}
 }

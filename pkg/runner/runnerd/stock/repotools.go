@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/runner"
 	"go.viff.dev/viff/pkg/runner/runnerd/delivery"
 	"go.viff.dev/viff/pkg/runner/runnerd/viff"
@@ -22,8 +23,8 @@ import (
 // holds the token. git-fetch reads upstream, and github-list-prs and github-read-pr read the
 // forge's pull requests; a read is a step too (git.fetch, github.list-prs, github.read-pr).
 // github-comment-pr and github-reply-comment comment on a pull request, its conversation and an
-// inline comment's thread (github.comment-pr, github.reply-comment), and github-close-pr closes
-// one unmerged (github.close-pr).
+// inline comment's thread (github.comment-pr, github.reply-comment), github-review-pr reviews
+// one (github.review-pr), and github-close-pr closes one unmerged (github.close-pr).
 var (
 	pushTool         = systems.Tool("git", "push")
 	fetchTool        = systems.Tool("git", "fetch")
@@ -34,6 +35,7 @@ var (
 	commentPRTool    = systems.Tool("github", "comment-pr")
 	replyCommentTool = systems.Tool("github", "reply-comment")
 	closePRTool      = systems.Tool("github", "close-pr")
+	reviewPRTool     = systems.Tool("github", "review-pr")
 )
 
 // repoTools are what a task with repositories may ask its runner for: push and fetch for every
@@ -52,7 +54,8 @@ func repoTools(cl *delivery.Client, ws *workspace.Workspace, github bool) []viff
 	if github {
 		out = append(out, prTool(cl, ws, all, createPRTool), prTool(cl, ws, all, updatePRTool),
 			listPRsToolFor(cl, ws, all), readPRToolFor(cl, ws, all),
-			commentPRToolFor(cl, ws, all), replyCommentToolFor(cl, ws, all), closePRToolFor(cl, ws, all))
+			commentPRToolFor(cl, ws, all), replyCommentToolFor(cl, ws, all), reviewPRToolFor(cl, ws, all),
+			closePRToolFor(cl, ws, all))
 	}
 	return append(out, fetchToolFor(cl, ws, all))
 }
@@ -372,6 +375,129 @@ func commentPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []stri
 			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubCommentPR, Body: str(tu.Input, "body"), Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n)}}))
 		},
 	}
+}
+
+// reviewPRToolFor reviews a pull request by its number: a step the autonomy decides
+// (github.review-pr), on the repository, the number and the event, so a row can let a task
+// comment and ask before it approves. The body and the comments on lines are the review's, carried
+// to the runner as its body (delivery.Review).
+func reviewPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string) viff.Tool {
+	params := repoParams(names, map[string]any{
+		"pr":    map[string]any{"type": "integer"},
+		"event": map[string]any{"type": "string", "enum": delivery.ReviewEvents},
+		"body":  map[string]any{"type": "string"},
+		"comments": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path":       map[string]any{"type": "string"},
+					"line":       map[string]any{"type": "integer"},
+					"side":       map[string]any{"type": "string", "enum": []string{"LEFT", "RIGHT"}},
+					"start_line": map[string]any{"type": "integer"},
+					"start_side": map[string]any{"type": "string", "enum": []string{"LEFT", "RIGHT"}},
+					"body":       map[string]any{"type": "string"},
+				},
+				"required": []string{"path", "line", "body"},
+			},
+		},
+	})
+	event := func(in map[string]any) (string, bool) {
+		e := strings.TrimSpace(str(in, "event"))
+		for _, ok := range delivery.ReviewEvents {
+			if e == ok {
+				return e, true
+			}
+		}
+		return e, false
+	}
+	return viff.Tool{
+		Name: reviewPRTool,
+		Description: "Review a pull request at a GitHub repository, by its number: `event` is approve, request-changes " +
+			"or comment, with a `body`, and `comments` on lines of its diff, each a path, a line (the last of a " +
+			"range from start_line), a side (RIGHT, the head, absent; LEFT, the base) and a body. A request for " +
+			"changes needs a body; a comment needs a body or a comment on a line. An approval is of the commit the " +
+			"runner gave your checkout as the pull request's head, and only where that is its head now: fetch it " +
+			"with git-fetch and read it first, since with none, or an older one, an approval is refused. The review is made with the runner's reviewing account, which can " +
+			"approve a pull request a task opened where the runner has one of its own, and counts toward a " +
+			"required review as any approval does; its body ends with a line naming this task and whose it is. " +
+			"GitHub keeps one standing review per account, so a later approval or request for changes from any " +
+			"task replaces this one's. A number that is an issue, or nothing, is refused, and so is a review " +
+			"GitHub will not take, with its reason. Repositories: " + strings.Join(names, ", ") + ".",
+		Params:   params,
+		Required: requiredWith(names, "pr", "event"),
+		Step:     task.StepGitHubReviewPR,
+		Fields: func(in map[string]any) (map[string]string, bool) {
+			t := treeOf(ws, names, in)
+			n, ok := numberIn(in, "pr")
+			e, okE := event(in)
+			if _, stray := untaken(reviewPRTool, in, params); t == nil || !ok || !okE || stray {
+				return nil, false
+			}
+			return map[string]string{"repo": t.Repo.Repo.Canonical(), "pr": strconv.Itoa(n), "event": e}, true
+		},
+		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
+			if why, stray := untaken(reviewPRTool, tu.Input, params); stray {
+				return why, true, nil
+			}
+			t := treeOf(ws, names, tu.Input)
+			if t == nil {
+				return noSuchRepo(tu.Input, names), true, nil
+			}
+			n, ok := numberIn(tu.Input, "pr")
+			if !ok {
+				return "refused: a pull request number is required", true, nil
+			}
+			e, ok := event(tu.Input)
+			if !ok {
+				return fmt.Sprintf("refused: %q is no review event: %s", e, strings.Join(delivery.ReviewEvents, ", ")), true, nil
+			}
+			r, why := reviewIn(tu.Input)
+			if why != "" {
+				return "refused: " + why, true, nil
+			}
+			body, err := codec.Marshal(r, codec.Tony)
+			if err != nil {
+				return "", false, err
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubReviewPR, Body: string(body),
+				Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n), "event": e}}))
+		},
+	}
+}
+
+// reviewIn is the review a call writes: its body, and its comments on lines, each a document as
+// the parameters say one (from a shell, viff-call-tool parses each `-comments` into one). A
+// comment that is no document, or whose line is no number, is said why; what the runner checks of
+// the rest (a path, a body) it says itself.
+func reviewIn(in map[string]any) (delivery.Review, string) {
+	r := delivery.Review{Body: str(in, "body")}
+	var list []any
+	switch v := in["comments"].(type) {
+	case nil:
+	case []any:
+		list = v
+	default:
+		return r, "`comments` is not a list of comments"
+	}
+	for i, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return r, fmt.Sprintf("comment %d is not one: a path, a line and a body", i+1)
+		}
+		line, ok := numberIn(m, "line")
+		if !ok {
+			return r, fmt.Sprintf("comment %d names no line", i+1)
+		}
+		c := delivery.ReviewComment{Path: str(m, "path"), Line: line, Side: str(m, "side"), StartSide: str(m, "start_side"), Body: str(m, "body")}
+		if _, has := m["start_line"]; has {
+			if c.StartLine, ok = numberIn(m, "start_line"); !ok {
+				return r, fmt.Sprintf("comment %d's start_line is not a line", i+1)
+			}
+		}
+		r.Comments = append(r.Comments, c)
+	}
+	return r, ""
 }
 
 // closePRToolFor closes a pull request by its number, unmerged, with the runner's token: a step

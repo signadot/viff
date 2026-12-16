@@ -70,6 +70,23 @@ type Verb struct {
 	Name        string  `tony:"field=name"`
 	Description string  `tony:"field=description"`
 	Fields      []Field `tony:"field=fields,omitzero"`
+	// Implied is the shape an environment's block that names no verb gives this one with (THE
+	// EMPTY BLOCK), absent for the whole verb: what of it a task has without its spawn naming it.
+	// The rest is given by naming the verb. A ceiling's empty block gives the whole verb. `review-pr`'s is `{event: comment}`, so a block written before
+	// an approval could be made does not come to give one, and an approval is given on purpose.
+	Implied *ir.Node `tony:"field=implied,omitzero"`
+}
+
+// implied is the shape the empty block gives the verb with: Implied, or one naming nothing.
+func (v Verb) implied() Shape {
+	if v.Implied == nil {
+		return Shape{}
+	}
+	s, err := readShape(v.Implied)
+	if err != nil {
+		return Shape{} // not reached: check refused the document
+	}
+	return s
 }
 
 // Field is one field of a verb's step: `ref`, `path`. The runner sets it when it builds the
@@ -538,6 +555,18 @@ func (d Document) check() error {
 	for _, v := range d.Verbs {
 		if err := claim(v.Name, "a verb"); err != nil {
 			return err
+		}
+	}
+	for _, v := range d.Verbs {
+		if v.Implied == nil {
+			continue
+		}
+		sh, err := readShape(v.Implied)
+		if err == nil {
+			err = sh.check(v)
+		}
+		if err != nil {
+			return fmt.Errorf("%s.%s: implied: %w", d.Name, v.Name, err)
 		}
 	}
 	for _, v := range d.Verbs {

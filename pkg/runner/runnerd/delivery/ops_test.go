@@ -43,6 +43,7 @@ var wellFormed = map[string]Request{
 	OpGitHubCommentPR:    {Body: "looks right", Fields: map[string]string{"repo": "svc", "pr": "7"}},
 	OpGitHubReplyComment: {Body: "done", Fields: map[string]string{"repo": "svc", "pr": "7", "comment": "4242"}},
 	OpGitHubClosePR:      {Fields: map[string]string{"repo": "svc", "pr": "7"}},
+	OpGitHubReviewPR:     {Body: `{"body": "looks right"}`, Fields: map[string]string{"repo": "svc", "pr": "7", "event": "comment"}},
 
 	OpGitIssuePull:       {Fields: map[string]string{"repo": "svc"}},
 	OpGitIssuePush:       {Fields: map[string]string{"repo": "svc"}},

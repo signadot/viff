@@ -168,7 +168,7 @@ func (cb CeilingBlock) contains(d Document, b Block, written bool) (why string, 
 			return fmt.Sprintf("%s %s is beyond %s", name, v, Words(cb.Attributes[name])), true
 		}
 	}
-	allows, gives := given(d.Name, cb.Verbs), b.Given(d.Name)
+	allows, gives := given(d.Name, cb.Verbs, false), b.Given(d.Name)
 	for _, verb := range slices.Sorted(maps.Keys(gives)) {
 		shapes, ok := allows[verb]
 		if !ok {
@@ -218,7 +218,7 @@ func (c Ceiling) Gives(step string) bool {
 		return false
 	}
 	for _, b := range c {
-		if _, gives := given(system, b.Verbs)[verb]; gives {
+		if _, gives := given(system, b.Verbs, false)[verb]; gives {
 			return true
 		}
 	}
@@ -261,7 +261,7 @@ func (c Ceiling) Refuses(step string, fields *ir.Node) (why string, ok bool) {
 		if !inside {
 			continue
 		}
-		shapes := given(system, cb.Verbs)[verb]
+		shapes := given(system, cb.Verbs, false)[verb]
 		for _, s := range shapes {
 			if s.Matches(step, fields) {
 				return "", false

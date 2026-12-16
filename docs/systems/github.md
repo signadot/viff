@@ -93,8 +93,57 @@ branch this run did not push whatever the autonomy rows say.
 | `github-list-prs` | reads the open pull requests, most recently changed first: each one's number, title, author, branches, last change, and whom a review is requested from. It stops at 500 and says so. | `github.list-prs`, with `repo` |
 | `github-read-pr` | reads one pull request by its number: its fields (its base and head branches, each with the commit it is at, and a head from a fork as the fork's `owner:branch`), whom a review is requested from, the issues a merge would close, what it changes (files, lines and commits), whether the task's checkout has its commits, the reviews given so far, what CI says of its head (every check run and commit status: failing and unfinished by name and link, passing and skipped counted), its description, and its comments, oldest first: those on its conversation, then those on lines of its diff. Each review and comment has its id, and one on the diff its file and line and the comment it replies to; an outdated one names the line it was made on. As much as fits is held whole, and the rest named by id ([how much a read holds](#how-much-a-read-holds)). It also takes `part` (`description`; `comments`, the conversation; `reviews`; `diff-comments`, the comments on lines of its diff; `threads`, the same comments by review thread; `files`; `commits`; `checks`), `after`, `before`, `limit`, `comment` (of either kind), `review`, `commit` and `offset`, none of them a field of its step ([the parts of a pull request](#the-parts-of-a-pull-request)). | `github.read-pr`, with `repo`, `pr` |
 | `github-comment-pr` | comments on a pull request's conversation, by its number, open, closed or merged. A number that is an issue is refused, naming `github-issue-comment`, and one that is nothing is refused as no pull request. | `github.comment-pr`, with `repo`, `pr` |
+| `github-review-pr` | reviews a pull request by its number: `event` is `approve`, `request-changes` or `comment`, with a `body` and `comments` on lines of its diff. The review is the runner's reviewing account's, and its body ends with a line naming the task and whose it is; an approval is of the head the checkout has, and only where it is the pull request's ([reviews](#reviews)). A number that is an issue, or nothing, is refused, and so is a review GitHub will not take, with its reason. | `github.review-pr`, with `repo`, `pr`, `event` |
 | `github-reply-comment` | replies in the thread of an inline review comment, by the pull request's number and the comment's id. A reply to a reply goes into its thread, and the answer names both: `replied in the thread of comment 900 (902 is a reply in it)`. A conversation comment has no thread and is refused, naming `github-comment-pr`; so is a comment whose thread is on another pull request than `pr`, and an id that is no comment. | `github.reply-comment`, with `repo`, `pr`, `comment` |
 | `github-close-pr` | closes a pull request without merging it, by its number. It takes no comment: a task says why with `github-comment-pr` first. One already closed is left as it is, and the answer says so. A merged one is refused, since a close undoes no merge. A number that is an issue is refused, naming `github-issue-close`, and one that is nothing is refused as no pull request. | `github.close-pr`, with `repo`, `pr` |
+
+### Reviews
+
+`github-review-pr` approves a pull request, requests changes on it, or comments, as one review:
+a `body`, and `comments` on lines of its diff, each a `path`, a `line` (the last of a range that
+starts at `start_line`), a `side` (`RIGHT`, the head, when absent; `LEFT`, the base) and a `body`.
+A request for changes needs a body; a comment needs a body or a comment on a line. A script
+passes each comment as a document, one `-comments` each, in JSON or tony: `viff-call-tool
+github-review-pr -pr 71 -event comment -body "…" -comments '{path: main.go, line: 12, body: "…"}'`.
+
+`event` is a field of the step, so a row can let a task comment and ask a person before it
+approves, and a shape can hold a task to comments:
+
+```tony
+github:
+- repo: acme/app
+  review-pr: {event: comment}
+```
+
+`review-pr: {}` gives approvals too. A `github` block that names no verbs gives `review-pr` as
+`{event: comment}` alone, so a block written before a task could approve does not come to give
+approvals: they are given by naming `review-pr`. A runner's ceiling is not narrowed so: an
+operator's `{repo: …}` allows approvals to a block that names them. Give them on purpose, since:
+
+- **An approval counts.** GitHub counts an approving review from an account with write access
+  toward a branch's required reviews. A task given both `event: approve` and a merge can meet a
+  one-approval rule alone, so the row on `event` is the guard.
+- **The review is the runner's reviewing account's.** A runner given a reviewing GitHub App
+  (`GITHUB_REVIEW_APP_*`, [runnerd](../reference/runnerd.md)) reviews as that App, which is not
+  the account its tasks open pull requests as, so a task can approve a pull request a task
+  opened. A runner with none reviews with the credential it opens pull requests with, and GitHub
+  refuses an approval from a pull request's author: such a task approves only pull requests
+  people opened.
+- **Reviews from every task are one reviewer's.** Every task's review is the same account's, so
+  the runner ends each body with a line naming the task and whose it is. GitHub keeps one
+  standing review per account: one task's request for changes is replaced by another's approval.
+  A later review that only comments replaces neither.
+- **An approval is of what the task had, and of what would merge.** The review names the commit
+  the runner gave the task's checkout as the pull request's head, at open or at the task's last
+  `git-fetch`, never a ref the task's shell can move, and GitHub records it against that commit.
+  An approval is made only where that commit is the pull request's head: GitHub counts an
+  approval of an older commit toward a required review wherever stale approvals are not
+  dismissed, and the head past it is what would merge, unread. So where the head has moved on,
+  or the checkout has no commit of it (a branch it never fetched, a head in a fork), an approval
+  is refused, naming `git-fetch`. A request for changes or a comment is made on the checkout's
+  commit, and the answer says when the head has moved; with none, on the head as GitHub has it.
+
+A merged pull request takes a comment and nothing else.
 
 A pull request must come from a branch this run pushed. A pull request from any other branch
 is refused. Its commits carry the task's trailers, so the iod's copy of the pull request can be
@@ -221,8 +270,10 @@ the issues GitHub lists as closed by it, and there is none where it lists none; 
 closed unmerged has no such line. Where GitHub will not say, the line says so and the rest of the
 read goes on.
 
-A block that names no verbs gives every verb, the reads and the writes alike. A task that only
-reads names them: `github: [{repo: acme/app, read-pr: {}}]`.
+A block that names no verbs gives every verb, the reads and the writes alike, with one exception:
+`review-pr` comes as `{event: comment}`, and a task approves or requests changes only where its
+block names `review-pr` ([reviews](#reviews)). A task that only reads names them: `github: [{repo:
+acme/app, read-pr: {}}]`.
 
 A comment carries its pull request in its step, and a reply its comment's id as the task gave
 it, so an autonomy row or a shape can hold a task to one pull request. A task woken by a review comment

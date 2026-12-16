@@ -43,6 +43,7 @@ func tools() []calltool.Tool {
 				"count":  map[string]any{"type": "integer"},
 				"ratio":  map[string]any{"type": "number"},
 				"fields": map[string]any{"type": "object"},
+				"notes":  map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
 			},
 		},
 	}
@@ -159,6 +160,31 @@ func TestNumbersAndDocumentsAreTyped(t *testing.T) {
 	fields, _ := h.input["fields"].(map[string]any)
 	if fields == nil || fields["a"] != int64(1) {
 		t.Fatalf("the document: %#v", h.input["fields"])
+	}
+}
+
+// A LIST OF DOCUMENTS is the flag repeated, each a document as an object parameter is: a
+// review's comments, one `-comments` each, in JSON or tony. One that is no document is refused
+// before the call.
+func TestAListOfDocumentsIsOneFlagEach(t *testing.T) {
+	h := &host{}
+	serve(t, h)
+	code, _, errb := exec(t, "", "shape", "-notes", `{"path": "main.go", "line": 12, "body": "here"}`, "-notes", `{path: x.go, line: 3, body: there}`)
+	if code != exitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	notes, _ := h.input["notes"].([]any)
+	if len(notes) != 2 {
+		t.Fatalf("the host saw %#v", h.input["notes"])
+	}
+	first, _ := notes[0].(map[string]any)
+	second, _ := notes[1].(map[string]any)
+	if first["path"] != "main.go" || first["line"] != int64(12) || second["path"] != "x.go" || second["body"] != "there" {
+		t.Fatalf("the documents: %#v", notes)
+	}
+	h.tool = ""
+	if code, _, errb := exec(t, "", "shape", "-notes", `{path: x.go`); code == exitOK || h.tool != "" || !strings.Contains(errb, "is not a document") {
+		t.Fatalf("a note that is no document: exit %d, called %q: %s", code, h.tool, errb)
 	}
 }
 

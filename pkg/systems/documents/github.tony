@@ -1,5 +1,5 @@
 name: github
-description: "GitHub as the forge of a repository the task checked out: pull requests, which are the forge's and not git's, opened, updated, read, commented on and closed. The runner acts with its credential for the repository."
+description: "GitHub as the forge of a repository the task checked out: pull requests, which are the forge's and not git's, opened, updated, read, commented on, reviewed and closed. The runner acts with its credential for the repository."
 attributes:
 - {name: repo, form: repo, unique: true, required: true, description: "the repository, as `host/owner/name` in lower case (`github.com/acme/app`), whichever way the spawn named it"}
 verbs:
@@ -26,6 +26,12 @@ verbs:
   description: "Comment on a pull request's conversation, by its number. A number that is an issue, or nothing, is refused."
   fields:
   - {name: pr, form: text, description: "the pull request's number"}
+- name: review-pr
+  description: "Review a pull request, by its number: approve it, request changes, or comment, with a body and comments on lines of its diff. The review is the runner's reviewing account's (a GitHub App of its own where the runner has one, which can approve a pull request a task opened), and its body names the task and whose it is. An approval is of the pull request's head, made only where the runner gave the task's checkout that commit, and counts toward a required review as any approval does. A block that names no verb gives reviews that comment: approvals and requests for changes are given by naming `review-pr`."
+  fields:
+  - {name: pr, form: text, description: "the pull request's number"}
+  - {name: event, form: lower, description: "approve, request-changes or comment. A shape naming `event: comment` lets a task comment and not approve; `review-pr: {}` gives approvals too."}
+  implied: {event: comment}
 - name: reply-comment
   description: "Reply in the thread of an inline review comment on a pull request, by the comment's id. A reply to a reply goes to its thread. A conversation comment has no thread and is refused, as is a comment on another pull request."
   fields:

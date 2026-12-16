@@ -115,8 +115,8 @@ them: it is their author. So a runner reads a second App, from `GITHUB_REVIEW_AP
 `GITHUB_REVIEW_APP_INSTALLATION_ID` and `GITHUB_REVIEW_APP_PRIVATE_KEY`, and reviews as that
 one. Give it Pull requests, write, and nothing else, and install it on the repositories tasks
 review in. It must not be the first App, and a runner that is given the same one does not start.
-No act uses it yet: a task's review of a pull request is
-[not built](https://github.com/signadot/viff/issues/41).
+A task reviews with `github-review-pr`
+([reviews](systems/github.md#reviews)).
 
 [The deployment guide](../deploy/README.md#the-github-app) creates viff's own App
 from a manifest and puts its keys on a cluster, and gives them to

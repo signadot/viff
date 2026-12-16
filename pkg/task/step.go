@@ -144,7 +144,10 @@ var (
 	StepGitHubCommentPR    = systems.Step("github", "comment-pr", "repo", "pr")
 	StepGitHubReplyComment = systems.Step("github", "reply-comment", "repo", "pr", "comment")
 	// A close of a pull request, by its number as a comment is: not a merge.
-	StepGitHubClosePR     = systems.Step("github", "close-pr", "repo", "pr")
+	StepGitHubClosePR = systems.Step("github", "close-pr", "repo", "pr")
+	// A review of a pull request: its `event` (approve, request-changes, comment) is a field, so
+	// a row can let a task comment and ask before it approves.
+	StepGitHubReviewPR    = systems.Step("github", "review-pr", "repo", "pr", "event")
 	StepFilesWrite        = systems.Step("files", "write", "path")
 	StepCommandsRun       = systems.Step("commands", "run", "command")
 	StepAgentCallSubAgent = systems.Step("agent", "call-sub-agent", "agent")

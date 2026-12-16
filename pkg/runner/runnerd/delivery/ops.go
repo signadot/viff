@@ -93,6 +93,7 @@ var ops = map[string]op{
 	OpGitHubCommentPR:    named(OpGitHubCommentPR, (*Server).githubComment, "repo", "pr").withBody(),
 	OpGitHubReplyComment: named(OpGitHubReplyComment, (*Server).githubComment, "repo", "pr", "comment").withBody(),
 	OpGitHubClosePR:      named(OpGitHubClosePR, (*Server).githubComment, "repo", "pr"),
+	OpGitHubReviewPR:     named(OpGitHubReviewPR, (*Server).githubReview, "repo", "pr", "event").withBody(),
 
 	OpGitIssuePull:       named(OpGitIssuePull, (*Server).gitIssuePull, "repo"),
 	OpGitIssuePush:       named(OpGitIssuePush, (*Server).gitIssuePush, "repo"),

@@ -45,9 +45,12 @@ shapes: `git: {repo: acme/app, fetch: {}, push: {ref: !regexp "^refs/heads/viff/
 `question: {}`, `git-issue: {repo: acme/app}`. Once one verb is written, only the verbs written
 are given: `git-issue: {repo: acme/app, pull: {}}` gives `pull` alone. The network is apart:
 `network: {mode: open}` is its mode, and under `allow` its `tcp-client` shapes name the hosts.
+One verb comes with less than all of it: a verb's document can say what of it a block naming no
+verb implies, and `github`'s `review-pr` comes as `{event: comment}`, so an approval is given only
+by naming `review-pr` ([reviews](github.md#reviews)).
 
 A runner's ceiling is written the same way, and an empty ceiling block allows every verb of its
-system. A `git` block can be written empty too, and then gives every push, forced or deleting,
+system, whole: what a verb implies is a block's, not a ceiling's. A `git` block can be written empty too, and then gives every push, forced or deleting,
 of any branch; a charter that ships writes its git push shapes instead.
 
 The table below is generated from the system documents in `pkg/systems` — the same ones viff
