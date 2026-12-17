@@ -108,9 +108,11 @@ func pushToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string) v
 			"Commit what you want delivered first, every commit ending with the Viff-* trailers " +
 			"your brief names, which $" + TrailersEnv + " also holds; uncommitted changes are never delivered, and a commit without the trailers " +
 			"is refused with what is missing, and a commit authored or committed as anyone other than this " +
-			"checkout's identity is refused the same way. `branch` is where it goes; omit it to push your own branch " +
+			"checkout's identity is refused the same way, except that a commit which rewrites one already on " +
+			"the branch may keep that one's author and author date, as git does. `branch` is where it goes; omit it to push your own branch " +
 			"under its own name. A push fast-forwards unless `force` says it may rewrite the branch; a " +
-			"branch you created is yours to rewrite. The task's autonomy decides each push by its " +
+			"branch you created is yours to rewrite. A rewrite is refused if somebody moved the branch since " +
+			"you last fetched it: fetch, and redo your work on what is there. The task's autonomy decides each push by its " +
 			"repository, branch, and whether it deletes or rewrites: your brief says what it decides. The " +
 			"runner holds the credential; you never see it. A push may be refused, by the autonomy, by a " +
 			"supervisor or by the remote's own rules about its history, and a refusal is an answer, not " +

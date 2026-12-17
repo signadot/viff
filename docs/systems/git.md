@@ -75,7 +75,7 @@ deleting, of any branch. A charter that ships writes its push shapes instead.
 
 | Tool | What it does | Step |
 |---|---|---|
-| `git-push` | pushes the task's committed work to a branch of the remote, or deletes a branch there; fast-forward unless `force`, and a branch this run created is its own to rewrite | `git.push`, with `repo`, `from`, `ref`, `delete`, `force`, and `exists` and `own`, which the runner fills |
+| `git-push` | pushes the task's committed work to a branch of the remote, or deletes a branch there; fast-forward unless `force`, and a branch this run created is its own to rewrite; [a rewrite is refused where the branch moved](#rewriting-a-branch) | `git.push`, with `repo`, `from`, `ref`, `delete`, `force`, and `exists` and `own`, which the runner fills |
 | `git-fetch` | updates the checkout's view of the remote: the `mirror/*` refs and the tags move, and nothing of the task's own is touched | `git.fetch`, with `repo` and `from` |
 
 A push sends what the task **committed**, and nothing it left uncommitted. Each commit carries
@@ -89,6 +89,23 @@ tools with `viff-call-tool`, and the same autonomy rows decide them. The trailer
 are in its environment as `VIFF_TRAILERS`, the lines a commit message's last paragraph holds, so
 it commits with `git commit -m <subject> -m "$VIFF_TRAILERS"`. A trailer naming another task or
 person is refused at the push.
+
+### Rewriting a branch
+
+A push with `force`, or of a branch this run created, replaces the commit the task last had of the branch, and no other. That is the
+commit its last push put there, or the one its checkout got from the runner at the start or at its
+last `git-fetch`. Where the branch is somewhere else by now, somebody pushed to it, and the push is
+refused: the task fetches, looks at what is there, and does its work again on top. A branch the
+checkout never had is refused the same way. The forge compares the commit too as it moves the
+branch, so a push that arrives in between is not lost either, and a push the runner tries again
+later replaces that same commit or is held.
+
+**A rewritten commit keeps its author.** Each commit a task delivers is authored and committed as
+the checkout's identity. The exception is for a rewrite: a fix folded into somebody's commit, or a
+commit rebased on top of it, may keep the author and the author's date of a commit the push
+replaces, as `git commit --amend` and `git rebase` do. Each replaced commit answers for one, and a
+commit that is on the default branch is not replaced. The committer is the checkout's identity still, and the commit ends with the trailers. Commits of the branch beneath
+the first one rewritten are left as they are, and need neither.
 
 **A push to the default branch can close issues.** A commit whose message says `Fixes #12`
 closes #12 when it reaches the repository's default branch, by a push with no pull request, and
