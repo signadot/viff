@@ -192,6 +192,11 @@ type Task struct {
 	// again, rewrite, and propose from. pushed is every branch it pushed, created or not: what
 	// a proposal may be from.
 	created, pushed map[string]bool
+	// landed is the commit each push of the task put at the forge, by repo and ref, until a
+	// fetch of the repository writes the checkout's record of its branches again: with that
+	// record (workspace.Tree.Recorded), the commit the runner last gave the task of a branch,
+	// which a merge names as the head.
+	landed map[string]string
 
 	// stream sends the task's process descriptors on a frame of the answer to request id,
 	// ahead of the final one (Reply.Streams), which an act that streams calls from inside: the
@@ -205,7 +210,7 @@ type Task struct {
 // cannot: the rule is the value it is handed, not a thing it remembers. Its root and its
 // network it keeps, since nothing in turn writes them.
 func (tk Task) apart() Task {
-	tk.Workspace, tk.created, tk.pushed = nil, nil, nil
+	tk.Workspace, tk.created, tk.pushed, tk.landed = nil, nil, nil, nil
 	return tk
 }
 
@@ -225,7 +230,7 @@ func (tk Task) apart() Task {
 // apart: nobody is there to hear of it, and the runner does not act for a task that is gone.
 func (s *Server) Serve(tk Task, conn net.Conn) {
 	defer conn.Close()
-	tk.created, tk.pushed = map[string]bool{}, map[string]bool{}
+	tk.created, tk.pushed, tk.landed = map[string]bool{}, map[string]bool{}, map[string]string{}
 	tk.hints = newReadHints()
 	// The task's sessions with the MCP servers: closed once what was begun is done (after
 	// inflight), so a call in flight is given up first, and nothing is left open.
@@ -453,6 +458,12 @@ func (s *Server) refresh(ctx context.Context, tk Task, req Request) (asked, Repl
 		if len(moved) > 0 {
 			fmt.Fprintf(s.Log, "delivery: %s: fetched %s: %s\n", tk.ID, t.Repo.Name(), strings.Join(moved, ", "))
 		}
+		// The checkout's record is the mirror's now, which has what the task's pushes landed.
+		for key := range tk.landed {
+			if strings.HasPrefix(key, t.Repo.Name()+" ") {
+				delete(tk.landed, key)
+			}
+		}
 		return Reply{OK: true, Updated: moved}
 	})
 }
@@ -514,6 +525,7 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			}
 			delete(tk.created, key)
 			delete(tk.pushed, key)
+			delete(tk.landed, key)
 			return Reply{OK: true, Out: "deleted " + t.Repo.Name() + " " + ref}
 		}
 		ok, refusal, head, err := t.AuthoredWork(tk.Launch)
@@ -532,6 +544,7 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			// Up to date is a push that succeeded: the branch is where this run would put it, so a
 			// pull request from it is this run's to open.
 			tk.pushed[key] = true
+			tk.landed[key] = head.String()
 			return Reply{OK: true, Out: "nothing to push: " + t.Repo.Name() + " " + ref + " is already at " +
 				workspace.ShortSha(head.String())}
 		case refusal != "":
@@ -562,6 +575,7 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			return Reply{Refused: "the remote refused it: " + why}
 		}
 		tk.pushed[key] = true
+		tk.landed[key] = head.String()
 		out := "pushed " + t.Repo.Name() + " -> " + ref
 		// Said, because an agent that edited and did not commit may believe it delivered.
 		if n := len(t.Changed()); n > 0 {

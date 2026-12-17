@@ -90,10 +90,14 @@ var ops = map[string]op{
 	OpGitHubListPRs: named(OpGitHubListPRs, (*Server).githubRead, "repo"),
 	OpGitHubReadPR:  named(OpGitHubReadPR, (*Server).githubRead, "repo", "pr", "part", "after", "before", "comment", "review", "commit").withNumbers("limit", "offset"),
 
-	OpGitHubCommentPR:    named(OpGitHubCommentPR, (*Server).githubComment, "repo", "pr").withBody(),
-	OpGitHubReplyComment: named(OpGitHubReplyComment, (*Server).githubComment, "repo", "pr", "comment").withBody(),
-	OpGitHubClosePR:      named(OpGitHubClosePR, (*Server).githubComment, "repo", "pr"),
-	OpGitHubReviewPR:     named(OpGitHubReviewPR, (*Server).githubReview, "repo", "pr", "event").withBody(),
+	OpGitHubCommentPR:     named(OpGitHubCommentPR, (*Server).githubComment, "repo", "pr").withBody(),
+	OpGitHubReplyComment:  named(OpGitHubReplyComment, (*Server).githubComment, "repo", "pr", "comment").withBody(),
+	OpGitHubClosePR:       named(OpGitHubClosePR, (*Server).githubComment, "repo", "pr"),
+	OpGitHubReviewPR:      named(OpGitHubReviewPR, (*Server).githubReview, "repo", "pr", "event").withBody(),
+	OpGitHubRequestReview: named(OpGitHubRequestReview, (*Server).githubRequestReview, "repo", "pr", "reviewer"),
+	OpGitHubMergePR:       named(OpGitHubMergePR, (*Server).githubMerge, "repo", "pr", "method"),
+	OpMergeState: {unasked: "it says what a read of the pull request would, to a task whose environment gives github.merge-pr",
+		takes: []string{"repo", "pr", "method"}, deadline: workspace.ForgeTimeout, ask: (*Server).mergeState},
 
 	OpGitIssuePull:       named(OpGitIssuePull, (*Server).gitIssuePull, "repo"),
 	OpGitIssuePush:       named(OpGitIssuePush, (*Server).gitIssuePush, "repo"),

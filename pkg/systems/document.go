@@ -75,6 +75,11 @@ type Verb struct {
 	// The rest is given by naming the verb. A ceiling's empty block gives the whole verb. `review-pr`'s is `{event: comment}`, so a block written before
 	// an approval could be made does not come to give one, and an approval is given on purpose.
 	Implied *ir.Node `tony:"field=implied,omitzero"`
+	// Named is whether an environment's block gives this verb only by naming it: a block that
+	// names no verb does not (THE EMPTY BLOCK). `merge-pr`'s is, so the verb is given by no grant
+	// written before it was one, and every task that merges was given it on purpose. A ceiling's
+	// empty block still gives it.
+	Named bool `tony:"field=named,omitzero"`
 }
 
 // implied is the shape the empty block gives the verb with: Implied, or one naming nothing.
@@ -558,6 +563,9 @@ func (d Document) check() error {
 		}
 	}
 	for _, v := range d.Verbs {
+		if v.Named && v.Implied != nil {
+			return fmt.Errorf("%s.%s: named and implied: a verb a block that names no verb does not give has no shape it gives it with", d.Name, v.Name)
+		}
 		if v.Implied == nil {
 			continue
 		}

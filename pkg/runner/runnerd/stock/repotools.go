@@ -26,16 +26,18 @@ import (
 // inline comment's thread (github.comment-pr, github.reply-comment), github-review-pr reviews
 // one (github.review-pr), and github-close-pr closes one unmerged (github.close-pr).
 var (
-	pushTool         = systems.Tool("git", "push")
-	fetchTool        = systems.Tool("git", "fetch")
-	createPRTool     = systems.Tool("github", "create-pr")
-	updatePRTool     = systems.Tool("github", "update-pr")
-	listPRsTool      = systems.Tool("github", "list-prs")
-	readPRTool       = systems.Tool("github", "read-pr")
-	commentPRTool    = systems.Tool("github", "comment-pr")
-	replyCommentTool = systems.Tool("github", "reply-comment")
-	closePRTool      = systems.Tool("github", "close-pr")
-	reviewPRTool     = systems.Tool("github", "review-pr")
+	pushTool          = systems.Tool("git", "push")
+	fetchTool         = systems.Tool("git", "fetch")
+	createPRTool      = systems.Tool("github", "create-pr")
+	updatePRTool      = systems.Tool("github", "update-pr")
+	listPRsTool       = systems.Tool("github", "list-prs")
+	readPRTool        = systems.Tool("github", "read-pr")
+	commentPRTool     = systems.Tool("github", "comment-pr")
+	replyCommentTool  = systems.Tool("github", "reply-comment")
+	closePRTool       = systems.Tool("github", "close-pr")
+	reviewPRTool      = systems.Tool("github", "review-pr")
+	requestReviewTool = systems.Tool("github", "request-review")
+	mergePRTool       = systems.Tool("github", "merge-pr")
 )
 
 // repoTools are what a task with repositories may ask its runner for: push and fetch for every
@@ -55,7 +57,7 @@ func repoTools(cl *delivery.Client, ws *workspace.Workspace, github bool) []viff
 		out = append(out, prTool(cl, ws, all, createPRTool), prTool(cl, ws, all, updatePRTool),
 			listPRsToolFor(cl, ws, all), readPRToolFor(cl, ws, all),
 			commentPRToolFor(cl, ws, all), replyCommentToolFor(cl, ws, all), reviewPRToolFor(cl, ws, all),
-			closePRToolFor(cl, ws, all))
+			requestReviewToolFor(cl, ws, all), mergePRToolFor(cl, ws, all), closePRToolFor(cl, ws, all))
 	}
 	return append(out, fetchToolFor(cl, ws, all))
 }
@@ -462,6 +464,116 @@ func reviewPRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []strin
 			}
 			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubReviewPR, Body: string(body),
 				Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n), "event": e}}))
+		},
+	}
+}
+
+// requestReviewToolFor asks a person to review a pull request, by its number and their login: a
+// step the autonomy decides (github.request-review) on the reviewer, since GitHub notifies them.
+// The runner makes the request with its credential for the repository.
+func requestReviewToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string) viff.Tool {
+	params := repoParams(names, map[string]any{
+		"pr":       map[string]any{"type": "integer"},
+		"reviewer": map[string]any{"type": "string"},
+	})
+	return viff.Tool{
+		Name: requestReviewTool,
+		Description: "Ask a person to review a pull request at a GitHub repository, by its number and their GitHub " +
+			"login (`reviewer`, one a call). GitHub notifies them. A team is not asked through this tool. A closed " +
+			"or merged pull request is refused, and so is a reviewer GitHub will not ask (one who cannot see the " +
+			"repository, or the pull request's author), with its reason. A number that is an issue, or nothing, is " +
+			"refused. Repositories: " + strings.Join(names, ", ") + ".",
+		Params:   params,
+		Required: requiredWith(names, "pr", "reviewer"),
+		Step:     task.StepGitHubRequestReview,
+		Fields: func(in map[string]any) (map[string]string, bool) {
+			t := treeOf(ws, names, in)
+			n, ok := numberIn(in, "pr")
+			login, why := delivery.ReviewerLogin(str(in, "reviewer"))
+			if _, stray := untaken(requestReviewTool, in, params); t == nil || !ok || why != "" || stray {
+				return nil, false
+			}
+			return map[string]string{"repo": t.Repo.Repo.Canonical(), "pr": strconv.Itoa(n), "reviewer": login}, true
+		},
+		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
+			if why, stray := untaken(requestReviewTool, tu.Input, params); stray {
+				return why, true, nil
+			}
+			t := treeOf(ws, names, tu.Input)
+			if t == nil {
+				return noSuchRepo(tu.Input, names), true, nil
+			}
+			n, ok := numberIn(tu.Input, "pr")
+			if !ok {
+				return "refused: a pull request number is required", true, nil
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubRequestReview,
+				Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n), "reviewer": str(tu.Input, "reviewer")}}))
+		},
+	}
+}
+
+// mergePRToolFor merges a pull request by its number: a step the autonomy decides
+// (github.merge-pr) on the pull request's base, the commit and whether it is this task's, which the
+// tool asks the runner for before the decision (delivery.OpMergeState), as a push asks for a
+// branch's. The runner merges the commit it gave the checkout as the head, never one the task
+// names.
+func mergePRToolFor(cl *delivery.Client, ws *workspace.Workspace, names []string) viff.Tool {
+	params := repoParams(names, map[string]any{
+		"pr":     map[string]any{"type": "integer"},
+		"method": map[string]any{"type": "string", "enum": delivery.MergeMethods},
+	})
+	return viff.Tool{
+		Name: mergePRTool,
+		Description: "Merge a pull request at a GitHub repository, by its number, with `method` merge, squash or rebase. " +
+			"The runner merges the commit it gave your checkout as the pull request's head, at your last git-fetch " +
+			"or your push to it, and only where that is its head now: after anybody else pushes to it, fetch it with " +
+			"git-fetch and read what changed first. `merge` keeps the commits as they are, their Viff-* trailers with " +
+			"them. `squash` makes one new commit that may lose the trailers, which tie what merged to the task that " +
+			"made it, so a squash of commits a task made is refused. `rebase` makes new commits, with new ids. " +
+			"Where a person is asked, their yes is for the commit the question showed: push or fetch after it, and the " +
+			"merge is asked about again. A merge into the default branch can close the issues the pull " +
+			"request's body or its commits name (`Fixes #12`), in other repositories too, and Linear may move linked " +
+			"issues to Done. Branch protection, required reviews and checks are GitHub's, and a merge they refuse is " +
+			"refused with GitHub's reason. A head in a fork, a merged or closed pull request, and a number that is an " +
+			"issue, or nothing, are refused. Repositories: " + strings.Join(names, ", ") + ".",
+		Params:   params,
+		Required: requiredWith(names, "pr", "method"),
+		Step:     task.StepGitHubMergePR,
+		Fields: func(in map[string]any) (map[string]string, bool) {
+			t := treeOf(ws, names, in)
+			n, ok := numberIn(in, "pr")
+			method := str(in, "method")
+			if _, stray := untaken(mergePRTool, in, params); t == nil || !ok || stray || cl == nil {
+				return nil, false
+			}
+			fields := map[string]string{"repo": t.Repo.Repo.Canonical(), "pr": strconv.Itoa(n), "method": method}
+			// The base, commit and own are the runner's word; a merge it would refuse is refused before
+			// any gate, and Do says why. Where the runner could not say (GitHub did not answer),
+			// the merge is a step still, without them, as a push is: its gates decide it.
+			rep, err := cl.Ask(delivery.Request{Op: delivery.OpMergeState, Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n), "method": method}})
+			switch {
+			case err == nil && rep.Refused != "":
+				return nil, false
+			case err == nil && rep.OK:
+				fields["base"], fields["commit"], fields["own"] = rep.Base, rep.Commit, strconv.FormatBool(rep.Own)
+			}
+			return fields, true
+		},
+		Do: func(ctx context.Context, tu task.ToolUse) (string, bool, error) {
+			if why, stray := untaken(mergePRTool, tu.Input, params); stray {
+				return why, true, nil
+			}
+			t := treeOf(ws, names, tu.Input)
+			if t == nil {
+				return noSuchRepo(tu.Input, names), true, nil
+			}
+			n, ok := numberIn(tu.Input, "pr")
+			if !ok {
+				return "refused: a pull request number is required", true, nil
+			}
+			return relay(cl.Ask(delivery.Request{Decision: tu.Decision, Op: delivery.OpGitHubMergePR,
+				Fields: map[string]string{"repo": t.Repo.Name(), "pr": strconv.Itoa(n), "method": str(tu.Input, "method")}}))
 		},
 	}
 }

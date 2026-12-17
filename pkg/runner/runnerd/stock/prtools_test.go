@@ -150,7 +150,7 @@ func TestThePullRequestCommentsAreOfferedAsTheirSteps(t *testing.T) {
 	for _, tl := range repoTools(nil, ws, true) {
 		all = append(all, tl.Name)
 	}
-	for _, want := range []string{"github-comment-pr", "github-reply-comment", "github-review-pr"} {
+	for _, want := range []string{"github-comment-pr", "github-reply-comment", "github-review-pr", "github-request-review", "github-merge-pr"} {
 		if !slices.Contains(all, want) {
 			t.Errorf("a GitHub forge offers %v, want %s among them", all, want)
 		}
@@ -171,6 +171,22 @@ func TestThePullRequestCommentsAreOfferedAsTheirSteps(t *testing.T) {
 	}
 	if _, ok := review.Fields(map[string]any{"pr": 71, "event": "lgtm"}); ok {
 		t.Error("a review with no event a review has has fields")
+	}
+	request := requestReviewToolFor(nil, ws, []string{"app"})
+	if request.Step != task.StepGitHubRequestReview {
+		t.Fatalf("github-request-review is the step %q", request.Step)
+	}
+	if f, ok := request.Fields(map[string]any{"pr": "#71", "reviewer": "@Ana"}); !ok || len(f) != 3 || f["pr"] != "71" || f["reviewer"] != "ana" {
+		t.Errorf("request-review fields %v, %v", f, ok)
+	}
+	for _, who := range []string{"acme/devs", "ana, bo", ""} {
+		if _, ok := request.Fields(map[string]any{"pr": 71, "reviewer": who}); ok {
+			t.Errorf("a request of %q has fields", who)
+		}
+	}
+	// A merge's base, commit and own are the runner's: with no runner to ask, it has no fields.
+	if _, ok := mergePRToolFor(nil, ws, []string{"app"}).Fields(map[string]any{"pr": 71, "method": "merge"}); ok {
+		t.Error("a merge with no runner to ask has fields")
 	}
 	reply := replyCommentToolFor(nil, ws, []string{"app"})
 	if reply.Step != task.StepGitHubReplyComment {

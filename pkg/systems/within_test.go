@@ -99,3 +99,49 @@ func TestAnEnvironmentWithinAnotherAsWritten(t *testing.T) {
 		t.Error("another owner before the `$` is within, as written")
 	}
 }
+
+// AN EMPTY BLOCK HOLDS WHAT IT GIVES. An environment a task must lie within is read as what it
+// gives, not as a ceiling: its empty block gives no `merge-pr` and a `review-pr` that comments,
+// so a block naming a merge or an approval is beyond it, and a task given neither hands on
+// neither.
+func TestWithinAnEmptyBlockHoldsOnlyWhatItGives(t *testing.T) {
+	outer, err := readEnv(t, `systems: {github: [{repo: acme/app}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outer.Gives("github.merge-pr") {
+		t.Fatal("an empty block gives merge-pr")
+	}
+	for _, c := range []struct{ inner, beyond string }{
+		{`systems: {github: [{repo: acme/app}]}`, ""},
+		{`systems: {github: [{repo: acme/app, create-pr: {}}]}`, ""},
+		{`systems: {github: [{repo: acme/app, review-pr: {event: comment}}]}`, ""},
+		{`systems: {github: [{repo: acme/app, merge-pr: {}}]}`, "merge-pr"},
+		{`systems: {github: [{repo: acme/app, review-pr: {}}]}`, "review-pr"},
+		{`systems: {github: [{repo: acme/app, review-pr: {event: approve}}]}`, "review-pr"},
+	} {
+		inner, err := readEnv(t, c.inner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = inner.Within(outer)
+		switch {
+		case c.beyond == "" && err != nil:
+			t.Errorf("%s is beyond an empty block: %v", c.inner, err)
+		case c.beyond != "" && (err == nil || !strings.Contains(err.Error(), c.beyond)):
+			t.Errorf("%s within an empty block: %v, want a refusal naming %s", c.inner, err, c.beyond)
+		}
+	}
+	// One that names the merge holds it.
+	named, err := readEnv(t, `systems: {github: [{repo: acme/app, create-pr: {}, merge-pr: {base: !not main}}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := readEnv(t, `systems: {github: [{repo: acme/app, merge-pr: {base: feature}}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inner.Within(named); err != nil {
+		t.Errorf("a merge into feature is beyond a block naming merges into anything but main: %v", err)
+	}
+}

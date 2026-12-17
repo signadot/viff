@@ -32,6 +32,7 @@ define:
   fields: .[array(viff-system-field)]
   implied: .[tony-base:ir]
   name: .[string]
+  named: .[bool]
 signature:
   name: viff-system-verb
 ---

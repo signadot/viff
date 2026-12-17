@@ -1,5 +1,5 @@
 name: github
-description: "GitHub as the forge of a repository the task checked out: pull requests, which are the forge's and not git's, opened, updated, read, commented on, reviewed and closed. The runner acts with its credential for the repository."
+description: "GitHub as the forge of a repository the task checked out: pull requests, which are the forge's and not git's, opened, updated, read, commented on, reviewed, merged and closed. The runner acts with its credential for the repository."
 attributes:
 - {name: repo, form: repo, unique: true, required: true, description: "the repository, as `host/owner/name` in lower case (`github.com/acme/app`), whichever way the spawn named it"}
 verbs:
@@ -32,6 +32,20 @@ verbs:
   - {name: pr, form: text, description: "the pull request's number"}
   - {name: event, form: lower, description: "approve, request-changes or comment. A shape naming `event: comment` lets a task comment and not approve; `review-pr: {}` gives approvals too."}
   implied: {event: comment}
+- name: request-review
+  description: "Ask a person to review a pull request, by its number and their GitHub login. GitHub notifies them, so it is one reviewer a call, and a row matches a login. A closed or merged pull request is refused, and so is a reviewer GitHub will not ask (one who cannot see the repository, or the pull request's author). Teams are not asked through this verb."
+  fields:
+  - {name: pr, form: text, description: "the pull request's number"}
+  - {name: reviewer, form: lower, description: "the reviewer's GitHub login, in lower case (`octocat`)"}
+- name: merge-pr
+  description: "Merge a pull request, by its number. The runner merges the commit it gave the task's checkout at the head (at the task's last git-fetch, or its push), never one the task names, and GitHub refuses the merge where the head has moved since. A head in a fork, or one the runner gave the checkout no commit of, is refused. `merge` keeps the commits as they are, their Viff-* trailers with them. `squash` makes one new commit, whose message the repository's settings and the number of commits decide, so it may lose them, and what merged would no longer be tied to the task that made it: a squash of commits that carry a `Viff-Task` trailer is refused. `rebase` makes new commits, with new ids and an updated committer. Branch protection and required checks are GitHub's to enforce. A merge into the default branch can close the issues the pull request's body or commits name (`Fixes #12`), in another repository too, and Linear may move linked issues to Done: no `close` step decides that. A block that names no verb does not give merges: a merge is given by naming `merge-pr`."
+  fields:
+  - {name: pr, form: text, description: "the pull request's number"}
+  - {name: base, form: branch, description: "the branch the pull request is into, as GitHub has it. The runner fills it from the pull request; a task cannot say it."}
+  - {name: commit, form: lower, description: "the commit that is merged, its full id: the one the runner gave the checkout as the pull request's head. The runner fills it, so a question about a merge names the commit and its answer is for that commit alone; a task cannot say it."}
+  - {name: method, form: lower, description: "merge, squash or rebase"}
+  - {name: own, form: bool, description: "true when the head's tip is a commit this task made. The runner fills it; a task cannot say it."}
+  named: true
 - name: reply-comment
   description: "Reply in the thread of an inline review comment on a pull request, by the comment's id. A reply to a reply goes to its thread. A conversation comment has no thread and is refused, as is a comment on another pull request."
   fields:

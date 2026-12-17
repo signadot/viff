@@ -388,9 +388,11 @@ func (e Environment) Reaches(system string, verbs []string, params map[string]*i
 // THE EMPTY BLOCK. A block that names no verb gives every verb of its system, any call:
 // `files: {}`, `git-issue: {repo: acme/app}`, except where a verb's document says what of it is
 // implied (Verb.Implied): `review-pr` comes as `{event: comment}`, and an approval is given by
-// naming it. Once one verb is written, only the verbs written are given. A ceiling's empty block
-// is every verb whole: it bounds what a block may give, and the implied shape is the block's. The network is apart: its reach is its mode, and a block of a mode alone gives no
-// connection beyond it (its `tcp-client` shapes are what allow names).
+// naming it; and a verb the document says is named (Verb.Named), `merge-pr`, does not come with
+// the empty block at all. Once one verb is written, only the verbs written are given. A ceiling's
+// empty block is every verb whole: it bounds what a block may give, and what an empty block
+// implies is the block's. The network is apart: its reach is its mode, and a block of a mode
+// alone gives no connection beyond it (its `tcp-client` shapes are what allow names).
 
 // Given is the verbs a block gives of system, with their shapes: those it names, or, naming
 // none, every verb of the system's document with its implied shape, one that names nothing for
@@ -410,8 +412,12 @@ func given(system string, verbs map[string][]Shape, implied bool) map[string][]S
 	d, _ := Get(system)
 	out := make(map[string][]Shape, len(d.Verbs))
 	for _, v := range d.Verbs {
-		out[v.Name] = []Shape{{}}
-		if implied {
+		switch {
+		case !implied:
+			out[v.Name] = []Shape{{}}
+		case v.Named:
+			// Given by naming it, and by nothing else.
+		default:
 			out[v.Name] = []Shape{v.implied()}
 		}
 	}

@@ -361,6 +361,11 @@ func (s *Verb) ToTonyIR(opts ...gomap.MapOption) (*ir.Node, error) {
 		irMap["implied"] = s.Implied
 	}
 
+	// Field: Named
+	if s.Named {
+		irMap["named"] = ir.FromBool(bool(s.Named))
+	}
+
 	return ir.FromMap(irMap), nil
 }
 
@@ -427,6 +432,12 @@ func (s *Verb) FromTonyIR(node *ir.Node, opts ...gomap.UnmapOption) error {
 			} else {
 				s.Implied = fieldNodeUnwrapped
 			}
+		case "named":
+			// Field: Named
+			if fieldNodeUnwrapped.Type != ir.BoolType {
+				return fmt.Errorf("field %q: expected bool, got %v", "named", fieldNodeUnwrapped.Type)
+			}
+			s.Named = bool(fieldNodeUnwrapped.Bool)
 		default:
 			if gomap.IsStrict(opts...) {
 				return fmt.Errorf("unknown field %q for Verb", fieldName.String)
