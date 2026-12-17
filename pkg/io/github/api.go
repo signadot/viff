@@ -940,20 +940,33 @@ func (a *api) graphql(ctx context.Context, query string, vars map[string]any, ou
 		Errors []struct {
 			Message string `json:"message"`
 			Type    string `json:"type"`
+			Path    []any  `json:"path"`
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return fmt.Errorf("github: graphql: %w", err)
 	}
 	if len(envelope.Errors) > 0 {
-		msgs := make([]string, 0, len(envelope.Errors))
+		failed := &graphqlError{data: envelope.Data}
 		for _, e := range envelope.Errors {
-			msgs = append(msgs, e.Message)
+			failed.msgs = append(failed.msgs, e.Message)
+			failed.paths = append(failed.paths, e.Path)
 		}
-		return fmt.Errorf("github: graphql: %s", strings.Join(msgs, "; "))
+		return failed
 	}
 	return json.Unmarshal(envelope.Data, out)
 }
+
+// graphqlError is a query GitHub answered with errors. It may have answered the rest of the query:
+// data is that, and paths are where each error is, nil for one that is about the whole of it. It
+// is an error all the same, so a caller that can use a part has to ask for it.
+type graphqlError struct {
+	msgs  []string
+	paths [][]any
+	data  json.RawMessage
+}
+
+func (e *graphqlError) Error() string { return "github: graphql: " + strings.Join(e.msgs, "; ") }
 
 // graphqlURL derives the GraphQL endpoint from the REST base, which is where the two differ on
 // GitHub Enterprise Server: `/api/v3` for REST and `/api/graphql` beside it, against a single

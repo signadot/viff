@@ -84,7 +84,8 @@ type Config struct {
 	// GraphQL, and a POST carries no ETag. Measured, that is the whole of a warm pass: two
 	// chargeable requests out of nine issued, both of them discussions. So a deployment that
 	// does not care about them reflects an effectively unbounded number of repositories on one
-	// token, and one that does is capped near forty. Nothing else moves that number.
+	// token, and one that does is capped near forty. Reviews are GraphQL too, and cost
+	// nothing where no pull request moved (reviews.go).
 	//
 	// Skipping drops the discussion covers with the entities, exactly as an unavailable read
 	// does: a source that says nothing about discussions must not be read as saying there are
@@ -119,6 +120,7 @@ type GitHub struct {
 	alerts    bool
 	trees     []Tree
 	treeCache treeCache
+	reviews   reviewCache
 	log       func(string, ...any)
 }
 
@@ -370,7 +372,12 @@ func (g *GitHub) targetItem(ref entity.Ref) (targetedItem, bool) {
 // pull request written without `checks` would lose it until the next repository pass, and a rule
 // waiting on CI would see it go and come back.
 func (g *GitHub) reflectItem(ctx context.Context, t targetedItem) (viffio.Reflection, error) {
-	return g.reflectItemWith(ctx, t, nil)
+	rn, err := g.reflectItemWith(ctx, t, nil)
+	if err == nil && t.kind == "pr" {
+		// With its reviews, which a `pull_request_review` delivery is about.
+		g.withReviews(ctx, t.repo, &rn, t.number)
+	}
+	return rn, err
 }
 
 // reflectItemWith is reflectItem given the check state per head sha, where its caller has
@@ -645,6 +652,9 @@ func (g *GitHub) reflectRepo(ctx context.Context, repo string) (viffio.Reflectio
 			carried[n] = len(item.Entities) > 0
 		}
 	}
+	// Reviews after every pull request the pass carries: one read by number for
+	// its comments has its reviews too, so a review stands exactly as long as its pull request.
+	g.withReviews(ctx, repo, &rn, 0)
 	for _, c := range conversation {
 		if carried[c.number()] {
 			rn.Add(g.CommentRef(repo, c.number(), c.ID), commentPayload(repo, c, "conversation"))
@@ -878,8 +888,7 @@ func issuePayload(repo string, i issue) entity.Obj {
 // `requestedReviewers` and `requestedTeams` are whom a review is WAITING ON, and only that:
 // GitHub drops a reviewer from the list when they submit a review and adds them back when one is
 // requested again, so "my login is in it" is "this waits on me". A reviewer who has reviewed is
-// not here; their reviews are the task verb's to read (github.read-pr), not the reflection's,
-// since they cost a call per pull request per pass.
+// not here; what they said is a record of its own, `review.<n>.<id>` (reviews.go).
 func pullPayload(repo string, p pull) entity.Obj {
 	out := entity.Obj{
 		"repo": repo, "number": p.Number, "title": p.Title, "state": p.State,
