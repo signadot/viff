@@ -24,6 +24,9 @@ type rewriting struct {
 	cl     *Client
 	// base is main; first and second are ana's two commits on `feature`.
 	base, first, second plumbing.Hash
+	theirs              int // how many commits theyPush has made
+	// when is the date the next commit of rewrite is committed at; zero is now.
+	when time.Time
 }
 
 var (
@@ -55,7 +58,19 @@ func (r *rewriting) theyPush(from string, who workspace.Author, msg string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	h := commitAs(r.t, work, msg, who)
+	commitAs(r.t, work, msg, who)
+	// Each at an hour of its own, long past: whose a commit is, is told by when they wrote it.
+	r.theirs++
+	wt, err := wr.Worktree()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	h, err := wt.Commit(msg, &git.CommitOptions{Amend: true,
+		Author:    &object.Signature{Name: who.Name, Email: who.Email, When: time.Unix(1700000000, 0).Add(time.Duration(r.theirs) * time.Hour)},
+		Committer: &object.Signature{Name: who.Name, Email: who.Email, When: time.Now()}})
+	if err != nil {
+		r.t.Fatal(err)
+	}
 	if err := wr.Storer.SetReference(plumbing.NewHashReference("refs/heads/out", h)); err != nil {
 		r.t.Fatal(err)
 	}
@@ -110,13 +125,43 @@ func (r *rewriting) rewrite(author workspace.Author, msg string) {
 	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
 		r.t.Fatal(err)
 	}
-	me := workspace.RunnerAuthor
+	me, at := workspace.RunnerAuthor, time.Now()
+	wrote := at
+	if was := r.written(author, msg); !was.IsZero() {
+		wrote = was
+	}
+	if !r.when.IsZero() {
+		at = r.when
+	}
 	if _, err := wt.Commit(msg, &git.CommitOptions{
-		Author:    &object.Signature{Name: author.Name, Email: author.Email, When: time.Now()},
-		Committer: &object.Signature{Name: me.Name, Email: me.Email, When: time.Now()},
+		Author:    &object.Signature{Name: author.Name, Email: author.Email, When: wrote},
+		Committer: &object.Signature{Name: me.Name, Email: me.Email, When: at},
 	}); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+// written is when author wrote the commit of `feature` or main whose subject msg begins with, which
+// a rebase keeps, and zero where there is none.
+func (r *rewriting) written(author workspace.Author, msg string) (when time.Time) {
+	r.t.Helper()
+	repo, err := git.PlainOpen(r.origin)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, from := range []plumbing.Hash{r.tip("refs/heads/main"), r.tip("refs/heads/feature")} {
+		log, err := repo.Log(&git.LogOptions{From: from})
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		_ = log.ForEach(func(c *object.Commit) error {
+			if subject, _, _ := strings.Cut(c.Message, "\n"); c.Author.Email == author.Email && strings.HasPrefix(msg, strings.Split(subject, ",")[0]) {
+				when = c.Author.When
+			}
+			return nil
+		})
+	}
+	return when
 }
 
 func (r *rewriting) push(force string) Reply {
@@ -152,7 +197,7 @@ func TestARewriteKeepsWhoWroteTheCommit(t *testing.T) {
 
 	// And again, over what the task itself put there.
 	r.reset(r.base)
-	r.rewrite(ana, "both in one"+theTrailers)
+	r.rewrite(ana, "first and second"+theTrailers)
 	if rep := r.push("true"); !rep.OK {
 		t.Fatalf("a second rewrite, over the task's own: %+v", rep)
 	}
@@ -179,7 +224,8 @@ func TestARewriteMayNotNameAnybodyElse(t *testing.T) {
 	}{
 		"somebody with no commit there":                 {func(r *rewriting) plumbing.Hash { return r.base }, bo, "x" + theTrailers, "author Bo <bo@example.com>"},
 		"no trailers":                                   {func(r *rewriting) plumbing.Hash { return r.base }, ana, "x", "Viff-Task: t1"},
-		"on top of her commits, which replaces nothing": {func(r *rewriting) plumbing.Hash { return r.second }, ana, "x" + theTrailers, "author Ana <ana@example.com>"},
+		"on top of her commits, which replaces nothing": {func(r *rewriting) plumbing.Hash { return r.second }, ana, "second" + theTrailers, "author Ana <ana@example.com>"},
+		"hers, at a time she wrote none of them":        {func(r *rewriting) plumbing.Hash { return r.base }, ana, "another" + theTrailers, "author Ana <ana@example.com>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := openRewriting(t)
@@ -231,5 +277,95 @@ func TestARewriteOfABranchNeverFetchedIsRefused(t *testing.T) {
 	rep, err := r.cl.Ask(Request{Op: "push", Fields: map[string]string{"repo": "svc", "branch": "later", "force": "true"}})
 	if err != nil || !strings.Contains(rep.Refused, "has never had") {
 		t.Fatalf("%+v %v", rep, err)
+	}
+}
+
+// One replaced commit answers for one commit: a second of the same authorship is the task's own.
+func TestAReplacedCommitAnswersForOne(t *testing.T) {
+	r := openRewriting(t)
+	r.reset(r.base)
+	r.rewrite(ana, "first, fixed"+theTrailers)
+	r.rewrite(ana, "first, and something she never wrote"+theTrailers)
+	if rep := r.push("true"); !strings.Contains(rep.Refused, "author Ana") {
+		t.Errorf("%+v", rep)
+	}
+}
+
+// Who wrote a commit may stay; who committed it is the task, whoever wrote it.
+func TestARewriteIsCommittedByTheTask(t *testing.T) {
+	r := openRewriting(t)
+	r.reset(r.first)
+	commitAs(t, r.dir, "second, fixed"+theTrailers, ana)
+	if rep := r.push("true"); !strings.Contains(rep.Refused, "committer Ana <ana@example.com>") {
+		t.Errorf("%+v", rep)
+	}
+}
+
+// WHAT IS ON MAIN IS NOT REPLACED, however the branch is moved about beneath it and whatever the
+// commits say of when they were made: nobody who wrote only main may be named.
+func TestAnAuthorOfMainIsNotReplaced(t *testing.T) {
+	for name, odd := range map[string]bool{"put on an older commit of main": false, "with dates out of order": true} {
+		t.Run(name, func(t *testing.T) {
+			forge := t.TempDir()
+			r := &rewriting{t: t, origin: initRepo(t, forge, "acme/svc")}
+			seed := r.tip("refs/heads/main")
+			toMain := func(who workspace.Author, msg string) {
+				work := t.TempDir()
+				wr, err := git.PlainClone(work, false, &git.CloneOptions{URL: r.origin, ReferenceName: "refs/heads/main"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				commitAs(t, work, msg, who)
+				if err := wr.Push(&git.PushOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			toMain(bo, "bo's")
+			toMain(ana, "ana's")
+			r.theyPush("refs/heads/main", ana, "feature")
+			base := r.tip("refs/heads/main")
+			ws, _, cl := openTaskUnder(t, forge, runner.Repo{From: "main"}, pushing)
+			r.dir, r.cl = filepath.Join(ws.Root, "svc"), cl
+			mine := func() Reply {
+				rep, err := cl.Ask(Request{Op: "push", Fields: map[string]string{"repo": "svc", "branch": "mine"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rep
+			}
+			if odd {
+				r.when = time.Unix(1000000, 0)
+			}
+			r.rewrite(workspace.RunnerAuthor, "mine"+theTrailers)
+			if rep := mine(); !rep.OK {
+				t.Fatalf("the task's own branch: %+v", rep)
+			}
+			if odd {
+				r.when = r.when.Add(-time.Hour)
+				r.reset(base)
+			} else {
+				r.reset(seed)
+			}
+			r.rewrite(bo, "bo's"+theTrailers)
+			if rep := mine(); rep.OK {
+				t.Errorf("a commit in the name of somebody whose work is on main landed: %+v", rep)
+			}
+		})
+	}
+}
+
+// The commit the last push put at the branch is the one the next replaces, also where it is not a
+// commit of the task's: here it took its own work off again.
+func TestARewriteIsOfWhatTheLastPushPutThere(t *testing.T) {
+	r := openRewriting(t)
+	r.reset(r.first)
+	if rep := r.push("true"); !rep.OK {
+		t.Fatalf("the branch moved back: %+v", rep)
+	}
+	r.rewrite(ana, "second, fixed"+theTrailers)
+	r.reset(r.base)
+	r.rewrite(ana, "first, fixed"+theTrailers)
+	if rep := r.push("true"); !rep.OK {
+		t.Fatalf("a rewrite of what the task's own push left: %+v", rep)
 	}
 }

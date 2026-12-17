@@ -535,7 +535,7 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			delete(tk.landed, key)
 			return Reply{OK: true, Out: "deleted " + t.Repo.Name() + " " + ref}
 		}
-		ok, refusal, head, err := t.AuthoredWork(tk.Launch, lease)
+		ok, refusal, head, err := t.AuthoredWork(tk.Launch, ref, lease)
 		// NOTHING OF ITS OWN IS NOT NOTHING TO PUSH. A task that moved its branch onto commits already
 		// upstream (a fast-forward onto another branch's work, a rebase that was a no-op) wrote
 		// nothing for the trailers to vouch for, but the target is still to be moved there, as git
@@ -574,14 +574,14 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			tk.created[key] = true
 		}
 		fmt.Fprintf(s.Log, "delivery: %s: staged in the mirror at %s, pushing to %s\n", tk.ID, staged, ref)
-		why, err := s.Mirrors.Deliver(ctx, t.Repo.Remote, staged, ref, lease, auth)
+		why, err := s.Mirrors.Deliver(ctx, t.Repo.Remote, staged, ref, lease, head, auth)
 		switch {
 		case err != nil:
 			// Not landed, and not a decision: the ref stays pending, and the sweep tries again. The
 			// task hears that, rather than a success it would plan on.
 			return Reply{Error: fmt.Sprintf("push to %s did not land (%v); the runner holds the work and retries", ref, err)}
 		case why != "":
-			return Reply{Refused: "the remote refused it: " + why}
+			return Reply{Refused: "the push was refused: " + why}
 		}
 		tk.pushed[key] = true
 		tk.landed[key] = head.String()

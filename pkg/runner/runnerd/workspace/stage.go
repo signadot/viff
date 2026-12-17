@@ -343,7 +343,9 @@ func (m *Mirrors) Reflect(ctx context.Context, remote string, auth transport.Aut
 // leaves the ref where it is, for the sweep.
 //
 // lease is the commit the push may replace at the target, and zero for one that may not rewrite.
-func (m *Mirrors) Deliver(ctx context.Context, remote, ref, target string, lease plumbing.Hash, auth transport.AuthMethod) (refusal string, err error) {
+// work is the commit staged at ref: a sweep may have settled the ref since it was staged, and then
+// whether the work landed is what the remote says.
+func (m *Mirrors) Deliver(ctx context.Context, remote, ref, target string, lease, work plumbing.Hash, auth transport.AuthMethod) (refusal string, err error) {
 	dir := m.Dir(remote)
 	lock := m.lockFor(dir)
 	lock.Lock()
@@ -352,6 +354,17 @@ func (m *Mirrors) Deliver(ctx context.Context, remote, ref, target string, lease
 	mirror, err := git.PlainOpen(dir)
 	if err != nil {
 		return "", fmt.Errorf("mirror of %s: %w", remote, err)
+	}
+	if _, err := mirror.Reference(plumbing.ReferenceName(ref), false); errors.Is(err, plumbing.ErrReferenceNotFound) {
+		tip, _, err := m.RemoteRef(ctx, remote, target, auth)
+		if err != nil {
+			return "", err
+		}
+		if tip == work {
+			return "", nil
+		}
+		return fmt.Sprintf("%s is at %s and not at this work, which was tried while it waited its turn. Fetch "+
+			"(git-fetch) and look at what is there before pushing again", target, ShortSha(tip.String())), nil
 	}
 	return m.deliver(ctx, mirror, remote, ref, target, lease, auth)
 }
@@ -377,7 +390,7 @@ func (m *Mirrors) deliver(ctx context.Context, mirror *git.Repository, remote, r
 	err := rem.PushContext(ctx, &git.PushOptions{
 		RemoteName: deliveryRemote, RefSpecs: []config.RefSpec{spec}, Force: !lease.IsZero(), Auth: auth, RequireRemoteRefs: leases,
 	})
-	if err != nil && !lease.IsZero() && strings.Contains(err.Error(), "required to be") {
+	if err != nil && !lease.IsZero() && strings.Contains(err.Error(), "remote ref "+target+" required to be") {
 		// The lease does not hold. Where the target is already at this work, an earlier try landed
 		// and only its answer was lost.
 		work, rerr := mirror.Reference(plumbing.ReferenceName(ref), true)

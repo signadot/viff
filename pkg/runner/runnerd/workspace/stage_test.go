@@ -1,7 +1,11 @@
 package workspace
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -318,7 +322,7 @@ func TestWhatIsStagedIsTheCommitThatWasChecked(t *testing.T) {
 		}
 	}
 	commit("checked.txt", "checked\n\nViff-Task: p1\n")
-	ok, why, checked, err := tree.AuthoredWork(l, plumbing.ZeroHash)
+	ok, why, checked, err := tree.AuthoredWork(l, "", plumbing.ZeroHash)
 	if err != nil || !ok || why != "" {
 		t.Fatalf("the check: ok=%v why=%q err=%v", ok, why, err)
 	}
@@ -453,5 +457,91 @@ func TestAForcedRetryWithNoLeaseIsHeld(t *testing.T) {
 	}
 	if left, err := m.Staged(origin); err != nil || len(left) != 1 || !strings.HasPrefix(left[0].Ref, "refs/held/") {
 		t.Errorf("left in the mirror: %+v (%v), want it held", left, err)
+	}
+}
+
+// A sweep may settle the work between its staging and its push. What the task hears is what the
+// remote says: landed where it is there, and refused where it is not.
+func TestAPushTheSweepGotToFirst(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		origin := initRepo(t)
+		had := pointAt(t, origin, "refs/heads/feature", "refs/heads/main")
+		m := NewMirrors(t.TempDir(), TokenAuth(""))
+		ws, err := m.Open(context.Background(), "f1", []Repo{{Repo: runner.Repo{Repo: "acme/svc", From: "main"}, Remote: origin}}, t.TempDir(), Author{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ws.Root, "svc", "work.txt"), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ws.Trees[0].CommitWork(&runner.Launch{ID: "f1"}, "work"); err != nil {
+			t.Fatal(err)
+		}
+		work := tipOf(t, ws.Trees[0])
+		d := ws.Stage(context.Background(), "f1", ws.Trees[0], "refs/heads/feature", had, work)
+		if d.Err != nil {
+			t.Fatal(d.Err)
+		}
+		if moved {
+			advanceOrigin(t, origin, "theirs")
+			pointAt(t, origin, "refs/heads/feature", "refs/heads/main")
+		}
+		_, _ = m.Reflect(context.Background(), origin, nil)
+		why, err := m.Deliver(context.Background(), origin, d.Staged[0], "refs/heads/feature", had, work, nil)
+		if err != nil || (why != "") != moved {
+			t.Errorf("moved %v: refused %q, %v", moved, why, err)
+		}
+	}
+}
+
+// Who is being replaced is read from the checkout, whose objects are the task's to write: one whose
+// content is not what its id says is not believed.
+func TestAForgedCommitIsNotReplaced(t *testing.T) {
+	origin := initRepo(t)
+	m := NewMirrors(t.TempDir(), TokenAuth(""))
+	ws, err := m.Open(context.Background(), "f1", []Repo{{Repo: runner.Repo{Repo: "acme/svc", From: "main"}, Remote: origin}}, t.TempDir(), Author{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := ws.Trees[0]
+	if err := os.WriteFile(filepath.Join(tree.Dir, "work.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tree.CommitWork(&runner.Launch{ID: "f1"}, "work"); err != nil {
+		t.Fatal(err)
+	}
+	old, base := tipOf(t, tree), plumbing.NewHash(tree.Head)
+	repo, err := git.PlainOpen(tree.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, wrote, err := replacing(repo, base, old, []plumbing.Hash{base}); err != nil || len(wrote) != 1 {
+		t.Fatalf("replaced = %v (%v), want the one commit", wrote, err)
+	}
+	c, err := repo.CommitObject(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Author.Name = "Somebody"
+	o := &plumbing.MemoryObject{}
+	if err := c.Encode(o); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := o.Reader()
+	content, _ := io.ReadAll(r)
+	var z bytes.Buffer
+	w := zlib.NewWriter(&z)
+	fmt.Fprintf(w, "commit %d\x00%s", len(content), content)
+	_ = w.Close()
+	at := filepath.Join(tree.Dir, ".git", "objects", old.String()[:2], old.String()[2:])
+	_ = os.Remove(at)
+	if err := os.WriteFile(at, z.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if repo, err = git.PlainOpen(tree.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, wrote, err := replacing(repo, base, old, nil); err == nil {
+		t.Errorf("a forged commit was believed: %v", wrote)
 	}
 }

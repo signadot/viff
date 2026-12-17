@@ -373,7 +373,7 @@ func deliver(t *testing.T, ws *Workspace, l *runner.Launch, result, branch strin
 	}
 	// The runner pushes the staged ref from its mirror, which is the same act the sweep performs
 	// for anything that did not land.
-	why, err := ws.mirrors.Deliver(context.Background(), tree.Repo.Remote, d.Staged[0], target, lease, nil)
+	why, err := ws.mirrors.Deliver(context.Background(), tree.Repo.Remote, d.Staged[0], target, lease, tipOf(t, tree), nil)
 	if err != nil {
 		return d, err
 	}
@@ -890,7 +890,7 @@ func TestAnAgentsDeliveryIsItsCommitsWithTrailers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tree.Dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ok, why, _, err := tree.AuthoredWork(l, plumbing.ZeroHash)
+	ok, why, _, err := tree.AuthoredWork(l, "", plumbing.ZeroHash)
 	if err != nil || ok || why != "" {
 		t.Fatalf("uncommitted edits: ok=%v why=%q err=%v, want nothing to deliver", ok, why, err)
 	}
@@ -911,7 +911,7 @@ func TestAnAgentsDeliveryIsItsCommitsWithTrailers(t *testing.T) {
 	}
 	// Committed without the trailers: refused, naming what is missing.
 	commit("add a")
-	ok, why, _, err = tree.AuthoredWork(l, plumbing.ZeroHash)
+	ok, why, _, err = tree.AuthoredWork(l, "", plumbing.ZeroHash)
 	if err != nil || !ok || !strings.Contains(why, "Viff-Task: p1") || !strings.Contains(why, "Viff-Principal: user:ana") {
 		t.Fatalf("a commit without trailers: ok=%v why=%q err=%v", ok, why, err)
 	}
@@ -923,7 +923,7 @@ func TestAnAgentsDeliveryIsItsCommitsWithTrailers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tree.Dir, "scratch.txt"), []byte("notes\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ok, why, _, err = tree.AuthoredWork(l, plumbing.ZeroHash)
+	ok, why, _, err = tree.AuthoredWork(l, "", plumbing.ZeroHash)
 	// The first commit still lacks them, so the branch as a whole is still refused: every commit
 	// delivered carries the trailers, not only the tip.
 	if err != nil || !ok || !strings.Contains(why, "These commits do not") {
@@ -1014,7 +1014,7 @@ func TestADeliveryIsHeldToTheCheckoutsIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ok, why, _, err := tree.AuthoredWork(l, plumbing.ZeroHash)
+			ok, why, _, err := tree.AuthoredWork(l, "", plumbing.ZeroHash)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1102,7 +1102,7 @@ func TestTheIdentityHeldIsTheLaunchsNotTheCheckoutConfig(t *testing.T) {
 		}
 		gitIn(t, tree, nil, "add", "-A")
 		gitIn(t, tree, env, append([]string{"commit", "-q"}, msg...)...)
-		ok, why, _, err := tree.AuthoredWork(l, plumbing.ZeroHash)
+		ok, why, _, err := tree.AuthoredWork(l, "", plumbing.ZeroHash)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1267,7 +1267,7 @@ func TestADeliveryAfterARebaseIsTheTasksCommitsAlone(t *testing.T) {
 	if err := wt.Reset(&git.ResetOptions{Commit: upstream.Hash(), Mode: git.HardReset}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, why, _, err := tree.AuthoredWork(l, plumbing.ZeroHash); err != nil || ok || why != "" {
+	if ok, why, _, err := tree.AuthoredWork(l, "", plumbing.ZeroHash); err != nil || ok || why != "" {
 		t.Fatalf("on upstream with nothing of its own: ok=%v why=%q err=%v, want nothing to deliver", ok, why, err)
 	}
 
@@ -1284,7 +1284,7 @@ func TestADeliveryAfterARebaseIsTheTasksCommitsAlone(t *testing.T) {
 	if _, err := wt.Commit("work\n\nViff-Task: p1\n", &git.CommitOptions{Author: sig, Committer: sig}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, why, _, err := tree.AuthoredWork(l, plumbing.ZeroHash); err != nil || !ok || why != "" {
+	if ok, why, _, err := tree.AuthoredWork(l, "", plumbing.ZeroHash); err != nil || !ok || why != "" {
 		t.Fatalf("its work on upstream: ok=%v why=%q err=%v, want it deliverable", ok, why, err)
 	}
 }
@@ -1345,7 +1345,7 @@ func TestADeliveryAfterAMergeOfUpstreamReadsTheTasksSide(t *testing.T) {
 		}
 		commit("merge.txt", "merge mirror/main\n\nViff-Task: p1\n", mine, upstream.Hash())
 
-		ok, why, _, err := tree.AuthoredWork(l, plumbing.ZeroHash)
+		ok, why, _, err := tree.AuthoredWork(l, "", plumbing.ZeroHash)
 		switch {
 		case err != nil || !ok:
 			t.Fatalf("signed=%v: ok=%v err=%v", signed, ok, err)
@@ -1410,7 +1410,7 @@ func TestARefTheTaskWritesDoesntMakeItsCommitUpstream(t *testing.T) {
 			}
 		}
 		commit("d.txt", "signed\n\nViff-Task: p1\n")
-		ok, why, _, err := tree.AuthoredWork(l, plumbing.ZeroHash)
+		ok, why, _, err := tree.AuthoredWork(l, "", plumbing.ZeroHash)
 		if err != nil || !ok || !strings.Contains(why, ShortSha(c.String())) {
 			t.Fatalf("cheat=%v: ok=%v why=%q err=%v, want the unsigned commit refused by name", cheat, ok, why, err)
 		}

@@ -92,7 +92,7 @@ person is refused at the push.
 
 ### Rewriting a branch
 
-A push with `force` replaces the commit the task last had of the branch, and no other. That is the
+A push with `force`, or of a branch this run created, replaces the commit the task last had of the branch, and no other. That is the
 commit its last push put there, or the one its checkout got from the runner at the start or at its
 last `git-fetch`. Where the branch is somewhere else by now, somebody pushed to it, and the push is
 refused: the task fetches, looks at what is there, and does its work again on top. A branch the
@@ -102,8 +102,9 @@ later replaces that same commit or is held.
 
 **A rewritten commit keeps its author.** Each commit a task delivers is authored and committed as
 the checkout's identity. The exception is for a rewrite: a fix folded into somebody's commit, or a
-commit rebased on top of it, may keep the author of a commit the push replaces. The committer is
-the checkout's identity still, and the commit ends with the trailers. Commits of the branch beneath
+commit rebased on top of it, may keep the author and the author's date of a commit the push
+replaces, as `git commit --amend` and `git rebase` do. Each replaced commit answers for one, and a
+commit that is on the default branch is not replaced. The committer is the checkout's identity still, and the commit ends with the trailers. Commits of the branch beneath
 the first one rewritten are left as they are, and need neither.
 
 **A push to the default branch can close issues.** A commit whose message says `Fixes #12`
