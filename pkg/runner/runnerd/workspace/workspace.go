@@ -1238,7 +1238,14 @@ const authoredWorkMax = 200
 // The identity is the launch's, not the checkout's config: GIT_AUTHOR_*/GIT_COMMITTER_*, `git -c
 // user.*` and `git config user.*` all override the config, and a commit is what it says, so the
 // identity on a delivered commit is evidence of who made it only if it is held here.
-func (t *Tree) AuthoredWork(l *runner.Launch) (ok bool, refusal string, head plumbing.Hash, err error) {
+//
+// over is the commit the push replaces at its target, zero where it replaces none. What the target
+// keeps of it is not the task's to sign, so it is a boundary as the base is. And REWRITING A COMMIT
+// DOES NOT CHANGE WHO WROTE IT: a fix folded into somebody's commit leaves them its author, so an
+// author of a commit being replaced may be the author of one that replaces it. The committer is the
+// task's identity all the same, and the trailers are its own, so who made the commit is never in
+// doubt.
+func (t *Tree) AuthoredWork(l *runner.Launch, over plumbing.Hash) (ok bool, refusal string, head plumbing.Hash, err error) {
 	// Opened afresh: the task's own git may have fetched objects into packs this side's open
 	// repository has never listed (go-git reads the list once).
 	repo, err := git.PlainOpen(t.Dir)
@@ -1257,6 +1264,13 @@ func (t *Tree) AuthoredWork(l *runner.Launch) (ok bool, refusal string, head plu
 	if err != nil {
 		return false, "", head, fmt.Errorf("repo %s: %w", t.Repo.Name(), err)
 	}
+	var kept map[plumbing.Hash]bool
+	var authors map[string]bool
+	if !over.IsZero() {
+		if kept, authors, err = replacing(repo, head, over); err != nil {
+			return false, "", head, fmt.Errorf("repo %s: what this push replaces: %w", t.Repo.Name(), err)
+		}
+	}
 	// Every commit reachable from the head and not beyond a boundary — the base, or a commit
 	// already upstream (one a rebase or a merge of mirror/* put beneath the task's work) — is the
 	// task's. Each path stops at its own boundary, so a merge's other side is read too.
@@ -1264,7 +1278,7 @@ func (t *Tree) AuthoredWork(l *runner.Launch) (ok bool, refusal string, head plu
 	var bad []string
 	n, offBase, unsigned, misidentified, authorOnly := 0, false, false, false, false
 	err = walk(repo, head, func(h plumbing.Hash) bool {
-		return h.String() == t.Head || upstream[h]
+		return h.String() == t.Head || upstream[h] || kept[h]
 	}, func(c *object.Commit) bool {
 		n++
 		if n > authoredWorkMax || c.NumParents() == 0 {
@@ -1275,7 +1289,7 @@ func (t *Tree) AuthoredWork(l *runner.Launch) (ok bool, refusal string, head plu
 		if why := MissingTrailers(c.Message, l); why != "" {
 			whys, unsigned = append(whys, why), true
 		}
-		author := c.Author.Name != want.Name || c.Author.Email != want.Email
+		author := (c.Author.Name != want.Name || c.Author.Email != want.Email) && !authors[signer(c.Author)]
 		committer := c.Committer.Name != want.Name || c.Committer.Email != want.Email
 		if author {
 			whys = append(whys, "author "+c.Author.Name+" <"+c.Author.Email+">")
@@ -1312,6 +1326,10 @@ func (t *Tree) AuthoredWork(l *runner.Launch) (ok bool, refusal string, head plu
 				"name and email this checkout was given:\n  %s <%s>\nDo not override them with "+
 				"GIT_AUTHOR_*/GIT_COMMITTER_*, `git -c user.*` or `git config user.*`.\n", want.Name, want.Email)
 		}
+		if len(authors) > 0 {
+			b.WriteString("A commit that rewrites one already on the branch may keep that one's author; its " +
+				"committer is this checkout's identity, and it ends with the trailers.\n")
+		}
 		fmt.Fprintf(&b, "These commits do not: %s. ", strings.Join(bad, "; "))
 		if authorOnly {
 			fmt.Fprintf(&b, "For another's patch, re-commit each such commit with --reset-author and "+
@@ -1324,6 +1342,81 @@ func (t *Tree) AuthoredWork(l *runner.Launch) (ok bool, refusal string, head plu
 		return true, b.String(), head, nil
 	}
 	return true, "", head, nil
+}
+
+// signer is who a signature names, by name and email.
+func signer(s object.Signature) string { return s.Name + " <" + s.Email + ">" }
+
+// replacingMax bounds how many commits replacing reads.
+const replacingMax = 5000
+
+// replacing compares the history a push brings with the one it replaces: kept is the commits both
+// have, and authors who wrote those only the old one has, which are the ones being replaced.
+//
+// The two histories are read together, newest first, until everything left is in both, as git finds
+// a merge base: a branch's own commits are read and the repository's history beneath it is not.
+//
+// Each commit is checked against its id, since who may be an author is read from it and the
+// checkout's object store is the task's to write (intact).
+func replacing(repo *git.Repository, head, over plumbing.Hash) (kept map[plumbing.Hash]bool, authors map[string]bool, err error) {
+	const inNew, inOld = 1, 2
+	in := map[plumbing.Hash]int{}
+	commits := map[plumbing.Hash]*object.Commit{}
+	var queue []plumbing.Hash
+	reach := func(h plumbing.Hash, from int) error {
+		if in[h]|from == in[h] {
+			return nil
+		}
+		if commits[h] == nil {
+			if len(commits) >= replacingMax {
+				return fmt.Errorf("%s and %s share no history within %d commits", ShortSha(head.String()), ShortSha(over.String()), replacingMax)
+			}
+			c, err := repo.CommitObject(h)
+			if err != nil {
+				return err
+			}
+			if !intact(repo, h) {
+				return fmt.Errorf("the checkout's copy of %s is not that commit", ShortSha(h.String()))
+			}
+			commits[h] = c
+		}
+		in[h] |= from
+		if !slices.Contains(queue, h) {
+			queue = append(queue, h)
+		}
+		return nil
+	}
+	if err := reach(head, inNew); err != nil {
+		return nil, nil, err
+	}
+	if err := reach(over, inOld); err != nil {
+		return nil, nil, err
+	}
+	for slices.ContainsFunc(queue, func(h plumbing.Hash) bool { return in[h] != inNew|inOld }) {
+		newest := 0
+		for i, h := range queue {
+			if commits[h].Committer.When.After(commits[queue[newest]].Committer.When) {
+				newest = i
+			}
+		}
+		h := queue[newest]
+		queue = slices.Delete(queue, newest, newest+1)
+		for _, p := range commits[h].ParentHashes {
+			if err := reach(p, in[h]); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	kept, authors = map[plumbing.Hash]bool{}, map[string]bool{}
+	for h, c := range commits {
+		switch in[h] {
+		case inNew | inOld:
+			kept[h] = true
+		case inOld:
+			authors[signer(c.Author)] = true
+		}
+	}
+	return kept, authors, nil
 }
 
 // Tip is the commit the task has checked out now (its HEAD), read afresh.

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,7 +57,9 @@ const (
 	StagePending = "pending" // approved, not landed: retryable, as a fast-forward
 	// StagePendingForce is pending work whose approval let it rewrite its target, so the retry
 	// may too. Recorded in the namespace because the retry runs without the launch that decided
-	// it — at startup, over whatever the mirrors hold.
+	// it — at startup, over whatever the mirrors hold. It is always under a LEASE, the commit the
+	// target had when the push was approved, and the ref's name carries that too (StagedRef): a
+	// retry comes later than the decision, so it is the one likeliest to find the branch moved.
 	StagePendingForce = "pending-force"
 	StageHeld         = "held" // not authorized to leave, or never got that far
 )
@@ -71,12 +74,24 @@ const (
 // Carried rather than re-derived, because the target is the TASK's choice: a push names its
 // branch, within what the repository permits, and nothing but the request that was approved can
 // say which one it was.
+//
+// A PENDING-FORCE ref has the lease before the target: `refs/pending-force/<task>/<repo>/<lease>/<target>`.
 func StagedRef(kind, taskID, repo, target string) string {
 	ref := fmt.Sprintf("refs/%s/%s/%s", kind, SafeSeg(taskID), SafeSeg(repo))
 	if target == "" {
 		return ref
 	}
 	return ref + "/" + target
+}
+
+// splitLease reads the lease off the front of a pending-force ref's target. ok is false for one
+// staged by a runner from before leases, which names none.
+func splitLease(target string) (lease plumbing.Hash, rest string, ok bool) {
+	sha, rest, cut := strings.Cut(target, "/")
+	if !cut || !plumbing.IsHash(sha) {
+		return plumbing.ZeroHash, target, false
+	}
+	return plumbing.NewHash(sha), rest, true
 }
 
 // heldRef is where one piece of a task's held work waits: named by the commit, so two pieces from
@@ -165,19 +180,19 @@ func (w *Workspace) Salvage(ctx context.Context, l *runner.Launch) Delivery {
 // Stage is the other half: put one repository's already-committed work, commit and what it
 // reaches, in the mirror, under the target it has just been approved for, from where the runner
 // pushes it (Mirrors.Deliver). commit is the one the delivery check read (Tree.AuthoredWork), so
-// what is pushed is what was checked, whatever the task's HEAD says by now.
+// what is pushed is what was checked, whatever the task's HEAD says by now. lease is the commit the
+// push may replace at the target, and the zero hash where it may only fast-forward or create.
 //
 // It is durability before any network is tried: the mirror is this side's and a checkout is a
 // directory somebody deletes. There is no commit in it — the work is already a commit by the
 // time a push is asked for, which is what makes this a thin pack rather than a second opinion
 // about what the task did.
-func (w *Workspace) Stage(ctx context.Context, taskID string, t *Tree, target string, force bool, commit plumbing.Hash) Delivery {
+func (w *Workspace) Stage(ctx context.Context, taskID string, t *Tree, target string, lease, commit plumbing.Hash) Delivery {
 	var d Delivery
-	kind := StagePending
-	if force {
-		kind = StagePendingForce
+	ref := StagedRef(StagePending, taskID, t.Repo.Name(), target)
+	if !lease.IsZero() {
+		ref = StagedRef(StagePendingForce, taskID, t.Repo.Name(), lease.String()+"/"+target)
 	}
-	ref := StagedRef(kind, taskID, t.Repo.Name(), target)
 	if err := w.mirrors.stage(ctx, t, ref, commit); err != nil {
 		d.Err = err
 		d.Loose = append(d.Loose, t.Repo.Name())
@@ -252,9 +267,9 @@ func (m *Mirrors) unstage(_ context.Context, repo, ref string) error {
 // ever change the answer and the ref moves to `held`. Without that last one a protected branch
 // would be re-attempted on every launch, forever, in the log.
 //
-// Whether a retry may rewrite its target was decided when the push was approved, and is in the
-// namespace the work waits under (StagePendingForce): a retry runs without the launch that decided
-// it. auth is the runner's own credential, the one every push is made with.
+// Whether a retry may rewrite its target, and which commit it may replace there, was decided when
+// the push was approved, and is in the ref the work waits under (StagePendingForce): a retry runs
+// without the launch that decided it. auth is the runner's own credential, the one every push is made with.
 func (m *Mirrors) Reflect(ctx context.Context, remote string, auth transport.AuthMethod) (int, error) {
 	dir := m.Dir(remote)
 	lock := m.lockFor(dir)
@@ -270,18 +285,28 @@ func (m *Mirrors) Reflect(ctx context.Context, remote string, auth transport.Aut
 		return 0, err
 	}
 	type pending struct {
-		ref, task, repo, target string
-		force                   bool
+		ref, target string
+		lease       plumbing.Hash
 	}
-	var todo []pending
+	var todo, unleased []pending
 	if err := refs.ForEach(func(ref *plumbing.Reference) error {
 		name := ref.Name().String()
 		for _, kind := range []string{StagePending, StagePendingForce} {
-			taskID, repo, target, ok := splitStaged(kind, name)
+			_, _, target, ok := splitStaged(kind, name)
 			if !ok || target == "" {
 				continue // held work, or a shape nothing here wrote
 			}
-			todo = append(todo, pending{ref: name, task: taskID, repo: repo, target: target, force: kind == StagePendingForce})
+			p := pending{ref: name, target: target}
+			if kind == StagePendingForce {
+				var leased bool
+				if p.lease, p.target, leased = splitLease(target); !leased {
+					// Staged before leases: what it may replace was never written down, so it
+					// is kept and not pushed.
+					unleased = append(unleased, p)
+					continue
+				}
+			}
+			todo = append(todo, p)
 		}
 		return nil
 	}); err != nil {
@@ -290,8 +315,12 @@ func (m *Mirrors) Reflect(ctx context.Context, remote string, auth transport.Aut
 
 	var done int
 	var errs []error
+	for _, p := range unleased {
+		errs = append(errs, cmp.Or(m.hold(mirror, p.ref), fmt.Errorf("%s was to be rewritten by work "+
+			"staged with no record of the commit it replaces, so it is held rather than retried", p.target)))
+	}
 	for _, p := range todo {
-		refusal, err := m.deliver(ctx, mirror, remote, p.ref, p.target, p.force, auth)
+		refusal, err := m.deliver(ctx, mirror, remote, p.ref, p.target, p.lease, auth)
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("reflect %s -> %s: %w", p.ref, p.target, err))
@@ -312,7 +341,9 @@ func (m *Mirrors) Reflect(ctx context.Context, remote string, auth transport.Aut
 // a protected branch, a rule — moves it to `held` and comes back as words, since an authority
 // outside viff deciding about its own history is an answer and not a failure; any other error
 // leaves the ref where it is, for the sweep.
-func (m *Mirrors) Deliver(ctx context.Context, remote, ref, target string, force bool, auth transport.AuthMethod) (refusal string, err error) {
+//
+// lease is the commit the push may replace at the target, and zero for one that may not rewrite.
+func (m *Mirrors) Deliver(ctx context.Context, remote, ref, target string, lease plumbing.Hash, auth transport.AuthMethod) (refusal string, err error) {
 	dir := m.Dir(remote)
 	lock := m.lockFor(dir)
 	lock.Lock()
@@ -322,14 +353,21 @@ func (m *Mirrors) Deliver(ctx context.Context, remote, ref, target string, force
 	if err != nil {
 		return "", fmt.Errorf("mirror of %s: %w", remote, err)
 	}
-	return m.deliver(ctx, mirror, remote, ref, target, force, auth)
+	return m.deliver(ctx, mirror, remote, ref, target, lease, auth)
 }
 
 // deliver is Deliver under the mirror's lock, for Reflect as well.
-func (m *Mirrors) deliver(ctx context.Context, mirror *git.Repository, remote, ref, target string, force bool, auth transport.AuthMethod) (string, error) {
+//
+// A REWRITE IS UNDER A LEASE, always. The push is refused unless the target is at the commit it was
+// approved to replace: go-git compares what the remote advertises, and sends that as the old value,
+// which the remote compares again as it moves the ref. So what somebody pushed meanwhile is never
+// overwritten, by the push or by a retry of it a day later.
+func (m *Mirrors) deliver(ctx context.Context, mirror *git.Repository, remote, ref, target string, lease plumbing.Hash, auth transport.AuthMethod) (string, error) {
 	spec := config.RefSpec(fmt.Sprintf("%s:%s", ref, target))
-	if force {
+	var leases []config.RefSpec
+	if !lease.IsZero() {
 		spec = "+" + spec
+		leases = []config.RefSpec{config.RefSpec(lease.String() + ":" + target)}
 	}
 	// The remote is PINNED to the remote the launch named, held in memory — never a name looked up
 	// in any `.git/config`, which is a file in a directory somebody else writes.
@@ -337,8 +375,27 @@ func (m *Mirrors) deliver(ctx context.Context, mirror *git.Repository, remote, r
 		Name: deliveryRemote, URLs: []string{remote},
 	})
 	err := rem.PushContext(ctx, &git.PushOptions{
-		RemoteName: deliveryRemote, RefSpecs: []config.RefSpec{spec}, Force: force, Auth: auth,
+		RemoteName: deliveryRemote, RefSpecs: []config.RefSpec{spec}, Force: !lease.IsZero(), Auth: auth, RequireRemoteRefs: leases,
 	})
+	if err != nil && !lease.IsZero() && strings.Contains(err.Error(), "required to be") {
+		// The lease does not hold. Where the target is already at this work, an earlier try landed
+		// and only its answer was lost.
+		work, rerr := mirror.Reference(plumbing.ReferenceName(ref), true)
+		if rerr != nil {
+			return "", rerr
+		}
+		tip, there, lerr := m.RemoteRef(ctx, remote, target, auth)
+		if lerr != nil {
+			return "", lerr
+		}
+		if there && tip == work.Hash() {
+			return "", mirror.Storer.RemoveReference(plumbing.ReferenceName(ref))
+		}
+		if err := m.hold(mirror, ref); err != nil {
+			return "", err
+		}
+		return Moved(target, lease, tip), nil
+	}
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		if why := Refusal(err); why != "" {
 			if err := m.hold(mirror, ref); err != nil {
@@ -349,6 +406,17 @@ func (m *Mirrors) deliver(ctx context.Context, mirror *git.Repository, remote, r
 		return "", err
 	}
 	return "", mirror.Storer.RemoveReference(plumbing.ReferenceName(ref))
+}
+
+// Moved says that a branch is not at the commit a rewrite was to replace, and what to do: at now
+// where it stands, the zero hash where it is gone.
+func Moved(target string, lease, now plumbing.Hash) string {
+	is := "gone"
+	if !now.IsZero() {
+		is = "at " + ShortSha(now.String())
+	}
+	return fmt.Sprintf("%s is %s, and this work replaces %s: somebody moved it since. Fetch (git-fetch), "+
+		"look at what is there now, and redo the work on top of it before pushing again", target, is, ShortSha(lease.String()))
 }
 
 // kindOf is the namespace a staged ref is under.
@@ -491,6 +559,9 @@ func (m *Mirrors) Staged(remote string) ([]StagedWork, error) {
 			taskID, repo, target, ok := splitStaged(kind, name)
 			if !ok {
 				continue
+			}
+			if kind == StagePendingForce {
+				_, target, _ = splitLease(target)
 			}
 			recovered := taskID + "-" + repo
 			if kind == StageHeld {

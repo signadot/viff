@@ -511,8 +511,15 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 		// A branch this run created is its own to rewrite; any other is rewritten only when the
 		// push says so, which the autonomy saw. A branch not there yet is created, never forced:
 		// there is nothing to rewrite, and a create is the same act whatever the push said.
-		force := st.Created || (req.Flag("force") && st.Exists)
+		//
+		// A REWRITE IS OF THE COMMIT THE TASK HAD. lease is that commit, and moved is why there is
+		// none to push under: the branch is somewhere this task has not seen.
 		key := t.Repo.Name() + " " + ref
+		var lease plumbing.Hash
+		var moved string
+		if st.Exists && (st.Created || req.Flag("force")) {
+			lease, moved = leaseFor(tk, t, key, ref, tip, st.Own)
+		}
 		if req.Flag("delete") {
 			// Nothing staged: a retirement removes something rather than sending something, so
 			// there is no copy for the mirror to hold and nothing that could be lost by it failing.
@@ -528,7 +535,7 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			delete(tk.landed, key)
 			return Reply{OK: true, Out: "deleted " + t.Repo.Name() + " " + ref}
 		}
-		ok, refusal, head, err := t.AuthoredWork(tk.Launch)
+		ok, refusal, head, err := t.AuthoredWork(tk.Launch, lease)
 		// NOTHING OF ITS OWN IS NOT NOTHING TO PUSH. A task that moved its branch onto commits already
 		// upstream (a fast-forward onto another branch's work, a rebase that was a no-op) wrote
 		// nothing for the trailers to vouch for, but the target is still to be moved there, as git
@@ -547,10 +554,12 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			tk.landed[key] = head.String()
 			return Reply{OK: true, Out: "nothing to push: " + t.Repo.Name() + " " + ref + " is already at " +
 				workspace.ShortSha(head.String())}
+		case moved != "":
+			return Reply{Refused: "not pushed: " + moved}
 		case refusal != "":
 			return Reply{Refused: refusal}
 		}
-		d := tk.Workspace.Stage(ctx, tk.ID, t, ref, force, head) // what was checked
+		d := tk.Workspace.Stage(ctx, tk.ID, t, ref, lease, head) // what was checked
 		if d.Err != nil {
 			// Staging is the local hop, so this is the disk rather than the network — and nothing is
 			// pushed, because the one copy of the work is a directory this runner is about to be
@@ -565,7 +574,7 @@ func (s *Server) push(ctx context.Context, tk Task, req Request) (asked, Reply) 
 			tk.created[key] = true
 		}
 		fmt.Fprintf(s.Log, "delivery: %s: staged in the mirror at %s, pushing to %s\n", tk.ID, staged, ref)
-		why, err := s.Mirrors.Deliver(ctx, t.Repo.Remote, staged, ref, force, auth)
+		why, err := s.Mirrors.Deliver(ctx, t.Repo.Remote, staged, ref, lease, auth)
 		switch {
 		case err != nil:
 			// Not landed, and not a decision: the ref stays pending, and the sweep tries again. The
@@ -733,6 +742,30 @@ func (tk Task) policy() (task.Autonomy, bool) {
 		return tk.Launch.Autonomy, true
 	}
 	return nil, false
+}
+
+// leaseFor is the commit a rewrite of ref may replace, or why it may replace none.
+//
+// A tip this task made is its own to replace. Any other is replaced only where it is the commit the
+// task last had: the one its last push put there, or the one the runner recorded at its last fetch.
+// That record is the runner's (Tree.Recorded), since the checkout's refs are the task's to move.
+func leaseFor(tk Task, t *workspace.Tree, key, ref string, tip plumbing.Hash, own bool) (lease plumbing.Hash, moved string) {
+	if own {
+		return tip, ""
+	}
+	had, ok := tk.landed[key]
+	if !ok {
+		had, ok = t.Recorded(strings.TrimPrefix(ref, "refs/heads/"))
+	}
+	if !ok {
+		return lease, fmt.Sprintf("%s is at %s, which this checkout has never had, so rewriting it would lose "+
+			"work nobody looked at. Fetch (git-fetch) and look at it first", ref, workspace.ShortSha(tip.String()))
+	}
+	lease = plumbing.NewHash(had)
+	if lease != tip {
+		return lease, workspace.Moved(ref, lease, tip)
+	}
+	return lease, ""
 }
 
 // state is what the runner knows of a branch of a task's repo: whether it is at the forge, asked
