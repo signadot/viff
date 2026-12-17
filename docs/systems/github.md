@@ -182,6 +182,11 @@ github:
 it, so no grant written before a task could merge comes to give merges. A runner's ceiling is not
 narrowed so: an operator's `{repo: …}` allows a merge to a block that names it.
 
+A task hands on only what it is given. Where a task installs a charter or spawns a task, the new
+environment must lie within its own, and its own is read as what it gives: under a block that names
+no verbs, a block naming `merge-pr` is refused, and so is one naming `review-pr` with anything but
+`event: comment`.
+
 **A task merges only a commit the runner brought it.** The runner sends, as the merge's head,
 the commit it last put at the checkout's `mirror/<head>` (at open or at the task's last
 `git-fetch`), or the one the task's own push put at the forge since, and never a ref the task's
@@ -194,6 +199,10 @@ from a fork has no commit in the checkout, and is refused.
 merge of that commit and no other. If the task pushes to the pull request, or fetches a new head,
 while the question waits, the merge is refused as another call, differing in `commit`, and is asked
 about again.
+
+**The base is the one read at the decision.** GitHub merges by the head's commit and takes no
+condition on the base. A pull request retargeted between the decision and the merge, one request
+apart, merges into the new base.
 
 **What each method keeps.** `merge` keeps the commits as they are, and the merge commit GitHub
 makes ties them in. `squash` makes one new commit, whose message depends on the repository's

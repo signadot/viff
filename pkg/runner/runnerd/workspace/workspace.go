@@ -1342,13 +1342,33 @@ func (t *Tree) Tip() (plumbing.Hash, error) {
 // Made reports whether commit h is this task's own: in the checkout, with the trailers every
 // commit the task delivers carries. A branch whose tip it is was made by the task, however it
 // reached the forge (its own push, or the sweep retrying one).
+//
+// The object is checked against its id before its message is believed. The checkout's object
+// store is the task's to write, and go-git reads an object by the name of its file without
+// hashing what is in it, so a file rewritten there would have another commit's message read as
+// h's. What hashes to h is h, wherever it is read from.
 func (t *Tree) Made(h plumbing.Hash, l *runner.Launch) bool {
 	repo, err := git.PlainOpen(t.Dir)
 	if err != nil {
 		return false
 	}
 	c, err := repo.CommitObject(h)
-	return err == nil && MissingTrailers(c.Message, l) == ""
+	return err == nil && intact(repo, h) && MissingTrailers(c.Message, l) == ""
+}
+
+// intact is whether the commit stored as h hashes to h.
+func intact(repo *git.Repository, h plumbing.Hash) bool {
+	o, err := repo.Storer.EncodedObject(plumbing.CommitObject, h)
+	if err != nil {
+		return false
+	}
+	r, err := o.Reader()
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	content, err := io.ReadAll(r)
+	return err == nil && plumbing.ComputeHash(plumbing.CommitObject, content) == h
 }
 
 // upstreamMax bounds how many commits are read from the mirror's branches for the ones already

@@ -24,7 +24,7 @@ func (e Environment) within(outer Environment, written bool) error {
 		if !ok {
 			return fmt.Errorf("systems.%s: the environment it must lie within reaches no %s", system, system)
 		}
-		c := ceilingOf(blocks)
+		c := ceilingOf(system, blocks)
 		for i, b := range e.Systems[system] {
 			if err := c.contains(system, b, written); err != nil {
 				at := "systems." + system
@@ -39,11 +39,19 @@ func (e Environment) within(outer Environment, written bool) error {
 }
 
 // ceilingOf is an environment's blocks of one system as a ceiling: each attribute's value its
-// pattern, a literal, and the verbs with their shapes as given.
-func ceilingOf(blocks []Block) Ceiling {
+// pattern, a literal, and the verbs the block gives (Block.Given), with their shapes. An empty
+// block is read as what it gives a task, not as a ceiling's empty block, which is every verb
+// whole: an environment that gives no `merge-pr` holds none within it, and one whose `review-pr`
+// is the implied comment holds no approval. A block that gives no verb holds nothing, and is left
+// out. The network's reach is its mode, an attribute, so its blocks stand as written.
+func ceilingOf(system string, blocks []Block) Ceiling {
 	c := make(Ceiling, 0, len(blocks))
 	for _, b := range blocks {
-		cb := CeilingBlock{Attributes: map[string]*ir.Node{}, Verbs: b.Verbs}
+		verbs := b.Given(system)
+		if len(verbs) == 0 && system != "network" {
+			continue
+		}
+		cb := CeilingBlock{Attributes: map[string]*ir.Node{}, Verbs: verbs}
 		for k, v := range b.Attributes {
 			cb.Attributes[k] = ir.FromString(v)
 		}
