@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,8 @@ type fakeRepo struct {
 	// resolve. graphqlError is the endpoint refusing, which is HTTP 200 with an errors array.
 	discussionsOff bool
 	graphqlError   string
+	// reviewAsks are the pull requests each reviews query named, one entry per request.
+	reviewAsks [][]int
 	// alerts are the Dependabot alerts; alertsRefused answers every alert read 403, as GitHub
 	// does for a credential without Dependabot alerts read or a repository with them off, and
 	// alertAsks counts every alert request.
@@ -105,6 +108,8 @@ type fakeAlert struct {
 	patched, cve        string
 	scope, relationship string
 }
+
+var reviewsOfPull = regexp.MustCompile(`p(\d+): pullRequest\(number: (\d+)\)`)
 
 // fakeEntry is one entry of a tree object.
 type fakeEntry struct{ path, typ, sha string }
@@ -195,6 +200,9 @@ type fakeItem struct {
 type fakeReview struct {
 	id           int64
 	state, login string
+	body         string
+	bot          bool // GraphQL says so by type, and leaves the login's `[bot]` off
+	submitted    string
 }
 
 func newFake() *fakeGitHub {
@@ -598,6 +606,7 @@ func (a *fakeAlert) render() map[string]any {
 // graphql answers the discussions query, including the two ways it can decline to.
 func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Query     string `json:"query"`
 		Variables struct {
 			Owner  string   `json:"owner"`
 			Name   string   `json:"name"`
@@ -624,6 +633,41 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 		// one a client must not read as an answer.
 		writeJSON(w, map[string]any{"data": nil, "errors": []map[string]any{
 			{"message": repo.graphqlError}}})
+		return
+	}
+
+	if asked := reviewsOfPull.FindAllStringSubmatch(req.Query, -1); asked != nil {
+		out := map[string]any{}
+		var numbers []int
+		f.mu.Lock()
+		for _, m := range asked {
+			n, _ := strconv.Atoi(m[2])
+			numbers = append(numbers, n)
+			i := repo.find(n)
+			if i == nil || !i.pull {
+				out["p"+m[1]] = nil
+				continue
+			}
+			nodes := []map[string]any{}
+			for _, rv := range i.reviews {
+				login, typ := rv.login, "User"
+				if rv.bot {
+					login, typ = strings.TrimSuffix(login, "[bot]"), "Bot"
+				}
+				nodes = append(nodes, map[string]any{
+					"databaseId": rv.id, "state": rv.state, "body": rv.body,
+					"url":         "https://github.com/" + name + "/pull/" + m[2] + "#r" + strconv.FormatInt(rv.id, 10),
+					"submittedAt": rv.submitted, "updatedAt": rv.submitted,
+					"author":   map[string]any{"__typename": typ, "login": login, "databaseId": 101},
+					"commit":   map[string]any{"oid": "c0ffee"},
+					"comments": map[string]any{"totalCount": 0},
+				})
+			}
+			out["p"+m[1]] = map[string]any{"reviews": map[string]any{"nodes": nodes}}
+		}
+		repo.reviewAsks = append(repo.reviewAsks, numbers)
+		f.mu.Unlock()
+		writeJSON(w, map[string]any{"data": map[string]any{"repository": out}})
 		return
 	}
 
