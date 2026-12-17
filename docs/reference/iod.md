@@ -884,7 +884,7 @@ content type `application/json`.
 | `github.<org>.<name>.run.<id>` | `repo, id, status, runNumber, attempt`, and `workflow, event, conclusion, branch, headSha, url, startedAt, updatedAt, actor` |
 | `github.<org>.<name>.alert.<n>` | with `-alerts`, a Dependabot alert: `repo, number, state` (`open`, `fixed`, `dismissed` or `auto_dismissed`), and `severity` and `summary` (the advisory's), `ecosystem, package, manifest, relationship, scope, vulnerableRange, patched, ghsa, cve, url, createdAt, updatedAt, fixedAt, dismissedAt, dismissedReason, dismissedComment, autoDismissedAt`, each where GitHub gives it. An alert with no patched version has no `patched`, and one with no CVE no `cve`. An auto-dismissed alert has `autoDismissedAt` and no `dismissedAt`. |
 | `github.<org>.<name>.comment.<n>.<id>` | `repo, on, id, kind`, and `author, authorId, body, url, createdAt, updatedAt`. `authorId` is GitHub's number for the account, which a rename does not change, and an [account binding](perms.md#accounts-in-other-systems) keys on it. A review comment (`kind: review`, on a line of the diff) also says where it is and what it answers, each where GitHub gives it: `path`, `line`, `startLine` and `startSide` (a multi-line comment's first line and its side, which may differ from the side it ends on), `side` (`LEFT` or `RIGHT`), `commitId`, `inReplyTo` (the id of its thread's first comment, on a reply), and `diffHunk`, with `diffHunkTruncated: true` when it was cut. A conversation comment (`kind: conversation`) has none of them. |
-| `github.<org>.<name>.review.<n>.<id>` | a submitted review of pull request `n`: `repo, on, id, state, comments`, and `author, authorId, commitId, body, url, createdAt, updatedAt`. `state` is `approved`, `changes_requested`, `commented` or `dismissed`. `body` is the review's summary, absent where the reviewer wrote none, and `comments` how many comments on lines it has: each of those is a `comment` of `kind: review`. `commitId` is the commit it is of. |
+| `github.<org>.<name>.review.<n>.<id>` | a submitted review of pull request `n`: `repo, on, id, state, comments`, and `author, authorId, commitId, body, url, createdAt, updatedAt`. `state` is `approved`, `changes_requested`, `commented` or `dismissed`. `body` is the review's summary, absent where the reviewer wrote none, and `comments` how many comments on lines it has: each of those is a `comment` of `kind: review`, where it is in the window of comments. `commitId` is the commit it is of. |
 
 **A review comment's hunk is capped.** GitHub's `diff_hunk` runs from its hunk's `@@` header
 to the commented line, which can be hundreds of lines into a large hunk, and a comment window
@@ -969,13 +969,15 @@ the listing of issues. The iod reads a pull request from the listing of pulls, w
 count. The comments themselves answer what the field is for.
 [The comment count](#the-comment-count) gives the reason.
 
-**A review is kept as long as its pull request is**, the newest 50 of each. GitHub lists no
+**A review is kept as long as its pull request is**: the newest 50 of each, and each reviewer's
+latest approval or request for changes however old. GitHub lists no
 repository's reviews in one request, only one pull request's, and a request per pull request per
 pass is more than the rate limit has room for. So the iod asks only about a pull request whose
 `updatedAt` moved since it last read its reviews, which a new review does, and asks with GraphQL,
-which answers for up to 100 pull requests in one request. A pass where no pull request moved asks
-nothing. The first pass after the iod starts asks about every pull request it carries. A pass that
-GitHub refuses the reviews of says nothing about them, and what stands stays. An edit of a review
+for up to 25 pull requests in one request. A pass asks nothing where no pull request has moved, save once
+more about one read within seconds of its moving. The first pass after the iod starts asks about every pull request it carries. Where
+GitHub does not answer about a pull request, what stands of its reviews stays, and the others
+are reflected. An edit of a review
 shows when its pull request next moves.
 
 Upgrading to the release that has reviews writes one record for each review of the pull requests
@@ -1356,12 +1358,12 @@ would read 0 in that case, and would change as items update.
 
 ### Discussions are off by default
 
-Reviews are GraphQL too, and are asked for only where a pull request moved ([what github
-reflects](#what-github-reflects)). Every REST read of `iod github` is conditional. A 304 does not count against the rate limit,
+Every REST read of `iod github` is conditional. A 304 does not count against the rate limit,
 so a repository where nothing happened costs nothing.
 
 Discussions are the exception. They are GraphQL, and GraphQL carries no ETag. So discussions
-are all of what a quiet repository costs.
+are all of what a quiet repository costs. Reviews are GraphQL too, but are asked for only where a
+pull request moved ([what github reflects](#what-github-reflects)).
 
 Discussions are opt-in for each repository at GitHub, so most repositories have none. An iod
 that asked every repository would use the whole budget of a quiet repository to learn that it

@@ -66,8 +66,8 @@ func TestReviewsAreAskedForOnlyWhereAPullRequestMoved(t *testing.T) {
 		}
 		return r.reviewAsks
 	}
-	if got := pass(); len(got) != 2 || len(got[0]) != 100 || len(got[1]) != 20 {
-		t.Fatalf("the first pass asked %d times, want 100 pull requests and then 20", len(got))
+	if got := pass(); len(got) != 5 || len(got[0]) != 25 || len(got[4]) != 20 {
+		t.Fatalf("the first pass asked %d times, want 120 pull requests by 25s", len(got))
 	}
 	if got := pass(); len(got) != 0 {
 		t.Fatalf("a pass where nothing moved asked %v", got)
@@ -117,11 +117,11 @@ func TestReviewsStandWhenRefusedAndLeaveWithTheirPullRequest(t *testing.T) {
 	if _, ok, _ := store.Get(reviewRef(7, "70")); !ok {
 		t.Fatal("a refused read was taken for no reviews")
 	}
-	r.graphqlError = ""
+	// Still refused, and the pull request leaves the settled window: its reviews go with it.
 	r.pr(8, "another", "closed", "2026-01-04T00:00:00Z", "bbb")
 	pass()
 	if _, ok, _ := store.Get(reviewRef(7, "70")); ok {
-		t.Fatal("the review outlived its pull request, which left the settled window")
+		t.Fatal("the review outlived its pull request")
 	}
 }
 
@@ -147,6 +147,78 @@ func TestAPassAboutOnePullRequestHasItsReviews(t *testing.T) {
 	for _, ref := range []entity.Ref{reviewRef(7, "70"), reviewRef(8, "80")} {
 		if _, ok, _ := store.Get(ref); !ok {
 			t.Errorf("%s does not stand", ref)
+		}
+	}
+}
+
+// What GitHub does not answer about one pull request costs that one, and deletes nothing of it:
+// not the others of its request where GitHub names it, nor the other requests where one fails.
+func TestAnUnansweredPullRequestHidesNoOther(t *testing.T) {
+	f := newFake()
+	r := f.repo("acme/app")
+	for n := 1; n <= 60; n++ {
+		i := r.pr(n, "a change", "open", "2026-01-02T00:00:00Z", "aaa")
+		i.reviews = []*fakeReview{{id: int64(1000 + n), state: "APPROVED", login: "ana", submitted: i.updatedAt}}
+	}
+	store := entitytest.Store(t)
+	rf := viffio.NewReflector(newSource(t, f, github.Config{Repos: []string{"acme/app"}}), store, 0)
+	pass := func() (stand int) {
+		t.Helper()
+		if err := rf.Reconcile(context.Background(), entity.Ref{}); err != nil {
+			t.Fatal(err)
+		}
+		for n := 1; n <= 60; n++ {
+			if _, ok, _ := store.Get(reviewRef(n, fmt.Sprint(1000+n))); ok {
+				stand++
+			}
+		}
+		return stand
+	}
+	// One request of the three fails whole.
+	r.reviewsTimeOut = []int{1}
+	if got := pass(); got != 35 {
+		t.Fatalf("%d reviews stand where one request of 25 failed, want the other 35", got)
+	}
+	r.reviewsTimeOut = nil
+	if got := pass(); got != 60 {
+		t.Fatalf("%d reviews stand once it is answered, want 60", got)
+	}
+	// GitHub answers null for one, and says so, beside good answers.
+	r.reviewsNull = []int{30}
+	for _, i := range r.items {
+		i.updatedAt = "2026-01-03T00:00:00Z"
+		i.reviews = append(i.reviews, &fakeReview{id: int64(2000 + i.number), state: "COMMENTED", login: "bo", submitted: i.updatedAt})
+	}
+	if got := pass(); got != 60 {
+		t.Fatalf("%d reviews stand, want none deleted", got)
+	}
+	for n, want := range map[int]bool{29: true, 30: false, 31: true} {
+		if _, ok, _ := store.Get(reviewRef(n, fmt.Sprint(2000+n))); ok != want {
+			t.Errorf("the new review of #%d stands: %v, want %v", n, ok, want)
+		}
+	}
+}
+
+// A long thread keeps its newest reviews, and the verdicts beneath them.
+func TestAVerdictOutlastsALongThread(t *testing.T) {
+	f := newFake()
+	r := f.repo("acme/app")
+	i := r.pr(7, "a change", "open", "2026-01-02T00:00:00Z", "aaa")
+	i.reviews = []*fakeReview{
+		{id: 1, state: "COMMENTED", login: "ana", submitted: i.updatedAt},
+		{id: 2, state: "CHANGES_REQUESTED", login: "ana", submitted: i.updatedAt},
+	}
+	for n := int64(100); n < 160; n++ {
+		i.reviews = append(i.reviews, &fakeReview{id: n, state: "COMMENTED", login: "bo", submitted: i.updatedAt})
+	}
+	store := entitytest.Store(t)
+	rf := viffio.NewReflector(newSource(t, f, github.Config{Repos: []string{"acme/app"}}), store, 0)
+	if err := rf.Reconcile(context.Background(), entity.Ref{}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"1": false, "2": true, "109": false, "110": true, "159": true} {
+		if _, ok, _ := store.Get(reviewRef(7, id)); ok != want {
+			t.Errorf("review %s stands: %v, want %v", id, ok, want)
 		}
 	}
 }

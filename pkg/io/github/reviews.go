@@ -3,7 +3,9 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,11 +31,14 @@ import (
 // So a pass over a repository where nothing moved asks nothing, and the first pass of a process
 // asks once per reviewsPerAsk pull requests it carries.
 
-// reviewsPerAsk is how many pull requests one request asks about, and reviewsPerPull how many of a
-// pull request's reviews are kept, the newest. GitHub charges by the connections a query opens, a
-// point for a hundred of them.
+// reviewsPerAsk is how many pull requests one request asks about. A hundred would cost no more, but
+// GitHub gives a query about ten seconds, and a hundred long threads take most of that.
+//
+// reviewsPerPull is how many of a pull request's reviews are kept, the newest, beside each
+// reviewer's latest approval or request for changes: an answer on a line is a review too, so a long
+// thread would otherwise push the verdicts out, and a request for changes would look withdrawn.
 const (
-	reviewsPerAsk  = 100
+	reviewsPerAsk  = 25
 	reviewsPerPull = 50
 )
 
@@ -58,15 +63,23 @@ type submittedReview struct {
 	} `json:"comments"`
 }
 
-const reviewFields = `fragment r on PullRequest { reviews(last: %d) { nodes {
+const reviewFields = `fragment r on PullRequest {
+  reviews(last: %[1]d) { nodes { ...f } }
+  latestOpinionatedReviews(first: %[1]d) { nodes { ...f } }
+}
+fragment f on PullRequestReview {
   databaseId state body url submittedAt updatedAt
   author { __typename login ... on User { databaseId } ... on Bot { databaseId } }
   commit { oid }
   comments { totalCount }
-} } }`
+}`
 
 // submittedReviews reads the submitted reviews of the pull requests named, in one request. At most
 // reviewsPerAsk numbers.
+//
+// A pull request GitHub answered nothing about, or only in part, is ABSENT from the result, beside
+// the error that says why: one with no reviews is there with none. An empty answer under a cover
+// deletes, so the two are never the same here.
 func (a *api) submittedReviews(ctx context.Context, repo string, numbers []int) (map[int][]submittedReview, error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	var q strings.Builder
@@ -80,37 +93,57 @@ func (a *api) submittedReviews(ctx context.Context, repo string, numbers []int) 
 	var resp struct {
 		Repository map[string]json.RawMessage `json:"repository"`
 	}
-	if err := a.graphql(ctx, q.String(), map[string]any{"owner": owner, "name": name}, &resp); err != nil {
-		return nil, err
+	failed := a.graphql(ctx, q.String(), map[string]any{"owner": owner, "name": name}, &resp)
+	inPart := map[string]bool{}
+	if failed != nil {
+		// Good only where every error is inside one pull request's answer: `repository`, its alias.
+		var ge *graphqlError
+		if !errors.As(failed, &ge) {
+			return nil, failed
+		}
+		for _, path := range ge.paths {
+			if len(path) < 2 {
+				return nil, failed
+			}
+			alias, _ := path[1].(string)
+			inPart[alias] = true
+		}
+		if err := json.Unmarshal(ge.data, &resp); err != nil {
+			return nil, failed
+		}
 	}
 	out := make(map[int][]submittedReview, len(numbers))
 	for _, n := range numbers {
-		var p *struct {
-			Reviews struct {
-				Nodes []submittedReview `json:"nodes"`
-			} `json:"reviews"`
+		type nodes struct {
+			Nodes []submittedReview `json:"nodes"`
 		}
-		raw, ok := resp.Repository["p"+strconv.Itoa(n)]
-		if ok {
+		var p struct {
+			Reviews *nodes `json:"reviews"`
+			Latest  *nodes `json:"latestOpinionatedReviews"`
+		}
+		alias := "p" + strconv.Itoa(n)
+		if raw, ok := resp.Repository[alias]; ok {
 			if err := json.Unmarshal(raw, &p); err != nil {
 				return nil, fmt.Errorf("github: the reviews of %s#%d: %w", repo, n, err)
 			}
 		}
-		if p == nil {
-			// Said, rather than taken for a pull request with no reviews: the answer goes out
-			// under a cover, and an empty one deletes.
-			return nil, fmt.Errorf("github: no answer about the reviews of %s#%d", repo, n)
+		if inPart[alias] || p.Reviews == nil || p.Latest == nil {
+			if failed == nil {
+				failed = fmt.Errorf("github: no answer about the reviews of %s#%d", repo, n)
+			}
+			continue
 		}
 		kept := []submittedReview{}
-		for _, r := range p.Reviews.Nodes {
+		for _, r := range append(p.Latest.Nodes, p.Reviews.Nodes...) {
 			// A PENDING review is a draft only its author sees, this credential's own.
-			if r.ID > 0 && r.State != "PENDING" {
+			if r.ID > 0 && r.State != "PENDING" &&
+				!slices.ContainsFunc(kept, func(k submittedReview) bool { return k.ID == r.ID }) {
 				kept = append(kept, r)
 			}
 		}
 		out[n] = kept
 	}
-	return out, nil
+	return out, failed
 }
 
 // reviewCache is the reviews last read of each pull request a repository pass carries, with the
@@ -151,20 +184,26 @@ func (c *reviewCache) put(repo string, number int, updated string, at time.Time,
 	c.repos[repo][number] = readReviews{updated: updated, settled: err == nil && at.Sub(t) > reviewSettle, reviews: rs}
 }
 
-// keep forgets every pull request of repo but these, so the cache holds what a pass carries.
-func (c *reviewCache) keep(repo string, updated map[int]string) {
+// keep forgets every pull request of repo but these, so the cache holds what a pass carries, and
+// answers the ones it forgot.
+func (c *reviewCache) keep(repo string, updated map[int]string) (gone []int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for n := range c.repos[repo] {
 		if _, ok := updated[n]; !ok {
 			delete(c.repos[repo], n)
+			gone = append(gone, n)
 		}
 	}
+	return gone
 }
 
 // readReviews answers the reviews of pull requests, given the `updated_at` each has: from the cache
-// where it has not moved, and asked of GitHub otherwise. What was read before a failure is kept, so
-// a first pass that is cut short goes on where it was.
+// where it has not moved, and asked of GitHub otherwise.
+//
+// A pull request it could not read is absent from the answer, beside the error. A failed request
+// costs its own pull requests and no others, so one that fails on every pass does not hide the
+// rest; after two in a row it stops, since then it is likely GitHub and not what was asked.
 func (g *GitHub) readReviews(ctx context.Context, repo string, numbers []int, updated map[int]string) (map[int][]submittedReview, error) {
 	out := make(map[int][]submittedReview, len(numbers))
 	var ask []int
@@ -175,26 +214,36 @@ func (g *GitHub) readReviews(ctx context.Context, repo string, numbers []int, up
 			ask = append(ask, n)
 		}
 	}
-	for len(ask) > 0 {
-		batch := ask[:min(len(ask), reviewsPerAsk)]
-		ask = ask[len(batch):]
+	var errs []error
+	inARow := 0
+	for batch := range slices.Chunk(ask, reviewsPerAsk) {
 		at := time.Now()
 		got, err := g.api.submittedReviews(ctx, repo, batch)
-		if err != nil {
-			return nil, err
-		}
 		for n, rs := range got {
 			out[n] = rs
 			g.reviews.put(repo, n, updated[n], at, rs)
 		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if len(got) > 0 {
+			inARow = 0
+		} else if inARow++; inARow == 2 || ctx.Err() != nil {
+			break
+		}
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 // withReviews adds the reviews of every pull request a reflection carries, each after the pull
-// request it is on, under covers. A read GitHub refuses is nothing true to say about reviews, so
-// neither they nor their covers are added and what stands stays, as for discussions.
-func (g *GitHub) withReviews(ctx context.Context, repo string, rn *viffio.Reflection, whole bool, covers ...entity.Pattern) {
+// request it is on, and their covers. only is the pull request a targeted pass is about, and 0 for
+// a pass over the repository.
+//
+// Where GitHub did not answer about a pull request there is nothing true to say of its reviews, so
+// it has no cover and what stands stays, as for discussions. That is logged and does not fail the
+// pass, which has the pull request itself to say; its reviews are asked for again at the next one.
+// A pull request the pass no longer carries needs no answer: its reviews go with it.
+func (g *GitHub) withReviews(ctx context.Context, repo string, rn *viffio.Reflection, only int) {
 	var numbers []int
 	updated := map[int]string{}
 	for _, e := range rn.Entities {
@@ -211,17 +260,34 @@ func (g *GitHub) withReviews(ctx context.Context, repo string, rn *viffio.Reflec
 		}
 		updated[n] = entity.Str(e.Payload, "updatedAt")
 	}
-	if whole {
-		g.reviews.keep(repo, updated)
+	var gone []int
+	if only == 0 {
+		gone = g.reviews.keep(repo, updated)
+	} else if _, carried := updated[only]; !carried {
+		gone = []int{only}
 	}
 	got, err := g.readReviews(ctx, repo, numbers, updated)
 	if err != nil {
-		g.log("github: %s: reflecting no reviews this pass: %v", repo, err)
-		return
+		g.log("github: %s: reflecting the reviews of %d of %d pull requests this pass: %v", repo, len(got), len(numbers), err)
 	}
-	rn.Covers = append(rn.Covers, covers...)
+	of := func(n int) { rn.Covers = append(rn.Covers, g.cover(repo, "review", strconv.Itoa(n), "*")) }
+	every := only == 0 && len(got) == len(numbers)
+	if every {
+		rn.Covers = append(rn.Covers, g.cover(repo, "review", "*", "*"))
+	} else {
+		for _, n := range gone {
+			of(n)
+		}
+	}
 	for _, n := range numbers {
-		for _, r := range got[n] {
+		rs, ok := got[n]
+		if !ok {
+			continue
+		}
+		if !every {
+			of(n)
+		}
+		for _, r := range rs {
 			rn.Add(g.ReviewRef(repo, n, r.ID), reviewPayload(repo, n, r))
 		}
 	}

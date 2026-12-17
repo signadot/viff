@@ -84,7 +84,8 @@ type Config struct {
 	// GraphQL, and a POST carries no ETag. Measured, that is the whole of a warm pass: two
 	// chargeable requests out of nine issued, both of them discussions. So a deployment that
 	// does not care about them reflects an effectively unbounded number of repositories on one
-	// token, and one that does is capped near forty. Nothing else moves that number.
+	// token, and one that does is capped near forty. Reviews are GraphQL too, and cost
+	// nothing where no pull request moved (reviews.go).
 	//
 	// Skipping drops the discussion covers with the entities, exactly as an unavailable read
 	// does: a source that says nothing about discussions must not be read as saying there are
@@ -374,7 +375,7 @@ func (g *GitHub) reflectItem(ctx context.Context, t targetedItem) (viffio.Reflec
 	rn, err := g.reflectItemWith(ctx, t, nil)
 	if err == nil && t.kind == "pr" {
 		// With its reviews, which a `pull_request_review` delivery is about.
-		g.withReviews(ctx, t.repo, &rn, false, g.cover(t.repo, "review", strconv.Itoa(t.number), "*"))
+		g.withReviews(ctx, t.repo, &rn, t.number)
 	}
 	return rn, err
 }
@@ -653,7 +654,7 @@ func (g *GitHub) reflectRepo(ctx context.Context, repo string) (viffio.Reflectio
 	}
 	// Reviews after every pull request the pass carries: one read by number for
 	// its comments has its reviews too, so a review stands exactly as long as its pull request.
-	g.withReviews(ctx, repo, &rn, true, g.cover(repo, "review", "*", "*"))
+	g.withReviews(ctx, repo, &rn, 0)
 	for _, c := range conversation {
 		if carried[c.number()] {
 			rn.Add(g.CommentRef(repo, c.number(), c.ID), commentPayload(repo, c, "conversation"))
