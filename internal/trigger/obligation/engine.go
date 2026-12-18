@@ -175,6 +175,33 @@ type Engine struct {
 	looked  int64              // the last commit looked at with nothing to take there; losing it only means looking again
 	pace    queue.Pace         // as of the end of the last round that did not fail
 	stale   bool               // a write of the last round was refused: what it was worked out from had changed
+	gone    map[queue.Rev]bool // the revisions cancelled, as last read; only saves asking what they matched
+	goneAt  time.Time          // when gone was read
+}
+
+// goneFor is how long the cancelled revisions read for one commit are used for the next: a read
+// of them for every commit looked at would be one more read of the store at each, and most
+// commits are looked at in far less than this.
+const goneFor = time.Second
+
+// cancelledOfLate is the revisions cancelled, as read within goneFor. A mark is for good, so
+// what it holds is cancelled; a revision cancelled since is not in it, and is asked what it
+// matched as before. Nothing is decided by it: take reads the marks again before it writes.
+func (e *Engine) cancelledOfLate() (map[queue.Rev]bool, error) {
+	e.mu.Lock()
+	gone, at := e.gone, e.goneAt
+	e.mu.Unlock()
+	if now := e.now(); gone != nil && now.Sub(at) < goneFor {
+		return gone, nil
+	}
+	gone, err := queue.AllCancelled(e.System)
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	e.gone, e.goneAt = gone, e.now()
+	e.mu.Unlock()
+	return gone, nil
 }
 
 // Fired is how many firings have left the gate for their action since this engine started.
@@ -526,8 +553,19 @@ func (e *Engine) take(commit int64) (took, whole bool, err error) {
 	if err != nil {
 		return false, false, err
 	}
+	// Cancelled since, as read of late: nothing is taken under such a revision at any commit,
+	// and a mark is for good, so what it matched here is not asked. Asking is the cost of
+	// looking at a commit, a read of everything the rule reads, and a charter taken down for
+	// what its rules cost would go on costing it at every commit made before it went.
+	gone, err := e.cancelledOfLate()
+	if err != nil {
+		return false, false, err
+	}
 	var all []taken
 	for _, rev := range stood {
+		if gone[rev] {
+			continue
+		}
 		subjects, err := e.Rules.Matched(rev, commit)
 		if err != nil {
 			return false, false, err
@@ -539,9 +577,9 @@ func (e *Engine) take(commit int64) (took, whole bool, err error) {
 	for len(all) > 0 {
 		n := min(takeChunk, len(all))
 		t := &tx{}
-		// Cancelled since: nothing is taken under it, and a mark is for good. Read once for all
-		// of a commit, not once for each: a read for each rule at each commit was most of what
-		// looking at a commit cost.
+		// Cancelled since it was asked what it matched: nothing is taken under it, and a mark is
+		// for good. Read once for all of a chunk, not once for each: a read for each rule at each
+		// commit was most of what looking at a commit cost.
 		gone, err := queue.AllCancelled(e.System)
 		if err != nil {
 			return took, false, err
