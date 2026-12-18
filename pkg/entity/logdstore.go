@@ -1112,6 +1112,25 @@ func (s *LogdStore) ensureSynced() {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, sessionBudget)
 	defer cancel()
+	// THE STORE IS ASKED WHERE IT IS, NOT FOR EVERYTHING IT HOLDS. A watch of the root answers
+	// with the whole state first, and all that is wanted of it is the commit it stands at: on a
+	// store of some tens of megabytes that answer took longer than sessionBudget, every time,
+	// so rev never moved, the engine looked at no commit, and viffd did not finish starting.
+	// The ping answers with the commit and nothing else, and the session keeps the highest it
+	// has been told (KnownCommit): against docd a lower bound on the head, which is enough
+	// here, since whoever reads rev looks again. The watch is for a store that has said
+	// nothing yet.
+	if pong, err := s.sess.Ping(ctx); err == nil && pong != nil {
+		if at := max(pong.Commit, s.sess.KnownCommit()); at > 0 {
+			s.mu.Lock()
+			if at > s.rev {
+				s.rev = at
+			}
+			s.synced = true
+			s.mu.Unlock()
+			return
+		}
+	}
 	w, err := s.sess.Watch(ctx, s.root, &libctl.WatchOptions{WaitIfAbsent: true})
 	if err != nil {
 		return
