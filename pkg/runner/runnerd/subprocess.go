@@ -777,7 +777,8 @@ func (p *proc) removeInst() {
 
 // follow reads the task's events from since until a terminal status, and returns it with the
 // cursor it reached; "" when its process exited first. A stream that closes while the process
-// runs is not the task ending: it is resumed from the last frame read.
+// runs is not the task ending: it is resumed from the last frame read. A task that has
+// ended, by its process's own account, is ended whatever the stream says.
 func (p *proc) follow(since int64) (task.Status, int64) {
 	h := p.rt.Attach(p.id)
 	for {
@@ -793,6 +794,17 @@ func (p *proc) follow(since int64) (task.Status, int64) {
 			}
 		}
 		cancel()
+		// The stream closed and said no end. It says the end once: a task whose end was read
+		// here before its process agreed (settled gave up on it: the task was still closing
+		// what it held, a codex that answered nothing) is followed again from past that
+		// frame, and no stream will say it a second time. So the process is asked. Without
+		// this the task was followed for as long as its process lived, which was for good,
+		// since ending the process is what follows this (git-issue 6cj053s0h12krtaj4nng).
+		if lister, ok := p.rt.(task.Lister); ok {
+			if snap, err := lister.TaskSnapshot(p.id); err == nil && snap.Status.Terminal() {
+				return snap.Status, since
+			}
+		}
 		select {
 		case <-p.gone:
 			return "", since

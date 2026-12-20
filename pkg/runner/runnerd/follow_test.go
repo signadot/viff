@@ -80,3 +80,45 @@ func (h fakeHandle) SubscribeSince(since int64) (<-chan task.Event, func()) {
 	close(out)
 	return out, func() {}
 }
+
+// A TASK THAT TAKES LONGER TO CLOSE THAN THE RUNNER WAITS IS STILL ENDED: its stream says its end
+// once, its process agrees only later (it is closing what the task held), and the runner, which
+// had gone back to following it, asks the process and stops it. It used to follow such a task
+// for as long as its process lived, and so never stopped the process.
+func TestATaskSlowToCloseIsStillEnded(t *testing.T) {
+	defer func(s time.Duration) { settleTimeout = s }(settleTimeout)
+	defer SetLingerAfterEnd(0)()
+	settleTimeout = 50 * time.Millisecond
+
+	f := &fakeProcess{streams: [][]task.Event{
+		{withCursor(task.Event{Kind: task.EventStatus, Text: string(task.Cancelled)}, 7)},
+	}}
+	slow := &slowToClose{fakeProcess: f, closed: time.Now().Add(4 * settleTimeout)}
+	p := &proc{id: "t1", rt: slow, ready: make(chan struct{}), gone: make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		(&SubprocessHandler{SubprocessConfig: SubprocessConfig{Log: io.Discard}}).supervise(p)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner is still following a task that ended")
+	}
+	if final, ok := p.snapshot(); !ok || final.Status != task.Cancelled {
+		t.Fatalf("remembered %+v, want the task's own end", final)
+	}
+}
+
+// slowToClose is a process whose task has ended on its stream and says so itself only at closed.
+type slowToClose struct {
+	*fakeProcess
+	closed time.Time
+}
+
+func (s *slowToClose) TaskSnapshot(id string) (task.Snapshot, error) {
+	if time.Now().Before(s.closed) {
+		return task.Snapshot{ID: id, Status: task.Running}, nil
+	}
+	return task.Snapshot{ID: id, Status: task.Cancelled}, nil
+}
