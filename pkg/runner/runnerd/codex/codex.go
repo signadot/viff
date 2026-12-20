@@ -105,6 +105,10 @@ type Config struct {
 	Sandbox string
 	// Config is extra codex configuration, as `-c key=value` overrides; the values are TOML.
 	Config map[string]string
+	// Trace writes every frame of the exchange with codex to the task's log, each way: what a
+	// task that stops is last seen saying, and what it was last told. Off by default: a frame
+	// holds what the task read and what its commands printed.
+	Trace bool
 }
 
 // sandboxes is what Sandbox may say.
@@ -129,7 +133,7 @@ func Key() string { return os.Getenv(EnvAPIKey) }
 
 // Creds is the section with its key read: what a task process runs codex with.
 func (c *Config) Creds(key string) Creds {
-	return Creds{Bin: c.Program(), Sandbox: cmp.Or(c.Sandbox, defaultSandbox), Key: key, Config: c.Config}
+	return Creds{Bin: c.Program(), Sandbox: cmp.Or(c.Sandbox, defaultSandbox), Key: key, Config: c.Config, Trace: c.Trace}
 }
 
 // MissingKey reports why codex may not be able to authenticate here, or "". A warning rather
@@ -148,6 +152,7 @@ type Creds struct {
 	Sandbox string
 	Key     string
 	Config  map[string]string
+	Trace   bool
 }
 
 // argv is the codex process to start.
@@ -304,9 +309,21 @@ func (d *driver) stepsOf(task.ToolUse) []task.Step {
 	return nil
 }
 
-// itemWait bounds how long the executor waits for an item codex said it would run before
-// treating the turn as having moved on without it.
-var itemWait = 24 * time.Hour
+// The waits of the executor on an item it approved (awaitItem). Each is a bound on codex and not
+// on the task, whose own time is its launch's timeout.
+var (
+	// takeWait is how long codex has to say anything at all once an approval is answered. A codex
+	// that took the answer says so at once, and then reports the command as it runs; one that
+	// says nothing never started it, and the step fails rather than wait on it.
+	takeWait = 2 * time.Minute
+	// itemWait is how long an approved item has to complete. Codex bounds its own commands well
+	// inside it.
+	itemWait = time.Hour
+	// asideWait is how long an approved item is still waited for once codex has asked for
+	// something else: long enough for one that runs beside the other request to finish and be
+	// reported as this step's result, and no longer, since codex is waiting on the answer.
+	asideWait = 5 * time.Second
+)
 
 // Next implements task.Driver: what codex wants to do next, as an action.
 func (d *driver) Next(ctx context.Context, prev task.StepResult) (task.ToolUse, bool, error) {
@@ -363,7 +380,11 @@ func (d *driver) start(ctx context.Context) error {
 	}
 	// The process outlives any one ctx the loop hands Next: it is closed by Close, when the
 	// run ends, and not when a boundary's context does.
-	rpc, err := startServer(context.Background(), d.creds.argv(), d.dir, env)
+	var trace io.Writer
+	if d.creds.Trace {
+		trace = d.log
+	}
+	rpc, err := startServer(context.Background(), d.creds.argv(), d.dir, env, trace)
 	if err != nil {
 		return err
 	}
@@ -925,7 +946,7 @@ func (e *executor) Execute(ctx context.Context, tu task.ToolUse) (task.StepResul
 			return task.StepResult{Use: tu, Output: "sent"}, nil, nil
 		}
 		d.approved[p.itemID] = true
-		return d.awaitItem(ctx, tu, p.itemID)
+		return d.awaitItem(ctx, tu, p)
 
 	case kindAsk:
 		answers := map[string]any{}
@@ -966,28 +987,71 @@ func (e *executor) Execute(ctx context.Context, tu task.ToolUse) (task.StepResul
 }
 
 // awaitItem reads codex until the approved item completes, so the exec frame reports what it
-// did. Requests codex makes meanwhile are kept for Next; notifications are narrated as they
-// come.
-func (d *driver) awaitItem(ctx context.Context, tu task.ToolUse, itemID string) (task.StepResult, []task.ToolUse, error) {
-	wait, cancel := context.WithTimeout(ctx, itemWait)
-	defer cancel()
+// did. Notifications are narrated as they come.
+//
+// THE WAIT ENDS WHEN CODEX IS THE ONE WAITING. A request codex makes meanwhile is the loop's to
+// decide, by Next, and codex does not go on until it is answered. So the item is not waited for
+// past it: one command is several requests where codex asks about each of its parts (`a && b`),
+// every one of them naming the same item, which completes only after the last is answered, and
+// a driver that held the second for Next while it waited for the item waited on codex while
+// codex waited on it, for as long as the wait was long (git-issue 6cj053s0h12krtaj4nng). A
+// request about the awaited item ends the wait at once. One about something else gives the item
+// asideWait, in case the two run side by side. Either way the step's result says the item was
+// still open, and its completion is narrated when it comes, as an item nobody approved is.
+//
+// AND IT IS BOUNDED WHERE CODEX SAYS NOTHING: takeWait for any word after the answer, itemWait
+// for the completion. Each fails the step with an error naming what was approved.
+func (d *driver) awaitItem(ctx context.Context, tu task.ToolUse, p *proposal) (task.StepResult, []task.ToolUse, error) {
+	itemID := p.itemID
+	what := p.kind
+	if cmd := p.cmd.commandText(); p.kind == kindShell && cmd != "" {
+		what = fmt.Sprintf("%s `%s`", p.kind, cmd)
+	}
+	take, whole := time.NewTimer(takeWait), time.NewTimer(itemWait)
+	defer take.Stop()
+	defer whole.Stop()
+	taken := take.C
+	var aside <-chan time.Time
+	// open is the result of a step whose item is left open: no longer this step's to report.
+	open := func(why string) (task.StepResult, []task.ToolUse, error) {
+		delete(d.approved, itemID)
+		return task.StepResult{Use: tu, Output: why}, nil, nil
+	}
 	for {
 		var ev event
 		var ok bool
 		select {
 		case ev, ok = <-d.rpc.Events:
-		case <-wait.Done():
-			if ctx.Err() != nil {
-				d.interrupt()
-				return task.StepResult{Use: tu}, nil, ctx.Err()
-			}
-			return task.StepResult{Use: tu}, nil, fmt.Errorf("codex: %s did not complete", tu.Name)
+		case <-ctx.Done():
+			d.interrupt()
+			return task.StepResult{Use: tu}, nil, ctx.Err()
+		case <-taken:
+			return task.StepResult{Use: tu}, nil, fmt.Errorf(
+				"codex: %s was approved and codex said nothing in the %s after: it did not start it", what, takeWait)
+		case <-whole.C:
+			return task.StepResult{Use: tu}, nil, fmt.Errorf(
+				"codex: %s was approved and did not complete within %s", what, itemWait)
+		case <-aside:
+			return open("approved; codex asked for something else before this completed")
 		}
 		if !ok {
 			return task.StepResult{Use: tu}, nil, fmt.Errorf("%s", d.rpc.Err())
 		}
+		taken = nil // codex said something: it is there, and it has the answer
 		if ev.isRequest() {
+			if !gated(ev.Method) {
+				// Nothing the loop decides, so nothing to hold: refused here, as Next refuses it.
+				d.logf("refusing %s: a request this side does not handle", ev.Method)
+				_ = d.rpc.RespondError(ev.ID, -32601, "a request this side does not handle: "+ev.Method)
+				continue
+			}
 			d.queued = append(d.queued, ev)
+			if ev.itemID() == itemID {
+				return open("approved; codex asked again about this before it completed")
+			}
+			if aside == nil {
+				aside = time.After(asideWait)
+			}
 			continue
 		}
 		if ev.Method == "item/completed" {
@@ -1022,6 +1086,18 @@ func (d *driver) awaitItem(ctx context.Context, tu task.ToolUse, itemID string) 
 		}
 	}
 }
+
+// gatedMethods are the requests of codex that propose turns into an action for the loop.
+var gatedMethods = []string{
+	"item/commandExecution/requestApproval",
+	"item/fileChange/requestApproval",
+	"item/tool/requestUserInput",
+	"item/tool/call",
+	"item/permissions/requestApproval",
+}
+
+// gated reports whether a request of codex is one the loop decides (propose).
+func gated(method string) bool { return slices.Contains(gatedMethods, method) }
 
 // commandOutput is what a command printed, bounded, with its exit code where codex gave one.
 func commandOutput(it item) string {

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -116,11 +118,17 @@ func fakeServer() {
 		case "turn/steer":
 			f.respond(m.ID, map[string]any{})
 		case "turn/interrupt":
+			if scenario == "deaf" {
+				continue // a codex that has stopped answering
+			}
 			f.respond(m.ID, map[string]any{})
 			f.once.Do(func() { close(f.interrupted) })
 		default:
 			f.respond(m.ID, map[string]any{})
 		}
+	}
+	if scenario == "deaf" {
+		select {} // nor does it leave when its input closes
 	}
 }
 
@@ -240,6 +248,53 @@ func (f *fake) turn(scenario, turn, text string) {
 		<-f.interrupted
 		f.item(turn, map[string]any{"id": "c1", "type": "commandExecution", "command": "sleep 1000", "cwd": cwd, "status": "failed"}, true)
 		f.completeTurn(turn, "interrupted", "")
+
+	case "parts", "beside", "clock":
+		// One command, and before it completes codex asks for something more: about a part of
+		// the same command (parts: `a && b` is asked about as `a`, then as `b`, both naming the
+		// one item), about another command (beside), or for something this side does not handle
+		// (clock). The command completes only once that is answered.
+		f.item(turn, map[string]any{"id": "c1", "type": "commandExecution", "command": "ls -la && find .", "cwd": cwd, "status": "inProgress"}, false)
+		res := f.request("item/commandExecution/requestApproval", map[string]any{
+			"threadId": "th1", "turnId": turn, "itemId": "c1", "approvalId": "a1", "command": "ls -la", "cwd": cwd, "startedAtMs": 1})
+		f.record(map[string]any{"approval": "a1", "decision": res})
+		switch scenario {
+		case "parts":
+			res = f.request("item/commandExecution/requestApproval", map[string]any{
+				"threadId": "th1", "turnId": turn, "itemId": "c1", "approvalId": "a2", "command": "find .", "cwd": cwd, "startedAtMs": 2})
+			f.record(map[string]any{"approval": "a2", "decision": res})
+		case "beside":
+			f.item(turn, map[string]any{"id": "c2", "type": "commandExecution", "command": "make", "cwd": cwd, "status": "inProgress"}, false)
+			res = f.request("item/commandExecution/requestApproval", map[string]any{
+				"threadId": "th1", "turnId": turn, "itemId": "c2", "command": "make", "cwd": cwd, "startedAtMs": 2})
+			f.record(map[string]any{"approval": "c2", "decision": res})
+			f.item(turn, map[string]any{"id": "c2", "type": "commandExecution", "command": "make", "cwd": cwd,
+				"status": "completed", "exitCode": 0, "aggregatedOutput": "made\n"}, true)
+		case "clock":
+			res = f.request("currentTime/read", map[string]any{"threadId": "th1"})
+			f.record(map[string]any{"clock": "answered", "result": res})
+		}
+		f.item(turn, map[string]any{"id": "c1", "type": "commandExecution", "command": "ls -la && find .", "cwd": cwd,
+			"status": "completed", "exitCode": 0, "aggregatedOutput": "a.go\n"}, true)
+		f.item(turn, map[string]any{"id": "m1", "type": "agentMessage", "text": "listed"}, true)
+		f.completeTurn(turn, "completed", "")
+
+	case "silent", "deaf":
+		// A command approved, and then nothing: codex neither runs it nor says so. The deaf one
+		// has besides started a process that holds its output open, answers no interrupt, and
+		// stays when its input closes.
+		f.item(turn, map[string]any{"id": "c1", "type": "commandExecution", "command": "ls .viff", "cwd": cwd, "status": "inProgress"}, false)
+		if scenario == "deaf" {
+			held := exec.Command("sleep", "60")
+			held.Stdout = os.Stdout
+			if err := held.Start(); err == nil {
+				f.record(map[string]any{"held": held.Process.Pid})
+			}
+		}
+		f.record(map[string]any{"pid": os.Getpid()})
+		res := f.request("item/commandExecution/requestApproval", map[string]any{
+			"threadId": "th1", "turnId": turn, "itemId": "c1", "command": "ls .viff", "cwd": cwd, "startedAtMs": 1})
+		f.record(map[string]any{"approval": "c1", "decision": res})
 
 	default: // basic
 		f.item(turn, map[string]any{"id": "c1", "type": "commandExecution", "command": "go test ./...", "cwd": cwd, "status": "inProgress"}, false)
@@ -1128,3 +1183,212 @@ func TestACommandsOutputIsCutWhereARuneStarts(t *testing.T) {
 		t.Errorf("commandOutput: %q", got[:8])
 	}
 }
+
+// set gives a wait of the driver a value for one test.
+func set(t *testing.T, wait *time.Duration, to time.Duration) {
+	t.Helper()
+	was := *wait
+	*wait = to
+	t.Cleanup(func() { *wait = was })
+}
+
+// runFake runs a task against the stand-in's scenario to its end, and returns how it ended with
+// the frames it emitted and where the stand-in's log is.
+func runFake(t *testing.T, scenario string, within time.Duration) (task.Outcome, error, []task.Event, string) {
+	t.Helper()
+	creds, logPath := fakeCreds(t, scenario)
+	tk, err := Task(runner.Launch{ID: "run-codex-" + scenario, Prompt: "look", Agent: &runner.Agent{Name: Agent}, Environment: workEnv,
+		Autonomy: allowAll}, task.NewRegistry(), creds, fakeEnv(), t.TempDir(), nil, systemstest.Open(workEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, stopFrames := collect(tk)
+	type end struct {
+		oc  task.Outcome
+		err error
+	}
+	done := make(chan end, 1)
+	go func() {
+		oc, err := tk.Run(context.Background())
+		done <- end{oc, err}
+	}()
+	select {
+	case e := <-done:
+		stopFrames()
+		return e.oc, e.err, frames(), logPath
+	case <-time.After(within):
+		t.Fatalf("the run did not end within %s; the stand-in heard:\n%s", within, render(readLog(t, logPath)))
+	}
+	panic("unreachable")
+}
+
+// A COMMAND CODEX ASKS ABOUT IN PARTS RUNS: `a && b` is two requests naming one item, which
+// completes after the second is answered. Each part is decided by the loop as an action of its
+// own, and the run goes on. The driver used to hold the second request for Next while it waited
+// for the item, so codex waited on it and it on codex (git-issue 6cj053s0h12krtaj4nng).
+func TestACommandAskedAboutInPartsRuns(t *testing.T) {
+	oc, err, fs, logPath := runFake(t, "parts", 15*time.Second)
+	if err != nil || oc.Reason != string(task.Done) {
+		t.Fatalf("run: %v %s; frames:\n%s", err, oc.Reason, renderFrames(fs))
+	}
+	log := readLog(t, logPath)
+	for _, part := range []string{`"approval":"a1"`, `"approval":"a2"`} {
+		if !logHas(log, part, "accept") {
+			t.Errorf("%s was not accepted; the stand-in heard:\n%s", part, render(log))
+		}
+	}
+	decided := 0
+	for _, f := range fs {
+		if f.Kind == task.EventDecision && f.Tool == kindShell {
+			decided++
+		}
+	}
+	if decided != 2 {
+		t.Errorf("%d decisions about the command, want one for each part; frames:\n%s", decided, renderFrames(fs))
+	}
+	if _, ok := frameWhere(fs, func(f task.Event) bool {
+		return f.Kind == task.EventExec && f.Tool == kindShell && strings.Contains(f.Text, "a.go")
+	}); !ok {
+		t.Errorf("what the command printed is not on the read plane; frames:\n%s", renderFrames(fs))
+	}
+}
+
+// A REQUEST ABOUT SOMETHING ELSE ENDS THE WAIT TOO, after asideWait: codex is waiting on its
+// answer, and the approved item may not complete before it has one. The item's completion is
+// then narrated when it comes.
+func TestARequestBesideAnAwaitedItemIsNotHeld(t *testing.T) {
+	set(t, &asideWait, 50*time.Millisecond)
+	oc, err, fs, logPath := runFake(t, "beside", 15*time.Second)
+	if err != nil || oc.Reason != string(task.Done) {
+		t.Fatalf("run: %v %s; frames:\n%s", err, oc.Reason, renderFrames(fs))
+	}
+	if log := readLog(t, logPath); !logHas(log, `"approval":"c2"`, "accept") {
+		t.Errorf("the second command was not accepted; the stand-in heard:\n%s", render(log))
+	}
+	if _, ok := frameWhere(fs, func(f task.Event) bool {
+		return f.Kind == task.EventExec && f.Tool == kindShell && strings.HasPrefix(f.Text, "ls -la && find . → exit 0")
+	}); !ok {
+		t.Errorf("the first command's completion is not on the read plane; frames:\n%s", renderFrames(fs))
+	}
+}
+
+// A REQUEST THIS SIDE DOES NOT HANDLE IS REFUSED WHILE AN ITEM IS AWAITED, as it is at any other
+// time: nothing decides it, so holding it would only keep codex waiting.
+func TestAnUnhandledRequestIsRefusedWhileAnItemIsAwaited(t *testing.T) {
+	oc, err, fs, logPath := runFake(t, "clock", 15*time.Second)
+	if err != nil || oc.Reason != string(task.Done) {
+		t.Fatalf("run: %v %s; frames:\n%s", err, oc.Reason, renderFrames(fs))
+	}
+	if log := readLog(t, logPath); !logHas(log, `"clock":"answered"`) {
+		t.Errorf("the request was not answered; the stand-in heard:\n%s", render(log))
+	}
+}
+
+// AN APPROVED COMMAND CODEX NEVER STARTS FAILS THE STEP, with an error naming the command, once
+// codex has said nothing for takeWait. It used to be waited on for 24 hours.
+func TestAnApprovedCommandCodexNeverStartsFailsTheStep(t *testing.T) {
+	set(t, &takeWait, 200*time.Millisecond)
+	oc, err, fs, _ := runFake(t, "silent", 15*time.Second)
+	if oc.Reason != string(task.Failed) || err == nil {
+		t.Fatalf("run ended %s with %v, want failed; frames:\n%s", oc.Reason, err, renderFrames(fs))
+	}
+	for _, want := range []string{"`ls .viff`", "did not start it"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not say %s: %v", want, err)
+		}
+	}
+}
+
+// A CANCEL ENDS CODEX, WHATEVER CODEX IS DOING: one that answers no interrupt, stays when its
+// input closes, and has started a process that holds its output open is killed, and the run
+// ends. The close used to wait for that output to end, which was for as long as the process
+// codex started lived.
+func TestACancelEndsACodexThatAnswersNothing(t *testing.T) {
+	creds, logPath := fakeCreds(t, "deaf")
+	tk, err := Task(runner.Launch{ID: "run-codex-deaf", Prompt: "wait", Agent: &runner.Agent{Name: Agent}, Environment: workEnv,
+		Autonomy: allowAll}, task.NewRegistry(), creds, fakeEnv(), t.TempDir(), nil, systemstest.Open(workEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan task.Outcome, 1)
+	go func() {
+		oc, _ := tk.Run(ctx)
+		done <- oc
+	}()
+	log := waitLog(t, logPath, `"approval":"c1"`, "accept")
+	var pid, held int
+	for _, e := range log {
+		if v, ok := e["pid"].(float64); ok {
+			pid = int(v)
+		}
+		if v, ok := e["held"].(float64); ok {
+			held = int(v)
+		}
+	}
+	if held != 0 {
+		t.Cleanup(func() { _ = syscall.Kill(held, syscall.SIGKILL) })
+	}
+	cancel()
+	select {
+	case oc := <-done:
+		if oc.Reason != string(task.Cancelled) {
+			t.Errorf("the run ended %s, want cancelled", oc.Reason)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run did not end after cancel")
+	}
+	if pid == 0 {
+		t.Fatalf("the stand-in did not say its pid:\n%s", render(log))
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		t.Errorf("codex (pid %d) is still running after the run ended", pid)
+	}
+}
+
+// THE FRAMES ARE TRACED WHERE THE RUNNER ASKS, each way, and not otherwise.
+func TestTheExchangeIsTracedWhereAsked(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		var out strings.Builder
+		var mu sync.Mutex
+		r, err := startServer(context.Background(), []string{"cat"}, t.TempDir(), nil, func() io.Writer {
+			if !on {
+				return nil
+			}
+			return writerFunc(func(p []byte) (int, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return out.Write(p)
+			})
+		}())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// cat echoes the notification back, so it crosses each way.
+		if err := r.Notify("ping", map[string]any{"n": 1}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case ev := <-r.Events:
+			if ev.Method != "ping" {
+				t.Errorf("echoed %q", ev.Method)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("nothing came back")
+		}
+		r.Close()
+		mu.Lock()
+		got := out.String()
+		mu.Unlock()
+		if !on && got != "" {
+			t.Errorf("traced without being asked:\n%s", got)
+		}
+		if on && (!strings.Contains(got, `→ {"jsonrpc":"2.0","method":"ping"`) || !strings.Contains(got, `← {"jsonrpc":"2.0","method":"ping"`)) {
+			t.Errorf("the trace does not hold the frame each way:\n%s", got)
+		}
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

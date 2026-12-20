@@ -208,7 +208,7 @@ type Config struct {
 }
 
 // Agent is one agent the runner runs: its program's own keys, which are the agent's (codex
-// `bin`, `sandbox`, `config`; claude `bin`; viff none), and the five keys every agent takes.
+// `bin`, `sandbox`, `config`, `trace`; claude `bin`; viff none), and the five keys every agent takes.
 type Agent struct {
 	// Bin is the program, the agent's name on PATH by default (codex, claude).
 	Bin string `tony:"field=bin,omitzero"`
@@ -216,6 +216,9 @@ type Agent struct {
 	Sandbox string `tony:"field=sandbox,omitzero"`
 	// Config is extra codex configuration, as `-c key=value` overrides; the values are TOML.
 	Config map[string]string `tony:"field=config,omitzero"`
+	// Trace writes every frame of codex's exchange with the runner to the task's log
+	// (codex.Config.Trace).
+	Trace bool `tony:"field=trace,omitzero"`
 	// ShellEnv is the variables of the runner's environment the agent's task shell is given, by
 	// name. Absent is task.DefaultShellEnv: enough for a shell to find its tools, and no secret.
 	ShellEnv []string `tony:"field=shellEnv,omitzero"`
@@ -393,7 +396,7 @@ var agentOrder = []string{AgentName, codex.Agent, claude.Agent}
 // program is each agent's own keys under `agents.<name>`, beside the four every agent takes.
 var program = map[string][]string{
 	AgentName:    nil,
-	codex.Agent:  {"bin", "sandbox", "config"},
+	codex.Agent:  {"bin", "sandbox", "config", "trace"},
 	claude.Agent: {"bin"},
 }
 
@@ -434,7 +437,7 @@ func (c Config) codexConfig() *codex.Config {
 	if !ok {
 		return nil
 	}
-	return &codex.Config{Bin: a.Bin, Sandbox: a.Sandbox, Config: a.Config}
+	return &codex.Config{Bin: a.Bin, Sandbox: a.Sandbox, Config: a.Config, Trace: a.Trace}
 }
 
 // claudeConfig is how this runner runs claude, nil where it runs none.
@@ -1253,7 +1256,7 @@ func (c *Config) checkAgent(name string, a Agent) error {
 	if !ok {
 		return fmt.Errorf("%s: this runner runs no agent %q (it runs: %s)", at, name, strings.Join(agentOrder, ", "))
 	}
-	for key, set := range map[string]bool{"bin": a.Bin != "", "sandbox": a.Sandbox != "", "config": a.Config != nil} {
+	for key, set := range map[string]bool{"bin": a.Bin != "", "sandbox": a.Sandbox != "", "config": a.Config != nil, "trace": a.Trace} {
 		if set && !slices.Contains(program[name], key) {
 			own := cmp.Or(strings.Join(program[name], ", "), "none")
 			return fmt.Errorf("%s.%s: %s takes no %s (its program's keys: %s; every agent's: shellEnv, settings, annotations, systems, resultBudget)",

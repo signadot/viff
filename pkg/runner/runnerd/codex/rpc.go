@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -47,8 +48,11 @@ func (e event) isRequest() bool { return len(e.ID) > 0 }
 // rpc is one running app-server and the conversation with it.
 type rpc struct {
 	cmd    *exec.Cmd
-	stdin  io.WriteCloser
+	stdin  *os.File
 	stderr *tail
+	// trace, where set, is written every frame that crosses the wire, each way (Config.Trace).
+	trace io.Writer
+	began time.Time
 
 	wmu sync.Mutex // one writer at a time on stdin
 	seq atomic.Int64
@@ -70,6 +74,8 @@ type rpc struct {
 
 	done chan struct{}
 	err  error // why stdout ended, once it has
+	// quit is closed by Close: nobody reads Events after it, and the pump stops offering them.
+	quit chan struct{}
 }
 
 type rpcReply struct {
@@ -101,9 +107,20 @@ type wireMessage struct {
 	Error  *rpcError       `json:"error,omitempty"`
 }
 
-// start starts `argv` and begins reading it. The process is killed when kill is called,
-// and when ctx ends.
-func startServer(ctx context.Context, argv []string, dir string, env []string) (*rpc, error) {
+// writeWait bounds one write to codex. A frame is small and codex reads its input as it comes, so
+// a write that has not gone through in this long is to a codex that has stopped reading: the
+// caller hears that, where it would otherwise wait on the pipe for as long as codex lived.
+var writeWait = 30 * time.Second
+
+// closeWait is how long codex is given to leave once its input is closed, before it is killed.
+var closeWait = 2 * time.Second
+
+// traceMax bounds one traced frame: a patch or a command's output can be megabytes.
+const traceMax = 4096
+
+// start starts `argv` and begins reading it. The process is killed when Close is called,
+// and when ctx ends. trace, where not nil, is written every frame that crosses, each way.
+func startServer(ctx context.Context, argv []string, dir string, env []string, trace io.Writer) (*rpc, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("codex: empty argv")
 	}
@@ -113,24 +130,33 @@ func startServer(ctx context.Context, argv []string, dir string, env []string) (
 	// Stdout is read by this side as a stream, so Wait does not block on a pipe copy; stderr
 	// is a bounded tail for the error message when the process dies.
 	cmd.WaitDelay = 2 * time.Second
-	stdin, err := cmd.StdinPipe()
+	// A pipe of this side's own making, and not cmd.StdinPipe's: a write to it takes a deadline
+	// (writeWait), which the other's does not.
+	in, stdin, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
+	cmd.Stdin = in
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		in.Close()
+		stdin.Close()
 		return nil, err
 	}
 	tl := &tail{max: 4096}
 	cmd.Stderr = tl
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	in.Close() // the child has its own copy, or there is no child
+	if err != nil {
+		stdin.Close()
 		return nil, fmt.Errorf("codex: starting %s: %w", argv[0], err)
 	}
 	r := &rpc{
-		cmd: cmd, stdin: stdin, stderr: tl,
+		cmd: cmd, stdin: stdin, stderr: tl, trace: trace, began: time.Now(),
 		pending: map[int64]chan rpcReply{},
 		events:  make(chan event),
 		done:    make(chan struct{}),
+		quit:    make(chan struct{}),
 		qwake:   make(chan struct{}, 1),
 	}
 	r.Events = r.events
@@ -151,7 +177,8 @@ func (r *rpc) enqueue(e event) {
 }
 
 // pump delivers queued events on Events, in order, and closes it once the reader is done and
-// the queue is empty.
+// the queue is empty, or the conversation is closed: what codex said as it was interrupted is
+// read by nobody, and a pump that waited to hand it over stayed for as long as the process did.
 func (r *rpc) pump() {
 	defer close(r.events)
 	for {
@@ -164,7 +191,11 @@ func (r *rpc) pump() {
 		}
 		r.qmu.Unlock()
 		if next != nil {
-			r.events <- *next
+			select {
+			case r.events <- *next:
+			case <-r.quit:
+				return
+			}
 			continue
 		}
 		select {
@@ -175,7 +206,11 @@ func (r *rpc) pump() {
 			r.queue = nil
 			r.qmu.Unlock()
 			for _, e := range rest {
-				r.events <- e
+				select {
+				case r.events <- e:
+				case <-r.quit:
+					return
+				}
 			}
 			return
 		}
@@ -193,6 +228,7 @@ func (r *rpc) read(stdout io.Reader) {
 		if len(line) == 0 {
 			continue
 		}
+		r.traced("←", line)
 		var m wireMessage
 		if err := json.Unmarshal(line, &m); err != nil {
 			r.err = fmt.Errorf("codex: a line that is not JSON-RPC: %s", firstLine(string(line)))
@@ -321,24 +357,46 @@ func (r *rpc) write(msg any) error {
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
-	_, err = r.stdin.Write(append(b, '\n'))
+	r.traced("→", b)
+	_ = r.stdin.SetWriteDeadline(time.Now().Add(writeWait))
+	if _, err = r.stdin.Write(append(b, '\n')); errors.Is(err, os.ErrDeadlineExceeded) {
+		return fmt.Errorf("codex did not read what it was sent within %s", writeWait)
+	}
 	return err
 }
 
-// Close ends the process: stdin closed, then a kill if it does not leave on its own.
+// traced writes one frame to the trace, where there is one: when it crossed, counted from the
+// start of the process, which way, and the frame, cut at traceMax.
+func (r *rpc) traced(way string, frame []byte) {
+	if r.trace == nil {
+		return
+	}
+	cut := ""
+	if len(frame) > traceMax {
+		cut = fmt.Sprintf(" …(%d bytes more)", len(frame)-traceMax)
+		frame = frame[:traceMax]
+	}
+	fmt.Fprintf(r.trace, "codex: frame %9.3fs %s %s%s\n", time.Since(r.began).Seconds(), way, frame, cut)
+}
+
+// Close ends the process: its input closed, then a kill if it does not leave on its own.
+//
+// It returns with codex gone, whatever codex is doing. The input is closed without waiting for
+// a write in flight, which the close ends. And once codex is killed its output is closed from
+// this side (Wait does), so a process codex started that still holds the other end does not
+// keep the reader, and with it this call, waiting on an output nobody will write.
 func (r *rpc) Close() {
-	r.wmu.Lock()
 	_ = r.stdin.Close()
-	r.wmu.Unlock()
 	select {
 	case <-r.done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(closeWait):
 		if r.cmd.Process != nil {
 			_ = r.cmd.Process.Kill()
 		}
-		<-r.done
 	}
 	_ = r.cmd.Wait()
+	<-r.done
+	close(r.quit)
 }
 
 // Decode reads an event's params into out.
@@ -347,6 +405,15 @@ func (e event) Decode(out any) error {
 		return nil
 	}
 	return json.Unmarshal(e.Params, out)
+}
+
+// itemID is the item a request of codex is about, "" where it names none.
+func (e event) itemID() string {
+	var of struct {
+		ItemID string `json:"itemId"`
+	}
+	_ = e.Decode(&of)
+	return of.ItemID
 }
 
 // The slices of codex's documents this driver reads. Anything codex says beyond these fields
