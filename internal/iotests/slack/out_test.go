@@ -2,6 +2,7 @@ package slack_test
 
 import (
 	"context"
+	"encoding/json"
 	"go.viff.dev/viff/internal/viffd/viffdtest"
 	"go.viff.dev/viff/pkg/runner/runnerd/runnerdtest"
 	"net/http/httptest"
@@ -34,6 +35,7 @@ func newOutRig(t *testing.T) *outRig {
 	src := newSource(t, f, slack.Config{})
 	viff := client.New(strings.TrimPrefix(ts.URL, "http://"), "agent:slack-iod")
 	sink := src.Sink(viff)
+	sink.Clicks = true // as cmd/iod sets it where the socket runs
 	return &outRig{store: store, fake: f, sink: sink,
 		out: viffio.NewOut(sink, src.OutRef(), viff, nil)}
 }
@@ -281,7 +283,8 @@ func shown(t *testing.T, m map[string]any) string {
 }
 
 // An input names the questions it is about, and the message says what each one says now, and how
-// to answer it — in words, in the thread, since a button renders in fewer places than a message.
+// to answer it: in its text, by a reply in the thread, which renders wherever Slack does; and in
+// its blocks, by a button for each option after the question's line.
 func TestOutSaysWhatEachQuestionAsks(t *testing.T) {
 	r := newOutRig(t)
 	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionPending,
@@ -298,8 +301,30 @@ func TestOutSaysWhatEachQuestionAsks(t *testing.T) {
 	if said := shown(t, r.fake.posted[0]); said != want {
 		t.Errorf("said\n%s\nwant\n%s", said, want)
 	}
-	if r.fake.posted[0]["blocks"] != nil {
-		t.Errorf("blocks %v: a message is text", r.fake.posted[0]["blocks"])
+	blocks := drawnBlocks(t, r.fake.posted[0])
+	var kinds []string
+	for _, b := range blocks {
+		kinds = append(kinds, b.Type)
+	}
+	if got := strings.Join(kinds, " "); got != "section section actions section" {
+		t.Fatalf("blocks %s, want the text, the question's line, its buttons and how to answer", got)
+	}
+	if blocks[0].Text.Text != "the review is waiting" || blocks[1].Text.Text != "> Answers `q~1` · waiting on `walter@example.com`, `ana@example.com`" {
+		t.Errorf("sections %q and %q, want the writer's text and the question's line", blocks[0].Text.Text, blocks[1].Text.Text)
+	}
+	var ids []string
+	for _, e := range blocks[2].Elements {
+		ids = append(ids, e.ActionID+"="+e.Text.Text)
+		var v map[string]any
+		if err := json.Unmarshal([]byte(e.Value), &v); err != nil || v["q"] != "q~1" || v["o"] != e.ActionID {
+			t.Errorf("the button %s carries %q, want its question and option", e.ActionID, e.Value)
+		}
+	}
+	if got := strings.Join(ids, " "); got != "proceed=proceed deny=deny" {
+		t.Errorf("buttons %s, want one per option, labelled with its id", got)
+	}
+	if !strings.Contains(blocks[3].Text.Text, "Press a button") || !strings.Contains(blocks[3].Text.Text, "`proceed`, `deny`") {
+		t.Errorf("how to answer: %q", blocks[3].Text.Text)
 	}
 }
 

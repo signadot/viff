@@ -446,7 +446,7 @@ A mirror has no hook, because nobody pushes to a mirror.
 |---|---|
 | `SLACK_BOT_TOKEN` | the bot token (`xoxb-…`). Required. |
 | `SLACK_SIGNING_SECRET` | the signing secret of the app. Without it, `POST /slack/events` refuses every delivery. |
-| `SLACK_APP_TOKEN` | the app-level token (`xapp-…`, `connections:write`). With it, the iod connects to Slack in Socket Mode, and the deliveries of events arrive on that connection. With `-out`, a reply that answers a question arrives there too. Without it, nothing in Slack can answer a question. |
+| `SLACK_APP_TOKEN` | the app-level token (`xapp-…`, `connections:write`). With it, the iod connects to Slack in Socket Mode, and the deliveries of events arrive on that connection. With `-out`, a click on a button and a reply that answer a question arrive there too. Without it, nothing in Slack can answer a question. |
 
 ```
 iod slack -workspace <name>    the id prefix (default: the team name the token belongs to)
@@ -488,8 +488,11 @@ In both ways, a delivery is a hint that names the channel it is about. A deliver
 no channel asks for a full reflection.
 
 The app subscribes to the bot events for what it reflects (`message.channels`,
-`message.groups`, `channel_rename`, …). It subscribes to `message.im`, with the scope
-`im:history`, when a question that is asked in a DM must be answerable there.
+`message.groups`, `channel_rename`, …). For the buttons of the out half, the app turns on
+**interactivity**; in Socket Mode that needs no url, and opening a dialog needs no scope. The
+app subscribes to `message.im`, with the scope `im:history`, when a typed reply in a DM must be
+heard. Without them, the buttons still answer in a DM, and nothing typed there is heard: no
+reply, no message at the top level, no `link`.
 
 ### What slack reflects
 
@@ -664,21 +667,71 @@ For a pending question, the message has these lines, in this order:
    it.
 5. When a deadline stands: the option that the question then settles on, and when. The time
    is in the timezone of the reader.
-6. `Answer in this thread:`, and the [options](../glossary.md#option) that the question
-   takes. Each option has its `says`, when the gate wrote one.
+6. A row of buttons, one for each [option](../glossary.md#option) that the question takes,
+   labelled with its id.
+7. How to answer, once for the message: a button, or a reply in the thread with an option
+   alone, and each option with its `says`, when the gate wrote one.
 
 So when a question settles, the iod draws its message again, and nobody writes anything. In a
 channel, everyone sees the verdict and who gave it, and not only the person who answered.
 
-**A message is text, and not blocks.** Slack renders mrkdwn in the text.
-[A message is text](#a-message-is-text) gives the reason.
+**A message that asks is blocks, and text beside them.** The Slack window draws the blocks:
+the writer's text, then each question's line with its row of buttons, then how to answer. A
+notification, a client that draws no blocks and a search result show the text, which ends
+`Answer in this thread:` and the options. An input with no `asks` gets no blocks. Without
+`SLACK_APP_TOKEN` no message gets blocks: clicks and replies both arrive on the connection that
+the token opens, so nothing in Slack can answer. The app's interactivity must be on wherever
+the token is set: the iod cannot read that setting.
+
+| Limit | What the iod does |
+|---|---|
+| The text of a message: `chat.update` takes 4000, counted as Slack keeps the text | The iod cuts the text from the writer's end, ending `…`. It keeps how to answer, and the options' ids always. |
+| A section of the blocks: 3000 characters | The iod cuts the writer's text into several sections at the end of a line. It closes a code block across a cut and opens it again. |
+| A button's value: 2000 characters | The iod cuts what the question asks and the option's `says` in the button. Both stand whole in the message. |
+
+So the blocks carry the whole of a long message, and the text carries enough to answer by.
+When a question settles, the iod draws the message again with its blocks and no buttons.
+
+Slack counts an emoji as its name, and an email or a link as the markup it makes of them, so
+the iod counts them that way too. Anything else the iod says that is longer than one message
+of Slack holds, such as a refusal that gives back somebody's words, goes as sections with the
+text cut beside them. Slack would otherwise split the text into several messages, at any
+character, inside an escape included.
+[A message is blocks and text](#a-message-is-blocks-and-text) gives the reason.
+
+**Words that somebody typed show as text.** The iod escapes `&`, `<` and `>` in the words of an
+answer and of a ballot, wherever it shows them. So `<!channel>` in somebody's words notifies
+nobody.
+
+#### Answering: a button
+
+With `SLACK_APP_TOKEN` set and interactivity on, a button answers. A click opens a dialog: what
+the question asks, the option with its `says`, and one box for words, which may be left empty.
+Submit answers with the option and the words. Cancel does nothing.
+
+- **The button carries what the dialog needs**: the question, the option, the edit of the
+  question that the message showed, the `says` and what the question asks. The iod reads
+  nothing from viff before the dialog opens, so the dialog opens within Slack's three seconds,
+  and after a restart of the iod.
+- **The edit decides, as for a reply.** A click on a message drawn before the question changed
+  is refused.
+- **An answer from the dialog is the person's own.** The iod sends it with `force`, so it
+  answers an ask that a resolver serves for the person. A dialog that shows what is asked, with
+  an option chosen and Submit pressed, is no accident, and `force` exists to stop accidents. A
+  typed reply still needs `force`.
+- **The answer is said in the question's thread**, with its words.
+- **A refusal is said to the person twice**: as a note where the clicked message is, and as a
+  direct message from the bot. Both carry the reason, then the person's words as a quote. A note
+  alone goes on a reload, shows on one device, and is easily missed below a question further up.
+  A click in the DM with the bot gets one message, in the question's thread.
 
 #### Answering: a reply in the thread
 
 With `SLACK_APP_TOKEN` set, a reply in the thread of a message answers the question, when the
-reply says one of the options of the question. The iod connects to Slack in Socket Mode. So
-the app needs no public url, and the viff instance needs no Ingress. The reply arrives as an ordinary
-message event.
+reply says one of the options of the question. A typed answer carries no words, except a
+conversation's turn, whose words are the reply. The dialog is how words go with an answer.
+The iod connects to Slack in Socket Mode. So the app needs no public url, and the viff
+instance needs no Ingress. The reply arrives as an ordinary message event.
 
 The iod decides two things, and it decides them separately.
 
@@ -698,15 +751,22 @@ Everyday words stand for the two options that every question has: `approve`, `ye
 `ship`, `go`; and `reject`, `no`, `block`, `hold`. An option that the gate defines is said by
 its id, which is the word that its author chose.
 
+**In a DM, the same rule holds.** Slack sends no `app_mention` in a DM, so the iod looks for the
+name of the bot in the message itself. A sentence that names the bot is read, and one that does
+not is talk. The iod answers talk in a DM, since nobody else is there: it says that it noted
+the words, and how to answer. A message at the top level of a DM answers nothing. Where a
+question is open in the DM, the iod says to reply in the question's thread or press a button.
+
 The iod does not resolve a sentence that holds a negation, and it says so. "Do not ship it"
 and "ship it" differ by one word.
 [How much of a reply is read](#how-much-of-a-reply-is-read) gives the reason.
 
 **Words that answer nothing are recorded on the question.** The iod says them on the question
 (`POST /asks/{id}/say`,
-as the person who typed them). So the reason that something waits stands beside
-the question, for whoever reads it later. The words do not stay only in the window where
-somebody typed them. They decide nothing.
+as the person who typed them). It makes them plain text first: a link becomes its label or its
+url, a mention `@name`, and Slack's escapes are undone. So the reason that something waits
+stands beside the question, for whoever reads it later. The words do not stay only in the
+window where somebody typed them. They decide nothing.
 
 The iod replies to nobody for talking, with one exception. Somebody may address the bot by
 name and say something that the iod cannot read as an answer. The iod tells that person so, and
@@ -1307,11 +1367,19 @@ The `waitingOn` of a question holds principals. If a charter carried Slack ids, 
 would maintain a table that maps a principal to a Slack id. That table would be stale at the
 moment when a question most needs to reach somebody.
 
-### A message is text
+### A message is blocks and text
 
 Text renders wherever Slack renders: in the notification of a phone, in a client that draws
-no blocks, in a search result. A block kit layout renders in fewer places. In text, a gate
-with five options is five ids in a row.
+no blocks, in a search result. A block kit layout renders in fewer places. So the text stays,
+and a typed reply still answers.
+
+In text alone, people do not know what to type, and an answer carries no words. A button shows
+an option as a thing to choose, and its dialog keeps the option and the words apart, with no
+sentence to read. A button belongs to one question, so it can answer one of two questions that
+take the same option, which a typed word cannot.
+
+A click always opens a dialog, even for a plain approve. The second tap stops a misclick in a
+busy channel from answering a gate, and it is what lets the dialog answer with `force`.
 
 ### How much of a reply is read
 

@@ -115,6 +115,7 @@ func newSocketRigWith(t *testing.T, bearer client.BearerFunc) *socketRig {
 	viff := client.NewAs(addr, "agent:slack-iod", bearer)
 	sink := src.Sink(viff)
 	sink.As = viffio.As(addr, bearer) // as cmd/iod wires it: an ask for somebody is read as them
+	sink.Clicks = true                // and the socket below hears clicks
 	out := viffio.NewOut(sink, src.OutRef(), viff, nil)
 	r.outRig = &outRig{store: store, fake: f, sink: sink, out: out}
 	r.src, r.viff = src, viff
@@ -123,7 +124,7 @@ func newSocketRigWith(t *testing.T, bearer client.BearerFunc) *socketRig {
 	done := make(chan struct{})
 	s := src.Socket(appToken)
 	s.Viff = viff // as cmd/iod wires it: `/viff link` is told to the viff instance as the io itself
-	s.Asking = sink.Asked
+	s.Asking, s.OpenIn = sink.Asked, sink.OpenIn
 	s.Answered = func() { r.kicked <- struct{}{} }
 	s.Hint = func(_ context.Context, refs ...entity.Ref) { r.hints <- refs }
 	go func() { defer close(done); _ = s.Control(ctx, viffio.As(addr, bearer)) }()
@@ -337,7 +338,7 @@ func TestAMentionInTheThreadAnswersToo(t *testing.T) {
 	r.asking(t)
 
 	r.event(t, "e1", map[string]any{"type": "app_mention", "channel": "C999", "user": "U7",
-		"text": "<@U0BOT> proceed", "ts": "1790000099.000100", "thread_ts": r.ts})
+		"text": "<@U0> proceed", "ts": "1790000099.000100", "thread_ts": r.ts})
 	r.heard(t, "thread")
 	if q := r.question(t); q["verdict"] != "proceed" {
 		t.Errorf("answered %v, want proceed", q["verdict"])
@@ -351,7 +352,7 @@ func TestAddressedByNameASentenceIsAnAnswer(t *testing.T) {
 	r.asking(t)
 
 	r.event(t, "e1", map[string]any{"type": "app_mention", "channel": "C999", "user": "U7",
-		"text": "<@U0BOT> approve it pls", "ts": "1790000099.000100", "thread_ts": r.ts})
+		"text": "<@U0> approve it pls", "ts": "1790000099.000100", "thread_ts": r.ts})
 	r.heard(t, "thread")
 	if q := r.question(t); q["verdict"] != "proceed" {
 		t.Errorf("answered %v, want proceed", q["verdict"])
@@ -378,7 +379,7 @@ func TestANegationIsNotResolved(t *testing.T) {
 	r.asking(t)
 
 	r.event(t, "e1", map[string]any{"type": "app_mention", "channel": "C999", "user": "U7",
-		"text": "<@U0BOT> do not approve this yet", "ts": "1790000099.000100", "thread_ts": r.ts})
+		"text": "<@U0> do not approve this yet", "ts": "1790000099.000100", "thread_ts": r.ts})
 	if said := r.heard(t, "U7"); !strings.Contains(said, "yes or a no") {
 		t.Errorf("said %q, want it to say it cannot tell", said)
 	}
@@ -473,7 +474,7 @@ func TestTheBotSaysSoWhenItDoesNotUnderstand(t *testing.T) {
 	r.asking(t)
 
 	r.event(t, "e1", map[string]any{"type": "app_mention", "channel": "C999", "user": "U7",
-		"text": "<@U0BOT> what does this involve?", "ts": "1790000099.000100", "thread_ts": r.ts})
+		"text": "<@U0> what does this involve?", "ts": "1790000099.000100", "thread_ts": r.ts})
 	said := r.heard(t, "U7")
 	if !strings.Contains(said, "did not get that") || !strings.Contains(said, "proceed") {
 		t.Errorf("said %q, want it to say so and name what the question takes", said)
@@ -501,7 +502,7 @@ func TestAThreadGoesOnAfterItsQuestionSettles(t *testing.T) {
 	r.pass(t) // the message is redrawn, and the question is settled in the index
 
 	r.event(t, "e2", map[string]any{"type": "app_mention", "channel": "C999", "user": "U8",
-		"text": "<@U0BOT> approve", "ts": "1790000099.000200", "thread_ts": r.ts})
+		"text": "<@U0> approve", "ts": "1790000099.000200", "thread_ts": r.ts})
 	if said := r.heard(t, "U8"); !strings.Contains(said, "settled") {
 		t.Errorf("said %q, want it to say the question is settled", said)
 	}

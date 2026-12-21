@@ -2,8 +2,6 @@ package slack
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -82,6 +80,14 @@ type Sink struct {
 	// land is the message's own ts, or the thread it was posted into: several inputs can speak in
 	// one thread, and a reply there is about all of their questions.
 	asked map[string]map[string][]Asked
+	// tooBig is the messages, by what they ask, already logged as too many blocks to draw.
+	tooBig map[string]bool
+
+	// Clicks says something hears a click on a button: the socket runs (Socket Mode, the app
+	// token), and the app has interactivity on. Without it a message is text alone, as it was
+	// before there were buttons, rather than buttons nothing answers. Interactivity is the
+	// app's setting, which this program cannot read; whoever sets Clicks vouches for it.
+	Clicks bool
 }
 
 // Sink is this workspace's out half: what it says in Slack, and what it remembers of its own
@@ -151,7 +157,7 @@ func (k *Sink) Deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 	now := k.now().UTC().Format(time.RFC3339)
 
 	if ts != "" {
-		err := k.s.api.updateMessage(ctx, channel, ts, body)
+		err := k.s.api.updateMessage(ctx, channel, ts, body.text, body.blocks)
 		if err == nil {
 			k.remember(channel, replies(ts), in.At.String(), asked)
 			return entity.Obj{"updatedAt": now, "posted": fp}, nil
@@ -172,7 +178,7 @@ func (k *Sink) Deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 			return nil, err
 		}
 	}
-	landed, ts, err := k.s.api.postMessage(ctx, channel, thread, body)
+	landed, ts, err := k.s.api.postMessage(ctx, channel, thread, body.text, body.blocks)
 	if err != nil {
 		return nil, err
 	}
@@ -196,46 +202,121 @@ func (k *Sink) Deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 // Those lines are not the writer's to word. They say what each question's record says NOW — who it
 // waits on while it is pending, the verdict and who gave it once answered, why it was withdrawn —
 // so a question settling redraws a message nobody wrote to, and everyone who can see it is told,
-// not only whoever answered. An input that asks about nothing is its text and no more.
-func (k *Sink) body(ctx context.Context, text string, input *ir.Node, to string) (string, []Asked, error) {
+// not only whoever answered. An input that asks about nothing is its text and no more, with no
+// blocks.
+//
+// A MESSAGE THAT ASKS IS DRAWN TWICE where something hears a click (Clicks), as text and as
+// blocks (blocks.go). The blocks carry a row of
+// buttons after each pending question's line, one per option, and a click opens a dialog where
+// words may go with the answer (click.go). The text is for whatever draws no blocks, and says how
+// to answer by typing: a reply in the thread, the option's word alone. Every drawing of such a
+// message sends its blocks, a settled one's too, which has its sections and no buttons: an update
+// with text alone would take the sections away with the buttons.
+func (k *Sink) body(ctx context.Context, text string, input *ir.Node, to string) (drawn, []Asked, error) {
 	asks := viffio.Strs(entity.Get(input, "asks"))
 	if len(asks) == 0 {
-		return text, nil, nil
+		return drawn{text: text}, nil, nil
 	}
-	said := []string{text}
+	var qs []posed
 	var asked []Asked
-	var options []task.Option
 	reader, whom := k.readerFor(ctx, to)
 	for _, id := range asks {
 		q, err := k.question(reader, whom, id)
 		if err != nil {
-			return "", nil, err
+			return drawn{}, nil, err
 		}
-		said = append(said, "> "+q.line())
-		if q.about != "" {
-			said = append(said, "> _"+q.about+"_")
-		}
+		qs = append(qs, q)
 		// Settled ones stay in what this message is asking, with no options on them: a thread
 		// outlives its decision, and what people say there afterwards — why it went that way,
 		// what it cost — is worth keeping on the question rather than dropping on the floor.
 		asked = append(asked, Asked{ID: id, Options: optionIDs(q.opts), Settled: !q.pending(),
-			Standing: q.standing, Line: q.line(), Edit: q.edit, Served: q.servedBy})
+			Standing: q.standing, Line: q.line(k.Clicks), Edit: q.edit, Served: q.servedBy})
+	}
+	d := layout(text, qs, k.Clicks)
+	if len(d.blocks) > blocksMax {
+		// More than a message holds, which takes a writer's text of a hundred thousand
+		// characters: drawn as text alone, which answers by a reply as before there were buttons,
+		// and whose lines say nothing of buttons. Said once, and not on every pass.
+		key := strings.Join(asks, ",")
+		k.mu.Lock()
+		said := k.tooBig[key]
+		if k.tooBig == nil {
+			k.tooBig = map[string]bool{}
+		}
+		k.tooBig[key] = true
+		k.mu.Unlock()
+		if !said {
+			k.s.log("slack out: a message about %s is %d blocks, more than Slack's %d; drawn as text alone",
+				key, len(d.blocks), blocksMax)
+		}
+		d = layout(text, qs, false)
+	}
+	return d, asked, nil
+}
+
+// layout draws a message about the questions qs: its text, and its blocks where buttons is set,
+// which is where something hears a click (Sink.Clicks).
+func layout(text string, qs []posed, buttons bool) drawn {
+	var lines []string // each question's, as the text and a section say it
+	var rows [][]element
+	var options []task.Option
+	for _, q := range qs {
+		// Each line of it quoted, words of several lines on a settled one's included.
+		said := "> " + strings.ReplaceAll(q.line(buttons), "\n", "\n> ")
+		if q.about != "" {
+			said += "\n> _" + q.about + "_"
+		}
+		lines = append(lines, said)
 		if !q.pending() {
+			rows = append(rows, nil)
 			continue
 		}
+		// What the question asks, for its buttons and the dialog they open: the first line of its
+		// pose, which is its reason where it wrote none, and its id failing that.
+		what := firstLine(q.pose)
+		if what == "" {
+			what = q.id
+		}
+		var row []element
 		for _, opt := range q.opts {
+			row = append(row, button(pressed{Q: q.id, O: opt.ID, E: q.edit, S: opt.Says, A: what}))
 			if !slices.Contains(optionIDs(options), opt.ID) {
 				options = append(options, opt)
 			}
 		}
+		rows = append(rows, row)
 	}
-	// How to answer, in the words the question itself takes. A reply in this thread is the whole
-	// interface: it needs no block to render, and it is what one person would have typed to
-	// another.
+	// How to answer, in the words the question itself takes. For the text, a reply in the thread,
+	// which is all a reader with no buttons has; in the blocks, the buttons first, and the reply
+	// beside them, with what each way carries.
+	answer, answerIDs, howto := "", "", ""
 	if len(options) > 0 {
-		said = append(said, "Answer in this thread: "+choices(options))
+		answer = "Answer in this thread: " + choices(options)
+		answerIDs = "Answer in this thread: " + code(optionIDs(options))
+		howto = "Press a button to answer; it opens a box for any words to go with your answer. " +
+			"Or reply in this thread with an option's word alone: " + choices(options)
 	}
-	return strings.Join(said, "\n"), asked, nil
+	d := drawn{text: fitText(text, lines, answer, answerIDs)}
+	if !buttons {
+		return d
+	}
+	for _, s := range sections(text) {
+		d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
+	}
+	for i, l := range lines {
+		for _, s := range sections(l) {
+			d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
+		}
+		if len(rows[i]) > 0 {
+			d.blocks = append(d.blocks, block{Type: "actions", Elements: rows[i]})
+		}
+	}
+	if howto != "" {
+		for _, s := range sections(howto) {
+			d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
+		}
+	}
+	return d
 }
 
 // Asked is one question a posted message is about, and what it takes to answer it: what the out
@@ -299,6 +380,25 @@ func (k *Sink) Asked(channel, ts string) []Asked {
 		out = append(out, by[name]...)
 	}
 	return out
+}
+
+// OpenIn says whether a message posted in channel asks a question that still takes an answer, as
+// the last pass read it: in a DM, what tells somebody typing at the top level where an answer
+// goes, and lets a stray message there pass in silence where nothing is open.
+func (k *Sink) OpenIn(channel string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for key, by := range k.asked {
+		if !strings.HasPrefix(key, channel+"/") {
+			continue
+		}
+		for _, asked := range by {
+			if len(pending(asked)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // remember indexes what one input's message asks, by where a reply to it lands, for Asked.
@@ -476,7 +576,7 @@ func (k *Sink) question(reader *client.Client, whom, id string) (posed, error) {
 		// What somebody said with their ballot is half of what they decided, and a channel that
 		// shows the count and drops the words shows the lesser half.
 		if said := strings.Join(viffio.Strs(entity.Get(b, "say")), "; "); said != "" {
-			cast += " — " + said
+			cast += " — " + escape(said)
 			q.spoken = true
 		}
 		q.ballots = append(q.ballots, cast)
@@ -492,7 +592,9 @@ func (q posed) pending() bool {
 }
 
 // line is this program's line about the question, in the message above the options it takes.
-func (q posed) line() string {
+// buttons says the message has buttons, which answer a question a resolver serves without
+// `force`.
+func (q posed) line(buttons bool) string {
 	id := "`" + q.id + "`"
 	switch {
 	case !q.standing:
@@ -531,7 +633,13 @@ func (q posed) line() string {
 		}
 		// A RESOLVER ANSWERS THIS FOR YOU: shown, since you chose it, and answerable yourself by
 		// saying so (9ce3bva0, stage 5).
-		if q.servedBy != "" {
+		// A button answers it yourself, since the dialog it opens is no accident (click.go); a
+		// word typed alone is what an accident looks like, and still needs `force`.
+		switch {
+		case q.servedBy != "" && buttons:
+			line += " · served for you by `" + q.servedBy + "`: a button answers it yourself, " +
+				"and a typed reply needs `force <option>`"
+		case q.servedBy != "":
 			line += " · served for you by `" + q.servedBy + "`: reply `force <option>` to answer it yourself"
 		}
 		return line
@@ -543,8 +651,10 @@ func (q posed) line() string {
 		if q.via != "" {
 			line += " via `" + strings.TrimPrefix(q.via, "via:") + "`"
 		}
+		// Words somebody typed, shown as text: escaped, so that `<!channel>` in them notifies
+		// nobody (blocks.go, escape).
 		if said := strings.Join(q.say, "; "); said != "" {
-			line += ": " + said
+			line += ": " + escape(said)
 		}
 		// Who else voted and what they said with it: worth keeping in front of the channel where
 		// more than one voice settled it, and noise where the `by` above says it all.
@@ -636,13 +746,6 @@ func (k *Sink) channelFor(ctx context.Context, target string) (string, error) {
 	}
 	return "", viffio.Permanent(fmt.Errorf("target %q is neither a Slack id (U… a person, C… or G… "+
 		"a channel) nor somebody viff knows (user:<email>)", target))
-}
-
-// fingerprint is a short, stable digest of a message, so a message that would show differently is
-// an update.
-func fingerprint(body string) string {
-	sum := sha256.Sum256([]byte(body))
-	return hex.EncodeToString(sum[:8])
 }
 
 // onWords is what each row of an ask's `on` runs, in words, in its order: the answers it matches

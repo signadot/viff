@@ -32,8 +32,8 @@ func slackMain(args []string) error {
 	users := fs.Bool("users", true, "reflect the workspace's people as slack:user:* (needs users:read)")
 	out := fs.Bool("out", false, "also run the out half: say in Slack what is written under "+
 		"slack.<ws>.out, and write each one's <name>~status (needs chat:write, im:write); with "+
-		"SLACK_APP_TOKEN, a reply in a message's thread answers the question it asks "+
-		"(needs users:read.email and the message events)")
+		"SLACK_APP_TOKEN, a button on a message, or a reply in its thread, answers the question it asks "+
+		"(needs users:read.email, interactivity, and the message events)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -77,6 +77,11 @@ func slackMain(args []string) error {
 		sink = src.Sink(viff)
 		// An ask is read by whom it asks, so a message for somebody is drawn as they read it.
 		sink.As = viffio.As(addr, c.bearer())
+		// Buttons only where the socket will hear a click: without the app token a message is
+		// text alone, and nothing in Slack answers it, a reply included (both arrive on the
+		// socket). The app's interactivity is a precondition the deployment owns, since this
+		// program cannot read it.
+		sink.Clicks = app != ""
 		outs, err := c.outHalf(ctx, src.Root(), sink, []entity.Ref{src.OutRef()}, viff)
 		if err != nil {
 			return err
@@ -94,8 +99,8 @@ func slackMain(args []string) error {
 		// to the viff instance as this program, with or without the out half.
 		sock.Viff = viff
 		if o != nil {
-			sock.Asking, sock.Answered = sink.Asked, o.Kick
-			log.Printf("slack socket: hearing events, and answering questions at %s as whoever replies in the thread", addr)
+			sock.Asking, sock.Answered, sock.OpenIn = sink.Asked, o.Kick, sink.OpenIn
+			log.Printf("slack socket: hearing events, and answering questions at %s as whoever presses a button or replies in the thread", addr)
 		} else {
 			log.Printf("slack socket: hearing events, and linking accounts at %s", addr)
 		}

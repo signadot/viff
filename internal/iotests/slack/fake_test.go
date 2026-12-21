@@ -31,6 +31,7 @@ type fakeSlack struct {
 	ephemerals []map[string]any // chat.postEphemeral: what one person was told
 	opened     map[string]int   // conversations.open, by user
 	reacted    []string         // reactions.add, in order: "<channel> <ts> <name>"
+	views      []map[string]any // views.open, in order: trigger_id and view
 
 	// The click's side: the Socket Mode url apps.connections.open answers with, which takes the
 	// app-level token and no other.
@@ -153,7 +154,7 @@ func (f *fakeSlack) handle(w http.ResponseWriter, r *http.Request) {
 		write(w, map[string]any{"ok": true, "channel": str("channel"), "ts": ts})
 	case "chat.postEphemeral":
 		f.ephemerals = append(f.ephemerals, map[string]any{"channel": str("channel"),
-			"user": str("user"), "thread_ts": str("thread_ts"), "text": str("text")})
+			"user": str("user"), "thread_ts": str("thread_ts"), "text": str("text"), "blocks": args["blocks"]})
 		write(w, map[string]any{"ok": true, "message_ts": "1790000000.000999"})
 	case "chat.update":
 		f.updates = append(f.updates, map[string]any{"channel": str("channel"), "ts": str("ts"), "text": str("text"),
@@ -168,6 +169,9 @@ func (f *fakeSlack) handle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		f.reacted = append(f.reacted, r)
+		write(w, map[string]any{"ok": true})
+	case "views.open":
+		f.views = append(f.views, map[string]any{"trigger_id": str("trigger_id"), "view": args["view"]})
 		write(w, map[string]any{"ok": true})
 	case "chat.getPermalink":
 		write(w, map[string]any{"ok": true,

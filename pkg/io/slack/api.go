@@ -285,14 +285,21 @@ type postResp struct {
 // names and the message's ts, which is what an update needs. In a thread when thread names one,
 // which is how an answer's receipt lands beside the question it answered.
 //
-// TEXT, NOT BLOCKS. Slack renders mrkdwn in a message, and a message renders everywhere Slack
-// does — a phone's notification, a client that draws no blocks, a search result — where a block
-// kit layout renders in rather fewer.
-func (a *api) postMessage(ctx context.Context, channel, thread, text string) (string, string, error) {
+// TEXT, AND BLOCKS BESIDE IT WHERE THERE ARE ANY. A message with blocks has both: the blocks are
+// what the Slack window draws, and the text is what a phone's notification, a client that draws
+// no blocks and a search result show. So the text is always whole enough to answer by (out.go,
+// layout), and blocks are added only where a message asks something a button can answer.
+func (a *api) postMessage(ctx context.Context, channel, thread, text string, blocks []block) (string, string, error) {
 	var r postResp
+	if len(blocks) == 0 {
+		text, blocks = long(text)
+	}
 	args := map[string]any{"channel": channel, "text": text}
 	if thread != "" {
 		args["thread_ts"] = thread
+	}
+	if len(blocks) > 0 {
+		args["blocks"] = blocks
 	}
 	if err := a.post(ctx, "chat.postMessage", args, &r); err != nil {
 		return "", "", err
@@ -306,10 +313,17 @@ func (a *api) postMessage(ctx context.Context, channel, thread, text string) (st
 	return r.Channel, r.TS, nil
 }
 
-// updateMessage replaces the text of the message at ts in channel (`chat:write`).
-func (a *api) updateMessage(ctx context.Context, channel, ts, text string) error {
+// updateMessage replaces the message at ts in channel (`chat:write`): its text, and its blocks
+// where it has any. An update with text and no blocks puts one block of Slack's own in place of
+// the blocks the message had (tried), so a message drawn with blocks is redrawn with them, a
+// settled question's included.
+func (a *api) updateMessage(ctx context.Context, channel, ts, text string, blocks []block) error {
 	var r envelope
-	return a.post(ctx, "chat.update", map[string]any{"channel": channel, "ts": ts, "text": text}, &r)
+	args := map[string]any{"channel": channel, "ts": ts, "text": text}
+	if len(blocks) > 0 {
+		args["blocks"] = blocks
+	}
+	return a.post(ctx, "chat.update", args, &r)
 }
 
 type permalinkResp struct {
@@ -409,7 +423,7 @@ func (a *api) users(ctx context.Context) ([]user, error) {
 	return out, err
 }
 
-// ── the click's three: who clicked, the socket to hear it on, and the reply ───
+// ── the click's calls: who clicked, the socket to hear it on, the dialog and the reply ───
 
 type userInfoResp struct {
 	envelope
@@ -427,6 +441,29 @@ func (a *api) userEmail(ctx context.Context, userID string) (string, error) {
 		return "", fmt.Errorf("slack users.info: %s has no email this app may read", userID)
 	}
 	return r.User.Profile.Email, nil
+}
+
+// userName is how Slack shows the person with id userID (`users:read`): their display name, or
+// failing that their name. It is how a mention in typed words becomes `@name` on its way to viff.
+func (a *api) userName(ctx context.Context, userID string) (string, error) {
+	var r userInfoResp
+	if err := a.call(ctx, "users.info", url.Values{"user": {userID}}, &r); err != nil {
+		return "", err
+	}
+	for _, n := range []string{r.User.Profile.DisplayName, r.User.Name, r.User.RealName} {
+		if n != "" {
+			return n, nil
+		}
+	}
+	return "", fmt.Errorf("slack users.info: %s has no name", userID)
+}
+
+// viewsOpen opens a dialog (a modal) for the person whose click gave trigger. A trigger opens
+// one dialog and no more (`exchanged_trigger_id`), within three seconds of the click. It needs
+// no scope.
+func (a *api) viewsOpen(ctx context.Context, trigger string, view any) error {
+	var r envelope
+	return a.post(ctx, "views.open", map[string]any{"trigger_id": trigger, "view": view}, &r)
 }
 
 // lookupByEmail is the Slack user with this email (`users:read.email`): how a person viff knows
@@ -472,11 +509,35 @@ func (a *api) connectionsOpen(ctx context.Context) (string, error) {
 // nothing, that they may not answer this — rather than what the channel needs to see.
 func (a *api) ephemeral(ctx context.Context, channel, thread, user, text string) error {
 	var r envelope
+	text, blocks := long(text)
 	args := map[string]any{"channel": channel, "user": user, "text": text}
 	if thread != "" {
 		args["thread_ts"] = thread
 	}
+	if len(blocks) > 0 {
+		args["blocks"] = blocks
+	}
 	return a.post(ctx, "chat.postEphemeral", args, &r)
+}
+
+// long is a text past what Slack keeps in one message, as sections that carry all of it and the
+// text cut to fit beside them; a text that fits is itself, and no blocks. SLACK SPLITS A LONGER
+// TEXT INTO SEVERAL MESSAGES ITSELF, AND NOT WHERE IT IS SAFE TO (tried: a refusal giving back
+// 3000 characters of `&` and `<` was split inside an `&amp;`, and read `&&am` and `p;` at the
+// seam). The sections are cut where a section may be (sections), and a text beyond 50 of them
+// keeps its first 50.
+func long(text string) (string, []block) {
+	if slackLen(text) <= textMax {
+		return text, nil
+	}
+	var blocks []block
+	for _, s := range sections(text) {
+		if len(blocks) == blocksMax {
+			break
+		}
+		blocks = append(blocks, block{Type: "section", Text: mrkdwn(s)})
+	}
+	return cutClosed(text, textMax), blocks
 }
 
 // respond answers a slash command through its response_url, to the person who typed it alone.

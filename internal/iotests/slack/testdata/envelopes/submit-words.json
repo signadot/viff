@@ -1,0 +1,97 @@
+{
+  "envelope_id": "00000000-0000-0000-0000-000000000000",
+  "payload": {
+    "type": "view_submission",
+    "team": {
+      "id": "T0TEAM1",
+      "domain": "example"
+    },
+    "user": {
+      "id": "U0USER1",
+      "username": "person",
+      "name": "person",
+      "team_id": "T0TEAM1"
+    },
+    "api_app_id": "A0APP1",
+    "token": "XXXXTOKEN",
+    "trigger_id": "0000000000.0000000000.trigger",
+    "view": {
+      "id": "V0VIEW1",
+      "team_id": "T0TEAM1",
+      "type": "modal",
+      "blocks": [
+        {
+          "type": "section",
+          "block_id": "MgtWb",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Open the pull request for qA?\n*revise*: change it first: say what",
+            "verbatim": false
+          }
+        },
+        {
+          "type": "input",
+          "block_id": "words",
+          "label": {
+            "type": "plain_text",
+            "text": "Words (optional)",
+            "emoji": true
+          },
+          "optional": true,
+          "dispatch_action": false,
+          "element": {
+            "type": "plain_text_input",
+            "action_id": "w",
+            "multiline": true,
+            "dispatch_action_config": {
+              "trigger_actions_on": [
+                "on_enter_pressed"
+              ]
+            }
+          }
+        }
+      ],
+      "private_metadata": "{\"Q\":\"qA\",\"Opt\":\"revise\",\"Channel\":\"C0CHAN1\",\"MsgTS\":\"1797857866.287549\",\"ThreadTS\":\"\"}",
+      "callback_id": "answer",
+      "state": {
+        "values": {
+          "words": {
+            "w": {
+              "type": "plain_text_input",
+              "value": "aa\nbb"
+            }
+          }
+        }
+      },
+      "hash": "0000000000.hash",
+      "title": {
+        "type": "plain_text",
+        "text": "Answer",
+        "emoji": true
+      },
+      "clear_on_close": false,
+      "notify_on_close": false,
+      "close": {
+        "type": "plain_text",
+        "text": "Cancel",
+        "emoji": true
+      },
+      "submit": {
+        "type": "plain_text",
+        "text": "Submit",
+        "emoji": true
+      },
+      "previous_view_id": null,
+      "root_view_id": "V0VIEW1",
+      "app_id": "A0APP1",
+      "external_id": "",
+      "app_installed_team_id": "T0TEAM1",
+      "bot_id": "B0BOT1"
+    },
+    "response_urls": [],
+    "is_enterprise_install": false,
+    "enterprise": null
+  },
+  "type": "interactive",
+  "accepts_response_payload": true
+}

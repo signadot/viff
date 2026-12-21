@@ -32,11 +32,14 @@ import (
 // no longer to the request url. They become the same hints the request url's handler sends
 // (events.go), so the reflection hears a new message in seconds with no public endpoint.
 //
-// A QUESTION IS ANSWERED BY REPLYING TO IT. The out half posts a message asking one, and a reply
-// in that message's thread saying one of the question's options is that answer — typed plainly, or
-// addressed to the bot (`@viff proceed`), which is the same event with a mention in it. No
-// button, no dialog, no slash command: a reply renders wherever Slack does, reads the same in a
-// notification as on screen, and is what one person would have typed to another.
+// A QUESTION IS ANSWERED BY A BUTTON, OR BY REPLYING TO IT. The out half posts a message asking
+// one, with a button for each option after the question's line. A click opens a dialog showing
+// what is asked and the option chosen, with a box for words that may be left empty, and Submit
+// answers with the option and the words (click.go). A reply in that message's thread saying one of
+// the question's options answers too — typed plainly, or addressed to the bot (`@viff proceed`),
+// which is the same event with a mention in it. The reply stays because it renders wherever Slack
+// does, a notification and a client that draws no blocks included, and a conversation's turn is
+// typed; a typed answer carries no words, and the dialog is how words are given.
 //
 // Two halves, kept apart, because only one of them is allowed to be clever. WHICH question a reply
 // answers is decided without reading the words at all: the thread's parent is a message this
@@ -86,6 +89,10 @@ type Socket struct {
 	// Answered, when set, is called after a reply answers a question or casts a ballot: the out
 	// half's Kick, so the message says so without waiting for its next pass.
 	Answered func()
+
+	// OpenIn, when set, says whether a question is open in a message the out half posted in the
+	// channel: in a DM, a message at the top level is then told where an answer goes.
+	OpenIn func(channel string) bool
 }
 
 // Socket is this workspace's Socket Mode listener, answering clicks at the viff instance at viffAddr.
@@ -200,6 +207,10 @@ func (k *Socket) session(ctx context.Context) (held bool, err error) {
 			go k.said(ctx, env.Payload)
 		case "slash_commands":
 			go k.commanded(ctx, env.Payload)
+		case "interactive":
+			// A click, or a dialog submitted (click.go). The empty acknowledgement above is what
+			// closes a submitted dialog; what became of the answer is said afterwards.
+			go k.interacted(ctx, env.Payload)
 		}
 	}
 }
@@ -221,6 +232,9 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 			Text     string `json:"text"`
 			TS       string `json:"ts"`
 			ThreadTS string `json:"thread_ts"`
+			// "im" in a DM with the bot, which is the one place this program is told it is in
+			// one.
+			ChannelType string `json:"channel_type"`
 		} `json:"event"`
 	}
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -237,9 +251,18 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 	// as `app_mention` — and handling both would record what somebody said twice, or record it
 	// as talk while answering it. The mention is the copy that says it was addressed here, so
 	// the plain one is dropped and the mention does the work.
-	if e.Type == "message" && k.s.me != "" && strings.Contains(e.Text, "<@"+k.s.me+">") {
+	//
+	// EXCEPT IN A DM, where Slack sends no `app_mention` (tried): there the bot's name is found in
+	// the message's own text, and that copy is read as said at the bot. One rule in a channel and
+	// in a DM: a sentence is read only where it names the bot. Not everything in a DM counts as
+	// said to it, since a sentence at the bot is read for an option's word anywhere in it, and
+	// "hold on, checking the tests" would answer `hold`.
+	dm := e.ChannelType == "im"
+	named := k.s.me != "" && strings.Contains(e.Text, "<@"+k.s.me+">")
+	if e.Type == "message" && named && !dm {
 		return
 	}
+	addressed := e.Type == "app_mention" || (dm && named)
 	// `link <nonce>`, said to the app in a message or a DM, is the person proving a viff instance
 	// account is theirs, and is about no question. The slash command is the same words (commanded).
 	if nonce, ok := linking(e.Text); ok {
@@ -249,6 +272,14 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 	// In a thread, and not at channel level, which is somebody talking: nothing says which
 	// question that would be about.
 	if e.ThreadTS == "" || e.ThreadTS == e.TS || k.Asking == nil {
+		// AT THE TOP LEVEL OF A DM, where one types by habit, somebody with a question open there
+		// is told where an answer goes. Not read as an answer, even with one question open: a
+		// `yes` could land on yesterday's. With nothing open it says nothing, or it would answer
+		// every stray message with instructions.
+		if dm && k.OpenIn != nil && k.OpenIn(e.Channel) {
+			k.aside(ctx, e.Channel, "", e.User, "That answers nothing: to answer a question, press "+
+				"one of its buttons, or reply in its thread with an option's word alone.")
+		}
 		return
 	}
 	asked := k.Asking(e.Channel, e.ThreadTS)
@@ -260,7 +291,7 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 	// the bot what became of the thing they were answering.
 	if open := pending(asked); len(open) == 0 {
 		noted := k.say(ctx, e.User, asked, e.Text)
-		if e.Type == "app_mention" {
+		if addressed || dm {
 			say := "That is settled: " + asked[0].Line + " Nothing left to answer."
 			if noted {
 				say += " I have noted what you said on the question."
@@ -274,7 +305,7 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 	// `force <option>`: the person answers an ask their resolver serves for them, themselves
 	// (9ce3bva0, stage 5). Said, so it is never done by accident.
 	text, force := forcing(e.Text)
-	id, option, err := choose(text, asked, e.Type == "app_mention")
+	id, option, err := choose(text, asked, addressed)
 	if err != nil {
 		// It was meant as an answer and could not be read as one, so the words are kept and the
 		// person is told both things: an answer nobody recorded and nobody mentioned is the one
@@ -301,19 +332,30 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 		// Silence for the thread at large, since answering people for talking would make every
 		// conversation under a question a conversation with a program. Somebody who addressed
 		// the bot by name is owed a reply, and "I did not understand you, so I wrote it down"
-		// is one.
-		if e.Type == "app_mention" {
-			say := "Sorry — I did not get that. To answer, say one of " + code(optionsOf(asked)) + "."
+		// is one. So is anybody in a DM, where there is nobody else to be talking to.
+		switch {
+		case addressed:
+			say := "Sorry — I did not get that. To answer, press a button, or say one of " +
+				code(optionsOf(asked)) + "."
 			if noted {
 				say += " I have noted what you said on the question."
 			}
 			k.aside(ctx, e.Channel, e.ThreadTS, e.User, say)
+		case dm:
+			say := "That answers nothing."
+			if noted {
+				say = "I have noted what you said on the question; it answers nothing."
+			}
+			say += " To answer, press a button, or reply here with one of " + code(optionsOf(asked)) + " alone."
+			k.aside(ctx, e.Channel, e.ThreadTS, e.User, say)
 		}
 		return
 	}
+	// A TYPED ANSWER CARRIES NO WORDS, but for a turn's reply, whose words are the reply. Made
+	// plain on the way in (plainWords), as all typed words are.
 	var say string
 	if option == task.Reply {
-		say = strings.TrimSpace(stripMentions(text))
+		say = k.plainWords(ctx, text)
 		if strings.EqualFold(say, task.Reply) {
 			say = ""
 		}
@@ -461,7 +503,9 @@ func aliases(option string) []string {
 	return nil
 }
 
-// stripMentions drops `<@U123>` and the like, so that answering the bot by name is answering.
+// stripMentions drops `<@U123>` and the like, so that answering the bot by name is answering. It
+// is for reading a reply for an option; words that go to viff are made plain instead
+// (plainWords), which keeps what the markup named.
 func stripMentions(text string) string {
 	for {
 		i := strings.Index(text, "<")
@@ -560,7 +604,7 @@ func (k *Socket) tell(ctx context.Context, channel, thread, user, responseURL, t
 // say records what somebody said about the thread's questions, as them, answering nothing. It
 // reports whether anything was written, since what it tells them afterwards depends on it.
 func (k *Socket) say(ctx context.Context, userID string, asked []Asked, text string) bool {
-	text = strings.TrimSpace(stripMentions(text))
+	text = k.plainWords(ctx, text)
 	if text == "" || k.as == nil {
 		return false
 	}
@@ -612,24 +656,26 @@ func (k *Socket) answer(ctx context.Context, userID string, a Asked, option, say
 		return "Not answered: " + err.Error(), false, false
 	}
 	defer resp.Body.Close()
+	// THE LINE IN THE THREAD CARRIES THE WORDS: a click and a dialog leave nothing else there, and
+	// the message may have scrolled away.
 	switch resp.StatusCode {
 	case http.StatusNoContent:
-		return fmt.Sprintf("Answered `%s`: *%s*, by <@%s>.", id, option, userID), true, true
+		return withWords(fmt.Sprintf("Answered `%s`: *%s*, by <@%s>", id, option, userID), say), true, true
 	case http.StatusAccepted:
 		// The server says where the tally stands, and the thread is where the others it waits
 		// on will look.
 		var tally viffapi.Recorded
 		if err := client.Decode(resp, &tally); err != nil {
-			return fmt.Sprintf("`%s`: recorded (<@%s> said *%s*).", id, userID, option), true, true
+			return withWords(fmt.Sprintf("`%s`: recorded (<@%s> said *%s*)", id, userID, option), say), true, true
 		}
-		return fmt.Sprintf("`%s`: %s (<@%s> said *%s*).", id, tally, userID, option), true, true
+		return withWords(fmt.Sprintf("`%s`: %s (<@%s> said *%s*)", id, tally, userID, option), say), true, true
 	}
 	return "Not answered: " + client.StatusError(resp, "`"+id+"`").Error(), false, false
 }
 
 // inThread says text where the question was asked, so everyone reading it learns what was decided.
 func (k *Socket) inThread(ctx context.Context, channel, thread, text string) {
-	if _, _, err := k.s.api.postMessage(ctx, channel, thread, text); err != nil {
+	if _, _, err := k.s.api.postMessage(ctx, channel, thread, text, nil); err != nil {
 		k.s.log("slack socket: saying what became of an answer: %v", err)
 	}
 }
