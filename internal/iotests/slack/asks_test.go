@@ -219,7 +219,7 @@ func TestAnAnswerThroughAResolverSaysSo(t *testing.T) {
 	if len(r.fake.updates) == 0 {
 		t.Fatal("the message was not redrawn")
 	}
-	if said := shown(t, r.fake.updates[len(r.fake.updates)-1]); !strings.Contains(said, "answered *proceed* by `peggy@example.com` via `mirror.resolvers.desk`") {
+	if said := shown(t, r.fake.updates[len(r.fake.updates)-1]); !strings.Contains(said, "\nAnswered *proceed* by `peggy@example.com` via `mirror.resolvers.desk`") {
 		t.Fatalf("redrawn as %q, want peggy's answer via the desk", said)
 	}
 }

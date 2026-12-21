@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/websocket"
 
@@ -289,10 +290,11 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 	// A thread whose questions have all settled still hears what is said in it — the words go on
 	// the questions, where whoever asks why later will look — and tells somebody who addressed
 	// the bot what became of the thing they were answering.
+	thread := asked
 	if open := pending(asked); len(open) == 0 {
 		noted := k.say(ctx, e.User, asked, e.Text)
 		if addressed || dm {
-			say := "That is settled: " + asked[0].Line + " Nothing left to answer."
+			say := settledSay(asked)
 			if noted {
 				say += " I have noted what you said on the question."
 			}
@@ -360,7 +362,7 @@ func (k *Socket) said(ctx context.Context, payload json.RawMessage) {
 			say = ""
 		}
 	}
-	said, answered, public := k.answer(ctx, e.User, askedAs(asked, id), option, say, force)
+	said, answered, public := k.answer(ctx, e.User, askedAs(asked, id), option, say, force, nameIn(thread, id))
 	if answered && k.Answered != nil {
 		k.Answered()
 	}
@@ -617,6 +619,11 @@ func (k *Socket) say(ctx context.Context, userID string, asked []Asked, text str
 	viff := k.as(who, account(userID))
 	noted := false
 	for _, a := range asked {
+		// Not on a question whose record is gone: there is nothing to note the words on, and
+		// viff would say so (404).
+		if !a.Standing {
+			continue
+		}
 		resp, err := viff.Post("/asks/"+url.PathEscape(a.ID)+"/say", nil, viffapi.GateSay{ID: a.ID, By: who, Say: text})
 		if err != nil {
 			k.s.log("slack socket: saying on %s: %v", a.ID, err)
@@ -634,8 +641,13 @@ func (k *Socket) say(ctx context.Context, userID string, asked []Asked, text str
 
 // answer makes the answer as the person who typed it, and says what became of it: whether it
 // counted — an answer, or a ballot on a question that takes more than one voice — and whether what
-// there is to say belongs in the thread or to them alone.
-func (k *Socket) answer(ctx context.Context, userID string, a Asked, option, say string, force bool) (said string, answered, public bool) {
+// there is to say belongs in the thread or to them alone. name is how the thread's line names the
+// question, where the thread is about several (nameIn), and "" where it is about this one alone.
+//
+// THE THREAD'S LINE SAYS NO ID: it is under the message that asks the question, and an address
+// tells whoever reads it nothing. A refusal keeps it, in viff's own words, since it is for the
+// person who answered and says what went wrong with which question.
+func (k *Socket) answer(ctx context.Context, userID string, a Asked, option, say string, force bool, name string) (said string, answered, public bool) {
 	id := a.ID
 	if k.as == nil {
 		return "Not answered: this program was not told which viff the question is in", false, false
@@ -660,15 +672,22 @@ func (k *Socket) answer(ctx context.Context, userID string, a Asked, option, say
 	// the message may have scrolled away.
 	switch resp.StatusCode {
 	case http.StatusNoContent:
-		return withWords(fmt.Sprintf("Answered `%s`: *%s*, by <@%s>", id, option, userID), say), true, true
+		if name != "" {
+			return withWords(fmt.Sprintf("%s: answered *%s*, by <@%s>", name, option, userID), say), true, true
+		}
+		return withWords(fmt.Sprintf("Answered *%s*, by <@%s>", option, userID), say), true, true
 	case http.StatusAccepted:
 		// The server says where the tally stands, and the thread is where the others it waits
 		// on will look.
+		line := fmt.Sprintf("<@%s> said *%s*", userID, option)
+		if name != "" {
+			line = name + ": " + line
+		}
 		var tally viffapi.Recorded
 		if err := client.Decode(resp, &tally); err != nil {
-			return withWords(fmt.Sprintf("`%s`: recorded (<@%s> said *%s*)", id, userID, option), say), true, true
+			return withWords(line+" (recorded)", say), true, true
 		}
-		return withWords(fmt.Sprintf("`%s`: %s (<@%s> said *%s*)", id, tally, userID, option), say), true, true
+		return withWords(line+" ("+tally.String()+")", say), true, true
 	}
 	return "Not answered: " + client.StatusError(resp, "`"+id+"`").Error(), false, false
 }
@@ -704,6 +723,84 @@ func replying(asked []Asked) (Asked, bool) {
 		return Asked{}, false
 	}
 	return asked[0], true
+}
+
+// nameMax is how much of the first line of what a question asks names it in a thread.
+const nameMax = 60
+
+// nameIn is how a line in a thread about several questions names the one with this id: the first
+// line of what it asks, cut short, or its id where that is not at hand, its record gone. "" where
+// the thread is about that question alone, which needs no naming. The thread, not the message:
+// every input posted into a thread is about it, and settled questions count, since whoever reads
+// the thread sees them all.
+func nameIn(thread []Asked, id string) string {
+	several := false
+	for _, a := range thread {
+		several = several || a.ID != id
+	}
+	if !several {
+		return ""
+	}
+	if first := askedAs(thread, id).First; first != "" {
+		return "“" + cutRunes(first, nameMax) + "”"
+	}
+	return "`" + id + "`"
+}
+
+// settledSay tells somebody who addressed the bot in a thread whose questions have all settled
+// what became of them: each, named where there are several.
+func settledSay(asked []Asked) string {
+	var ids []string
+	for _, a := range asked {
+		if !slices.Contains(ids, a.ID) {
+			ids = append(ids, a.ID)
+		}
+	}
+	became := func(a Asked) string {
+		if a.Kept {
+			return "its record is no longer kept"
+		}
+		return a.Outcome
+	}
+	if len(ids) == 1 {
+		a := askedAs(asked, ids[0])
+		switch {
+		case a.Kept:
+			return "That is settled, and its record is no longer kept. Nothing left to answer."
+		case a.Held:
+			// Not over: a suspension withdrew it, and it is asked again when that lifts.
+			return "That is " + sentence(lowerFirst(a.Outcome)) + " It will be asked again."
+		}
+		return "That is settled: " + sentence(a.Outcome) + " Nothing left to answer."
+	}
+	lines := []string{"That is settled:"}
+	held := false
+	for _, id := range ids {
+		a := askedAs(asked, id)
+		held = held || a.Held
+		lines = append(lines, "• "+nameIn(asked, id)+": "+became(a))
+	}
+	if held {
+		return strings.Join(lines, "\n") + "\nNothing to answer until a held one is asked again."
+	}
+	return strings.Join(lines, "\n") + "\nNothing left to answer."
+}
+
+// sentence is s ending as a sentence does: a full stop, where it does not end in one already.
+func sentence(s string) string {
+	if strings.HasSuffix(s, ".") || strings.HasSuffix(s, "!") || strings.HasSuffix(s, "?") {
+		return s
+	}
+	return s + "."
+}
+
+// lowerFirst is s with its first letter small, for a line said inside a sentence: "held: …".
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToLower(r)) + s[n:]
 }
 
 // askedAs is the ask with this id among those a thread is about.

@@ -28,12 +28,41 @@ type testBlock struct {
 		Text string `json:"text"`
 	} `json:"text"`
 	Elements []struct {
-		ActionID string `json:"action_id"`
-		Text     struct {
-			Text string `json:"text"`
-		} `json:"text"`
-		Value string `json:"value"`
+		Type     string   `json:"type"`
+		ActionID string   `json:"action_id"`
+		Text     elemText `json:"text"`
+		Value    string   `json:"value"`
 	} `json:"elements"`
+}
+
+// elemText is an element's text: a button's label ({text: …}), or a context element's own
+// text, which is a string.
+type elemText struct{ Text string }
+
+func (e *elemText) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		return json.Unmarshal(b, &e.Text)
+	}
+	var o struct {
+		Text string `json:"text"`
+	}
+	err := json.Unmarshal(b, &o)
+	e.Text = o.Text
+	return err
+}
+
+// footerOf is the text of a drawn message's footer, its last block, "" where it has none.
+func footerOf(t *testing.T, m map[string]any) string {
+	t.Helper()
+	bs := drawnBlocks(t, m)
+	if len(bs) == 0 || bs[len(bs)-1].Type != "context" {
+		return ""
+	}
+	var out []string
+	for _, e := range bs[len(bs)-1].Elements {
+		out = append(out, e.Text.Text)
+	}
+	return strings.Join(out, " ")
 }
 
 // drawnBlocks is the blocks a message was sent with, nil where it had none.
@@ -233,8 +262,10 @@ func TestASubmitAnswersWithItsWords(t *testing.T) {
 			t.Errorf("redrawn with buttons on a settled question: %v", r.fake.updates[0]["blocks"])
 		}
 	}
-	if !strings.Contains(shown(t, r.fake.updates[0]), "answered *deny* by `walter@example.com`: not on friday\n> &lt;!channel&gt; &amp; the migration") {
-		t.Errorf("redrawn as %q, want the verdict and its words, escaped", shown(t, r.fake.updates[0]))
+	// The message shows the first line of the words, and says where the rest is; the thread's
+	// line above has them whole.
+	if want := "\nAnswered *deny* by `walter@example.com`: not on friday… (cut; the whole note is on the question)\n"; !strings.Contains(shown(t, r.fake.updates[0]), want) {
+		t.Errorf("redrawn as %q, want the verdict and the first line of its words, %q", shown(t, r.fake.updates[0]), want)
 	}
 }
 
@@ -574,7 +605,7 @@ func TestALongMessageIsCutToFit(t *testing.T) {
 	if strings.Count(text, "```")%2 != 0 {
 		t.Errorf("the text leaves the writer's code block open over the question")
 	}
-	if !strings.HasSuffix(text, "> Ship it?\nAnswer in this thread: `proceed`, `deny`") || !strings.Contains(text, "…") {
+	if !strings.HasSuffix(text, "> Ship it?\n`q~1`\nAnswer in this thread: `proceed`, `deny`") || !strings.Contains(text, "…") {
 		t.Errorf("the text ends %q, want the writer's cut and the question and how to answer whole", text[len(text)-80:])
 	}
 	var sections []string
@@ -692,17 +723,19 @@ func TestQuestionsTooLongShareTheRoom(t *testing.T) {
 	}
 }
 
-// A LINE LONGER THAN A SECTION, here a settled question's escaped words, is cut into sections that
+// A LINE LONGER THAN A SECTION, here a question that asks in escapes, is cut into sections that
 // each stay quoted and none cut inside an escape.
 func TestALongLineIsCutIntoQuotedSections(t *testing.T) {
 	r := newOutRig(t)
-	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionAnswered, "verdict": "deny",
-		"by": "user:peggy@example.com", "say": []any{strings.Repeat("<", 1500)}})
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionPending, "pose": strings.Repeat("&lt;", 1500),
+		"options": []any{map[string]any{"id": "proceed"}}})
 	r.askAbout(t, "q~1")
 	r.pass(t)
 	var quoted []string
 	for _, b := range drawnBlocks(t, r.fake.posted[0])[1:] {
-		quoted = append(quoted, b.Text.Text)
+		if b.Type == "section" && strings.HasPrefix(b.Text.Text, ">") {
+			quoted = append(quoted, b.Text.Text)
+		}
 	}
 	if len(quoted) < 2 {
 		t.Fatalf("sections %d, want the line cut", len(quoted))

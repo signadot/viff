@@ -572,6 +572,7 @@ says it posted, and does only what is missing.
 | would show differently: its `posted` fingerprint does not match | It sends a `chat.update` of the same message. It does not post a second message. |
 | would show differently, and its message was deleted (`message_not_found`) | It posts the message again. |
 | already shows as asked | Nothing. So after a restart the iod resumes from the statuses, and does not repeat a message. |
+| asks only about questions whose records are gone, after the message showed them settled | Nothing. The message keeps what was asked and what became of it ([after the record is removed](#a-message-that-asks-a-question)). |
 | is refused | It writes `error` once, in the words of Slack, with `failed: permanent`, and offers the input again only when it is edited ([A refusal is permanent](io.md#what-is-asked-and-what-became-of-it)). |
 | fails another way (`ratelimited`, `service_unavailable`, `internal_error`, `fatal_error`, `request_timeout`, a 5xx) | It writes `error` once. The next pass tries again. |
 
@@ -648,12 +649,38 @@ viff data slack acme out review -put '{
 The iod writes those lines itself, because the words of the writer could say anything. At
 every pass the iod reads each question from its ask, `mirror.ask.<id>`, which everyone may read.
 
-| the question | the line, and what follows it |
+A question reads as what it asks, pending or settled: its `pose`, quoted, or its id where its
+gate wrote no pose and no reason. Once it settles, what became of it is a line of its own under
+it. What was true only while it was pending goes: who it waits on, the tally so far, the
+deadline, the resolver that serves it.
+
+| the question | the line under what it asks |
 |---|---|
-| pending | see the list below |
-| answered | `<id> answered <verdict> by <who>`, then what they said with the answer. The [ballots](../glossary.md#ballot) follow where more than one answerer settled the question, or where any ballot carried words. |
-| withdrawn | `<id> was withdrawn unanswered`, and why |
-| not posed | `No question <id> stands`. The rest appears when the question stands. |
+| pending | none: see the list below |
+| answered | `Answered <verdict> by <who>`, `via <resolver>` where a resolver gave it, then what they said with the answer. The [ballots](../glossary.md#ballot) follow where more than one answerer settled the question, or where a ballot carried words that the answer does not. |
+| answered by its deadline | `Closed by its deadline: <verdict>`, or `Closed by its deadline, with nothing decided` |
+| withdrawn by a suspension, to be asked again when it lifts | `Held: <why>` |
+| withdrawn otherwise | `Withdrawn unanswered: <why>` |
+| in another status | `Is <status>` |
+| no record, and the message never showed it settled | `This question no longer stands`, under the question's id where the message asks about several. The rest appears when the question stands. |
+| no record, and the message showed it settled | the message is left as it is |
+
+**Words are cut in the message, and whole in the thread.** The message shows the first line of
+what somebody said with an answer, up to 150 characters; the same for the `why` of a withdrawn
+question and the words of each ballot. Where any was cut, the line ends `(cut; the whole note
+is on the question)`. The line in the thread has the words whole.
+
+**The id is in a footer.** A message's last block is the ids of its questions, in small grey
+text, for whoever looks for a question from the command line or searches Slack for it. The text
+has them too, on a line before how to answer. An answer reads the question, not its address.
+
+**After the record is removed.** viffd removes a settled ask after its `keep`, a week by
+default, and the input that asked about it stands for good. So the status of the input keeps
+`settled`, the ids of the questions the message has shown settled. A question in that list
+whose record is gone leaves the message as it is, with what was asked and what became of it.
+A record that stands is drawn as it says, always: a question asked again under the same id
+gets its buttons back, and leaves the list. `viff ask <id> --withdraw` removes a person's ask
+while it is pending, and its message then reads `This question no longer stands`.
 
 For a pending question, the message has these lines, in this order:
 
@@ -676,16 +703,18 @@ So when a question settles, the iod draws its message again, and nobody writes a
 channel, everyone sees the verdict and who gave it, and not only the person who answered.
 
 **A message that asks is blocks, and text beside them.** The Slack window draws the blocks:
-the writer's text, then each question's line with its row of buttons, then how to answer. A
-notification, a client that draws no blocks and a search result show the text, which ends
-`Answer in this thread:` and the options. An input with no `asks` gets no blocks. Without
+the writer's text, then each question's line with its row of buttons, then how to answer, then
+the footer of ids. A notification, a client that draws no blocks and a search result show the
+text, which ends with the ids, then `Answer in this thread:` and the options. An input with no
+`asks` gets no blocks. Without
 `SLACK_APP_TOKEN` no message gets blocks: clicks and replies both arrive on the connection that
 the token opens, so nothing in Slack can answer. The app's interactivity must be on wherever
 the token is set: the iod cannot read that setting.
 
 | Limit | What the iod does |
 |---|---|
-| The text of a message: `chat.update` takes 4000, counted as Slack keeps the text | The iod cuts the text from the writer's end, ending `…`. It keeps how to answer, and the options' ids always. |
+| The text of a message: `chat.update` takes 4000, counted as Slack keeps the text | The iod cuts the text from the writer's end, ending `…`, then what the questions ask and the words said with their answers. It keeps whole what became of each question, the ids, how to answer and the options' ids always. Ids too many for the text are cut between ids. |
+| A context block: 10 elements of 3000 characters | The iod spreads the footer's ids over several elements, and cuts it past what the block holds. |
 | A section of the blocks: 3000 characters | The iod cuts the writer's text into several sections at the end of a line. It closes a code block across a cut and opens it again. |
 | A button's value: 2000 characters | The iod cuts what the question asks and the option's `says` in the button. Both stand whole in the message. |
 
@@ -719,7 +748,12 @@ Submit answers with the option and the words. Cancel does nothing.
   answers an ask that a resolver serves for the person. A dialog that shows what is asked, with
   an option chosen and Submit pressed, is no accident, and `force` exists to stop accidents. A
   typed reply still needs `force`.
-- **The answer is said in the question's thread**, with its words.
+- **The answer is said in the question's thread**, with its words: `Answered <option>, by
+  @person: <words>`. Where the thread is about several questions, the line starts with the first
+  line of what the question asks, cut short, or its id where that is not at hand. Until its
+  first pass after a restart, the iod has not read which questions a thread is about, and the
+  line names none. A ballot on a question that takes several voices reads `@person said
+  <option> (<the tally>)`, then the words.
 - **A refusal is said to the person twice**: as a note where the clicked message is, and as a
   direct message from the bot. Both carry the reason, then the person's words as a quote. A note
   alone goes on a reload, shows on one device, and is easily missed below a question further up.
@@ -775,7 +809,10 @@ tells them that it kept their words.
 **A thread stays open after its question settles.** The iod still hears what people say in the
 thread, and still records those words on the question. Why the question went that way, and
 what it cost, are worth as much as the words before. When somebody addresses the bot there,
-the iod tells them what became of the question.
+the iod tells them what became of the question, or of each where the thread is about several.
+A question whose record is gone has nowhere to keep words: the iod notes nothing on it, and says
+that it is settled and its record no longer kept. A held question is not over: the iod says that
+it is held, and why, and that it will be asked again.
 
 **The iod answers as the person who typed the reply.** `users.info` turns the Slack id of the
 person into `user:<email>` (`users:read.email`). The answer goes to `POST /asks/{id}/answer` as
@@ -783,7 +820,7 @@ that person, so the permissions of viff decide whether the person may answer.
 
 | Outcome | Where the iod says it |
 |---|---|
-| the answer is accepted | in the thread, where everyone who reads the thread can see it |
+| the answer is accepted | in the thread, where everyone who reads the thread can see it, as for a button |
 | the answer is refused: the person is not an [answerer](../glossary.md#answerer), or somebody answered first | to the person alone, in the words of viff. A refusal is about the person, and not about the question. |
 
 The iod never answers as `-as`. An answer recorded as `agent:slack-iod` is an answer that

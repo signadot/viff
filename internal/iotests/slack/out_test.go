@@ -15,6 +15,7 @@ import (
 	viffio "go.viff.dev/viff/pkg/io"
 	"go.viff.dev/viff/pkg/io/slack"
 	"go.viff.dev/viff/pkg/mirror"
+	"go.viff.dev/viff/pkg/task"
 )
 
 // outRig is a real viff over a real store, a fake Slack, and the out half between them, reading
@@ -297,6 +298,7 @@ func TestOutSaysWhatEachQuestionAsks(t *testing.T) {
 	}
 	want := "the review is waiting\n" +
 		"> Answers `q~1` · waiting on `walter@example.com`, `ana@example.com`\n" +
+		"`q~1`\n" +
 		"Answer in this thread: `proceed`, `deny`"
 	if said := shown(t, r.fake.posted[0]); said != want {
 		t.Errorf("said\n%s\nwant\n%s", said, want)
@@ -306,8 +308,11 @@ func TestOutSaysWhatEachQuestionAsks(t *testing.T) {
 	for _, b := range blocks {
 		kinds = append(kinds, b.Type)
 	}
-	if got := strings.Join(kinds, " "); got != "section section actions section" {
-		t.Fatalf("blocks %s, want the text, the question's line, its buttons and how to answer", got)
+	if got := strings.Join(kinds, " "); got != "section section actions section context" {
+		t.Fatalf("blocks %s, want the text, the question's line, its buttons, how to answer and the footer", got)
+	}
+	if got := footerOf(t, r.fake.posted[0]); got != "`q~1`" {
+		t.Errorf("footer %q, want the question's id", got)
 	}
 	if blocks[0].Text.Text != "the review is waiting" || blocks[1].Text.Text != "> Answers `q~1` · waiting on `walter@example.com`, `ana@example.com`" {
 		t.Errorf("sections %q and %q, want the writer's text and the question's line", blocks[0].Text.Text, blocks[1].Text.Text)
@@ -433,7 +438,7 @@ func TestOutSaysWhatEachBallotSaid(t *testing.T) {
 		"by": "user:walter@example.com", "ballots": ballots})
 	r.pass(t)
 	said := shown(t, r.fake.updates[0])
-	if !strings.Contains(said, "answered *proceed* by `walter@example.com` · ballots: `ana@example.com` proceed — fine by me") {
+	if !strings.Contains(said, "> Ship it?\nAnswered *proceed* by `walter@example.com` · ballots: `ana@example.com` proceed — fine by me") {
 		t.Errorf("redrawn as %q, want the verdict and who voted how", said)
 	}
 }
@@ -456,7 +461,7 @@ func TestOutRedrawsTheMessageWhenItsQuestionSettles(t *testing.T) {
 	if strings.Contains(said, "Answer in this thread") {
 		t.Errorf("said %q: a settled question still says how to answer it", said)
 	}
-	if want := "> `q~1` answered *deny* by `peggy@example.com`: not on friday"; !strings.Contains(said, want) {
+	if want := "> `q~1`\nAnswered *deny* by `peggy@example.com`: not on friday\n"; !strings.Contains(said, want) {
 		t.Errorf("said %q, want it to carry %q", said, want)
 	}
 	r.pass(t)
@@ -478,13 +483,21 @@ func TestOutSaysWhatBecameOfTheQuestion(t *testing.T) {
 		{"a ballot so far", entity.Obj{"status": mirror.QuestionPending,
 			"options": []any{map[string]any{"id": "proceed"}},
 			"ballots": map[string]any{"user:peggy@example.com": map[string]any{"choice": "proceed"}}},
-			true, "Answers `q~1` · so far: `peggy@example.com` proceed"},
-		{"answered", entity.Obj{"status": mirror.QuestionAnswered, "verdict": "proceed",
-			"by": "user:walter@example.com"}, false, "`q~1` answered *proceed* by `walter@example.com`"},
+			true, "> Answers `q~1` · so far: `peggy@example.com` proceed"},
+		{"answered", entity.Obj{"status": mirror.QuestionAnswered, "verdict": "proceed", "pose": "Ship it?",
+			"by": "user:walter@example.com"}, false, "> Ship it?\nAnswered *proceed* by `walter@example.com`\n"},
 		{"a verdict under a pending status", entity.Obj{"status": mirror.QuestionPending,
-			"verdict": "proceed", "by": "user:walter@example.com"}, false, "`q~1` answered *proceed* by `walter@example.com`"},
-		{"withdrawn", entity.Obj{"status": mirror.QuestionOrphaned, "why": "the rule stopped selecting it"},
-			false, "`q~1` was withdrawn unanswered: the rule stopped selecting it"},
+			"verdict": "proceed", "by": "user:walter@example.com"}, false, "> `q~1`\nAnswered *proceed* by `walter@example.com`\n"},
+		{"closed by its deadline", entity.Obj{"status": mirror.QuestionAnswered, "verdict": "deny", "pose": "Ship it?",
+			"by": task.ByDeadline}, false, "> Ship it?\nClosed by its deadline: *deny*\n"},
+		{"closed by its deadline on nothing", entity.Obj{"status": mirror.QuestionAnswered, "verdict": task.NoOption,
+			"pose": "Ship it?", "by": task.ByDeadline}, false, "> Ship it?\nClosed by its deadline, with nothing decided\n"},
+		{"withdrawn", entity.Obj{"status": mirror.QuestionOrphaned, "why": "the rule stopped selecting it", "pose": "Ship it?"},
+			false, "> Ship it?\nWithdrawn unanswered: the rule stopped selecting it\n"},
+		{"held", entity.Obj{"status": mirror.QuestionOrphaned, "why": "the charter is suspended", "pose": "Ship it?",
+			mirror.SuspendedField: true}, false, "> Ship it?\nHeld: the charter is suspended\n"},
+		{"a long why", entity.Obj{"status": mirror.QuestionOrphaned, "why": strings.Repeat("why ", 50) + "\nand more",
+			"pose": "Ship it?"}, false, "\nWithdrawn unanswered: " + strings.Repeat("why ", 37) + "w… (cut; the whole note is on the question)\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newOutRig(t)
@@ -497,7 +510,7 @@ func TestOutSaysWhatBecameOfTheQuestion(t *testing.T) {
 				t.Fatalf("posted %v, want one message", r.fake.posted)
 			}
 			said := shown(t, r.fake.posted[0])
-			if !strings.Contains(said, "> "+c.says) {
+			if !strings.Contains(said, c.says) {
 				t.Errorf("said %q, want it to carry %q", said, c.says)
 			}
 			if open := strings.Contains(said, "Answer in this thread"); open != c.openStill {
@@ -569,7 +582,7 @@ func TestOutTellsAMessageThatStandsThatItsQuestionIsGone(t *testing.T) {
 		t.Fatalf("updated %d times, want the standing message redrawn", len(r.fake.updates))
 	}
 	said := shown(t, r.fake.updates[0])
-	if !strings.Contains(said, "No question `q~1` stands") {
+	if !strings.Contains(said, "\nThis question no longer stands\n") || footerOf(t, r.fake.updates[0]) != "`q~1`" {
 		t.Errorf("said %q, want it to say the question is gone", said)
 	}
 	if strings.Contains(said, "Answer in this thread") {

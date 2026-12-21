@@ -45,14 +45,18 @@ const (
 	labelMax = 75
 	// blocksMax is the most blocks a message holds.
 	blocksMax = 50
+	// contextMax is the most elements a context block holds, each of sectionMax characters
+	// (docs.slack.dev).
+	contextMax = 10
 )
 
 // block is one block of Block Kit, as much of it as a message and a dialog use.
 type block struct {
-	Type     string    `json:"type"`
-	BlockID  string    `json:"block_id,omitempty"`
-	Text     *textObj  `json:"text,omitempty"`
-	Elements []element `json:"elements,omitempty"`
+	Type    string   `json:"type"`
+	BlockID string   `json:"block_id,omitempty"`
+	Text    *textObj `json:"text,omitempty"`
+	// An actions block's buttons ([]element), or a context block's text ([]any of *textObj).
+	Elements any `json:"elements,omitempty"`
 	// An input block's: what it is called, whether it may be left empty, and the box.
 	Label    *textObj `json:"label,omitempty"`
 	Optional bool     `json:"optional,omitempty"`
@@ -312,39 +316,150 @@ func cutRunes(s string, n int) string {
 
 // ── the text ────────────────────────────────────────────────────────────────
 
+// textQ is a question as the text says it: what it asks, quoted (lead); what became of it
+// (head); and what was said with that (tail). The text cuts the lead and the tail where it does
+// not fit, and keeps the head whole.
+type textQ struct{ lead, head, tail string }
+
+// String is the question as a message says it: what it asks, then what became of it on a line
+// of its own.
+func (t textQ) String() string {
+	o := t.head + t.tail
+	switch {
+	case t.lead == "":
+		return o
+	case o == "":
+		return t.lead
+	}
+	return t.lead + "\n" + o
+}
+
 // fitText is a message's text, cut to what `chat.update` takes, and NOT FROM ITS END: the readers
 // of the text are those with no buttons, and its last line is how they know what to type, which
 // cutting the end would drop with the later questions of a message about several. So the
-// writer's text is cut first, ending `…`; a question's own words only where that is not enough,
-// each to an even share; and the line on how to answer last, down to the options' ids alone
-// (answerIDs), which always stay.
-func fitText(writer string, questions []string, answer, answerIDs string) string {
-	join := func(w string, qs []string, a string) string {
-		parts := append([]string{w}, qs...)
-		if a != "" {
-			parts = append(parts, a)
+// writer's text is cut first, ending `…`; then what each question asks and what was said with
+// its answer, to an even share; and the line on how to answer last, down to the options' ids
+// alone (answerIDs), which always stay.
+//
+// WHAT BECAME OF A QUESTION STAYS WHOLE: the verdict, who gave it and the resolver (textQ.head).
+// The question comes first in the message, so a long one would otherwise take the room, and the
+// answer would be what is cut.
+//
+// THE IDS OF THE QUESTIONS stand on a line of their own, before the line on how to answer: the
+// blocks carry them in a footer, and a message drawn without blocks would show them nowhere, while
+// whoever debugs from an id searches Slack for it, which reads the text. They are kept whole,
+// and cut between ids only where nothing else is left to cut.
+func fitText(writer string, qs []textQ, ids []string, answer, answerIDs string) string {
+	idLine := code(ids)
+	join := func(w string, qs []textQ, idLine, a string) string {
+		parts := []string{w}
+		for _, q := range qs {
+			if s := q.String(); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		for _, p := range []string{idLine, a} {
+			if p != "" {
+				parts = append(parts, p)
+			}
 		}
 		return strings.Join(parts, "\n")
 	}
-	full := join(writer, questions, answer)
+	full := join(writer, qs, idLine, answer)
 	if slackLen(full) <= textMax {
 		return full
 	}
 	// The writer's text, cut to what the rest leaves.
-	if room := textMax - slackLen(join("", questions, answer)); room >= 1 {
-		return join(cutClosed(writer, room), questions, answer)
+	if room := textMax - slackLen(join("", qs, idLine, answer)); room >= 1 {
+		return join(cutClosed(writer, room), qs, idLine, answer)
 	}
-	// The writer's text down to `…`, and the questions' lines sharing what is left.
+	// The writer's text down to `…`, and what the questions ask and what was said with their
+	// answers sharing what is left. A lead cut to nothing takes its line break with it, so each
+	// is counted for one more.
 	writer = "…"
-	if room := textMax - slackLen(join(writer, nil, answer)) - len(questions); room < 2*len(questions) {
+	bare := make([]textQ, len(qs))
+	var pieces []string
+	leads := 0
+	for i, q := range qs {
+		bare[i] = textQ{head: q.head}
+		if q.lead != "" {
+			pieces = append(pieces, q.lead)
+			leads++
+		}
+		if q.tail != "" {
+			pieces = append(pieces, q.tail)
+		}
+	}
+	if room := textMax - slackLen(join(writer, bare, idLine, answer)) - leads; room < 2*len(pieces) {
 		answer = answerIDs
 	}
-	room := textMax - slackLen(join(writer, nil, answer)) - len(questions)
-	out := join(writer, share(questions, room), answer)
-	if slackLen(out) > textMax {
-		out = cutTo(out, textMax) // only where the ids alone would not fit, which no question has
+	if over := slackLen(join(writer, bare, idLine, answer)) - textMax; over > 0 {
+		idLine = cutIDs(ids, slackLen(idLine)-over)
+	}
+	room := textMax - slackLen(join(writer, bare, idLine, answer)) - leads
+	cut := share(pieces, room)
+	out := make([]textQ, len(qs))
+	for i, q := range qs {
+		out[i] = textQ{head: q.head}
+		if q.lead != "" {
+			out[i].lead, cut = cut[0], cut[1:]
+		}
+		if q.tail != "" {
+			out[i].tail, cut = cut[0], cut[1:]
+		}
+	}
+	text := join(writer, out, idLine, answer)
+	if slackLen(text) > textMax {
+		text = cutTo(text, textMax) // only where the heads alone would not fit
+	}
+	return text
+}
+
+// cutIDs is the ids as code, as many whole as fit budget, ending `…` where any were left out.
+func cutIDs(ids []string, budget int) string {
+	out := ""
+	for _, id := range ids {
+		next := "`" + id + "`"
+		if out != "" {
+			next = out + ", " + next
+		}
+		if slackLen(next+", …") > budget {
+			if out == "" {
+				return cutTo("…", budget)
+			}
+			return out + ", …"
+		}
+		out = next
 	}
 	return out
+}
+
+// footer is the ids of the questions a message asks about, in a context block, its last: small
+// grey text, where whoever answers does not need to read it and whoever looks for the question
+// finds it. One for the message, since one for each question would spend the blocks; spread over
+// elements where one does not hold them, and cut ending `…` past what the block holds.
+func footer(ids []string) block {
+	var els []any
+	cur := ""
+	for _, id := range ids {
+		c := "`" + cutRunes(id, sectionMax-8) + "`"
+		if cur != "" && utf8.RuneCountInString(cur)+len(", ")+utf8.RuneCountInString(c) > sectionMax-len(", …") {
+			els = append(els, mrkdwn(cur))
+			cur = ""
+			if len(els) == contextMax {
+				els[len(els)-1].(*textObj).Text += ", …"
+				return block{Type: "context", Elements: els}
+			}
+		}
+		if cur != "" {
+			cur += ", "
+		}
+		cur += c
+	}
+	if cur != "" {
+		els = append(els, mrkdwn(cur))
+	}
+	return block{Type: "context", Elements: els}
 }
 
 // share cuts lines to fit room between them: each gets an even share, and what a short line does

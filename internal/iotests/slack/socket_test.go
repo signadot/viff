@@ -326,7 +326,7 @@ func TestAReplyAnswersTheQuestionAsWhoeverTypedIt(t *testing.T) {
 		t.Fatalf("updated %d times, want the message redrawn", len(r.fake.updates))
 	}
 	redrawn := shown(t, r.fake.updates[0])
-	if strings.Contains(redrawn, "Answer in this thread") || !strings.Contains(redrawn, "answered *proceed*") {
+	if strings.Contains(redrawn, "Answer in this thread") || !strings.Contains(redrawn, "\nAnswered *proceed*") {
 		t.Errorf("redrawn as %q: want the verdict, and no way left to answer", redrawn)
 	}
 }

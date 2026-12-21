@@ -175,7 +175,14 @@ func (k *Socket) submitted(ctx context.Context, payload json.RawMessage) {
 	if v := s.View.State.Values["words"]["w"].Value; v != nil {
 		words = strings.TrimSpace(*v)
 	}
-	said, answered, public := k.answer(ctx, s.User.ID, Asked{ID: a.Q, Edit: a.E}, a.O, words, true)
+	// Named as the thread names it where it is about several questions, as the out half last read
+	// them. Where it has not read the thread since a restart, it does not know there are several,
+	// and the line names no question until its first pass.
+	var thread []Asked
+	if k.Asking != nil {
+		thread = k.Asking(a.C, a.replies())
+	}
+	said, answered, public := k.answer(ctx, s.User.ID, Asked{ID: a.Q, Edit: a.E}, a.O, words, true, nameIn(thread, a.Q))
 	if answered && k.Answered != nil {
 		k.Answered()
 	}
