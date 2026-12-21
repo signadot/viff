@@ -9,8 +9,10 @@ import (
 
 // A click on a button, and the dialog it opens: how a question is answered in Slack with words.
 //
-// A CLICK OPENS A DIALOG, EVERY TIME: what the question asks, the option named with its `says`,
-// and one text box that may be left empty. Submit answers with the option and the words. It needs
+// A CLICK OPENS A DIALOG, EVERY TIME: the option chosen, with its `says`, and one text box that
+// may be left empty. Not what the question asks: the dialog opens over the message that asks it,
+// where the person just clicked, and the first line of a pose, which is all a button could carry,
+// is as often a heading as the question (a draft's "Draft answer for ticket #163…"). Submit answers with the option and the words. It needs
 // nothing from the option, so `reply` and `revise` are buttons like any other, and nothing here
 // knows an option by name. It costs two taps for a plain approve, which is also what stops a
 // misclick in a busy channel from answering a gate.
@@ -117,11 +119,7 @@ func (k *Socket) clicked(ctx context.Context, payload json.RawMessage) {
 		M: first(c.Message.TS, c.Container.MessageTS), T: first(c.Message.ThreadTS, c.Container.ThreadTS)}
 	meta, _ := marshal(a)
 
-	about := p.A
-	if about == "" {
-		about = "`" + p.Q + "`"
-	}
-	chosen := "*" + p.O + "*"
+	chosen := "You chose *" + p.O + "*"
 	if p.S != "" {
 		chosen += ": " + p.S
 	}
@@ -129,13 +127,15 @@ func (k *Socket) clicked(ctx context.Context, payload json.RawMessage) {
 		"type":             "modal",
 		"callback_id":      answerCallback,
 		"private_metadata": string(meta),
-		"title":            plainText("Answer"),
-		"submit":           plainText("Submit"),
-		"close":            plainText("Cancel"),
+		// Slack takes 24 characters for a dialog's title.
+		"title":  plainText(cutRunes("Answer: "+p.O, titleMax)),
+		"submit": plainText("Submit"),
+		"close":  plainText("Cancel"),
 		"blocks": []block{
-			{Type: "section", Text: mrkdwn(cutRunes(about+"\n"+chosen, sectionMax))},
+			{Type: "section", Text: mrkdwn(cutRunes(chosen, sectionMax))},
+			// Slack says "(optional)" after the label of an optional box itself.
 			{Type: "input", BlockID: "words", Optional: true,
-				Label:   plainText("Words to go with your answer (optional)"),
+				Label:   plainText("Words to go with your answer"),
 				Element: &element{Type: "plain_text_input", ActionID: "w", Multiline: true, MaxLength: wordsMax}},
 		},
 	}

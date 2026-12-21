@@ -351,15 +351,9 @@ func layout(text string, qs []posed, buttons bool) drawn {
 			rows = append(rows, nil)
 			continue
 		}
-		// What the question asks, for its buttons and the dialog they open: the first line of its
-		// pose, which is its reason where it wrote none, and its id failing that.
-		what := firstLine(q.pose)
-		if what == "" {
-			what = q.id
-		}
 		var row []element
 		for _, opt := range q.opts {
-			row = append(row, button(pressed{Q: q.id, O: opt.ID, E: q.edit, S: opt.Says, A: what}))
+			row = append(row, button(pressed{Q: q.id, O: opt.ID, E: q.edit, S: opt.Says}))
 			if !slices.Contains(optionIDs(options), opt.ID) {
 				options = append(options, opt)
 			}

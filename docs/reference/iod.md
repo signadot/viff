@@ -734,19 +734,20 @@ nobody.
 
 #### Answering: a button
 
-With `SLACK_APP_TOKEN` set and interactivity on, a button answers. A click opens a dialog: what
-the question asks, the option with its `says`, and one box for words, which may be left empty.
-Submit answers with the option and the words. Cancel does nothing.
+With `SLACK_APP_TOKEN` set and interactivity on, a button answers. A click opens a dialog,
+titled `Answer: <option>`: the option chosen with its `says`, and one box for words, which may
+be left empty. Submit answers with the option and the words. Cancel does nothing. The dialog
+does not repeat the question: it opens over the message that asks it, where the person clicked.
 
 - **The button carries what the dialog needs**: the question, the option, the edit of the
-  question that the message showed, the `says` and what the question asks. The iod reads
+  question that the message showed, and the `says`. The iod reads
   nothing from viff before the dialog opens, so the dialog opens within Slack's three seconds,
   and after a restart of the iod.
 - **The edit decides, as for a reply.** A click on a message drawn before the question changed
   is refused.
 - **An answer from the dialog is the person's own.** The iod sends it with `force`, so it
-  answers an ask that a resolver serves for the person. A dialog that shows what is asked, with
-  an option chosen and Submit pressed, is no accident, and `force` exists to stop accidents. A
+  answers an ask that a resolver serves for the person. A dialog that names the option chosen,
+  with Submit pressed, is no accident, and `force` exists to stop accidents. A
   typed reply still needs `force`.
 - **The answer is said in the question's thread**, with its words: `Answered <option>, by
   @person: <words>`. Where the thread is about several questions, the line starts with the first

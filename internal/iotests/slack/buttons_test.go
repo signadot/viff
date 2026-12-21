@@ -195,8 +195,8 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("never: %s", what)
 }
 
-// A CLICK OPENS A DIALOG from what its button carries, and answers nothing by itself: what is
-// asked, the option with its `says`, and a box that may be left empty.
+// A CLICK OPENS A DIALOG from what its button carries, and answers nothing by itself:
+// the option chosen with its `says`, and a box that may be left empty.
 func TestAClickOpensADialogAndAnswersNothing(t *testing.T) {
 	r := newSocketRig(t)
 	r.asking(t)
@@ -214,8 +214,18 @@ func TestAClickOpensADialogAndAnswersNothing(t *testing.T) {
 		t.Errorf("the dialog carries %v, want the question, the option, the channel and the message", meta)
 	}
 	b, _ := json.Marshal(view["blocks"])
-	if !strings.Contains(string(b), "*proceed*") || !strings.Contains(string(b), `"optional":true`) {
-		t.Errorf("the dialog shows %s, want the option named and a box that may be left empty", b)
+	if !strings.Contains(string(b), "You chose *proceed*") || !strings.Contains(string(b), `"optional":true`) {
+		t.Errorf("the dialog shows %s, want the option chosen and a box that may be left empty", b)
+	}
+	// Slack adds "(optional)" to the label itself, and the dialog opens over the question.
+	if strings.Contains(string(b), "(optional)") || strings.Contains(string(b), "waiting on") {
+		t.Errorf("the dialog shows %s, want no (optional) of ours and no question", b)
+	}
+	if title, _ := json.Marshal(view["title"]); !strings.Contains(string(title), `"Answer: proceed"`) {
+		t.Errorf("the dialog's title is %s, want it to name the option", title)
+	}
+	if strings.Contains(value, `"a":`) {
+		t.Errorf("the button carries %s, want no question text", value)
 	}
 	if q := r.question(t); q["status"] != mirror.QuestionPending {
 		t.Errorf("a click answered: %v", q)
@@ -835,5 +845,18 @@ func TestALongLineOpeningACodeBlockStaysCode(t *testing.T) {
 	}
 	if got := strings.Count(strings.Join(code, "\n"), "go test ./..."); got != 300 {
 		t.Errorf("the blocks carry %d lines of code, want 300", got)
+	}
+}
+
+// A BUTTON DRAWN BEFORE carries what the question asks as well; a click on it opens the same
+// dialog, and the question text goes unused.
+func TestAButtonDrawnBeforeStillOpensTheDialog(t *testing.T) {
+	r := newSocketRig(t)
+	r.asking(t)
+	value := strings.Replace(buttonValue(t, r.fake.posted[0], askedQuestion, "deny"), `}`, `,"a":"the old first line"}`, 1)
+	view := r.press(t, "c1", "click-top-level.json", "U7", "C999", r.ts, value, nil)
+	b, _ := json.Marshal(view["blocks"])
+	if !strings.Contains(string(b), "You chose *deny*") || strings.Contains(string(b), "the old first line") {
+		t.Errorf("the dialog shows %s, want the option chosen and nothing of the question", b)
 	}
 }

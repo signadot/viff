@@ -26,8 +26,8 @@ import (
 // same options. Each piece is a section, and a section holds 3000 characters, so a longer piece is
 // cut into several at the end of a line (sections).
 //
-// A BUTTON CARRIES ALL A CLICK NEEDS: the question, the option, the edit the message showed, the
-// option's `says` and what the question asks (pressed). So a click opens its dialog from the
+// A BUTTON CARRIES ALL A CLICK NEEDS: the question, the option, the edit the message showed and
+// the option's `says` (pressed). So a click opens its dialog from the
 // button alone, with nothing read from viff first, inside Slack's three seconds, and after a
 // restart before the out half has read again what its messages ask.
 
@@ -43,6 +43,8 @@ const (
 	valueMax = 2000
 	// labelMax is the most characters of a button's label.
 	labelMax = 75
+	// titleMax is the most characters of a dialog's title.
+	titleMax = 24
 	// blocksMax is the most blocks a message holds.
 	blocksMax = 50
 	// contextMax is the most elements a context block holds, each of sectionMax characters
@@ -119,17 +121,17 @@ func marshal(v any) ([]byte, error) {
 
 // pressed is what a button carries, put there when the message is drawn: which question, which
 // option, the edit the message showed (a click on words since changed is refused, as a typed reply
-// to them is), the option's `says` and what the question asks, for the dialog to show.
+// to them is) and the option's `says`, for the dialog to show. A button drawn before carries what
+// the question asks as well (`a`), which a click now ignores.
 type pressed struct {
 	Q string `json:"q"`
 	O string `json:"o"`
 	E int    `json:"e,omitempty"`
 	S string `json:"s,omitempty"`
-	A string `json:"a,omitempty"`
 }
 
-// value is what a button carries, cut to Slack's 2000 characters: what the question asks first,
-// then the option's `says`. Both stand whole in the message.
+// value is what a button carries, cut to Slack's 2000 characters: the option's `says` is cut,
+// which stands whole in the message.
 func (p pressed) value() string {
 	for range 8 {
 		b, _ := marshal(p)
@@ -137,17 +139,12 @@ func (p pressed) value() string {
 		if over <= 0 {
 			return string(b)
 		}
-		// Cut the longer of the two first, by what is over and a little: escaping in JSON may
-		// make a character count for more than one.
-		switch {
-		case p.A != "" && (utf8.RuneCountInString(p.A) >= utf8.RuneCountInString(p.S) || p.S == ""):
-			p.A = cutRunes(p.A, utf8.RuneCountInString(p.A)-over-8)
-		case p.S != "":
-			p.S = cutRunes(p.S, utf8.RuneCountInString(p.S)-over-8)
-		default:
-			b, _ := marshal(pressed{Q: p.Q, O: p.O, E: p.E})
-			return string(b)
+		if p.S == "" {
+			break
 		}
+		// By what is over and a little: escaping in JSON may make a character count for more
+		// than one.
+		p.S = cutRunes(p.S, utf8.RuneCountInString(p.S)-over-8)
 	}
 	b, _ := marshal(pressed{Q: p.Q, O: p.O, E: p.E})
 	return string(b)
@@ -160,7 +157,7 @@ func button(p pressed) element {
 	return element{Type: "button", ActionID: cutRunes(p.O, 255), Text: plainText(cutRunes(p.O, labelMax)), Value: p.value()}
 }
 
-// firstLine is what a question asks, for its buttons: the first line of its pose.
+// firstLine is the first line of s, trimmed: what names a question in a thread about several.
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
