@@ -77,7 +77,7 @@ func TestAPersonsAskReachesThemReadAsThem(t *testing.T) {
 		t.Fatalf("posted %v, want peggy's DM: %v", r.fake.posted, r.status(t, "land"))
 	}
 	said := shown(t, r.fake.posted[0])
-	for _, want := range []string{"Merge viff/ask?", "asked by `walter@example.com`", "on *proceed*, runs as the asker: “merge viff/ask to main”", "Answer in this thread"} {
+	for _, want := range []string{"Merge viff/ask?", "Asked by `walter@example.com`", "on *proceed*, runs as the asker: “merge viff/ask to main”", "Answer in this thread"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("peggy's DM does not say %q: %q", want, said)
 		}
@@ -188,7 +188,7 @@ func TestAnAskYourResolverServesTakesForce(t *testing.T) {
 	id := r.askPeggy(t)
 	r.pass(t)
 	r.ts, _ = r.fake.posted[0]["ts"].(string)
-	if said := shown(t, r.fake.posted[0]); !strings.Contains(said, "served for you by `mirror.resolvers.desk`") {
+	if said := shown(t, r.fake.posted[0]); !strings.Contains(said, "Served for you by `mirror.resolvers.desk`") {
 		t.Fatalf("peggy's DM does not say her resolver serves it: %q", said)
 	}
 	r.peggySays(t, "4", "proceed")

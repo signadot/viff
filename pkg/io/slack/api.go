@@ -286,8 +286,8 @@ type postResp struct {
 // which is how an answer's receipt lands beside the question it answered.
 //
 // TEXT, AND BLOCKS BESIDE IT WHERE THERE ARE ANY. A message with blocks has both: the blocks are
-// what the Slack window draws, and the text is what a phone's notification, a client that draws
-// no blocks and a search result show. So the text is always whole enough to answer by (out.go,
+// what the Slack window draws, and the text is what a phone's notification and a client that draws
+// no blocks show. So the text is always whole enough to answer by (out.go,
 // layout), and blocks are added only where a message asks something a button can answer.
 func (a *api) postMessage(ctx context.Context, channel, thread, text string, blocks []block) (string, string, error) {
 	var r postResp

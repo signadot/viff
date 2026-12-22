@@ -4,14 +4,17 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"go.viff.dev/viff/pkg/entity"
 	"go.viff.dev/viff/pkg/mirror"
+	"go.viff.dev/viff/pkg/task"
 )
 
-// How a message about a question reads once it settles (scratchpad/slack-question-format.md): the
-// question stays, what became of it is a line of its own under it, and the id, which nobody
-// answering needs, is in a footer and in the text.
+// How a message about a question reads (scratchpad/slack-question-format.md,
+// scratchpad/slack-question-container.md): a header saying where the message stands; each
+// question in a container, open always; its id, which nobody answering needs, small under it;
+// what became of it on a line under that; and words in a container of their own.
 
 // A SETTLED QUESTION KEEPS WHAT IT ASKED, and its id is in the footer, not in its line.
 func TestASettledMessageKeepsItsQuestion(t *testing.T) {
@@ -20,7 +23,7 @@ func TestASettledMessageKeepsItsQuestion(t *testing.T) {
 		"options": []any{map[string]any{"id": "proceed"}, map[string]any{"id": "deny"}}})
 	r.askAbout(t, "q~1")
 	r.pass(t)
-	if got := footerOf(t, r.fake.posted[0]); got != "`q~1`" {
+	if got := idsOf(t, r.fake.posted[0]); got != "`q~1`" {
 		t.Errorf("footer %q while pending, want the id", got)
 	}
 	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionAnswered, "pose": "Release payments v2.14?",
@@ -29,22 +32,24 @@ func TestASettledMessageKeepsItsQuestion(t *testing.T) {
 	if len(r.fake.updates) != 1 {
 		t.Fatalf("updated %d times, want the message redrawn", len(r.fake.updates))
 	}
-	want := "the review is waiting\n> Release payments v2.14?\nAnswered *proceed* by `ana@example.com`\n`q~1`"
+	want := "the review is waiting\nRelease payments v2.14?\nAnswered *proceed* by `ana@example.com`\n`q~1`"
 	if said := shown(t, r.fake.updates[0]); said != want {
 		t.Errorf("redrawn as\n%s\nwant\n%s", said, want)
 	}
 	bs := drawnBlocks(t, r.fake.updates[0])
-	var kinds []string
-	for _, b := range bs {
-		kinds = append(kinds, b.Type)
+	if got := kinds(bs); got != "header section container[section] context section" {
+		t.Fatalf("blocks %s, want where it stands, the text, the question, its id, and its outcome", got)
 	}
-	if got := strings.Join(kinds, " "); got != "section section context" {
-		t.Fatalf("blocks %s, want the text, the question with its outcome, and the footer", got)
+	if bs[0].Text.Text != "✅ Answered" {
+		t.Errorf("header %q, want it answered", bs[0].Text.Text)
 	}
-	if got := bs[1].Text.Text; got != "> Release payments v2.14?\nAnswered *proceed* by `ana@example.com`" || strings.Contains(got, "q~1") {
-		t.Errorf("the question's section %q, want the question and its outcome, and no id", got)
+	if c := bs[2]; c.Title.Text != "The question" || !c.Collapsible || c.Collapsed || within(c) != "Release payments v2.14?" {
+		t.Errorf("the question's container %+v, want it open, holding the question", c)
 	}
-	if got := footerOf(t, r.fake.updates[0]); got != "`q~1`" {
+	if got := bs[4].Text.Text; got != "Answered *proceed* by `ana@example.com`" {
+		t.Errorf("the line under it %q, want the outcome, and no id", got)
+	}
+	if got := idsOf(t, r.fake.updates[0]); got != "`q~1`" {
 		t.Errorf("footer %q once settled, want the id", got)
 	}
 }
@@ -73,7 +78,7 @@ func TestATextWithNoBlocksCarriesTheIDs(t *testing.T) {
 		"options": []any{map[string]any{"id": "proceed"}}})
 	r.askAbout(t, "q~1")
 	r.pass(t)
-	if said := shown(t, r.fake.posted[0]); !strings.HasSuffix(said, "> Ship it?\n`q~1`\nAnswer in this thread: `proceed`") {
+	if said := shown(t, r.fake.posted[0]); !strings.HasSuffix(said, "\nShip it?\n`q~1`\nAnswer in this thread: `proceed`") {
 		t.Errorf("said %q, want the ids before how to answer", said)
 	}
 }
@@ -106,32 +111,42 @@ func TestIDsTooManyForTheTextAreCutBetweenIDs(t *testing.T) {
 	}
 }
 
-// A FOOTER TOO LONG FOR ONE ELEMENT goes over several, every id whole.
-func TestAFooterGoesOverSeveralElements(t *testing.T) {
+// THE HEADER SAYS WHERE A MESSAGE STANDS: waiting while any question is, held while any is held,
+// what became of them where all went one way, and settled otherwise.
+func TestTheHeaderSaysWhereAMessageStands(t *testing.T) {
 	r := newOutRig(t)
-	var asks []any
-	for i := range 45 {
-		id := fmt.Sprintf("lab.buttons:mirror.trigger.a-rule-with-a-long-name.approve~%08d", i)
-		r.pose(t, id, entity.Obj{"status": mirror.QuestionAnswered, "pose": "Ship it?",
-			"verdict": "proceed", "by": "user:ana@example.com"})
-		asks = append(asks, id)
-	}
-	r.ask(t, "C999", "review", entity.Obj{"text": "all of them", "asks": asks})
-	r.pass(t)
-	bs := drawnBlocks(t, r.fake.posted[0])
-	last := bs[len(bs)-1]
-	if last.Type != "context" || len(last.Elements) < 2 {
-		t.Fatalf("the last block is %s with %d elements, want a footer over several", last.Type, len(last.Elements))
-	}
-	for _, e := range last.Elements {
-		if n := len([]rune(e.Text.Text)); n > 3000 {
-			t.Errorf("a footer element of %d characters", n)
+	r.pose(t, "ans", entity.Obj{"status": mirror.QuestionAnswered, "pose": "Ship it?", "verdict": "proceed", "by": "user:ana@example.com"})
+	r.pose(t, "ans2", entity.Obj{"status": mirror.QuestionAnswered, "pose": "Ship it?", "verdict": "deny", "by": "user:ana@example.com"})
+	r.pose(t, "late", entity.Obj{"status": mirror.QuestionAnswered, "pose": "Ship it?", "verdict": "deny", "by": task.ByDeadline})
+	r.pose(t, "gone", entity.Obj{"status": mirror.QuestionOrphaned, "pose": "Ship it?", "why": "moot"})
+	r.pose(t, "held", entity.Obj{"status": mirror.QuestionOrphaned, "pose": "Ship it?", mirror.SuspendedField: true})
+	r.pose(t, "open", entity.Obj{"status": mirror.QuestionPending, "pose": "Ship it?", "options": []any{map[string]any{"id": "proceed"}}})
+	for _, c := range []struct {
+		asks []any
+		want string
+	}{
+		{[]any{"ans", "ans2"}, "✅ Answered"},
+		{[]any{"late"}, "⏰ Closed by its deadline"},
+		{[]any{"gone"}, "🚫 Withdrawn"},
+		{[]any{"ans", "late"}, "✅ Settled"},
+		{[]any{"ans", "held"}, "⏸️ Held"},
+		{[]any{"held", "open"}, "❓ Waiting for an answer"},
+	} {
+		name := fmt.Sprint(c.asks...)
+		r.ask(t, "C999", name, entity.Obj{"text": "x", "asks": c.asks})
+		r.pass(t)
+		var ids []string
+		for _, a := range c.asks {
+			ids = append(ids, "`"+a.(string)+"`")
 		}
-	}
-	footer := footerOf(t, r.fake.posted[0])
-	for _, id := range asks {
-		if !strings.Contains(footer, "`"+id.(string)+"`") {
-			t.Errorf("the footer lost %s", id)
+		got := "(not posted)"
+		for _, m := range r.fake.posted {
+			if idsOf(t, m) == strings.Join(ids, ", ") {
+				got = drawnBlocks(t, m)[0].Text.Text
+			}
+		}
+		if got != c.want {
+			t.Errorf("%v: header %q, want %q", c.asks, got, c.want)
 		}
 	}
 }
@@ -275,8 +290,16 @@ func TestAGoneQuestionAmongSeveralIsNamedByItsID(t *testing.T) {
 	if len(r.fake.updates) != 1 {
 		t.Fatalf("updated %d times, want the message redrawn", len(r.fake.updates))
 	}
-	if said := shown(t, r.fake.updates[0]); !strings.Contains(said, "\n> `q~2`\nThis question no longer stands\n") {
+	if said := shown(t, r.fake.updates[0]); !strings.Contains(said, "\n`q~2`\nThis question no longer stands\n") {
 		t.Errorf("redrawn as %q, want the gone question named by its id", said)
+	}
+	bs := drawnBlocks(t, r.fake.updates[0])
+	if got := kinds(bs); got != "header section container[section] context section divider context section" {
+		t.Fatalf("blocks %s, want the gone question its id and a line, with no container", got)
+	}
+	if bs[0].Text.Text != "✅ Settled" || bs[6].Elements[0].Text.Text != "ID: `q~2`" || bs[7].Text.Text != "This question no longer stands" {
+		t.Errorf("drawn %q, %q, %q, want it settled, and the gone question's id and that it no longer stands",
+			bs[0].Text.Text, bs[6].Elements[0].Text.Text, bs[7].Text.Text)
 	}
 }
 
@@ -294,7 +317,7 @@ func TestAHeldQuestionsThreadIsToldItWillBeAskedAgain(t *testing.T) {
 	}
 }
 
-// WHILE PENDING, A BALLOT'S WORDS ARE WHOLE: only a settled message cuts them.
+// WHILE PENDING, A BALLOT'S WORDS ARE WHOLE, on the line under the question.
 func TestAPendingBallotsWordsAreWhole(t *testing.T) {
 	r := newOutRig(t)
 	words := strings.Repeat("fine by me ", 30) + "end"
@@ -303,7 +326,157 @@ func TestAPendingBallotsWordsAreWhole(t *testing.T) {
 		"ballots": map[string]any{"user:ana@example.com": map[string]any{"choice": "proceed", "say": []any{words}}}})
 	r.askAbout(t, "q~1")
 	r.pass(t)
-	if said := shown(t, r.fake.posted[0]); !strings.Contains(said, "so far: `ana@example.com` proceed — "+words) || strings.Contains(said, "(cut;") {
+	if said := shown(t, r.fake.posted[0]); !strings.Contains(said, "So far: `ana@example.com` proceed — "+words) {
 		t.Errorf("said %q, want the ballot's words whole", said)
+	}
+}
+
+// SEVERAL QUESTIONS ARE NUMBERED, a divider between them, each with its own line and buttons.
+func TestSeveralQuestionsAreNumbered(t *testing.T) {
+	r := newOutRig(t)
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionAnswered, "pose": "Ship it?",
+		"verdict": "proceed", "by": "user:ana@example.com"})
+	r.pose(t, "q~2", entity.Obj{"status": mirror.QuestionPending, "pose": "And the docs?",
+		"options": []any{map[string]any{"id": "proceed"}}})
+	r.ask(t, "C999", "review", entity.Obj{"text": "two", "asks": []any{"q~1", "q~2"}})
+	r.pass(t)
+	bs := drawnBlocks(t, r.fake.posted[0])
+	if got := kinds(bs); got != "header section container[section] context section divider container[section] context actions context" {
+		t.Fatalf("blocks %s, want each question, a divider between them", got)
+	}
+	// The second has no line under it: nothing says where it stands but its buttons.
+	if bs[2].Title.Text != "Question 1 of 2" || bs[2].Collapsed || bs[6].Title.Text != "Question 2 of 2" || bs[6].Collapsed {
+		t.Errorf("titled %q and %q, want them numbered, and open", bs[2].Title.Text, bs[6].Title.Text)
+	}
+	if bs[0].Text.Text != "❓ Waiting for an answer" || idsOf(t, r.fake.posted[0]) != "`q~1`, `q~2`" {
+		t.Errorf("header %q and ids %q, want it waiting while one is, and each id under its question", bs[0].Text.Text, idsOf(t, r.fake.posted[0]))
+	}
+}
+
+// A LONG QUESTION IS CUT BETWEEN PARAGRAPHS, each section shown whole, a list's hyphens bullets,
+// and a code block, blank lines and all, never cut.
+func TestALongQuestionIsCutBetweenParagraphs(t *testing.T) {
+	para := strings.TrimSpace(strings.Repeat("a sentence of the draft. ", 40))
+	code := "```\nstep one\n\nstep two\n- not a list\n```"
+	pose := "Draft answer for ticket #1\n\n" + para + "\n\n- a list\n* and more\n\n" + para + "\n" + code + "\n\n" + para + "\n\n" + para
+	r := newOutRig(t)
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionPending, "pose": pose,
+		"options": []any{map[string]any{"id": "proceed"}}})
+	r.askAbout(t, "q~1")
+	r.pass(t)
+	cs := containers(t, r.fake.posted[0])
+	if len(cs) != 1 || len(cs[0].Children) < 2 {
+		t.Fatalf("containers %+v, want the question cut into sections", cs)
+	}
+	var got []string
+	for _, b := range cs[0].Children {
+		if !b.Expand || utf8.RuneCountInString(b.Text.Text) > 3000 {
+			t.Errorf("a section of %d, expand %v, want it within a section and whole", utf8.RuneCountInString(b.Text.Text), b.Expand)
+		}
+		if strings.Count(b.Text.Text, "```")%2 != 0 {
+			t.Errorf("a section cuts the code block: %q", b.Text.Text)
+		}
+		if !strings.HasSuffix(b.Text.Text, para) && !strings.HasSuffix(b.Text.Text, "```") {
+			t.Errorf("a section ends %q, want it to end a paragraph", b.Text.Text[len(b.Text.Text)-20:])
+		}
+		got = append(got, b.Text.Text)
+	}
+	whole := strings.Join(got, "\n\n")
+	if !strings.Contains(whole, "\n• a list\n• and more\n") || !strings.Contains(whole, "\n- not a list\n") {
+		t.Errorf("the question reads %q, want its list as bullets and its code as written", whole)
+	}
+}
+
+// A QUESTION LONGER THAN A CONTAINER HOLDS is cut at its tenth section, ending `…`.
+func TestAQuestionLongerThanAContainerIsCut(t *testing.T) {
+	para := strings.TrimSpace(strings.Repeat("words ", 450))
+	r := newOutRig(t)
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionPending, "pose": strings.TrimSpace(strings.Repeat(para+"\n\n", 12)),
+		"options": []any{map[string]any{"id": "proceed"}}})
+	r.askAbout(t, "q~1")
+	r.pass(t)
+	cs := containers(t, r.fake.posted[0])
+	if len(cs) != 1 || len(cs[0].Children) != 10 {
+		t.Fatalf("containers %+v, want one of ten sections", cs)
+	}
+	last := cs[0].Children[9].Text.Text
+	if !strings.HasSuffix(last, "…") || utf8.RuneCountInString(last) > 3000 {
+		t.Errorf("the last section ends %q (%d), want it cut", last[len(last)-10:], utf8.RuneCountInString(last))
+	}
+}
+
+// BLOCKS IN A CONTAINER COUNT toward the fifty a message holds: thirteen settled questions are
+// forty-two blocks at the top and fifty-five in all, so the message is text alone.
+func TestBlocksInAContainerCount(t *testing.T) {
+	r := newOutRig(t)
+	var asks []any
+	for i := range 13 {
+		id := fmt.Sprintf("q~%d", i)
+		r.pose(t, id, entity.Obj{"status": mirror.QuestionAnswered, "pose": "Ship it?",
+			"verdict": "proceed", "by": "user:ana@example.com"})
+		asks = append(asks, id)
+	}
+	r.ask(t, "C999", "review", entity.Obj{"text": "thirteen", "asks": asks})
+	r.pass(t)
+	if r.fake.posted[0]["blocks"] != nil {
+		t.Errorf("drew blocks for %d questions, more than Slack holds counted with their containers", len(asks))
+	}
+}
+
+// WHY A QUESTION WAS HELD is in a container of its own, under the line saying it is held.
+func TestWhyAQuestionIsHeldIsUnderIt(t *testing.T) {
+	r := newOutRig(t)
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionOrphaned, "why": "the charter is suspended", "pose": "Ship it?",
+		mirror.SuspendedField: true})
+	r.askAbout(t, "q~1")
+	r.pass(t)
+	bs := drawnBlocks(t, r.fake.posted[0])
+	if got := kinds(bs); got != "header section container[section] context section container[section]" {
+		t.Fatalf("blocks %s, want the question, held, and why", got)
+	}
+	if bs[0].Text.Text != "⏸️ Held" || bs[4].Text.Text != "Held" || bs[5].Title.Text != "Why" || bs[5].Collapsed || within(bs[5]) != "the charter is suspended" {
+		t.Errorf("drawn %q, %q, then %q holding %q, want it held and why", bs[0].Text.Text, bs[4].Text.Text, bs[5].Title.Text, within(bs[5]))
+	}
+}
+
+// A QUESTION CLOSED BY ITS DEADLINE keeps who voted before it closed, one voice too.
+func TestADeadlineCloseKeepsTheBallots(t *testing.T) {
+	r := newOutRig(t)
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionAnswered, "verdict": task.NoOption, "pose": "Ship it?",
+		"by": task.ByDeadline, "ballots": map[string]any{"user:ana@example.com": map[string]any{"choice": "proceed"}}})
+	r.askAbout(t, "q~1")
+	r.pass(t)
+	if want := "\nClosed by its deadline, with nothing decided · ballots: `ana@example.com` proceed\n"; !strings.Contains(shown(t, r.fake.posted[0]), want) {
+		t.Errorf("said %q, want %q", shown(t, r.fake.posted[0]), want)
+	}
+}
+
+// A POSE OF SPACES ALONE asks by the id, so the container is never empty; a rule is not a list.
+func TestABlankPoseAsksByTheID(t *testing.T) {
+	r := newOutRig(t)
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionPending, "pose": " \n \n",
+		"options": []any{map[string]any{"id": "proceed"}}})
+	r.pose(t, "q~2", entity.Obj{"status": mirror.QuestionPending, "pose": "Ship it?\n- - -\n- yes",
+		"options": []any{map[string]any{"id": "proceed"}}})
+	r.ask(t, "C999", "review", entity.Obj{"text": "two", "asks": []any{"q~1", "q~2"}})
+	r.pass(t)
+	cs := containers(t, r.fake.posted[0])
+	if len(cs) != 2 || within(cs[0]) != "`q~1`" || within(cs[1]) != "Ship it?\n- - -\n• yes" {
+		t.Errorf("containers %+v, want the blank one asked by its id, and the rule kept", cs)
+	}
+}
+
+// WHY A QUESTION WAS WITHDRAWN IS ESCAPED, as an answer's words are: it may be anybody's text.
+func TestWhyIsEscaped(t *testing.T) {
+	r := newOutRig(t)
+	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionOrphaned, "why": "<!channel> & gone", "pose": "Ship it?"})
+	r.askAbout(t, "q~1")
+	r.pass(t)
+	cs := containers(t, r.fake.posted[0])
+	if len(cs) != 2 || within(cs[1]) != "&lt;!channel&gt; &amp; gone" {
+		t.Errorf("containers %+v, want why escaped", cs)
+	}
+	if strings.Contains(shown(t, r.fake.posted[0]), "<!channel>") {
+		t.Errorf("the text %q notifies the channel", shown(t, r.fake.posted[0]))
 	}
 }

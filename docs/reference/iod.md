@@ -649,30 +649,50 @@ viff data slack acme out review -put '{
 The iod writes those lines itself, because the words of the writer could say anything. At
 every pass the iod reads each question from its ask, `mirror.ask.<id>`, which everyone may read.
 
-A question reads as what it asks, pending or settled: its `pose`, quoted, or its id where its
-gate wrote no pose and no reason. Once it settles, what became of it is a line of its own under
-it. What was true only while it was pending goes: who it waits on, the tally so far, the
-deadline, the resolver that serves it.
+Each question is a container, the same for every question. The container holds what the
+question asks, whole: its `pose` as its gate wrote it, or its id where its gate wrote no pose and
+no reason, then its `about` on a line of its own. A line that starts `- ` or `* ` starts `•`
+instead, outside code blocks, because Slack draws no lists. The iod does not quote the question,
+because a question can quote text itself, and a quote inside a quote shows its marks.
 
-| the question | the line under what it asks |
+The container starts open, pending or settled, and a reader may fold it. Its title is `The question`, or
+`Question <n> of <m>` in a message about several. A divider stands between two questions.
+
+Under the container is the id of the question, as `ID: <id>` in small grey text, and then a line
+that does not fold. While the question is pending, the line says where the question stands. Once
+it settles, the line says what became of it.
+
+| the question | the line under the container |
 |---|---|
-| pending | none: see the list below |
-| answered | `Answered <verdict> by <who>`, `via <resolver>` where a resolver gave it, then what they said with the answer. The [ballots](../glossary.md#ballot) follow where more than one answerer settled the question, or where a ballot carried words that the answer does not. |
-| answered by its deadline | `Closed by its deadline: <verdict>`, or `Closed by its deadline, with nothing decided` |
-| withdrawn by a suspension, to be asked again when it lifts | `Held: <why>` |
-| withdrawn otherwise | `Withdrawn unanswered: <why>` |
+| pending | where it stands: see the list below |
+| answered | `Answered <verdict> by <who>`, `via <resolver>` where a resolver gave it. The [ballots](../glossary.md#ballot) follow where more than one answerer settled the question. |
+| answered by its deadline | `Closed by its deadline: <verdict>`, or `Closed by its deadline, with nothing decided`. The ballots cast before it closed follow. |
+| withdrawn by a suspension, to be asked again when it lifts | `Held` |
+| withdrawn otherwise | `Withdrawn unanswered` |
 | in another status | `Is <status>` |
-| no record, and the message never showed it settled | `This question no longer stands`, under the question's id where the message asks about several. The rest appears when the question stands. |
+| no record, and the message never showed it settled | `This question no longer stands`, with no container, under the question's id where the message asks about several. The rest appears when the question stands. |
 | no record, and the message showed it settled | the message is left as it is |
 
-**Words are cut in the message, and whole in the thread.** The message shows the first line of
-what somebody said with an answer, up to 150 characters; the same for the `why` of a withdrawn
-question and the words of each ballot. Where any was cut, the line ends `(cut; the whole note
-is on the question)`. The line in the thread has the words whole.
+**Words are in a container of their own, whole.** Under the line, an open container holds what
+was said: `Words with the answer` for the words of an answer, and the words of each ballot where
+more than one answerer settled the question or the answer carries none; `Why` for the `why` of a
+withdrawn or held question, escaped as the words of an answer are. Nothing is cut there: a reader
+who finds them long folds the container. In the text, the words follow the line after a colon, as in
+`Held: <why>`, and the words of the ballots alone go on lines under it.
 
-**The id is in a footer.** A message's last block is the ids of its questions, in small grey
-text, for whoever looks for a question from the command line or searches Slack for it. The text
-has them too, on a line before how to answer. An answer reads the question, not its address.
+**The id is under its question.** It is for whoever looks for the question from the command line
+or searches Slack for it, and an answer reads the question, not its address. Slack's search reads
+the blocks at the top level of a message alone: not the text, and not what a container holds
+(tried). So the id is a block of its own, at the top level. The words of a question are in its
+container, and a search for them does not find the message; a search for its id, the writer's
+text or what became of it does.
+
+**A header says where the message stands.** A message's first block is large bold text:
+`❓ Waiting for an answer` while any of its questions is pending; `⏸️ Held` while any is held;
+otherwise what became of them, where all went the same way (`✅ Answered`,
+`⏰ Closed by its deadline`, `🚫 Withdrawn`, `🚫 No longer stands`), and `✅ Settled` where they
+went different ways. Slack draws the messages of a bot one under the other, with nothing between
+them, and the header is what says where one starts.
 
 **After the record is removed.** viffd removes a settled ask after its `keep`, a week by
 default, and the input that asked about it stands for good. So the status of the input keeps
@@ -682,30 +702,32 @@ A record that stands is drawn as it says, always: a question asked again under t
 gets its buttons back, and leaves the list. `viff ask <id> --withdraw` removes a person's ask
 while it is pending, and its message then reads `This question no longer stands`.
 
-For a pending question, the message has these lines, in this order:
+For a pending question, the line under the container says, in this order, each part where it
+applies:
 
-1. The `pose` of the question, when its [gate](../glossary.md#gate-of-a-rule) wrote one.
-   Otherwise the line is `Answers <id>`.
-2. The `about` of the question, on a line of its own. It is what the subject of the question
-   says of itself.
-3. `waiting on …`, from the `waitingOn` of the question. A wildcard reads as "the
+1. `Asked by …`, for a person's ask.
+2. What an answer runs, from the `on` of the ask.
+3. `Waiting on …`, from the `waitingOn` of the question. A wildcard reads as "the
    [docket](../glossary.md#docket)".
-4. `so far: …`, when somebody has cast a ballot. Each ballot has what its answerer said with
+4. `So far: …`, when somebody has cast a ballot. Each ballot has what its answerer said with
    it.
 5. When a deadline stands: the option that the question then settles on, and when. The time
    is in the timezone of the reader.
-6. A row of buttons, one for each [option](../glossary.md#option) that the question takes,
-   labelled with its id.
-7. How to answer, once for the message: a button, or a reply in the thread with an option
-   alone, and each option with its `says`, when the gate wrote one.
+6. `Served for you by …`, where a resolver serves the question for the person.
+
+Then a row of buttons, one for each [option](../glossary.md#option) that the question takes,
+labelled with its id. After the last question, how to answer, once for the message: a button,
+or a reply in the thread with an option alone, and each option with its `says`, when the gate
+wrote one.
 
 So when a question settles, the iod draws its message again, and nobody writes anything. In a
 channel, everyone sees the verdict and who gave it, and not only the person who answered.
 
 **A message that asks is blocks, and text beside them.** The Slack window draws the blocks:
-the writer's text, then each question's line with its row of buttons, then how to answer, then
-the footer of ids. A notification, a client that draws no blocks and a search result show the
-text, which ends with the ids, then `Answer in this thread:` and the options. An input with no
+the header, the writer's text, then each question with its id, its line, its words and its row
+of buttons, then how to answer, in small grey text. A notification and a client that draws no
+blocks show the text: each question, its line and its words after it, then the ids, then
+`Answer in this thread:` and the options. An input with no
 `asks` gets no blocks. Without
 `SLACK_APP_TOKEN` no message gets blocks: clicks and replies both arrive on the connection that
 the token opens, so nothing in Slack can answer. The app's interactivity must be on wherever
@@ -714,8 +736,11 @@ the token is set: the iod cannot read that setting.
 | Limit | What the iod does |
 |---|---|
 | The text of a message: `chat.update` takes 4000, counted as Slack keeps the text | The iod cuts the text from the writer's end, ending `…`, then what the questions ask and the words said with their answers. It keeps whole what became of each question, the ids, how to answer and the options' ids always. Ids too many for the text are cut between ids. |
-| A context block: 10 elements of 3000 characters | The iod spreads the footer's ids over several elements, and cuts it past what the block holds. |
-| A section of the blocks: 3000 characters | The iod cuts the writer's text into several sections at the end of a line. It closes a code block across a cut and opens it again. |
+| A context block: 10 elements of 3000 characters | The iod spreads how to answer over several elements, and cuts it past what the block holds. |
+| A header: 150 characters | The iod's own words, always shorter. |
+| A section of the blocks: 3000 characters | The iod cuts the text into several sections, between paragraphs where it can and at the end of a line otherwise, and never inside a code block that fits a section. It closes a longer code block across a cut and opens it again. A question's sections and its words' are shown whole, with no "See more". |
+| A container: 10 blocks | The iod cuts a question or words longer than ten sections at the tenth, ending `…`. |
+| A message: 50 blocks, those in containers counted | The iod draws a message with more as text alone, which is answered by a reply. |
 | A button's value: 2000 characters | The iod cuts what the question asks and the option's `says` in the button. Both stand whole in the message. |
 
 So the blocks carry the whole of a long message, and the text carries enough to answer by.
@@ -749,12 +774,8 @@ does not repeat the question: it opens over the message that asks it, where the 
   answers an ask that a resolver serves for the person. A dialog that names the option chosen,
   with Submit pressed, is no accident, and `force` exists to stop accidents. A
   typed reply still needs `force`.
-- **The answer is said in the question's thread**, with its words: `Answered <option>, by
-  @person: <words>`. Where the thread is about several questions, the line starts with the first
-  line of what the question asks, cut short, or its id where that is not at hand. Until its
-  first pass after a restart, the iod has not read which questions a thread is about, and the
-  line names none. A ballot on a question that takes several voices reads `@person said
-  <option> (<the tally>)`, then the words.
+- **An answer taken is said in the message alone.** The iod draws the message again with the
+  answer and its words, or with the ballot among those so far, and says nothing in the thread.
 - **A refusal is said to the person twice**: as a note where the clicked message is, and as a
   direct message from the bot. Both carry the reason, then the person's words as a quote. A note
   alone goes on a reload, shows on one device, and is easily missed below a question further up.
@@ -821,7 +842,7 @@ that person, so the permissions of viff decide whether the person may answer.
 
 | Outcome | Where the iod says it |
 |---|---|
-| the answer is accepted | in the thread, where everyone who reads the thread can see it, as for a button |
+| the answer is accepted | in the thread, where everyone who reads the thread can see it: `Answered <option>, by @person.`, or `@person said <option> (<the tally>).` for a ballot on a question that takes several voices. Where the thread is about several questions, the line starts with the first line of what the question asks, cut short, or its id where that is not at hand. The line has no words: the message shows them. |
 | the answer is refused: the person is not an [answerer](../glossary.md#answerer), or somebody answered first | to the person alone, in the words of viff. A refusal is about the person, and not about the question. |
 
 The iod never answers as `-as`. An answer recorded as `agent:slack-iod` is an answer that
@@ -1407,8 +1428,8 @@ moment when a question most needs to reach somebody.
 
 ### A message is blocks and text
 
-Text renders wherever Slack renders: in the notification of a phone, in a client that draws
-no blocks, in a search result. A block kit layout renders in fewer places. So the text stays,
+Text renders wherever Slack renders: in the notification of a phone, and in a client that draws
+no blocks. A block kit layout renders in fewer places. So the text stays,
 and a typed reply still answers.
 
 In text alone, people do not know what to type, and an answer carries no words. A button shows
@@ -1418,6 +1439,13 @@ take the same option, which a typed word cannot.
 
 A click always opens a dialog, even for a plain approve. The second tap stops a misclick in a
 busy channel from answering a gate, and it is what lets the dialog answer with `force`.
+
+Each question is a container, the same for every question, so a reader learns one shape, and
+can fold a long question away. The iod does not fold a question that settles: a message that
+shrinks as it is answered moves everything under it, in front of the person who just answered,
+who then has to look for the question again (tried). The title of a container is plain text of 150
+characters, which the first line of a question need not fit, so the title says only where the
+question stands in the message.
 
 ### How much of a reply is read
 

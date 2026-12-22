@@ -12,7 +12,8 @@ import (
 // A CLICK OPENS A DIALOG, EVERY TIME: the option chosen, with its `says`, and one text box that
 // may be left empty. Not what the question asks: the dialog opens over the message that asks it,
 // where the person just clicked, and the first line of a pose, which is all a button could carry,
-// is as often a heading as the question (a draft's "Draft answer for ticket #163…"). Submit answers with the option and the words. It needs
+// is as often a heading as the question (a draft's "Draft answer for ticket #163…"). Submit
+// answers with the option and the words. It needs
 // nothing from the option, so `reply` and `revise` are buttons like any other, and nothing here
 // knows an option by name. It costs two taps for a plain approve, which is also what stops a
 // misclick in a busy channel from answering a gate.
@@ -33,7 +34,8 @@ import (
 //
 // A REFUSAL IS SAID AFTERWARDS, as for a typed reply: the acknowledgement is empty and at once
 // (socket.go), which closes the dialog. Said to the person alone where the clicked message is,
-// and as a direct message too, with their words given back (refused).
+// and as a direct message too, with their words given back (refused). An answer taken is said
+// nowhere but in the message, drawn again with it.
 
 // answerCallback names this program's dialog, so a submit of anything else is left alone.
 const answerCallback = "answer"
@@ -175,19 +177,14 @@ func (k *Socket) submitted(ctx context.Context, payload json.RawMessage) {
 	if v := s.View.State.Values["words"]["w"].Value; v != nil {
 		words = strings.TrimSpace(*v)
 	}
-	// Named as the thread names it where it is about several questions, as the out half last read
-	// them. Where it has not read the thread since a restart, it does not know there are several,
-	// and the line names no question until its first pass.
-	var thread []Asked
-	if k.Asking != nil {
-		thread = k.Asking(a.C, a.replies())
-	}
-	said, answered, public := k.answer(ctx, s.User.ID, Asked{ID: a.Q, Edit: a.E}, a.O, words, true, nameIn(thread, a.Q))
+	said, answered, public := k.answer(ctx, s.User.ID, Asked{ID: a.Q, Edit: a.E}, a.O, words, true, "")
 	if answered && k.Answered != nil {
 		k.Answered()
 	}
+	// A CLICK THAT COUNTED SAYS NOTHING IN THE THREAD: the message is drawn again with what it
+	// did, the answer and its words, or the ballot among those so far, in front of whoever
+	// clicked. A line in the thread would say it twice.
 	if public {
-		k.inThread(ctx, a.C, a.replies(), said)
 		return
 	}
 	k.refused(ctx, a, s.User.ID, said, words)
@@ -232,21 +229,6 @@ func (k *Socket) refused(ctx context.Context, a answering, user, reason, words s
 		thread = a.T
 	}
 	k.aside(ctx, a.C, thread, user, note)
-}
-
-// withWords is a line saying what became of an answer, with the words that went with it: after a
-// colon where they are one line, under it as a quote where they are more. Escaped, so they show as
-// typed; cut where they would not fit, and whole on the question.
-func withWords(line, words string) string {
-	words = strings.TrimSpace(words)
-	if words == "" {
-		return line + "."
-	}
-	words = escape(cutRunes(words, wordsMax))
-	if !strings.Contains(words, "\n") {
-		return line + ": " + words
-	}
-	return line + ":\n" + quote(words)
 }
 
 // first is the first of its arguments that is not empty.

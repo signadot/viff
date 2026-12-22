@@ -668,14 +668,13 @@ func (k *Socket) answer(ctx context.Context, userID string, a Asked, option, say
 		return "Not answered: " + err.Error(), false, false
 	}
 	defer resp.Body.Close()
-	// THE LINE IN THE THREAD CARRIES THE WORDS: a click and a dialog leave nothing else there, and
-	// the message may have scrolled away.
+	// THE LINE SAYS NO WORDS: the message shows them, whole, under what became of the question.
 	switch resp.StatusCode {
 	case http.StatusNoContent:
 		if name != "" {
-			return withWords(fmt.Sprintf("%s: answered *%s*, by <@%s>", name, option, userID), say), true, true
+			return fmt.Sprintf("%s: answered *%s*, by <@%s>.", name, option, userID), true, true
 		}
-		return withWords(fmt.Sprintf("Answered *%s*, by <@%s>", option, userID), say), true, true
+		return fmt.Sprintf("Answered *%s*, by <@%s>.", option, userID), true, true
 	case http.StatusAccepted:
 		// The server says where the tally stands, and the thread is where the others it waits
 		// on will look.
@@ -685,9 +684,9 @@ func (k *Socket) answer(ctx context.Context, userID string, a Asked, option, say
 		}
 		var tally viffapi.Recorded
 		if err := client.Decode(resp, &tally); err != nil {
-			return withWords(line+" (recorded)", say), true, true
+			return line + " (recorded).", true, true
 		}
-		return withWords(line+" ("+tally.String()+")", say), true, true
+		return line + " (" + tally.String() + ").", true, true
 	}
 	return "Not answered: " + client.StatusError(resp, "`"+id+"`").Error(), false, false
 }

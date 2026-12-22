@@ -33,6 +33,50 @@ type testBlock struct {
 		Text     elemText `json:"text"`
 		Value    string   `json:"value"`
 	} `json:"elements"`
+	Expand bool `json:"expand"`
+	// A container's.
+	Title *struct {
+		Text string `json:"text"`
+	} `json:"title"`
+	Collapsible bool        `json:"is_collapsible"`
+	Collapsed   bool        `json:"default_collapsed"`
+	Children    []testBlock `json:"child_blocks"`
+}
+
+// kinds is the types of blocks, a container's children in brackets after it.
+func kinds(bs []testBlock) string {
+	var out []string
+	for _, b := range bs {
+		k := b.Type
+		if b.Type == "container" {
+			k += "[" + kinds(b.Children) + "]"
+		}
+		out = append(out, k)
+	}
+	return strings.Join(out, " ")
+}
+
+// within is the text of a container's sections, joined as they read.
+func within(b testBlock) string {
+	var out []string
+	for _, c := range b.Children {
+		if c.Text != nil {
+			out = append(out, c.Text.Text)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// containers is the containers a message was drawn with, in order.
+func containers(t *testing.T, m map[string]any) []testBlock {
+	t.Helper()
+	var out []testBlock
+	for _, b := range drawnBlocks(t, m) {
+		if b.Type == "container" {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // elemText is an element's text: a button's label ({text: …}), or a context element's own
@@ -51,18 +95,17 @@ func (e *elemText) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// footerOf is the text of a drawn message's footer, its last block, "" where it has none.
-func footerOf(t *testing.T, m map[string]any) string {
+// idsOf is the ids a drawn message shows, each small and grey under its question ("ID: `…`"),
+// joined by ", ".
+func idsOf(t *testing.T, m map[string]any) string {
 	t.Helper()
-	bs := drawnBlocks(t, m)
-	if len(bs) == 0 || bs[len(bs)-1].Type != "context" {
-		return ""
-	}
 	var out []string
-	for _, e := range bs[len(bs)-1].Elements {
-		out = append(out, e.Text.Text)
+	for _, b := range drawnBlocks(t, m) {
+		if b.Type == "context" && len(b.Elements) == 1 && strings.HasPrefix(b.Elements[0].Text.Text, "ID: ") {
+			out = append(out, strings.TrimPrefix(b.Elements[0].Text.Text, "ID: "))
+		}
 	}
-	return strings.Join(out, " ")
+	return strings.Join(out, ", ")
 }
 
 // drawnBlocks is the blocks a message was sent with, nil where it had none.
@@ -232,8 +275,8 @@ func TestAClickOpensADialogAndAnswersNothing(t *testing.T) {
 	}
 }
 
-// SUBMIT ANSWERS WITH THE OPTION AND THE WORDS, as whoever submitted it; the thread is told, with
-// the words as a quote where they are more than one line, and the message redrawn without buttons.
+// SUBMIT ANSWERS WITH THE OPTION AND THE WORDS, as whoever submitted it, and the message is redrawn
+// without buttons and with the words; the thread is told nothing, since the message says it all.
 func TestASubmitAnswersWithItsWords(t *testing.T) {
 	r := newSocketRig(t)
 	r.asking(t)
@@ -253,13 +296,10 @@ func TestASubmitAnswersWithItsWords(t *testing.T) {
 	if said := strings.Join(entity.Strs(q.Payload(), "say"), " "); said != "not on friday\n<!channel> & the migration" {
 		t.Errorf("the answer says %q, want the words as typed", said)
 	}
-	said := r.heard(t, "thread")
-	if !strings.Contains(said, "Answered") || !strings.Contains(said, "*deny*") ||
-		!strings.Contains(said, ">not on friday\n>&lt;!channel&gt; &amp; the migration") {
-		t.Errorf("the thread was told %q, want the answer with its words quoted and escaped", said)
-	}
-
 	r.pass(t)
+	if said := r.fake.saidTo("thread", r.ts); said != "" {
+		t.Errorf("the thread was told %q, want nothing: the message shows the answer", said)
+	}
 	if len(r.fake.updates) != 1 {
 		t.Fatalf("updated %d times, want the message redrawn", len(r.fake.updates))
 	}
@@ -272,10 +312,15 @@ func TestASubmitAnswersWithItsWords(t *testing.T) {
 			t.Errorf("redrawn with buttons on a settled question: %v", r.fake.updates[0]["blocks"])
 		}
 	}
-	// The message shows the first line of the words, and says where the rest is; the thread's
-	// line above has them whole.
-	if want := "\nAnswered *deny* by `walter@example.com`: not on friday… (cut; the whole note is on the question)\n"; !strings.Contains(shown(t, r.fake.updates[0]), want) {
-		t.Errorf("redrawn as %q, want the verdict and the first line of its words, %q", shown(t, r.fake.updates[0]), want)
+	// The message shows the words whole, escaped: after the verdict in the text, and in a
+	// container of their own, open, in the blocks.
+	if want := "\nAnswered *deny* by `walter@example.com`: not on friday\n&lt;!channel&gt; &amp; the migration\n"; !strings.Contains(shown(t, r.fake.updates[0]), want) {
+		t.Errorf("redrawn as %q, want the verdict and its words, %q", shown(t, r.fake.updates[0]), want)
+	}
+	cs := containers(t, r.fake.updates[0])
+	if len(cs) != 2 || cs[0].Collapsed || cs[1].Title.Text != "Words with the answer" || cs[1].Collapsed ||
+		within(cs[1]) != "not on friday\n&lt;!channel&gt; &amp; the migration" {
+		t.Errorf("containers %+v, want the question and the words under it, both open", cs)
 	}
 }
 
@@ -292,8 +337,9 @@ func TestAnEmptySubmitAnswersWithNoWords(t *testing.T) {
 		if q["verdict"] != "proceed" || q["say"] != nil {
 			t.Errorf("box %q: answered %v saying %v, want proceed and no words", words, q["verdict"], q["say"])
 		}
-		if said := r.heard(t, "thread"); !strings.HasSuffix(said, "by <@U7>.") {
-			t.Errorf("box %q: the thread was told %q, want the answer and no words", words, said)
+		r.pass(t)
+		if cs := containers(t, r.fake.updates[0]); len(cs) != 1 {
+			t.Errorf("box %q: %d containers, want the question's alone, and none for words", words, len(cs))
 		}
 	}
 }
@@ -615,7 +661,7 @@ func TestALongMessageIsCutToFit(t *testing.T) {
 	if strings.Count(text, "```")%2 != 0 {
 		t.Errorf("the text leaves the writer's code block open over the question")
 	}
-	if !strings.HasSuffix(text, "> Ship it?\n`q~1`\nAnswer in this thread: `proceed`, `deny`") || !strings.Contains(text, "…") {
+	if !strings.HasSuffix(text, "\nShip it?\n`q~1`\nAnswer in this thread: `proceed`, `deny`") || !strings.Contains(text, "…") {
 		t.Errorf("the text ends %q, want the writer's cut and the question and how to answer whole", text[len(text)-80:])
 	}
 	var sections []string
@@ -632,7 +678,7 @@ func TestALongMessageIsCutToFit(t *testing.T) {
 		sections = append(sections, b.Text.Text)
 	}
 	whole := strings.Join(sections, "\n")
-	if !strings.Contains(whole, "\nend\n") || strings.Count(whole, "go test ./...") != 400 {
+	if !strings.Contains(whole, "\nend") || strings.Count(whole, "go test ./...") != 400 {
 		t.Errorf("the blocks do not carry the whole of the writer's text")
 	}
 }
@@ -727,32 +773,32 @@ func TestQuestionsTooLongShareTheRoom(t *testing.T) {
 		t.Errorf("the text ends %q, want the options' ids alone", text[len(text)-80:])
 	}
 	for _, id := range []string{"q~1", "q~2", "q~3"} {
-		if !strings.Contains(text, "> "+id+" why") {
+		if !strings.Contains(text, "\n"+id+" why") {
 			t.Errorf("the text lost %s's line", id)
 		}
 	}
 }
 
-// A LINE LONGER THAN A SECTION, here a question that asks in escapes, is cut into sections that
-// each stay quoted and none cut inside an escape.
-func TestALongLineIsCutIntoQuotedSections(t *testing.T) {
+// A LINE LONGER THAN A SECTION, here a question that asks in escapes, is cut into sections, none
+// cut inside an escape.
+func TestALongLineIsCutIntoSections(t *testing.T) {
 	r := newOutRig(t)
 	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionPending, "pose": strings.Repeat("&lt;", 1500),
 		"options": []any{map[string]any{"id": "proceed"}}})
 	r.askAbout(t, "q~1")
 	r.pass(t)
-	var quoted []string
-	for _, b := range drawnBlocks(t, r.fake.posted[0])[1:] {
-		if b.Type == "section" && strings.HasPrefix(b.Text.Text, ">") {
-			quoted = append(quoted, b.Text.Text)
+	var cut []string
+	for _, c := range containers(t, r.fake.posted[0]) {
+		for _, b := range c.Children {
+			cut = append(cut, b.Text.Text)
 		}
 	}
-	if len(quoted) < 2 {
-		t.Fatalf("sections %d, want the line cut", len(quoted))
+	if len(cut) < 2 {
+		t.Fatalf("sections %d, want the line cut", len(cut))
 	}
-	for _, sec := range quoted {
-		if !strings.HasPrefix(sec, "> ") || utf8.RuneCountInString(sec) > 3000 {
-			t.Errorf("a section of %d starting %q, want it quoted and within a section", utf8.RuneCountInString(sec), sec[:10])
+	for _, sec := range cut {
+		if utf8.RuneCountInString(sec) > 3000 {
+			t.Errorf("a section of %d starting %q, want it within a section", utf8.RuneCountInString(sec), sec[:10])
 		}
 		if strings.Count(sec, "&") != strings.Count(sec, ";") {
 			t.Errorf("a section cut inside an escape: …%q", sec[len(sec)-12:])
@@ -761,7 +807,7 @@ func TestALongLineIsCutIntoQuotedSections(t *testing.T) {
 }
 
 // A click on a question at the channel's level that already has replies (its thread_ts is its own
-// ts) is still at the channel's level: a refusal's note goes there, and an answer to its thread.
+// ts) is still at the channel's level: a refusal's note goes there.
 func TestAClickOnAQuestionWithRepliesIsAtTheChannelsLevel(t *testing.T) {
 	r := newSocketRig(t)
 	r.asking(t)
@@ -770,9 +816,6 @@ func TestAClickOnAQuestionWithRepliesIsAtTheChannelsLevel(t *testing.T) {
 	view := r.press(t, "c1", "click-top-level-with-replies.json", "U7", "C999", r.ts, value, ids)
 	r.submit(t, "s1", "U7", view, nil)
 	r.waitKicked(t)
-	if said := r.heard(t, "thread"); !strings.Contains(said, "Answered") {
-		t.Errorf("the thread under the question was told %q", said)
-	}
 	view = r.press(t, "c2", "click-top-level-with-replies.json", "U8", "C999", r.ts, value, ids)
 	r.submit(t, "s2", "U8", view, nil)
 	if got := waitSaid(t, r, "U8", "Not answered"); got == "" {

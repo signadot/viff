@@ -260,18 +260,18 @@ func (k *Sink) body(ctx context.Context, text string, input *ir.Node, to string,
 		if kept || (q.standing && !q.pending()) {
 			settled = append(settled, id)
 		}
-		head, tail := q.outcome()
 		// Settled ones stay in what this message is asking, with no options on them: a thread
 		// outlives its decision, and what people say there afterwards — why it went that way,
 		// what it cost — is worth keeping on the question rather than dropping on the floor.
 		asked = append(asked, Asked{ID: id, Options: optionIDs(q.opts), Settled: !q.pending(),
-			Standing: q.standing, Kept: kept, Held: q.held && !q.pending(), First: firstLine(q.pose), Outcome: head + tail,
+			Standing: q.standing, Kept: kept, Held: q.held && !q.pending(), First: firstLine(q.pose), Outcome: q.told(),
 			Edit: q.edit, Served: q.servedBy})
 	}
 	d := layout(text, qs, k.Clicks)
-	if len(d.blocks) > blocksMax {
+	if n := countBlocks(d.blocks); n > blocksMax {
 		// More than a message holds, which takes a writer's text of a hundred thousand
-		// characters: drawn as text alone, which answers by a reply as before there were buttons,
+		// characters or some nine questions, each a container, its line, its words and its
+		// buttons: drawn as text alone, which answers by a reply as before there were buttons,
 		// and whose lines say nothing of buttons. Said once, and not on every pass.
 		key := strings.Join(asks, ",")
 		k.mu.Lock()
@@ -283,7 +283,7 @@ func (k *Sink) body(ctx context.Context, text string, input *ir.Node, to string,
 		k.mu.Unlock()
 		if !said {
 			k.s.log("slack out: a message about %s is %d blocks, more than Slack's %d; drawn as text alone",
-				key, len(d.blocks), blocksMax)
+				key, n, blocksMax)
 		}
 		d = layout(text, qs, false)
 	}
@@ -319,36 +319,78 @@ func allKept(asked []Asked) bool {
 // layout draws a message about the questions qs: its text, and its blocks where buttons is set,
 // which is where something hears a click (Sink.Clicks).
 //
-// A QUESTION READS AS WHAT IT ASKS, pending or settled: its pose, quoted, then for a settled one
-// what became of it, on a line of its own. Not on the pose's line, since a pose may be several
-// lines or end in a code block, and a line appended to it breaks both. Its id, the address
-// nobody answering needs, is in a footer (a `context` block: small and grey) and in the text, for
-// whoever looks for the question from the command line or searches Slack for it.
+// EACH QUESTION IS A CONTAINER, the same for every one: what it asks, whole, as its author wrote it,
+// in a container that whoever reads it may fold. Open always, settled too: a message that folds
+// as it is answered moves everything under it, in front of whoever just answered, who then has to
+// look for the question again (tried). Titled by its place in the message alone: a title is plain
+// text of 150 characters, which a question's own first line need not fit.
+//
+// UNDER IT, A LINE THAT DOES NOT FOLD: where the question stands while pending (standsAt), what
+// became of it once settled (outcome). Then, where anything was said with that, the words in a
+// container of their own, open (said); then its buttons. A divider before each next question.
+//
+// NOT QUOTED: a question may quote text itself, a draft somebody is to send, and a quote in a
+// quote shows its marks. Its id, the address nobody answering needs, is small and grey under it,
+// for whoever looks for the question from the command line or searches Slack for it, and in the
+// text.
+//
+// A HEADER FIRST says where the message stands (state): Slack draws a bot's messages one under the
+// other, and large bold text is what says where one starts.
 func layout(text string, qs []posed, buttons bool) drawn {
-	var said []textQ // each question's, as the text and a section say it
-	var rows [][]element
+	var said []textQ // each question's, as the text says it
 	var options []task.Option
 	ids := make([]string, 0, len(qs))
-	for _, q := range qs {
+	var qblocks []block
+	for i, q := range qs {
 		ids = append(ids, q.id)
-		var t textQ
-		// Each line of it quoted, a pose of several lines included.
-		lead := q.lead(buttons)
-		// A QUESTION WHOSE RECORD IS GONE has nothing left to say what it asked, and in a message
-		// about several, "no longer stands" alone does not say which one went: its id does.
-		if !q.standing && len(qs) > 1 {
-			lead = "`" + q.id + "`"
-		}
-		if lead != "" {
-			t.lead = "> " + strings.ReplaceAll(lead, "\n", "\n> ")
-			if q.about != "" {
-				t.lead += "\n> _" + q.about + "_"
+		t := textQ{head: q.outcome()}
+		title, words := q.said()
+		switch {
+		case !q.standing:
+			// A QUESTION WHOSE RECORD IS GONE has nothing left to say what it asked, and in a
+			// message about several, "no longer stands" alone does not say which one went: its
+			// id does.
+			if len(qs) > 1 {
+				t.lead = "`" + q.id + "`"
+			}
+		case q.pending():
+			t.lead, t.tail = q.asks(), q.standsAt(buttons)
+		default:
+			// In the text, words after the outcome as a settled line said them before there were
+			// containers; the ballots' alone, a list, under it.
+			t.lead = q.asks()
+			switch {
+			case words == "":
+			case q.verdict != "" && len(q.say) == 0:
+				t.tail = "\n" + words
+			default:
+				t.tail = ": " + words
 			}
 		}
-		t.head, t.tail = q.outcome()
 		said = append(said, t)
+		if i > 0 {
+			qblocks = append(qblocks, block{Type: "divider"})
+		}
+		if !q.standing {
+			qblocks = append(qblocks, idLine(q.id), block{Type: "section", Text: mrkdwn(t.head)})
+			continue
+		}
+		name := "The question"
+		if len(qs) > 1 {
+			name = fmt.Sprintf("Question %d of %d", i+1, len(qs))
+		}
+		qblocks = append(qblocks, container(name, shown(q.asks())), idLine(q.id))
+		line := t.head
+		if q.pending() {
+			line = q.standsAt(buttons)
+		}
+		for _, s := range sections(line) {
+			qblocks = append(qblocks, block{Type: "section", Text: mrkdwn(s)})
+		}
+		if words != "" {
+			qblocks = append(qblocks, container(title, shown(words)))
+		}
 		if !q.pending() {
-			rows = append(rows, nil)
 			continue
 		}
 		var row []element
@@ -358,7 +400,9 @@ func layout(text string, qs []posed, buttons bool) drawn {
 				options = append(options, opt)
 			}
 		}
-		rows = append(rows, row)
+		if len(row) > 0 {
+			qblocks = append(qblocks, block{Type: "actions", Elements: row})
+		}
 	}
 	// How to answer, in the words the question itself takes. For the text, a reply in the thread,
 	// which is all a reader with no buttons has; in the blocks, the buttons first, and the reply
@@ -374,24 +418,65 @@ func layout(text string, qs []posed, buttons bool) drawn {
 	if !buttons {
 		return d
 	}
+	d.blocks = append(d.blocks, header(state(qs)))
 	for _, s := range sections(text) {
 		d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
 	}
-	for i, t := range said {
-		for _, s := range sections(t.String()) {
-			d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
-		}
-		if len(rows[i]) > 0 {
-			d.blocks = append(d.blocks, block{Type: "actions", Elements: rows[i]})
-		}
-	}
+	d.blocks = append(d.blocks, qblocks...)
 	if howto != "" {
-		for _, s := range sections(howto) {
-			d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
+		d.blocks = append(d.blocks, small(howto))
+	}
+	return d
+}
+
+// state is where a message about the questions qs stands, as its header says it: waiting, while any
+// question is; held, while any is held, since it will be asked again; and otherwise what became of
+// them, where all went the same way, or settled.
+func state(qs []posed) string {
+	kinds := map[string]bool{}
+	for _, q := range qs {
+		kinds[q.kind()] = true
+	}
+	switch {
+	case kinds[kindPending]:
+		return kindPending
+	case kinds[kindHeld]:
+		return kindHeld
+	case len(kinds) == 1:
+		for k := range kinds {
+			return k
 		}
 	}
-	d.blocks = append(d.blocks, footer(ids))
-	return d
+	return "✅ Settled"
+}
+
+// What a question has come to, as a message's header says it (state).
+const (
+	kindPending   = "❓ Waiting for an answer"
+	kindAnswered  = "✅ Answered"
+	kindDeadline  = "⏰ Closed by its deadline"
+	kindHeld      = "⏸️ Held"
+	kindWithdrawn = "🚫 Withdrawn"
+	kindGone      = "🚫 No longer stands"
+)
+
+// kind is what the question has come to, as a message's header says it.
+func (q posed) kind() string {
+	switch {
+	case !q.standing:
+		return kindGone
+	case q.pending():
+		return kindPending
+	case q.verdict != "" && q.by == task.ByDeadline:
+		return kindDeadline
+	case q.verdict != "":
+		return kindAnswered
+	case q.status == mirror.QuestionOrphaned && q.held:
+		return kindHeld
+	case q.status == mirror.QuestionOrphaned:
+		return kindWithdrawn
+	}
+	return "Is " + q.status
 }
 
 // Asked is one question a posted message is about, and what it takes to answer it: what the out
@@ -555,15 +640,14 @@ type posed struct {
 	settles  string
 	opts     []task.Option // what it takes to answer, in the order the gate wrote them
 	ballots  []string      // "<who> <choice>", and what they said with it, in name order
-	settled  []string      // the same, each one's words cut as a settled message shows them
-	spoken   bool          // some ballot carried words
+	votes    []string      // "<who> <choice>" alone, in name order
+	spoke    []string      // "<who> (<choice>): <what they said>", for the ballots that said something
 	edit     int           // the edit of the ask this shows
 	asker    string        // who asked, for a person's ask
 	on       []string      // what each row of its `on` runs, in words, in order
 	via      string        // the resolver an answer came through
 	servedBy string        // the resolver serving it for whom this message is for
 	held     bool          // withdrawn by a suspension, to be asked again when it lifts
-	cut      bool          // the words of a ballot were cut (cutNote)
 }
 
 // readerFor is who reads the asks a message is about: the person it is for, where the input names
@@ -661,19 +745,16 @@ func (k *Sink) question(reader *client.Client, whom, id string) (posed, error) {
 	ballots := entity.Get(doc, "ballots")
 	for _, who := range viffio.Fields(ballots) {
 		b := entity.Get(ballots, who)
-		cast := person(who) + " " + entity.Str(b, "choice")
-		settled := cast
+		choice := entity.Str(b, "choice")
+		cast := person(who) + " " + choice
+		q.votes = append(q.votes, cast)
 		// What somebody said with their ballot is half of what they decided, and a channel that
-		// shows the count and drops the words shows the lesser half. Whole while the question is
-		// pending; cut once it settles, as an answer's words are (outcome).
+		// shows the count and drops the words shows the lesser half: whole, pending or settled.
 		if said := strings.Join(viffio.Strs(entity.Get(b, "say")), "; "); said != "" {
 			cast += " — " + escape(said)
-			short, cut := cutNote(said)
-			settled += " — " + escape(short)
-			q.spoken, q.cut = true, q.cut || cut
+			q.spoke = append(q.spoke, person(who)+" ("+choice+"): "+escape(said))
 		}
 		q.ballots = append(q.ballots, cast)
-		q.settled = append(q.settled, settled)
 	}
 	return q, nil
 }
@@ -685,46 +766,38 @@ func (q posed) pending() bool {
 	return q.standing && q.status == mirror.QuestionPending && q.verdict == ""
 }
 
-// lead is what the message says of the question above what became of it: while it is pending,
-// what it asks with where it stands (pendingLine); once settled, what it asked alone, since who it
-// waited on, the tally so far and the deadline were true only while it was pending; and nothing
-// for a question whose record is gone, which has nothing left to say it by. buttons says the
-// message has buttons, which answer a question a resolver serves without `force`.
-func (q posed) lead(buttons bool) string {
-	switch {
-	case !q.standing:
-		return ""
-	case q.pending():
-		return q.pendingLine(buttons)
-	case q.pose != "":
-		return q.pose
+// asks is what the question asks, as the container in its message holds it: its pose as its
+// author wrote it, a markdown list's hyphens as Slack's bullets (bullets), and under it what its
+// subject says about itself. A question that wrote no pose and no reason has its id there, all
+// there is to say what it asks.
+func (q posed) asks() string {
+	text := "`" + q.id + "`"
+	if strings.TrimSpace(q.pose) != "" {
+		text = bullets(strings.Trim(q.pose, "\n"))
 	}
-	// A question that wrote no pose and no reason: its id is all there is to say what it asked.
-	return "`" + q.id + "`"
+	if q.about != "" {
+		text += "\n_" + q.about + "_"
+	}
+	return text
 }
 
-// pendingLine is a pending question's line, in the message above the options it takes.
-func (q posed) pendingLine(buttons bool) string {
-	id := "`" + q.id + "`"
-	// What the gate asks, in its own words, and the id only when it wrote none: somebody
-	// answering does not need the address of what they are answering.
-	line := "Answers " + id
-	if q.pose != "" {
-		line = q.pose
-	}
+// standsAt is where a pending question stands, on the line under what it asks: who asked, what an
+// answer runs, who it waits on, the ballots so far, the deadline, and the resolver serving it.
+// Nothing for a question with none of these. buttons says the message has buttons, which answer a
+// question a resolver serves without `force`.
+func (q posed) standsAt(buttons bool) string {
+	var parts []string
 	if q.asker != "" {
-		line += " · asked by " + person(q.asker)
+		parts = append(parts, "Asked by "+person(q.asker))
 	}
 	// WHAT AN ANSWER RUNS, shown as it stands at this edit: the answer is consent to it, and
 	// a change to it is a new asking that redraws this message and refuses a reply to the old.
-	for _, w := range q.on {
-		line += " · " + w
-	}
+	parts = append(parts, q.on...)
 	if len(q.waiting) > 0 {
-		line += " · waiting on " + people(q.waiting)
+		parts = append(parts, "Waiting on "+people(q.waiting))
 	}
 	if len(q.ballots) > 0 {
-		line += " · so far: " + strings.Join(q.ballots, ", ")
+		parts = append(parts, "So far: "+strings.Join(q.ballots, ", "))
 	}
 	if !q.due.IsZero() {
 		// Silence decides this one, so the message says so while it can still be answered.
@@ -732,9 +805,9 @@ func (q posed) pendingLine(buttons bool) string {
 		// timezone; the fallback is what a client that cannot render it shows.
 		when := fmt.Sprintf("<!date^%d^{time}|%s>", q.due.Unix(), q.due.UTC().Format("15:04Z"))
 		if q.settles == "" {
-			line += " · closes at " + when + ", decided by nobody"
+			parts = append(parts, "Closes at "+when+", decided by nobody")
 		} else {
-			line += " · `" + q.settles + "` at " + when + " unless answered"
+			parts = append(parts, "`"+q.settles+"` at "+when+" unless answered")
 		}
 	}
 	// A RESOLVER ANSWERS THIS FOR YOU: shown, since you chose it, and answerable yourself by
@@ -743,98 +816,103 @@ func (q posed) pendingLine(buttons bool) string {
 	// word typed alone is what an accident looks like, and still needs `force`.
 	switch {
 	case q.servedBy != "" && buttons:
-		line += " · served for you by `" + q.servedBy + "`: a button answers it yourself, " +
-			"and a typed reply needs `force <option>`"
+		parts = append(parts, "Served for you by `"+q.servedBy+"`: a button answers it yourself, "+
+			"and a typed reply needs `force <option>`")
 	case q.servedBy != "":
-		line += " · served for you by `" + q.servedBy + "`: reply `force <option>` to answer it yourself"
+		parts = append(parts, "Served for you by `"+q.servedBy+"`: reply `force <option>` to answer it yourself")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// outcome is what became of a settled question, on the line under what it asked, and nothing for
+// a pending one: the verdict, who gave it and the resolver, and the ballots where more than one
+// voice settled it. What was said with it is not here but in a container of its own (said).
+func (q posed) outcome() string {
+	switch {
+	case !q.standing:
+		return "This question no longer stands"
+	case q.pending():
+		return ""
+	case q.verdict != "" && q.by == task.ByDeadline:
+		// The clock settled it, on its default or on nothing (task.NoOption). Whoever voted
+		// before it did is worth keeping in front of the channel, one voice too: the clock
+		// settled it, not they, and "nothing decided" after a split vote says why.
+		line := "Closed by its deadline: *" + q.verdict + "*"
+		if q.verdict == task.NoOption {
+			line = "Closed by its deadline, with nothing decided"
+		}
+		if len(q.votes) > 0 {
+			line += " · ballots: " + strings.Join(q.votes, ", ")
+		}
+		return line
+	case q.verdict != "":
+		line := "Answered *" + q.verdict + "*"
+		if q.by != "" {
+			line += " by " + person(q.by)
+		}
+		if q.via != "" {
+			line += " via `" + strings.TrimPrefix(q.via, "via:") + "`"
+		}
+		// Who else voted: worth keeping in front of the channel where more than one voice
+		// settled it, and noise where the line says it all.
+		if len(q.votes) > 1 {
+			line += " · ballots: " + strings.Join(q.votes, ", ")
+		}
+		return line
+	case q.status == mirror.QuestionOrphaned:
+		// A HELD QUESTION IS NOT A WITHDRAWN ONE: a suspension withdraws it to ask it again when
+		// it lifts (mirror.HoldQuestion), and "withdrawn" would tell whoever was asked it is over.
+		if q.held {
+			return "Held"
+		}
+		return "Withdrawn unanswered"
+	}
+	return "Is `" + q.status + "`"
+}
+
+// told is what became of a settled question as a thread tells somebody who answers it too late:
+// its outcome, and why where it was withdrawn or held, on one line. Not the answer's words, which
+// the message shows above.
+func (q posed) told() string {
+	line := q.outcome()
+	if title, why := q.said(); title == "Why" {
+		line += ": " + cutRunes(firstLine(why), nameMax)
 	}
 	return line
 }
 
-// outcome is what became of a settled question, on a line of its own under what it asked, and
-// nothing for a pending one. Its head is the outcome itself, the verdict, who gave it and the
-// resolver, which the text keeps whole (fitText); its tail is what was said with it, the words,
-// the why and the ballots, which the text cuts where it does not fit.
+// said is what was said with what became of a settled question, whole, for a container of its own
+// under the outcome, open: its title, and the words. An answer's words, and the ballots' where
+// they are not the answer's own (more than one voice, or the answer carrying none); or why it was
+// withdrawn or held. Nothing where nothing was said.
 //
-// Words are cut here, in the message, to their first line and noteMax (cutNote), and so are the
-// why and each ballot's words: the dialog takes 3000 characters, and a message of a few
-// questions answered at length is a page nobody scrolls past. Where anything was cut, the line
-// says so once, and where the whole of it is. The line in the thread keeps the words whole.
-func (q posed) outcome() (head, tail string) {
-	cut := q.cut
-	note := func(s string) string {
-		n, c := cutNote(s)
-		cut = cut || c
-		return n
-	}
+// WHOLE, NOT CUT: the dialog takes 3000 characters, and words are half of what somebody decided.
+// Whoever finds them long folds their container.
+func (q posed) said() (title, words string) {
 	switch {
-	case !q.standing:
-		return "This question no longer stands", ""
-	case q.pending():
+	case !q.standing || q.pending():
 		return "", ""
-	case q.verdict != "" && q.by == task.ByDeadline:
-		// The clock settled it, on its default or on nothing (task.NoOption).
-		if q.verdict == task.NoOption {
-			head = "Closed by its deadline, with nothing decided"
-		} else {
-			head = "Closed by its deadline: *" + q.verdict + "*"
-		}
 	case q.verdict != "":
-		head = "Answered *" + q.verdict + "*"
-		if q.by != "" {
-			head += " by " + person(q.by)
+		var parts []string
+		for _, s := range q.say {
+			// Words somebody typed, shown as text: escaped, so that `<!channel>` in them notifies
+			// nobody (blocks.go, escape).
+			if s = strings.TrimSpace(s); s != "" {
+				parts = append(parts, escape(s))
+			}
 		}
-		if q.via != "" {
-			head += " via `" + strings.TrimPrefix(q.via, "via:") + "`"
+		if len(q.spoke) > 0 && (len(q.votes) > 1 || len(parts) == 0) {
+			parts = append(parts, "• "+strings.Join(q.spoke, "\n• "))
 		}
-	case q.status == mirror.QuestionOrphaned:
-		// A HELD QUESTION IS NOT A WITHDRAWN ONE: a suspension withdraws it to ask it again when
-		// it lifts (mirror.HoldQuestion), and "withdrawn" would tell whoever was asked it is over.
-		head = "Withdrawn unanswered"
-		if q.held {
-			head = "Held"
+		if len(parts) == 0 {
+			return "", ""
 		}
-		if q.why != "" {
-			tail = ": " + note(q.why)
-		}
-	default:
-		head = "Is `" + q.status + "`"
+		return "Words with the answer", strings.Join(parts, "\n\n")
+	case q.status == mirror.QuestionOrphaned && strings.TrimSpace(q.why) != "":
+		// An agent's words, or a person's: escaped as an answer's are.
+		return "Why", escape(strings.TrimSpace(q.why))
 	}
-	if q.verdict != "" {
-		// Words somebody typed, shown as text: escaped, so that `<!channel>` in them notifies
-		// nobody (blocks.go, escape).
-		if said := strings.Join(q.say, "; "); said != "" {
-			tail += ": " + escape(note(said))
-		}
-		// Who else voted and what they said with it: worth keeping in front of the channel where
-		// more than one voice settled it, and noise where the head says it all. One voice's
-		// words are the answer's own, shown above, where the answer carries them.
-		if len(q.ballots) > 1 || (q.spoken && len(q.say) == 0) {
-			tail += " · ballots: " + strings.Join(q.settled, ", ")
-		}
-	}
-	if cut {
-		tail += " (cut; the whole note is on the question)"
-	}
-	return head, tail
-}
-
-// noteMax is how much of somebody's words a settled message shows (outcome).
-const noteMax = 150
-
-// cutNote is words as a settled message shows them: their first line, at most noteMax
-// characters, ending `…` where anything was left out; and whether anything was.
-func cutNote(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	line := firstLine(s)
-	out := cutRunes(line, noteMax)
-	if out == s {
-		return s, false
-	}
-	if out == line {
-		out += "…" // whole, but the first of several lines
-	}
-	return out, true
+	return "", ""
 }
 
 // person is a principal as a reader in Slack would name it: a person by their email, a wildcard as
