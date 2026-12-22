@@ -21,10 +21,11 @@ import (
 // cut from the writer's end first (fitText).
 //
 // THE BLOCKS CARRY THE WHOLE OF IT, in order: a header saying where the message stands; the
-// writer's text; then, for each question, a container holding what it asks, its id, the line
-// saying where it stands, the words said with its answer in a container of their own, and its row
-// of buttons; then the line on how to answer. A row straight after its own question is what says whose each button is, in a message about
-// several questions that take the same options. A section holds 3000 characters, so a longer piece
+// writer's text; then, for each question, its title, its id, what it asks, its answer as a bold
+// heading over a small line of the rest, the words said with it, and its row of buttons; then the
+// line on how to answer, and a divider that ends the message. A row straight after its own
+// question is what says whose each button is, in a message about several questions that take the
+// same options. A section holds 3000 characters, so a longer piece
 // is cut into several, between paragraphs where it can be (sections).
 //
 // A BUTTON CARRIES ALL A CLICK NEEDS: the question, the option, the edit the message showed and
@@ -46,11 +47,11 @@ const (
 	labelMax = 75
 	// titleMax is the most characters of a dialog's title.
 	titleMax = 24
-	// blocksMax is the most blocks a message holds, those inside a container counted too: Slack
-	// does not say whether it counts them, and counting them is the safe side.
+	// blocksMax is the most blocks a message holds.
 	blocksMax = 50
-	// childrenMax is the most blocks a container holds (docs.slack.dev).
-	childrenMax = 10
+	// shownMax is the most sections a question, or the words with its answer, take in a message:
+	// some 30000 characters, past which the whole of it is on the question.
+	shownMax = 10
 	// headerMax is the most characters of a header block's text (docs.slack.dev).
 	headerMax = 150
 	// contextMax is the most elements a context block holds, each of sectionMax characters
@@ -71,13 +72,6 @@ type block struct {
 	Element  *element `json:"element,omitempty"`
 	// A section's: shown whole, with no "See more" (a question, words).
 	Expand bool `json:"expand,omitempty"`
-	// A container's: its title, whether a reader may fold it and whether it starts folded, its
-	// width, and what it holds.
-	Title       *textObj `json:"title,omitempty"`
-	Collapsible bool     `json:"is_collapsible,omitempty"`
-	Collapsed   bool     `json:"default_collapsed,omitempty"`
-	Width       string   `json:"width,omitempty"`
-	Children    []block  `json:"child_blocks,omitempty"`
 }
 
 type textObj struct {
@@ -448,7 +442,8 @@ func cutIDs(ids []string, budget int) string {
 
 // idLine is a question's id, in small grey text right under the question: where whoever answers
 // does not need to read it, and where Slack's search finds it, which reads a message's blocks at
-// the top level alone and not its text nor what a container holds (tried).
+// the top level alone and not its text nor what a container holds (tried), and where Unthread,
+// which reads no container either, shows it.
 func idLine(id string) block {
 	return block{Type: "context", Elements: []any{mrkdwn("ID: `" + cutRunes(id, sectionMax-8) + "`")}}
 }
@@ -542,7 +537,7 @@ func sections(text string) []string {
 		if size > 0 && size+1+n > sectionMax {
 			// BETWEEN PARAGRAPHS where the section has a blank line, so each section reads as
 			// whole paragraphs; what follows the last one goes on into the next.
-			// Not where that leaves a section of a short paragraph alone: a container holds ten.
+			// Not where that leaves a section of a short paragraph alone: a question takes ten.
 			rest := []string(nil)
 			for j := len(cur) - 1; j > 0; j-- {
 				if strings.TrimSpace(cur[j]) == "" && utf8.RuneCountInString(strings.Join(cur[:j], "\n")) >= sectionMax/2 {
@@ -684,36 +679,22 @@ func cutPlain(line string, room int) []string {
 	return bodies
 }
 
-// ── containers ──────────────────────────────────────────────────────────────
+// ── what people wrote ───────────────────────────────────────────────────────
 
-// shown is text as sections shown whole, with no "See more": at most childrenMax of them, as a
-// container holds, the last ending `…` where the text needed more. Text that long is more than a
-// message is reported to hold anyway; the whole of it is on the question.
+// shown is text as sections shown whole, with no "See more": at most shownMax of them, the last
+// ending `…` where the text needed more. Text that long is more than a message is reported to hold
+// anyway; the whole of it is on the question.
 func shown(text string) []block {
 	var out []block
 	for _, s := range sections(text) {
 		out = append(out, block{Type: "section", Text: mrkdwn(s), Expand: true})
 	}
-	if len(out) > childrenMax {
-		out = out[:childrenMax]
-		last := out[childrenMax-1].Text.Text
-		out[childrenMax-1].Text = mrkdwn(cutClosed(last+"\n…", sectionMax))
+	if len(out) > shownMax {
+		out = out[:shownMax]
+		last := out[shownMax-1].Text.Text
+		out[shownMax-1].Text = mrkdwn(cutClosed(last+"\n…", sectionMax))
 	}
 	return out
-}
-
-// container is blocks under a title, which a reader may fold to it. It starts open (layout).
-func container(title string, children []block) block {
-	return block{Type: "container", Title: plainText(title), Collapsible: true, Width: "full", Children: children}
-}
-
-// countBlocks is how many blocks a message is, those in its containers counted too (blocksMax).
-func countBlocks(bs []block) int {
-	n := 0
-	for _, b := range bs {
-		n += 1 + countBlocks(b.Children)
-	}
-	return n
 }
 
 // bullets is text with a line that starts `- ` or `* ` starting `• ` instead, outside code

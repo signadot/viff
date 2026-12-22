@@ -34,49 +34,45 @@ type testBlock struct {
 		Value    string   `json:"value"`
 	} `json:"elements"`
 	Expand bool `json:"expand"`
-	// A container's.
-	Title *struct {
-		Text string `json:"text"`
-	} `json:"title"`
-	Collapsible bool        `json:"is_collapsible"`
-	Collapsed   bool        `json:"default_collapsed"`
-	Children    []testBlock `json:"child_blocks"`
 }
 
-// kinds is the types of blocks, a container's children in brackets after it.
+// kinds is the types of blocks, in order.
 func kinds(bs []testBlock) string {
 	var out []string
 	for _, b := range bs {
-		k := b.Type
-		if b.Type == "container" {
-			k += "[" + kinds(b.Children) + "]"
-		}
-		out = append(out, k)
+		out = append(out, b.Type)
 	}
 	return strings.Join(out, " ")
 }
 
-// within is the text of a container's sections, joined as they read.
-func within(b testBlock) string {
-	var out []string
-	for _, c := range b.Children {
-		if c.Text != nil {
-			out = append(out, c.Text.Text)
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
-// containers is the containers a message was drawn with, in order.
-func containers(t *testing.T, m map[string]any) []testBlock {
+// expanded is the text of the sections a message shows whole, what people wrote: each question,
+// and the words with its answer, one entry each section.
+func expanded(t *testing.T, m map[string]any) []string {
 	t.Helper()
-	var out []testBlock
+	var out []string
 	for _, b := range drawnBlocks(t, m) {
-		if b.Type == "container" {
-			out = append(out, b)
+		if b.Type == "section" && b.Expand {
+			out = append(out, b.Text.Text)
 		}
 	}
 	return out
+}
+
+// drawnText is the text of every section and context of a message, a line each, as it reads.
+func drawnText(t *testing.T, m map[string]any) string {
+	t.Helper()
+	var out []string
+	for _, b := range drawnBlocks(t, m) {
+		switch {
+		case b.Type == "section" && b.Text != nil:
+			out = append(out, b.Text.Text)
+		case b.Type == "context":
+			for _, e := range b.Elements {
+				out = append(out, e.Text.Text)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // elemText is an element's text: a button's label ({text: …}), or a context element's own
@@ -312,15 +308,13 @@ func TestASubmitAnswersWithItsWords(t *testing.T) {
 			t.Errorf("redrawn with buttons on a settled question: %v", r.fake.updates[0]["blocks"])
 		}
 	}
-	// The message shows the words whole, escaped: after the verdict in the text, and in a
-	// container of their own, open, in the blocks.
+	// The message shows the words whole, escaped: after the verdict in the text, and under the
+	// answer in the blocks.
 	if want := "\nAnswered *deny* by `walter@example.com`: not on friday\n&lt;!channel&gt; &amp; the migration\n"; !strings.Contains(shown(t, r.fake.updates[0]), want) {
 		t.Errorf("redrawn as %q, want the verdict and its words, %q", shown(t, r.fake.updates[0]), want)
 	}
-	cs := containers(t, r.fake.updates[0])
-	if len(cs) != 2 || cs[0].Collapsed || cs[1].Title.Text != "Words with the answer" || cs[1].Collapsed ||
-		within(cs[1]) != "not on friday\n&lt;!channel&gt; &amp; the migration" {
-		t.Errorf("containers %+v, want the question and the words under it, both open", cs)
+	if want := "*The answer: deny*\nby `walter@example.com`\nnot on friday\n&lt;!channel&gt; &amp; the migration"; !strings.Contains(drawnText(t, r.fake.updates[0]), want) {
+		t.Errorf("drawn as %q, want the answer, who gave it, and the words under it, %q", drawnText(t, r.fake.updates[0]), want)
 	}
 }
 
@@ -338,8 +332,8 @@ func TestAnEmptySubmitAnswersWithNoWords(t *testing.T) {
 			t.Errorf("box %q: answered %v saying %v, want proceed and no words", words, q["verdict"], q["say"])
 		}
 		r.pass(t)
-		if cs := containers(t, r.fake.updates[0]); len(cs) != 1 {
-			t.Errorf("box %q: %d containers, want the question's alone, and none for words", words, len(cs))
+		if ws := expanded(t, r.fake.updates[0]); len(ws) != 1 {
+			t.Errorf("box %q: shown whole %q, want the question alone, and no words", words, ws)
 		}
 	}
 }
@@ -787,12 +781,7 @@ func TestALongLineIsCutIntoSections(t *testing.T) {
 		"options": []any{map[string]any{"id": "proceed"}}})
 	r.askAbout(t, "q~1")
 	r.pass(t)
-	var cut []string
-	for _, c := range containers(t, r.fake.posted[0]) {
-		for _, b := range c.Children {
-			cut = append(cut, b.Text.Text)
-		}
-	}
+	cut := expanded(t, r.fake.posted[0])
 	if len(cut) < 2 {
 		t.Fatalf("sections %d, want the line cut", len(cut))
 	}

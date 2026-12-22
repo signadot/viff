@@ -304,8 +304,8 @@ func TestOutSaysWhatEachQuestionAsks(t *testing.T) {
 		t.Errorf("said\n%s\nwant\n%s", said, want)
 	}
 	blocks := drawnBlocks(t, r.fake.posted[0])
-	if got := kinds(blocks); got != "header section container[section] context section actions context" {
-		t.Fatalf("blocks %s, want where it stands, the text, the question, its id, where it stands, its buttons, and how to answer", got)
+	if got := kinds(blocks); got != "header section section context section section context actions context divider" {
+		t.Fatalf("blocks %s, want where it stands, the text, the question's title, id and text, no answer yet and where it stands, its buttons, how to answer, and an end", got)
 	}
 	if blocks[0].Text.Text != "❓ Waiting for an answer" {
 		t.Errorf("header %q, want it waiting", blocks[0].Text.Text)
@@ -313,15 +313,17 @@ func TestOutSaysWhatEachQuestionAsks(t *testing.T) {
 	if got := idsOf(t, r.fake.posted[0]); got != "`q~1`" {
 		t.Errorf("ids %q, want the question's id", got)
 	}
-	if blocks[1].Text.Text != "the review is waiting" || blocks[4].Text.Text != "Waiting on `walter@example.com`, `ana@example.com`" {
-		t.Errorf("sections %q and %q, want the writer's text and where the question stands", blocks[1].Text.Text, blocks[4].Text.Text)
+	if blocks[1].Text.Text != "the review is waiting" || blocks[5].Text.Text != "*Not answered yet*" ||
+		blocks[6].Elements[0].Text.Text != "Waiting on `walter@example.com`, `ana@example.com`" {
+		t.Errorf("sections %q, %q and %q, want the writer's text, and that it is not answered and where it stands",
+			blocks[1].Text.Text, blocks[5].Text.Text, blocks[6].Elements[0].Text.Text)
 	}
-	// A question that wrote no words is asked by its id; open, since it is pending, and shown whole.
-	if c := blocks[2]; c.Title.Text != "The question" || !c.Collapsible || c.Collapsed || within(c) != "`q~1`" || !c.Children[0].Expand {
-		t.Errorf("the question's container %+v, want it open and whole, holding the id", c)
+	// A question that wrote no words is asked by its id, shown whole.
+	if blocks[2].Text.Text != "*The question*" || blocks[4].Text.Text != "`q~1`" || !blocks[4].Expand {
+		t.Errorf("the question %q, %q, want its title, and it whole, asked by its id", blocks[2].Text.Text, blocks[4].Text.Text)
 	}
 	var ids []string
-	for _, e := range blocks[5].Elements {
+	for _, e := range blocks[7].Elements {
 		ids = append(ids, e.ActionID+"="+e.Text.Text)
 		var v map[string]any
 		if err := json.Unmarshal([]byte(e.Value), &v); err != nil || v["q"] != "q~1" || v["o"] != e.ActionID {
@@ -332,7 +334,7 @@ func TestOutSaysWhatEachQuestionAsks(t *testing.T) {
 		t.Errorf("buttons %s, want one per option, labelled with its id", got)
 	}
 	// How to answer, small and grey.
-	if h := blocks[6].Elements[0].Text.Text; !strings.Contains(h, "Press a button") || !strings.Contains(h, "`proceed`, `deny`") {
+	if h := blocks[8].Elements[0].Text.Text; !strings.Contains(h, "Press a button") || !strings.Contains(h, "`proceed`, `deny`") {
 		t.Errorf("how to answer: %q", h)
 	}
 }
@@ -438,7 +440,7 @@ func TestOutSaysWhatEachBallotSaid(t *testing.T) {
 	}
 
 	// And once it settles, the ballots stay in front of the channel, since two voices decided it:
-	// who voted how on the line under the question, and what they said, whole, in a container.
+	// who voted how on the line under the answer, and what they said, whole, under it.
 	r.pose(t, "q~1", entity.Obj{"status": mirror.QuestionAnswered, "verdict": "proceed",
 		"by": "user:walter@example.com", "ballots": ballots})
 	r.pass(t)
@@ -446,10 +448,8 @@ func TestOutSaysWhatEachBallotSaid(t *testing.T) {
 	if !strings.Contains(said, "\nShip it?\nAnswered *proceed* by `walter@example.com` · ballots: `ana@example.com` proceed, `walter@example.com` proceed\n• `ana@example.com` (proceed): fine by me, but not on friday\n") {
 		t.Errorf("redrawn as %q, want the verdict and who voted how", said)
 	}
-	cs := containers(t, r.fake.updates[0])
-	if len(cs) != 2 || cs[1].Title.Text != "Words with the answer" || cs[1].Collapsed ||
-		within(cs[1]) != "• `ana@example.com` (proceed): fine by me, but not on friday" {
-		t.Errorf("containers %+v, want the ballots' words open under the answer", cs)
+	if want := "*The answer: proceed*\nby `walter@example.com` · ballots: `ana@example.com` proceed, `walter@example.com` proceed\n• `ana@example.com` (proceed): fine by me, but not on friday"; !strings.Contains(drawnText(t, r.fake.updates[0]), want) {
+		t.Errorf("drawn %q, want the answer, the ballots, and their words under it, %q", drawnText(t, r.fake.updates[0]), want)
 	}
 }
 
