@@ -1,0 +1,108 @@
+{
+  "envelope_id": "00000000-0000-0000-0000-000000000000",
+  "payload": {
+    "type": "block_actions",
+    "user": {
+      "id": "U0USER1",
+      "username": "person",
+      "name": "person",
+      "team_id": "T0TEAM1"
+    },
+    "api_app_id": "A0APP1",
+    "token": "XXXXTOKEN",
+    "container": {
+      "type": "message",
+      "message_ts": "1797857866.287549",
+      "channel_id": "C0CHAN1",
+      "is_ephemeral": false,
+      "thread_ts": "1797857866.287549"
+    },
+    "trigger_id": "0000000000.0000000000.trigger",
+    "team": {
+      "id": "T0TEAM1",
+      "domain": "example"
+    },
+    "enterprise": null,
+    "is_enterprise_install": false,
+    "channel": {
+      "id": "C0CHAN1",
+      "name": "person"
+    },
+    "message": {
+      "user": "U0BOTUSER",
+      "type": "message",
+      "ts": "1797857866.287549",
+      "bot_id": "B0BOT1",
+      "app_id": "A0APP1",
+      "text": "Probe capture qA: open the pull request? Answer in this thread: open, revise",
+      "team": "T0TEAM1",
+      "thread_ts": "1797857866.287549",
+      "reply_count": 1,
+      "reply_users_count": 1,
+      "latest_reply": "1797857938.663249",
+      "reply_users": [
+        "U0BOTUSER"
+      ],
+      "is_locked": false,
+      "subscribed": true,
+      "last_read": "1797857866.287549",
+      "blocks": [
+        {
+          "type": "section",
+          "block_id": "JTZTC",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*Probe capture* qA: open the pull request?",
+            "verbatim": false
+          }
+        },
+        {
+          "type": "actions",
+          "block_id": "1zSGb",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "open",
+              "text": {
+                "type": "plain_text",
+                "text": "open",
+                "emoji": true
+              },
+              "value": "{\"q\":\"qA\",\"o\":\"open\",\"e\":3,\"s\":\"open the PR as is\",\"a\":\"Open the pull request for qA?\"}"
+            },
+            {
+              "type": "button",
+              "action_id": "revise",
+              "text": {
+                "type": "plain_text",
+                "text": "revise",
+                "emoji": true
+              },
+              "value": "{\"q\":\"qA\",\"o\":\"revise\",\"e\":3,\"s\":\"change it first: say what\",\"a\":\"Open the pull request for qA?\"}"
+            }
+          ]
+        }
+      ]
+    },
+    "state": {
+      "values": {}
+    },
+    "response_url": "https://hooks.slack.com/actions/redacted",
+    "actions": [
+      {
+        "type": "button",
+        "block_id": "1zSGb",
+        "action_id": "open",
+        "text": {
+          "type": "plain_text",
+          "text": "open",
+          "emoji": true
+        },
+        "value": "{\"q\":\"qA\",\"o\":\"open\",\"e\":3,\"s\":\"open the PR as is\",\"a\":\"Open the pull request for qA?\"}",
+        "action_ts": "1797857946.167938"
+      }
+    ]
+  },
+  "type": "interactive",
+  "accepts_response_payload": false
+}

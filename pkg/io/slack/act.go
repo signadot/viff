@@ -86,7 +86,7 @@ func Post(ctx context.Context, token, base string, hc *http.Client, channel, thr
 	if err != nil {
 		return Posted{}, err
 	}
-	_, ts, err := a.postMessage(ctx, c.ID, thread, text)
+	_, ts, err := a.postMessage(ctx, c.ID, thread, text, nil)
 	if err != nil {
 		return Posted{}, err
 	}

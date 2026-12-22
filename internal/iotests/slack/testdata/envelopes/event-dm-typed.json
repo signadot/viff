@@ -1,0 +1,60 @@
+{
+  "envelope_id": "00000000-0000-0000-0000-000000000000",
+  "payload": {
+    "token": "XXXXTOKEN",
+    "team_id": "T0TEAM1",
+    "context_team_id": "T0TEAM1",
+    "context_enterprise_id": null,
+    "api_app_id": "A0APP1",
+    "event": {
+      "type": "message",
+      "user": "U0USER1",
+      "ts": "1797858024.338139",
+      "client_msg_id": "00000000-0000-0000-0000-000000000001",
+      "text": "a &lt; b &amp; c <@U0BOTUSER>",
+      "team": "T0TEAM1",
+      "blocks": [
+        {
+          "type": "rich_text",
+          "block_id": "tYAky",
+          "elements": [
+            {
+              "type": "rich_text_section",
+              "elements": [
+                {
+                  "type": "text",
+                  "text": "a < b & c "
+                },
+                {
+                  "type": "user",
+                  "user_id": "U0BOTUSER"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "channel": "D0DM1",
+      "event_ts": "1797858024.338139",
+      "channel_type": "im"
+    },
+    "type": "event_callback",
+    "event_id": "Ev0EVENT1",
+    "event_time": 1797858024,
+    "authorizations": [
+      {
+        "enterprise_id": null,
+        "team_id": "T0TEAM1",
+        "user_id": "U0BOTUSER",
+        "is_bot": true,
+        "is_enterprise_install": false
+      }
+    ],
+    "is_ext_shared_channel": false,
+    "event_context": "redacted"
+  },
+  "type": "events_api",
+  "accepts_response_payload": false,
+  "retry_attempt": 0,
+  "retry_reason": ""
+}
