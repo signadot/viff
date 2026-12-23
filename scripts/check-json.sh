@@ -25,6 +25,7 @@ cd "$(cd "$(dirname "$0")/.." && pwd)"
 #   pkg/io/slack/*.go        — Slack's Web API and its signed event envelopes.
 #   pkg/io/linear/*.go       — Linear's GraphQL responses and its signed webhook bodies.
 #   pkg/io/github/*.go       — GitHub's REST responses.
+#   pkg/io/unthread/*.go     — Unthread's list of conversations.
 #   pkg/runner/runnerd/codex/rpc.go
 #                            — the codex app-server protocol: JSON-RPC over the process's stdio.
 #                              The JSON stops at that file, and what leaves it is typed Go
@@ -62,7 +63,7 @@ cd "$(cd "$(dirname "$0")/.." && pwd)"
 # The source connectors are the shape to copy: JSON stops at the
 # package boundary. What they hand back is an entity.Payload, and what they serve is rendered
 # by codec like everything else — so no viff surface acquires a second dialect from this.
-allow='pkg/runner/runnerd/viff/llm\.go|pkg/runner/runnerd/viff/anthropic\.go|pkg/runner/runnerd/viff/modeltest/model\.go|pkg/codec/codec.go|pkg/io/slack/[a-z]+\.go|pkg/io/linear/[a-z]+\.go|pkg/io/github/[a-z]+\.go|pkg/runner/runnerd/delivery/github\.go|pkg/runner/runnerd/codex/rpc\.go|pkg/runner/runnerd/claude/wire\.go|pkg/runner/runnerd/mcpclient/[a-z]+\.go|pkg/idptest/idp\.go|internal/viffd/issuer\.go|internal/lp/[a-z_]+\.go|scripts/gensystems/main\.go'
+allow='pkg/runner/runnerd/viff/llm\.go|pkg/runner/runnerd/viff/anthropic\.go|pkg/runner/runnerd/viff/modeltest/model\.go|pkg/codec/codec.go|pkg/io/slack/[a-z]+\.go|pkg/io/linear/[a-z]+\.go|pkg/io/github/[a-z]+\.go|pkg/io/unthread/[a-z]+\.go|pkg/runner/runnerd/delivery/github\.go|pkg/runner/runnerd/codex/rpc\.go|pkg/runner/runnerd/claude/wire\.go|pkg/runner/runnerd/mcpclient/[a-z]+\.go|pkg/idptest/idp\.go|internal/viffd/issuer\.go|internal/lp/[a-z_]+\.go|scripts/gensystems/main\.go'
 
 # git ls-files, not a filesystem walk: the tree carries untracked worktree copies and
 # scratch dirs, and a guard that trips on those is a guard people learn to ignore.

@@ -36,8 +36,9 @@ grants or reaches:
 > ```
 
 Optionally a third tier: **iods**, one `Deployment` + `Service` each, running `iod` (git,
-git-issue, Slack, Linear, GitHub). Each is a singleton for the reason viffd is — an iod is
-the single writer of its slice — and each is off by default. See [Iods](#iods-optional).
+git-issue, Slack, Linear, GitHub; `iod unthread` has no manifest yet). Each is a singleton for
+the reason viffd is — an iod is the single writer of its slice — and each is off by default. See
+[Iods](#iods-optional).
 
 ## Build the image
 
@@ -354,9 +355,9 @@ should be passed the Service name directly rather than discovering it.
 ## Iods (optional)
 
 The seam to an external system — reflecting it in, and acting out
-([docs/io.md](../docs/io.md)). Five are shipped, each its own Deployment + Service, each **off
-by default** and turned on independently — the git ones cost a clone, the SaaS ones cost a
-credential in the cluster.
+([docs/io.md](../docs/io.md)). Five have a manifest here, and the sixth, `iod unthread`, has none
+yet. Each manifest is its own Deployment + Service, **off by default** and turned on independently —
+the git ones cost a clone, the SaaS ones cost a credential in the cluster.
 
 ```sh
 make deploy E='-e gitIod=true'

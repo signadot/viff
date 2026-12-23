@@ -1,6 +1,6 @@
 # iod
 
-`iod` is the binary that holds the five [iods](../glossary.md#iod) that viff ships. An iod is a
+`iod` is the binary that holds the six [iods](../glossary.md#iod) that viff ships. An iod is a
 program that connects viff to one external system. It has two halves.
 
 | Half | What it does |
@@ -8,7 +8,7 @@ program that connects viff to one external system. It has two halves.
 | the [source](../glossary.md#source), which is the in half | It [reflects](../glossary.md#reflect) the external system: it keeps the state of that system in the [store](../glossary.md#store), as [data](../glossary.md#data). |
 | the [sink](../glossary.md#sink), which is the out half | It acts on the external system. For example, it posts a message. |
 
-This page says how to run each of the five. Other pages hold the rest.
+This page says how to run each of the six. Other pages hold the rest.
 
 | Subject | Page |
 |---|---|
@@ -16,7 +16,7 @@ This page says how to run each of the five. Other pages hold the rest.
 | the installed iod, the ownership patterns, and the routes that viff serves | [io.md](io.md) |
 | an iod for a system that is not on this page | [examples/io](examples/io/main.go), which is a program that you copy |
 
-`iod` is a binary of its own. It is in the same image as `viff` and `o`. It has five
+`iod` is a binary of its own. It is in the same image as `viff` and `o`. It has six
 subcommands, and each subcommand serves one external system:
 
 ```
@@ -25,6 +25,7 @@ iod git-issue [flags]   the issues `git issue` keeps inside one
 iod slack     [flags]   a Slack workspace
 iod linear    [flags]   Linear teams
 iod github    [flags]   GitHub repositories
+iod unthread  [flags]   Unthread projects
 ```
 
 Each subcommand serves the two routes that viff calls, `GET /io` and `GET /reflect`. The
@@ -32,7 +33,7 @@ subcommands `slack`, `linear` and `github` also serve a route that receives deli
 *delivery* is a message that the external system sends when something changes there, such as
 a webhook call.
 
-You install one of the five as you install any other iod:
+You install one of the six as you install any other iod:
 
 ```sh
 iod slack -addr :9801
@@ -69,7 +70,7 @@ out half's grants for that principal. So an iod given a `-root` of its own, such
 
 `-viff-addr`, `-as`, `-out-every` and `-token-file` configure the out half. Four subcommands
 have an out half, `git`, `slack`, `linear` and `github`, and each starts it with `-out`.
-`git-issue` accepts the flags and does not use them.
+`git-issue` and `unthread` accept the flags and do not use them.
 
 `-out` needs the address of the viff. It refuses to start without one of `-viff-addr`,
 `VIFF_ADDR` and `-hint-url`. `git` has no hint url, since its hint is a hook, so its out half
@@ -1210,11 +1211,98 @@ input is offered again only when it is edited
 refusal: a 429, or a 403 that says so (`x-ratelimit-remaining: 0`, `retry-after`, or GitHub's
 words). Neither is a 5xx. Both are tried again on the next pass.
 
+## unthread
+
+`iod unthread` reflects the conversations of Unthread projects, which are support tickets. It
+says that a ticket exists, where its triage thread is, what state it is in and since when.
+
+**No text of a ticket is reflected.** A node holds references, state and times. It holds no
+title, no summary, no message, and no name of a customer or a person. The iod asks Unthread for
+the fields below, and it drops any other field that Unthread sends. An error does not quote what
+Unthread answered.
+
+| Flag | Value | Default | What it sets |
+|---|---|---|---|
+| `-project` | `<name>=<uuid>` | | a project to reflect, and the name it stands under. The flag is repeatable, and one value may hold several, separated by commas. At least one is required: the iod never reflects every project that the key can see. |
+| `-closed` | `<n>` | `50` | the number of closed conversations that the iod keeps for each project, the most recently closed first |
+| `-max-open` | `<n>` | `2000` | The iod refuses a project that has more open conversations than this. |
+
+| Environment | What it is |
+|---|---|
+| `UNTHREAD_API_KEY` | the `X-Api-Key` header. The iod only reads with it. Required. |
+
+```
+iod unthread -project <name>=<uuid>   a project to reflect, under the name given
+                                      (repeatable, comma-separated; at least one)
+             -closed <n>              closed conversations kept per project (default 50)
+             -max-open <n>            refuse a project with more open conversations than
+                                      this (default 2000)
+```
+
+The name is one plain word: a letter, then letters, digits, `-` and `_`. You choose it, because
+the id of a project is a uuid, and anybody can change its title in Unthread. A name given twice,
+or a project given twice, is refused.
+
+**The iod receives no deliveries.** It serves no route for a webhook, so a change in Unthread
+reaches the store on the next full reflection, within about a minute. It has no out half either.
+
+### What unthread reflects
+
+| Address | Payload |
+|---|---|
+| `unthread.<name>.conversation."<n>"` | `project, id, number, status, createdAt`, and `priority, assignee, customer, source, triage, closedAt, respondedAt, statusAt, latestMessageAt` |
+
+`<n>` is the number that people say (#190). It is quoted because it looks like a number. A field
+that Unthread has no value for is absent.
+
+| Field | What it is |
+|---|---|
+| `status` | the word of Unthread: `open`, `in_progress`, `on_hold` or `closed` |
+| `statusAt` | when the status last changed |
+| `respondedAt` | when staff **first** answered. It does not move after that. |
+| `latestMessageAt` | when the last message of the conversation was written, by either side |
+| `closedAt` | when the ticket was last closed. **It stays on a ticket that was reopened**, so a rule reads `status`. |
+| `triage` | `{channel, ts}` of the triage thread in Slack, the earliest if there are several. It is absent until Unthread has made one. |
+| `assignee`, `customer` | ids of Unthread, and not names |
+
+To see who wrote last, read `status` with `statusAt`. A staff answer moves a ticket to
+`in_progress`, and a message of the customer moves it back to `open`. A person who sets the
+status by hand looks the same.
+
+The times are as Unthread gives them: RFC 3339, in UTC, with milliseconds. As strings,
+`…42.005Z` sorts before `…42Z`. So a time that a charter compares with one of these needs its
+milliseconds too.
+
+The node has no `lastActivityAt`. Unthread moves that time when a bot posts in the triage
+thread, so every question that viff asks there would wake the rules that watch the ticket.
+
+The iod claims `unthread.<name>` for each project.
+
+**The open conversations are covered complete, and the closed ones as a window.** A ticket that
+closes keeps its node, with `status: closed`. A ticket that leaves the window is tombstoned.
+[Two covers for a set](#two-covers-for-a-set) gives the reason. The iod reads the open ones
+first. So a ticket that is reopened between the two reads is in neither, and is tombstoned until
+the next pass.
+
+**The iod checks every row.** Unthread ignores a filter or an order that it does not know, and
+answers with every row. So each of these is an error, and the pass writes nothing:
+
+| Case | Why |
+|---|---|
+| a row of another project, or of the wrong status | the filter was not applied |
+| closed rows that are not in order | the window would hold any closed tickets, and not the last ones |
+| a list whose rows are not as many as Unthread counted | the list changed while the iod read it |
+| a time that is not RFC 3339 | the iod writes a time as Unthread gives it, and a rule compares it |
+| more open conversations than `-max-open` | a partial list would tombstone tickets that the iod did not read |
+| a project with no conversation at all | Unthread answers this for a uuid that it does not know |
+
+At start the iod reads each project once, and it does not start if the read fails.
+
 ## Deploying them
 
 The manifests are `deploy/git-iod`, `deploy/git-issue-iod`, `deploy/slack-iod`,
-`deploy/linear-iod` and `deploy/github-iod`: one for each of the five iods. A setting of its own
-switches each manifest on, such as `-e slackIod=true`, or
+`deploy/linear-iod` and `deploy/github-iod`: one for each iod but `unthread`, which has no
+manifest yet. A setting of its own switches each manifest on, such as `-e slackIod=true`, or
 `-e githubIod=true -e githubRepos=org/name`. The manifests carry the label `tier: iods`, and
 `make deploy SELECT=tier=iods` selects on that label.
 

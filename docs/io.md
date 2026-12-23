@@ -32,8 +32,8 @@ The rule is reversibility:
 | a task | what cannot be taken back | a push |
 
 For the surface of an iod (the registration, the verbs, the routes, the contracts it serves), see
-[reference/io.md](reference/io.md). Viff ships five iods: git, git-issue, Slack, Linear and
-GitHub. For them, see [reference/iod.md](reference/iod.md). To build your own iod, copy
+[reference/io.md](reference/io.md). Viff ships six iods: git, git-issue, Slack, Linear,
+GitHub and Unthread. For them, see [reference/iod.md](reference/iod.md). To build your own iod, copy
 [examples/io](reference/examples/io/main.go). It is a real program, and it compiles with the
 tree.
 
@@ -359,14 +359,14 @@ fails the pass in flight. If viff wrote that failure down, every source would co
 clean stop carrying it. A listing after a restart would then show every source as broken, when
 all are fine.
 
-## Five of them, and what the ones after git cost
+## Six of them, and what the ones after git cost
 
 Viff ships `iod`, a second binary with one subcommand per system it connects
-([reference/iod.md](reference/iod.md)): git, git-issue, Slack, Linear and GitHub. `iod` is in
-the same image as `viff`, and deliberately not in the same process.
+([reference/iod.md](reference/iod.md)): git, git-issue, Slack, Linear, GitHub and Unthread.
+`iod` is in the same image as `viff`, and deliberately not in the same process.
 
-The five are not privileged. They are ordinary external sources that are maintained in this
-repository. To write a sixth, copy the sample program. **The third and the fourth iod add
+The six are not privileged. They are ordinary external sources that are maintained in this
+repository. To write a seventh, copy the sample program. **The third and the fourth iod add
 nothing to `pkg/io/`, `internal/viffd/` or the CLI.** This tests the claim that the seam is general.
 
 **The credential is the one difference between them.**
