@@ -55,8 +55,8 @@ See [Iods (reference)](../reference/io.md#the-reflector).
 
 ### iod
 
-`iod` is the binary that holds the five iods that viff ships. Each is a subcommand: `git`,
-`git-issue`, `slack`, `linear` and `github`.
+`iod` is the binary that holds the six iods that viff ships. Each is a subcommand: `git`,
+`git-issue`, `slack`, `linear`, `github` and `unthread`.
 
 See [iod](../reference/iod.md).
 
