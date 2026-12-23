@@ -24,11 +24,16 @@ func unthreadMain(args []string) error {
 	maxOpen := fs.Int("max-open", unthread.DefaultMaxOpen,
 		"refuse a project with more open conversations than this, rather than answer partially "+
 			"for a slice the answer claims to cover completely")
+	reread := fs.Duration("reread", unthread.DefaultReread,
+		"read an open conversation's messages again after this long, where nothing says it changed")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *closed < 1 || *maxOpen < 1 {
 		return errors.New("-closed and -max-open are at least 1")
+	}
+	if *reread <= 0 {
+		return errors.New("-reread is more than 0")
 	}
 	var projects []unthread.Project
 	for _, s := range specs {
@@ -44,6 +49,7 @@ func unthreadMain(args []string) error {
 		Projects: projects,
 		Closed:   *closed,
 		MaxOpen:  *maxOpen,
+		Reread:   *reread,
 	})
 	if err != nil {
 		return err

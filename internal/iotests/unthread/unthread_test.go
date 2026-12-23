@@ -99,13 +99,15 @@ func TestANodeIsReferencesStateAndTimes(t *testing.T) {
 			"triage":    map[string]any{"channel": "C1", "ts": "100.1"},
 			"createdAt": "2026-12-17T18:50:52.000Z", "closedAt": "2026-12-17T19:00:00.000Z",
 			"respondedAt": "2026-12-17T18:51:42.005Z", "statusAt": "2026-12-17T18:50:53.000Z",
-			"latestMessageAt": "2026-12-17T18:50:52.500Z",
+			"latestMessageAt":   "2026-12-17T18:50:52.500Z",
+			"standingMessageAt": "2026-12-17T18:50:52.500Z", "standingMessageExternal": true,
 		}.Payload()),
 		at(190): entity.ToObj(entity.Obj{
 			"project": "testing", "id": "uuid-190", "number": 190, "status": "open",
 			"customer": "cust-1", "source": "slack",
 			"createdAt": "2026-12-17T18:50:52.000Z", "statusAt": "2026-12-17T18:50:53.000Z",
-			"latestMessageAt": "2026-12-17T18:50:52.500Z",
+			"latestMessageAt":   "2026-12-17T18:50:52.500Z",
+			"standingMessageAt": "2026-12-17T18:50:52.500Z", "standingMessageExternal": true,
 		}.Payload()),
 	}
 	if !reflect.DeepEqual(got, want) {

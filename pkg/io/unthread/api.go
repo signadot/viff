@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-// Unthread's API, as much of it as a reflection needs: one call, which lists conversations.
+// Unthread's API, as much of it as a reflection needs: the list of conversations, and the list of
+// one conversation's messages (messages.go).
 //
 // encoding/json rather than codec, and this file is on scripts/check-json.sh's allowlist for the
 // reason Linear's is: it is somebody else's wire format.
@@ -22,7 +23,7 @@ const APIBase = "https://api.unthread.io/api"
 
 type api struct {
 	key      string
-	url      string
+	base     string
 	cl       *http.Client
 	pageSize int
 }
@@ -39,7 +40,7 @@ func newAPI(key, base string, cl *http.Client, pageSize int) *api {
 	// nothing of X-Api-Key, so following it would hand the key to wherever it points. Unfollowed
 	// it is a status that is not 200, which is an error like any other.
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &api{key: key, url: strings.TrimRight(base, "/") + "/conversations/list", cl: &c, pageSize: pageSize}
+	return &api{key: key, base: strings.TrimRight(base, "/"), cl: &c, pageSize: pageSize}
 }
 
 // ── the shapes, and only the fields a reflection carries ─────────────────────
@@ -64,6 +65,9 @@ type conversation struct {
 		Timestamp string `json:"timestamp"`
 	} `json:"latestMessage"`
 	TriageThreads []triageThread `json:"triageThreads"`
+	UpdatedAt     string         `json:"updatedAt"` // says when to read the messages again; not reflected
+
+	facts messageFacts // from its messages, for one that is not closed
 }
 
 // badTime names a time of the row that is not one, or nothing. They are reflected as Unthread
@@ -76,11 +80,16 @@ func (c conversation) badTime() string {
 		if t.value == "" {
 			continue
 		}
-		if _, err := time.Parse(time.RFC3339, t.value); err != nil {
+		if !isTime(t.value) {
 			return t.field
 		}
 	}
 	return ""
+}
+
+func isTime(s string) bool {
+	_, err := time.Parse(time.RFC3339, s)
+	return err == nil
 }
 
 type triageThread struct {
@@ -95,7 +104,7 @@ var selected = []string{
 	"id", "friendlyId", "status", "priority", "assignedToUserId", "customerId",
 	"projectId", "sourceType", "createdAt", "closedAt", "respondedAt",
 	"statusUpdatedAt", "latestMessage.timestamp", "triageThreads.channelId",
-	"triageThreads.ts", "triageThreads.createdAt",
+	"triageThreads.ts", "triageThreads.createdAt", "updatedAt",
 }
 
 // triage is the thread the ticket is worked in: the earliest of those Unthread made, so a later
@@ -137,63 +146,76 @@ type condition struct {
 type listRequest struct {
 	Limit      int         `json:"limit"`
 	Select     []string    `json:"select"`
-	Where      []condition `json:"where"`
+	Where      []condition `json:"where,omitempty"`
 	Order      []string    `json:"order,omitempty"`
 	Descending bool        `json:"descending,omitempty"`
 	Cursor     string      `json:"cursor,omitempty"`
 }
 
-type listPage struct {
-	Data       []conversation `json:"data"`
-	TotalCount *int           `json:"totalCount"`
+type listPage[T any] struct {
+	Data       []T  `json:"data"`
+	TotalCount *int `json:"totalCount"`
 	Cursors    struct {
 		HasNext bool   `json:"hasNext"`
 		Next    string `json:"next"`
 	} `json:"cursors"`
 }
 
-// list asks for one page.
+// refusal is an answer that is not 200, as its status code.
+type refusal int
+
+func (r refusal) Error() string {
+	if r == http.StatusTooManyRequests {
+		return "rate limited (429)"
+	}
+	return fmt.Sprintf("unthread answered %d %s", int(r), http.StatusText(int(r)))
+}
+
+// noAnswer is a call that got no list back: nothing at all, or something that is not one.
+type noAnswer struct{ error }
+
+func (n noAnswer) Unwrap() error { return n.error }
+
+// list asks for one page of the list at path.
 //
 // NO ERROR HERE SAYS WHAT THE ANSWER SAID. A body can hold a ticket's words, and an error is
 // logged and recorded on the registration, which is in the store. So a refusal is its status
 // code, in this package's words rather than the server's, and an answer that does not decode is
 // which field did not.
-func (a *api) list(ctx context.Context, q listRequest) (listPage, error) {
+func list[T any](ctx context.Context, a *api, path string, q listRequest) (listPage[T], error) {
+	var none listPage[T]
 	body, err := json.Marshal(q)
 	if err != nil {
-		return listPage{}, err
+		return none, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base+path, bytes.NewReader(body))
 	if err != nil {
-		return listPage{}, err
+		return none, err
 	}
 	req.Header.Set("X-Api-Key", a.key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := a.cl.Do(req)
 	if err != nil {
-		return listPage{}, err
+		return none, noAnswer{err}
 	}
 	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return listPage{}, errors.New("rate limited (429)")
-	case resp.StatusCode != http.StatusOK:
-		return listPage{}, fmt.Errorf("unthread answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	if resp.StatusCode != http.StatusOK {
+		return none, refusal(resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return listPage{}, fmt.Errorf("reading the answer: %w", err)
+		return none, noAnswer{fmt.Errorf("reading the answer: %w", err)}
 	}
-	var page listPage
+	var page listPage[T]
 	if err := json.Unmarshal(raw, &page); err != nil {
 		var typ *json.UnmarshalTypeError
 		if errors.As(err, &typ) {
-			return listPage{}, fmt.Errorf("undecodable answer: %q is not a %s", typ.Field, typ.Type)
+			return none, fmt.Errorf("undecodable answer: %q is not a %s", typ.Field, typ.Type)
 		}
-		return listPage{}, errors.New("undecodable answer: not the JSON of a list")
+		return none, noAnswer{errors.New("undecodable answer: not the JSON of a list")}
 	}
 	if page.TotalCount == nil || page.Data == nil {
-		return listPage{}, errors.New("the answer is no list: it has no data or no totalCount")
+		return none, noAnswer{errors.New("the answer is no list: it has no data or no totalCount")}
 	}
 	return page, nil
 }
@@ -257,7 +279,7 @@ func (a *api) read(ctx context.Context, project string, window, max int, q listR
 	seen := map[int]bool{}
 	total := 0
 	for first := true; ; first = false {
-		page, err := a.list(ctx, q)
+		page, err := list[conversation](ctx, a, "/conversations/list", q)
 		if err != nil {
 			return nil, err
 		}

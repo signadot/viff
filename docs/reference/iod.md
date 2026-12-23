@@ -1218,14 +1218,16 @@ says that a ticket exists, where its triage thread is, what state it is in and s
 
 **No text of a ticket is reflected.** A node holds references, state and times. It holds no
 title, no summary, no message, and no name of a customer or a person. The iod asks Unthread for
-the fields below, and it drops any other field that Unthread sends. An error does not quote what
-Unthread answered.
+the fields below, and it drops any other field that Unthread sends. Unthread adds two fields of
+content to each message, and the iod drops them too. An error does not quote what Unthread
+answered.
 
 | Flag | Value | Default | What it sets |
 |---|---|---|---|
 | `-project` | `<name>=<uuid>` | | a project to reflect, and the name it stands under. The flag is repeatable, and one value may hold several, separated by commas. At least one is required: the iod never reflects every project that the key can see. |
 | `-closed` | `<n>` | `50` | the number of closed conversations that the iod keeps for each project, the most recently closed first |
 | `-max-open` | `<n>` | `2000` | The iod refuses a project that has more open conversations than this. |
+| `-reread` | `<duration>` | `1h` | the longest time that the iod uses what it remembers of the messages of an open conversation. See [What the messages say](#what-the-messages-say). |
 
 | Environment | What it is |
 |---|---|
@@ -1237,6 +1239,8 @@ iod unthread -project <name>=<uuid>   a project to reflect, under the name given
              -closed <n>              closed conversations kept per project (default 50)
              -max-open <n>            refuse a project with more open conversations than
                                       this (default 2000)
+             -reread <duration>       read the messages of an open conversation again after
+                                      this long, where nothing changed (default 1h)
 ```
 
 The name is one plain word: a letter, then letters, digits, `-` and `_`. You choose it, because
@@ -1250,7 +1254,7 @@ reaches the store on the next full reflection, within about a minute. It has no 
 
 | Address | Payload |
 |---|---|
-| `unthread.<name>.conversation."<n>"` | `project, id, number, status, createdAt`, and `priority, assignee, customer, source, triage, closedAt, respondedAt, statusAt, latestMessageAt` |
+| `unthread.<name>.conversation."<n>"` | `project, id, number, status, createdAt`, and `priority, assignee, customer, source, triage, closedAt, respondedAt, statusAt, latestMessageAt`. A conversation that is not closed also has `messageDeletedAt, standingMessageAt, standingMessageExternal`. |
 
 `<n>` is the number that people say (#190). It is quoted because it looks like a number. A field
 that Unthread has no value for is absent.
@@ -1259,15 +1263,18 @@ that Unthread has no value for is absent.
 |---|---|
 | `status` | the word of Unthread: `open`, `in_progress`, `on_hold` or `closed` |
 | `statusAt` | when the status last changed |
-| `respondedAt` | when staff **first** answered. It does not move after that. |
-| `latestMessageAt` | when the last message of the conversation was written, by either side |
+| `respondedAt` | when staff **first** answered. It does not move after that, and it stays if that answer is deleted. |
+| `latestMessageAt` | the time of the message that Unthread calls the latest, by either side. **It can go backwards**: when the last message is deleted, it falls back to an earlier one, which can be deleted too. |
+| `messageDeletedAt` | when a message was last deleted, by either side. It is absent if none was. |
+| `standingMessageAt` | when the newest message that is **not** deleted was written. It is absent if no message is left, and then `messageDeletedAt` is there. |
+| `standingMessageExternal` | whether Unthread marks that same message as external, which means that it comes from the side of the customer. It is absent if Unthread does not say. |
 | `closedAt` | when the ticket was last closed. **It stays on a ticket that was reopened**, so a rule reads `status`. |
 | `triage` | `{channel, ts}` of the triage thread in Slack, the earliest if there are several. It is absent until Unthread has made one. |
 | `assignee`, `customer` | ids of Unthread, and not names |
 
-To see who wrote last, read `status` with `statusAt`. A staff answer moves a ticket to
-`in_progress`, and a message of the customer moves it back to `open`. A person who sets the
-status by hand looks the same.
+To see who wrote last, read `standingMessageExternal`. The `status` says it less well: a staff
+answer moves a ticket to `in_progress`, and a message of the customer moves it back to `open`, but a
+second message of the customer changes nothing there, and a person can set the status by hand.
 
 The times are as Unthread gives them: RFC 3339, in UTC, with milliseconds. As strings,
 `…42.005Z` sorts before `…42Z`. So a time that a charter compares with one of these needs its
@@ -1277,6 +1284,42 @@ The node has no `lastActivityAt`. Unthread moves that time when a bot posts in t
 thread, so every question that viff asks there would wake the rules that watch the ticket.
 
 The iod claims `unthread.<name>` for each project.
+
+### What the messages say
+
+The list of conversations does not say that a message was deleted, or who wrote the last one. So
+the iod also reads the messages of each conversation that is not closed. That is one request for
+each conversation, so it reads them only in these cases:
+
+| When | Why |
+|---|---|
+| on the first pass after a start, for each open conversation | The iod remembers nothing from before. A restart reads again, and says the same. |
+| on the pass after the conversation changed | Unthread moves its `updatedAt` when a message is written or deleted, and on other changes. |
+| after `-reread`, if it did not change | This finds a deletion that did not move `updatedAt`. |
+
+- **An edit does not show.** Unthread does not move the `updatedAt` of a conversation when a person
+  edits a message, and no field here holds an edit. A rule that acts on a message reads it again
+  first.
+- **A private note does not count**, written or deleted.
+- **An automatic answer counts as a message.** Unthread does not mark it in the messages.
+- **The three fields leave the node when the ticket closes**, in the change that sets
+  `status: closed`.
+- The iod reads the conversations first and the messages after, so for one pass the fields can be
+  newer than `status`.
+
+**A conversation whose messages the iod cannot read does not stop the others for long.** The iod
+keeps what it did read, and does this:
+
+| What failed | What the iod does |
+|---|---|
+| the messages of one conversation | The pass fails and writes nothing, twice. The third time, the node of that conversation goes without the three fields, and the pass goes on. The iod logs it, and tries that conversation again when it changes, or after 10 minutes. |
+| Unthread answers for the messages of no conversation, or for five or more it does not answer | It is an outage, and not the fault of a conversation. The pass fails for as long as that lasts, and no conversation loses its fields for it. |
+| Unthread refuses the key, or its rate (401, 403, 429) | The same. |
+| the list has a newer message than the messages do | `standingMessageAt` is the time of that message, and `standingMessageExternal` is absent. The iod reads it again on the next pass, and then every 10 minutes, and logs it. |
+
+So a node with `latestMessageAt` and none of the three fields says that the iod does not know, and
+not that no message is left. With a `-reread` shorter than 10 minutes, the iod tries again after
+that.
 
 **The open conversations are covered complete, and the closed ones as a window.** A ticket that
 closes keeps its node, with `status: closed`. A ticket that leaves the window is tombstoned.
@@ -1296,7 +1339,8 @@ answers with every row. So each of these is an error, and the pass writes nothin
 | more open conversations than `-max-open` | a partial list would tombstone tickets that the iod did not read |
 | a project with no conversation at all | Unthread answers this for a uuid that it does not know |
 
-At start the iod reads each project once, and it does not start if the read fails.
+At start the iod reads the conversations of each project once, and it does not start if the read
+fails. It leaves their messages to the first pass.
 
 ## Deploying them
 

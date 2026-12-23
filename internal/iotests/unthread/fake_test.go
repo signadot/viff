@@ -10,19 +10,21 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const (
 	apiKey       = "ut_test_key"
-	testProject  = "8444cd0b-0000-0000-0000-000000000001"
-	otherProject = "8444cd0b-0000-0000-0000-000000000002"
+	testProject  = "0a0a0a0a-0000-0000-0000-000000000001"
+	otherProject = "0a0a0a0a-0000-0000-0000-000000000002"
 )
 
 // words is what every conversation of the fake carries in the fields nobody selected. None of it
 // may be seen again: not in a node, not in an error.
 var words = []string{
-	"ZZTITLE", "ZZSUMMARY", "ZZDESCRIPTION", "ZZINITIAL", "ZZLATEST", "ZZCUSTOMERNAME", "ZZPERSON", "ZZTAG",
+	"ZZTITLE", "ZZSUMMARY", "ZZDESCRIPTION", "ZZINITIAL", "ZZLATEST", "ZZCUSTOMERNAME", "ZZPERSON", "ZZTAG", "ZZMESSAGE",
 }
 
 // wantSelect is the `select` every request must carry, exactly. It is written out here rather
@@ -31,18 +33,24 @@ var wantSelect = []any{
 	"id", "friendlyId", "status", "priority", "assignedToUserId", "customerId",
 	"projectId", "sourceType", "createdAt", "closedAt", "respondedAt",
 	"statusUpdatedAt", "latestMessage.timestamp", "triageThreads.channelId",
-	"triageThreads.ts", "triageThreads.createdAt",
+	"triageThreads.ts", "triageThreads.createdAt", "updatedAt",
+}
+
+// wantMessageSelect is the same, of a ticket's messages.
+var wantMessageSelect = []any{
+	"id", "conversationId", "timestamp", "deletedAt", "isExternal", "isPrivateNote",
 }
 
 type row = map[string]any
 
-// fakeUnthread is Unthread's list call, answered from fixtures. It fails the test on any other
-// request, and on one that selects anything but wantSelect.
+// fakeUnthread is Unthread's two list calls, answered from fixtures. It fails the test on any other
+// request, and on one that selects anything but what is wanted.
 type fakeUnthread struct {
 	t  *testing.T
 	mu sync.Mutex
 
-	rows []row
+	rows     []row
+	messages map[string][]row // by conversation id
 
 	// What it gets wrong, when told to. Unthread answers a filter or an order it does not know
 	// with 200 and every row, so ignoring one is a thing the real one does.
@@ -53,12 +61,19 @@ type fakeUnthread struct {
 	between                                  func() // run once, after the open list is read
 	redirect                                 string // answer with a 307 to here
 
+	failMessages map[string]int // the status to answer these conversations' messages with
+	messageSkew  map[string]int // added to the totalCount of these conversations' messages
+	slow         bool           // take a while over each list of messages
+
+	read         []string // the conversation of each request for messages, in order
+	reading, top atomic.Int32
+
 	asked    []string // the project uuid of each request, in order
 	limits   []int
 	requests int
 }
 
-func newFake(t *testing.T) *fakeUnthread { return &fakeUnthread{t: t} }
+func newFake(t *testing.T) *fakeUnthread { return &fakeUnthread{t: t, messages: map[string][]row{}} }
 
 func (f *fakeUnthread) serve() string {
 	f.t.Helper()
@@ -92,7 +107,30 @@ func (f *fakeUnthread) ticket(project string, n int, status string) row {
 		"ticketTypeFields": row{},
 	}
 	f.rows = append(f.rows, r)
+	f.message(r, "2026-12-17T18:50:52.500Z", true)
 	return r
+}
+
+// message writes one in a ticket, as the customer's side (external) or staff, and moves what
+// Unthread moves.
+func (f *fakeUnthread) message(ticket row, at string, external bool) row {
+	id := ticket["id"].(string)
+	m := row{
+		"id": fmt.Sprintf("%s-message-%d", id, len(f.messages[id])), "conversationId": id,
+		"timestamp": at, "deletedAt": nil, "isExternal": external, "isPrivateNote": false,
+		// What comes without being selected, and what must not have been.
+		"htmlContent": "ZZMESSAGE", "resolvedContent": []any{"ZZMESSAGE"}, "text": "ZZMESSAGE",
+		"user": row{"name": "ZZPERSON"},
+	}
+	f.messages[id] = append(f.messages[id], m)
+	ticket["latestMessage"] = row{"timestamp": at, "text": "ZZLATEST"}
+	ticket["updatedAt"] = at
+	return m
+}
+
+// remove deletes a message as Unthread does: the record stays, and the ticket's updatedAt moves.
+func (f *fakeUnthread) remove(ticket, message row, at string) {
+	message["deletedAt"], ticket["updatedAt"] = at, at
 }
 
 // closedTicket is one closed at the minute given, so a larger one is the more recently closed.
@@ -103,11 +141,21 @@ func (f *fakeUnthread) closedTicket(project string, n, minute int) row {
 }
 
 func (f *fakeUnthread) handle(w http.ResponseWriter, r *http.Request) {
+	id, ofMessages := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/conversations/"), "/messages/list")
+	if ofMessages {
+		if n := f.reading.Add(1); n > f.top.Load() {
+			f.top.Store(n)
+		}
+		defer f.reading.Add(-1)
+		if f.slow {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests++
-	if r.Method != http.MethodPost || r.URL.Path != "/api/conversations/list" {
-		f.t.Errorf("the source asked for %s %s, and it only lists conversations", r.Method, r.URL.Path)
+	if r.Method != http.MethodPost || !ofMessages && r.URL.Path != "/api/conversations/list" {
+		f.t.Errorf("the source asked for %s %s, and it only lists conversations and messages", r.Method, r.URL.Path)
 		http.NotFound(w, r)
 		return
 	}
@@ -126,6 +174,10 @@ func (f *fakeUnthread) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.body != "" {
 		fmt.Fprint(w, f.body)
+		return
+	}
+	if ofMessages {
+		f.listMessages(w, r, id)
 		return
 	}
 	var req struct {
@@ -198,6 +250,61 @@ func (f *fakeUnthread) handle(w http.ResponseWriter, r *http.Request) {
 		f.between()
 		f.between = nil
 	}
+}
+
+// failing sets which conversations' messages are answered with a status, and with which. It is under
+// the lock since a request that a source called off can still be on its way here.
+func (f *fakeUnthread) failing(status map[string]int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failMessages = status
+}
+
+// readsSoFar answers which conversations' messages were asked for since it was last called, sorted.
+// It waits for the requests a source called off, whose handlers can outlive the pass.
+func (f *fakeUnthread) readsSoFar() []string {
+	for f.reading.Load() != 0 {
+		time.Sleep(time.Millisecond)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	read := f.read
+	f.read = nil
+	slices.Sort(read)
+	return read
+}
+
+func (f *fakeUnthread) listMessages(w http.ResponseWriter, r *http.Request, id string) {
+	f.read = append(f.read, id)
+	if status := f.failMessages[id]; status != 0 {
+		http.Error(w, "ZZMESSAGE", status)
+		return
+	}
+	var req struct {
+		Limit  int
+		Select []any
+		Order  []string
+		Cursor string
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		f.t.Errorf("an undecodable request for messages: %v", err)
+		return
+	}
+	if !reflect.DeepEqual(req.Select, wantMessageSelect) || !slices.Equal(req.Order, []string{"timestamp", "id"}) {
+		f.t.Errorf("messages were asked for with select %v, order %v", req.Select, req.Order)
+	}
+	all := f.messages[id]
+	from := 0
+	if req.Cursor != "" {
+		fmt.Sscanf(req.Cursor, "cursor-%d", &from)
+	}
+	to := min(from+req.Limit, len(all))
+	_ = json.NewEncoder(w).Encode(row{
+		"data": append([]row{}, all[from:to]...), "totalCount": len(all) + f.messageSkew[id],
+		"cursors": row{"hasNext": to < len(all), "next": fmt.Sprintf("cursor-%d", to)},
+	})
 }
 
 // holdsWords reports which of a ticket's words s holds.

@@ -25,7 +25,7 @@ cd "$(cd "$(dirname "$0")/.." && pwd)"
 #   pkg/io/slack/*.go        — Slack's Web API and its signed event envelopes.
 #   pkg/io/linear/*.go       — Linear's GraphQL responses and its signed webhook bodies.
 #   pkg/io/github/*.go       — GitHub's REST responses.
-#   pkg/io/unthread/*.go     — Unthread's list of conversations.
+#   pkg/io/unthread/*.go     — Unthread's lists of conversations and messages.
 #   pkg/runner/runnerd/codex/rpc.go
 #                            — the codex app-server protocol: JSON-RPC over the process's stdio.
 #                              The JSON stops at that file, and what leaves it is typed Go

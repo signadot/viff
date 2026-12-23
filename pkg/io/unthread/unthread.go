@@ -9,10 +9,10 @@
 // customer's words, and the store is read more widely than the support tool is. So a node holds
 // references, state and times: no title, no summary, no message, no name of a customer or a
 // person. Two things hold it: the request selects the fields a node is made of, and the answer is
-// decoded into a struct of those fields and nothing else (conversation), so what Unthread adds
-// unasked — it adds a title — is dropped where it arrives. What it does trust Unthread for is that
-// an id, a status or a source holds one: those are reflected as they came.
-// No error carries an answer's body either (api.list).
+// decoded into a struct of those fields and nothing else (conversation, message), so what Unthread
+// adds unasked — a title to one, a message's content to the other — is dropped where
+// it arrives. What it does trust Unthread for is that an id, a status or a source holds one: those
+// are reflected as they came. No error carries an answer's body either (list).
 //
 // THE PROJECT IS THE SLICE, and it is a LEVEL OF THE ADDRESS under a name the operator chose:
 //
@@ -30,6 +30,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
@@ -45,6 +46,7 @@ const (
 	DefaultPageSize = 100
 	DefaultClosed   = 50
 	DefaultMaxOpen  = 2000
+	DefaultReread   = time.Hour
 )
 
 // conversationKind is the level a project's conversations stand under.
@@ -93,7 +95,10 @@ type Config struct {
 	// and MaxOpen how many that are not closed one may have before it is refused (0 → the
 	// defaults). Exceeding MaxOpen is an ERROR rather than a truncation — see api.readOpen.
 	Closed, MaxOpen int
-	// PageSize is the conversations asked for at once (0 → the default).
+	// Reread is the longest a ticket's messages are answered for from memory (0 → the default) —
+	// see messageCache.
+	Reread time.Duration
+	// PageSize is the conversations, or messages, asked for at once (0 → the default).
 	PageSize int
 
 	// Root is the slice this source writes, empty meaning the package's Root.
@@ -111,22 +116,24 @@ type Unthread struct {
 	projects []Project
 	closed   int
 	maxOpen  int
+	messages *messageCache
 }
 
 var _ viffio.Source = (*Unthread)(nil)
 
-// New builds an Unthread source and reads each project once.
+// New builds an Unthread source and reads the conversations of each project once.
 //
 // That read is the startup check: a revoked key, a mistyped uuid or a project past MaxOpen is a
 // program that does not start, in front of whoever just deployed it, rather than a source that
-// installs clean and fails once a minute.
+// installs clean and fails once a minute. The messages are left to the first pass: that is a call
+// for each open ticket, and one of many that fails is no reason not to start.
 func New(ctx context.Context, cfg Config) (*Unthread, error) {
 	key := strings.TrimSpace(cfg.Key)
 	if key == "" {
 		return nil, errors.New("unthread: an API key is required")
 	}
-	if cfg.Closed < 0 || cfg.MaxOpen < 0 || cfg.PageSize < 0 {
-		return nil, errors.New("unthread: the closed window, the open cap and the page size are counts, not negative")
+	if cfg.Closed < 0 || cfg.MaxOpen < 0 || cfg.PageSize < 0 || cfg.Reread < 0 {
+		return nil, errors.New("unthread: the closed window, the open cap, the page size and the reread are not negative")
 	}
 	u := &Unthread{root: cfg.Root, closed: cfg.Closed, maxOpen: cfg.MaxOpen}
 	if u.root == "" {
@@ -142,6 +149,11 @@ func New(ctx context.Context, cfg Config) (*Unthread, error) {
 	if u.maxOpen == 0 {
 		u.maxOpen = DefaultMaxOpen
 	}
+	reread := cfg.Reread
+	if reread == 0 {
+		reread = DefaultReread
+	}
+	u.messages = newMessageCache(reread)
 	pageSize := cfg.PageSize
 	if pageSize == 0 {
 		pageSize = DefaultPageSize
@@ -168,7 +180,7 @@ func New(ctx context.Context, cfg Config) (*Unthread, error) {
 	}
 	u.api = newAPI(key, cfg.Base, cfg.HTTPClient, pageSize)
 	for _, p := range u.projects {
-		if _, err := u.readProject(ctx, p); err != nil {
+		if _, _, err := u.readLists(ctx, p); err != nil {
 			return nil, fmt.Errorf("unthread: project %s: %w", p.Name, err)
 		}
 	}
@@ -253,7 +265,21 @@ func (u *Unthread) covers(p Project) []entity.Pattern {
 	}
 }
 
-// readProject reads one project's two halves, one row per conversation.
+// readProject reads a project's conversations, and for those that are open what their messages
+// say. The messages are read last, and of the open half alone, so what they say goes from the node
+// in the change that says it closed.
+func (u *Unthread) readProject(ctx context.Context, p Project) ([]conversation, error) {
+	open, closed, err := u.readLists(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if err := u.addFacts(ctx, p.ID, open); err != nil {
+		return nil, err
+	}
+	return append(open, closed...), nil
+}
+
+// readLists reads one project's two halves, one row per conversation.
 //
 // The open half is read FIRST and the closed one wins, so a ticket that closes between the two
 // reads, and is in both, is answered as closed. One that reopens between them is in neither and
@@ -262,30 +288,29 @@ func (u *Unthread) covers(p Project) []entity.Pattern {
 // A PROJECT WITH NO CONVERSATION OF ANY STATUS IS AN ERROR. Unthread answers a uuid it does not
 // know with 200 and an empty list, so an empty project is what a wrong uuid looks like, and an
 // empty answer under a complete cover tombstones every node.
-func (u *Unthread) readProject(ctx context.Context, p Project) ([]conversation, error) {
-	open, err := u.api.readOpen(ctx, p.ID, u.maxOpen)
+func (u *Unthread) readLists(ctx context.Context, p Project) (open, closed []conversation, err error) {
+	all, err := u.api.readOpen(ctx, p.ID, u.maxOpen)
 	if err != nil {
-		return nil, fmt.Errorf("the open conversations: %w", err)
+		return nil, nil, fmt.Errorf("the open conversations: %w", err)
 	}
-	closed, err := u.api.readClosed(ctx, p.ID, u.closed)
+	closed, err = u.api.readClosed(ctx, p.ID, u.closed)
 	if err != nil {
-		return nil, fmt.Errorf("the closed conversations: %w", err)
+		return nil, nil, fmt.Errorf("the closed conversations: %w", err)
 	}
-	if len(open)+len(closed) == 0 {
-		return nil, fmt.Errorf("unthread has no conversation in project %s, which is also what "+
+	if len(all)+len(closed) == 0 {
+		return nil, nil, fmt.Errorf("unthread has no conversation in project %s, which is also what "+
 			"it answers for a project it does not know", p.ID)
 	}
 	settled := make(map[int]bool, len(closed))
 	for _, c := range closed {
 		settled[c.Number] = true
 	}
-	out := make([]conversation, 0, len(open)+len(closed))
-	for _, c := range open {
+	for _, c := range all {
 		if !settled[c.Number] {
-			out = append(out, c)
+			open = append(open, c)
 		}
 	}
-	return append(out, closed...), nil
+	return open, closed, nil
 }
 
 // payload is what a charter reads a conversation as. A field Unthread has no value for is absent.
@@ -294,6 +319,11 @@ func (u *Unthread) readProject(ctx context.Context, p Project) ([]conversation, 
 // `in_progress`, a customer's message moves it back to `open`. `respondedAt` is the FIRST staff
 // answer and never moves after it, and `closedAt` stays on a ticket that was reopened, so a rule
 // reads `status` for either question.
+//
+// `latestMessageAt` is the message Unthread calls the latest, which can be a deleted one.
+// `standingMessageAt` is the newest that is not, and `standingMessageExternal` is of that same
+// message, so the two are read together. It is Unthread's own mark and not a word for who wrote,
+// since what makes a message external is Unthread's to say.
 //
 // `lastActivityAt` and `updatedAt` are left out on purpose: the first moves when viff's own bot
 // posts in the triage thread, so with it every question viff asks would change the node and wake
@@ -312,10 +342,14 @@ func payload(project string, c conversation) entity.Obj {
 		"assignee": c.AssignedToUserID, "customer": c.CustomerID, "source": c.SourceType,
 		"createdAt": c.CreatedAt, "closedAt": c.ClosedAt, "respondedAt": c.RespondedAt,
 		"statusAt": c.StatusUpdatedAt, "latestMessageAt": c.LatestMessage.Timestamp,
+		"messageDeletedAt": c.facts.DeletedAt, "standingMessageAt": c.facts.StandingAt,
 	} {
 		if v != "" {
 			p[k] = v
 		}
+	}
+	if x := c.facts.StandingExternal; x != nil {
+		p["standingMessageExternal"] = *x
 	}
 	if t := c.triage(); t != nil {
 		p["triage"] = entity.Obj{"channel": t.ChannelID, "ts": t.TS}.Payload()
