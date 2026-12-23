@@ -15,11 +15,12 @@ discussions, workflow runs and comments, and with `-alerts` its Dependabot alert
 | `github.<org>.<name>.run.<id>` | a workflow run: its status, conclusion, branch and sha |
 | `github.<org>.<name>.alert.<n>` | with `-alerts`, a Dependabot alert: its `state` (`open`, `fixed`, `dismissed`, `auto_dismissed`), the advisory's `severity` and `summary`, the `package` and its `ecosystem` and `manifest`, the `vulnerableRange`, the `patched` version where there is one, and `ghsa` and `cve` |
 | `github.<org>.<name>.comment.<n>.<id>` | a comment, on the pull request or issue that `on` names. `kind` is `conversation` or `review`, one on a line of the diff, which also says where it is and what it answers: `path`, `line`, `startLine`, `startSide`, `side`, `commitId`, `inReplyTo` (its thread's first comment, on a reply), and `diffHunk`, capped and then marked `diffHunkTruncated: true` |
+| `github.<org>.<name>.review.<n>.<id>` | a submitted review of a pull request: its `state` (`approved`, `changes_requested`, `commented`, `dismissed`), `author`, summary (`body`) and the commit it is of |
 
 `requestedReviewers` holds a person until they submit a review, and again when one is requested
-of them anew, so a login in it means the pull request is waiting on that person. Their reviews
-are not reflected: a task reads them with `github-read-pr`, which also reads the pull request's
-comments at the forge, so a task with no store to read has them too.
+of them anew, so a login in it means the pull request is waiting on that person. What
+they said is at `review.<n>.<id>`. A task with no store to read has the reviews and the comments
+from `github-read-pr`, which reads them at the forge.
 
 A review comment's `diffHunk` ends at the line it is on, so a task asked to address "rename
 this" reads what "this" is. The iod keeps the hunk's last 20 lines, or a multi-line comment's

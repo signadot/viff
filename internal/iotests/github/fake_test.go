@@ -8,9 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +86,12 @@ type fakeRepo struct {
 	// resolve. graphqlError is the endpoint refusing, which is HTTP 200 with an errors array.
 	discussionsOff bool
 	graphqlError   string
+	// reviewAsks are the pull requests each reviews query named, one entry per request.
+	reviewAsks [][]int
+	// reviewsTimeOut fails each reviews query that names one of these pull requests.
+	reviewsTimeOut []int
+	// reviewsNull are pull requests a reviews query is answered null about.
+	reviewsNull []int
 	// alerts are the Dependabot alerts; alertsRefused answers every alert read 403, as GitHub
 	// does for a credential without Dependabot alerts read or a repository with them off, and
 	// alertAsks counts every alert request.
@@ -105,6 +114,11 @@ type fakeAlert struct {
 	patched, cve        string
 	scope, relationship string
 }
+
+// reviewsLast is the number a reviews query asks for, and matches only the newest of them.
+var reviewsLast = regexp.MustCompile(`[ {]reviews\(last: (\d+)\)`)
+
+var reviewsOfPull = regexp.MustCompile(`p(\d+): pullRequest\(number: (\d+)\)`)
 
 // fakeEntry is one entry of a tree object.
 type fakeEntry struct{ path, typ, sha string }
@@ -195,6 +209,9 @@ type fakeItem struct {
 type fakeReview struct {
 	id           int64
 	state, login string
+	body         string
+	bot          bool // GraphQL says so by type, and leaves the login's `[bot]` off
+	submitted    string
 }
 
 func newFake() *fakeGitHub {
@@ -598,6 +615,7 @@ func (a *fakeAlert) render() map[string]any {
 // graphql answers the discussions query, including the two ways it can decline to.
 func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Query     string `json:"query"`
 		Variables struct {
 			Owner  string   `json:"owner"`
 			Name   string   `json:"name"`
@@ -624,6 +642,63 @@ func (f *fakeGitHub) graphql(w http.ResponseWriter, r *http.Request) {
 		// one a client must not read as an answer.
 		writeJSON(w, map[string]any{"data": nil, "errors": []map[string]any{
 			{"message": repo.graphqlError}}})
+		return
+	}
+
+	if asked := reviewsOfPull.FindAllStringSubmatch(req.Query, -1); asked != nil {
+		out := map[string]any{}
+		var numbers []int
+		var errs []map[string]any
+		timedOut := false
+		f.mu.Lock()
+		for _, m := range asked {
+			n, _ := strconv.Atoi(m[2])
+			numbers = append(numbers, n)
+			timedOut = timedOut || slices.Contains(repo.reviewsTimeOut, n)
+			i := repo.find(n)
+			if i == nil || !i.pull || slices.Contains(repo.reviewsNull, n) {
+				out["p"+m[1]] = nil
+				errs = append(errs, map[string]any{"type": "NOT_FOUND", "path": []any{"repository", "p" + m[1]},
+					"message": "Could not resolve to a PullRequest with the number of " + m[2] + "."})
+				continue
+			}
+			nodes := []map[string]any{}
+			latest := map[string]map[string]any{}
+			for _, rv := range i.reviews {
+				login, typ := rv.login, "User"
+				if rv.bot {
+					login, typ = strings.TrimSuffix(login, "[bot]"), "Bot"
+				}
+				node := map[string]any{
+					"databaseId": rv.id, "state": rv.state, "body": rv.body,
+					"url":         "https://github.com/" + name + "/pull/" + m[2] + "#r" + strconv.FormatInt(rv.id, 10),
+					"submittedAt": rv.submitted, "updatedAt": rv.submitted,
+					"author":   map[string]any{"__typename": typ, "login": login, "databaseId": 101},
+					"commit":   map[string]any{"oid": "c0ffee"},
+					"comments": map[string]any{"totalCount": 0},
+				}
+				nodes = append(nodes, node)
+				if rv.state == "APPROVED" || rv.state == "CHANGES_REQUESTED" {
+					latest[rv.login] = node
+				}
+			}
+			if last := reviewsLast.FindStringSubmatch(req.Query); last != nil {
+				k, _ := strconv.Atoi(last[1])
+				nodes = nodes[max(0, len(nodes)-k):]
+			}
+			out["p"+m[1]] = map[string]any{"reviews": map[string]any{"nodes": nodes},
+				"latestOpinionatedReviews": map[string]any{"nodes": slices.Collect(maps.Values(latest))}}
+		}
+		repo.reviewAsks = append(repo.reviewAsks, numbers)
+		f.mu.Unlock()
+		switch {
+		case timedOut:
+			w.WriteHeader(http.StatusBadGateway)
+		case errs != nil:
+			writeJSON(w, map[string]any{"data": map[string]any{"repository": out}, "errors": errs})
+		default:
+			writeJSON(w, map[string]any{"data": map[string]any{"repository": out}})
+		}
 		return
 	}
 
