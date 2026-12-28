@@ -184,6 +184,14 @@ func (s *Server) besideSchedules(b *besides, c queue.Checking) error {
 // what it held out. An outbox newly declared is its installer's place where it is nobody's
 // yet, as today (takePlace). What an io's own coming and going does to the outboxes declared
 // for it is the io's (grantOutboxesTo, releaseOutboxesTo), which read the same declarations.
+//
+// A CHARTER INSTALLED AGAIN AS IT STANDS IS HELD OUT AGAIN. The grant is a record at the
+// outbox, and a record can go while the declaration stays: removing the outbox's place takes
+// its perms record with it. So every charter an apply names has its outboxes looked at,
+// changed or not: a grant that stands is nothing to write, one that is missing is written,
+// and an outbox sending to a place no io reads is refused as it is at a first install. A
+// charter the request does not name is left alone where its declaration is unchanged: its
+// outboxes are not this installer's to take.
 func (s *Server) besideSends(b *besides, c queue.Checking) error {
 	ats := map[string]bool{}
 	for at := range c.Heads {
@@ -194,7 +202,7 @@ func (s *Server) besideSends(b *besides, c queue.Checking) error {
 	}
 	for _, at := range sortedKeys(ats) {
 		before, after := c.Heads[at].Declare, c.After[at].Declare
-		if entity.Equal(before, after) {
+		if _, named := c.Request.Charters[at]; entity.Equal(before, after) && !(c.Request.Kind == queue.Apply && named) {
 			continue
 		}
 		was, _ := send.FromNode(before, at) // what stood was checked when it was applied
