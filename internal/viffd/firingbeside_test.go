@@ -283,6 +283,90 @@ func TestAQueuedChartersOutboxIsHeldOutWhileItIsDeclared(t *testing.T) {
 	}
 }
 
+// A charter installed again as it stands has its outboxes held out again: the grant is a
+// record at the outbox, and removing the outbox's place takes it. The same install writes
+// nothing where the grant stands, and is refused, as a first install is, where the io that
+// read the place it sends to has gone.
+func TestAnInstallRestoresAnOutboxGrantThatWent(t *testing.T) {
+	srv := serverWith(t, runnerdtest.Scripted, entitytest.Store(t), WithPerms(Perms{ChildGrants: entity.Levels{}}), WithReconciler())
+	srv.Start(t.Context())
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	system := entity.As(srv.Store, entity.SystemDefault)
+	eventually(t, "the queue's places standing", func() bool { _, err := queue.Processed(system); return err == nil })
+	const ana = "user:ana@example.com"
+	io := map[string]any{
+		"name": "workspace", "root": "slack", "url": "http://slack-iod:9801",
+		"owns": []any{map[string]any{"at": "slack.ws"}},
+		"out":  map[string]any{"places": []any{slackOut}, "as": slackIO},
+	}
+	if resp := installIO(t, ts, ana, io); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("io install: %s: %s", resp.Status, bodyOf(t, resp))
+	}
+	n := 0
+	answers := func() bool {
+		n++
+		status := entity.RefAt("demo", "announce", "out", "slack", fmt.Sprintf("m%d%s", n, viffio.StatusSuffix))
+		return write(srv.Store, slackIO, status, entity.Obj{"posted": "x"}) == nil
+	}
+	const charter = `{at: demo.announce, sends: [{from: out.slack, to: slack.ws.out}], rules: ` +
+		`[{name: r, condition: {subject: {path: "demo.announce.in.*", value: {a: todo}}}, action: {patch: {a: done}}}]}`
+	put := func() (int, string) {
+		t.Helper()
+		resp := installAs(t, alice, ts.URL, charter)
+		return resp.StatusCode, bodyOf(t, resp)
+	}
+	outbox := entity.RefAt("demo", "announce", "out", "slack")
+	record := func() (entity.Entity, bool) {
+		t.Helper()
+		e, ok, err := system.Get(entity.PermsRef(outbox))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e, ok
+	}
+	if code, body := put(); code != http.StatusCreated {
+		t.Fatalf("the install answered %d: %s", code, body)
+	}
+	if !answers() {
+		t.Fatal("the io cannot answer in the outbox declared for it: this test shows nothing")
+	}
+	// Installed again with the grant standing: the record is as it was.
+	before, _ := record()
+	if code, body := put(); code != http.StatusCreated {
+		t.Fatalf("the second install answered %d: %s", code, body)
+	}
+	if after, ok := record(); !ok || !entity.Equal(before.Payload, after.Payload) {
+		t.Errorf("an install with the grant standing changed the outbox's record:\n%v\n%v", before.Payload, after.Payload)
+	}
+	// The outbox's place is removed, as `viff data … -rm` removes it, and its grant with it.
+	if code, body := remove(t, "alice@example.com", ts.URL+"/entity?at="+outbox.String()); code != http.StatusNoContent {
+		t.Fatalf("removing the outbox answered %d: %s", code, body)
+	}
+	if _, ok := record(); ok || answers() {
+		t.Fatal("removing the outbox's place left its grant: this test shows nothing")
+	}
+	if code, body := put(); code != http.StatusCreated {
+		t.Fatalf("the install after the removal answered %d: %s", code, body)
+	}
+	if !answers() {
+		t.Error("the charter installed again as it stands did not hold its outbox out to the io again")
+	}
+	if e, ok := record(); !ok || entity.Str(e.Payload, entity.OwnerField) != alice {
+		t.Errorf("the outbox's record after the install: stands=%v, owner %q, want %s", ok, entity.Str(e.Payload, entity.OwnerField), alice)
+	}
+	// The io gone, the same install is refused, and the charter stands as it did.
+	if resp := deleteAs(t, ana, ts.URL+"/iods/workspace"); resp.StatusCode >= 300 {
+		t.Fatalf("io removal: %s: %s", resp.Status, bodyOf(t, resp))
+	}
+	if code, body := put(); code != http.StatusBadRequest || !strings.Contains(body, "slack.ws.out is no io's out place") {
+		t.Errorf("the install with its io gone answered %d: %s", code, body)
+	}
+	if resp := getAs(t, alice, ts.URL+"/charter?at=demo.announce"); !strings.Contains(bodyOf(t, resp), "from: out.slack") {
+		t.Error("the charter no longer shows its outbox after the refused install")
+	}
+}
+
 // The base charter, where rules run as records: the start adds it to the queue as the system,
 // the reconciler runs its rules and the old engine is given none of them, and its schedules
 // are the system's. A tick of the minutely schedule is derived into the clock by the

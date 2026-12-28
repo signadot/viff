@@ -303,10 +303,30 @@ Viff does not fall back to a default, and it drops nothing.
 
 | Field | What it names |
 |---|---|
-| `timeout` | how long the run may take, as a duration. Viff cancels it after that, on every runner. |
+| `timeout` | how long the task may run, as a duration, on every runner. Time with one of its questions open does not count, and a task that runs past it ends `cancelled` ([what a timeout counts](#what-a-timeout-counts)). |
 | `lease` | how long the task runs on with viff out of reach, as a duration of `1m` or more. Absent is `4m`. Viff asks the runner for the task's events four times within it. A runner that has gone that long unasked stops the task and ends it `failed` with `orphaned: true`, and a minute after that viff ends the task's record the same way where the runner has not said so ([a task's lease](../runners.md#a-tasks-lease)). A longer lease rides out a longer outage, and holds the subject that much longer when the runner is really gone. |
 | `credential` | `{audience: <name>}` asks viff for a token that vouches for the task to a system outside viff: the rule's gate let this work through. It is for a rule's own spawn, of a rule that writes a gate, `mode: auto` included. See [a credential for what a gate let through](gates.md#a-credential-for-what-a-gate-let-through). |
 | `retain` | how many of the task's events viff keeps for a reader who attaches late. Absent is the default. |
+
+#### What a timeout counts
+
+A `timeout` counts the time the task runs. While one of its questions is open, an autonomy
+row's or one it asked with `question-ask`, the clock stands still. So a `timeout` does not
+bound a wait on a question: a task with `timeout: 24h` that asks, and is not answered, waits
+for as long as the question does.
+
+To bound a wait, give the question a deadline of its own. `within` limits the wait, and
+`default` names the option that silence settles on
+([a question for the person](tasks.md#a-question-for-the-person)):
+
+```sh
+viff-call-tool question-ask -question "ship it?" -options yes -options no -within 72h -default no
+```
+
+A task that runs past its `timeout` is cancelled. It ends `cancelled`, not `failed`, with the
+reason `timed out: it ran for <timeout>, not counting time waiting for an answer`, so its
+`onCancelled` fires and its `onFailed` does not
+([completion hooks](#completion-hooks-one-trigger-chaining-visible)).
 
 A spawn names no resolver. A question goes to the people an autonomy row or a gate names, and each of
 them grants the [resolver](../attached-resolvers.md) that answers for them (`viff resolver

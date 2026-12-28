@@ -3,11 +3,13 @@ package viffd
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -507,5 +509,130 @@ func TestAHelloOfferingADoerTwiceDescribesNothing(t *testing.T) {
 	decodeResp(t, sr, &one)
 	if one["described"] != nil {
 		t.Fatalf("after the refused hello = %v, want nothing described", one)
+	}
+}
+
+// The token viffd keeps toward a runner is judged by the wall clock, the one its `exp` is
+// written in. A time off the real clock carries a monotonic reading, which a comparison
+// prefers and which stands still through a suspend, so a kept expiry that carries one makes a
+// token look good after its `exp` has passed: what is kept carries none. And by the clock a
+// test moves, a token is kept until a minute before it expires, and minted anew from then.
+func TestARunnerTokenIsKeptByTheWallClock(t *testing.T) {
+	srv := testServer(t)
+	if _, err := srv.runnerTokenFor("aud")(); err != nil {
+		t.Fatal(err)
+	}
+	if kept := srv.runnerTokens.by["aud"]; strings.Contains(kept.expires.String(), " m=") {
+		t.Errorf("the kept token's expiry carries a monotonic reading, which a suspend does not advance: %s", kept.expires)
+	}
+
+	clock := clockOf(t, srv)
+	source := srv.runnerTokenFor("other")
+	mint := func() string {
+		t.Helper()
+		tok, err := source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	first := mint()
+	clock.Advance(runnerTokenLife - runnerTokenRenew - time.Second)
+	if mint() != first {
+		t.Error("a token still good for more than the renewal was minted again")
+	}
+	clock.Advance(time.Second)
+	if mint() == first {
+		t.Error("a token within the renewal of its expiry was presented again")
+	}
+}
+
+// A runner that answers 401 to a token viffd had kept a while is asked once more with a token
+// minted then: what viffd kept is what it judged good, and the runner decides. The fresh token
+// is the one kept after. A request whose body cannot be read again is not sent twice, and the
+// next call presents a fresh token. A runner that refuses a token just minted refuses for
+// another reason: it is asked once, the token is kept, and the caller is told, so a runner
+// that refuses whatever it is shown is not asked twice on every call.
+func TestARunnerThatRefusesTheTokenIsAskedOnceMoreWithAFreshOne(t *testing.T) {
+	srv := testServer(t)
+	clock := clockOf(t, srv)
+	var (
+		mu      sync.Mutex
+		refuse  int // how many requests yet to refuse
+		bearers []string
+		bodies  []string
+	)
+	rn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		bearers = append(bearers, r.Header.Get("Authorization"))
+		bodies = append(bodies, string(b))
+		if refuse > 0 {
+			refuse--
+			http.Error(w, "oidc: token is expired", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer rn.Close()
+	c := &http.Client{Transport: srv.runnerTransport("aud")}
+	do := func(refusals int, body io.Reader) (int, []string, []string) {
+		t.Helper()
+		mu.Lock()
+		refuse, bearers, bodies = refusals, nil, nil
+		mu.Unlock()
+		req, err := http.NewRequest(http.MethodPost, rn.URL, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		return resp.StatusCode, bearers, bodies
+	}
+
+	code, kept, _ := do(0, nil)
+	if code != http.StatusNoContent || len(kept) != 1 || !strings.HasPrefix(kept[0], "Bearer ") {
+		t.Fatalf("a call the runner takes answered %d with %d bearers", code, len(kept))
+	}
+	// Refused once, the token kept a while: asked again with another, the body sent again,
+	// and that token kept.
+	clock.Advance(2 * runnerTokenRenew)
+	code, got, sent := do(1, strings.NewReader("launch"))
+	if code != http.StatusNoContent || len(got) != 2 || got[0] != kept[0] || got[1] == got[0] {
+		t.Fatalf("a call refused once answered %d with %d bearers", code, len(got))
+	}
+	if len(sent) != 2 || sent[1] != "launch" {
+		t.Errorf("the second request carried %q, want the body again", sent)
+	}
+	fresh := got[1]
+	if code, got, _ = do(0, nil); code != http.StatusNoContent || len(got) != 1 || got[0] != fresh {
+		t.Errorf("the call after answered %d with %d bearers, want the fresh token alone", code, len(got))
+	}
+	// A body that cannot be read again: one request, its 401 answered, and a fresh token next.
+	clock.Advance(2 * runnerTokenRenew)
+	code, got, _ = do(1, io.MultiReader(strings.NewReader("once")))
+	if code != http.StatusUnauthorized || len(got) != 1 || got[0] != fresh {
+		t.Errorf("a call whose body cannot be sent again answered %d with %d bearers", code, len(got))
+	}
+	if code, got, _ = do(0, nil); code != http.StatusNoContent || len(got) != 1 || got[0] == fresh {
+		t.Errorf("the call after a refusal answered %d with %d bearers, want one minted since", code, len(got))
+	}
+	just := got[0]
+	// A token just minted and refused: asked once, the caller told, and the token kept.
+	for range 2 {
+		if code, got, _ = do(2, nil); code != http.StatusUnauthorized || len(got) != 1 || got[0] != just {
+			t.Errorf("a runner refusing a token just minted answered %d with %d bearers, want that token once", code, len(got))
+		}
+	}
+	// Kept a while and refused whatever it is shown: two requests, and the caller is told.
+	clock.Advance(2 * runnerTokenRenew)
+	if code, got, _ = do(2, nil); code != http.StatusUnauthorized || len(got) != 2 || got[0] != just || got[1] == just {
+		t.Errorf("a runner that refuses every token answered %d with %d bearers", code, len(got))
 	}
 }
