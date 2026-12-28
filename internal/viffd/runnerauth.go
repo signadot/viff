@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -166,12 +167,19 @@ type runnerTokens struct {
 }
 
 type mintedRunnerToken struct {
-	token   string
-	expires time.Time
+	token           string
+	minted, expires time.Time // by the wall clock, with no monotonic reading
 }
 
 // runnerTokenFor is the token source for calls to a runner whose door takes aud: the kept token
 // while it is good, a fresh one otherwise. Nil where this viff instance issues nothing.
+//
+// A TOKEN IS GOOD BY THE WALL CLOCK, since that is the clock its `exp` is written in and the
+// one the runner reads it by. A time.Time off the clock carries a monotonic reading too, which
+// a comparison prefers and which stands still while the machine is suspended: judged by it, a
+// token minted before an hour asleep looked fresh for up to nine more minutes of awake time,
+// and every call in them was refused as expired. So the reading is taken off (Round(0)) before
+// anything is compared or kept.
 func (s *Server) runnerTokenFor(aud string) func() (string, error) {
 	if s.issuer == nil {
 		return nil
@@ -179,7 +187,7 @@ func (s *Server) runnerTokenFor(aud string) func() (string, error) {
 	return func() (string, error) {
 		s.runnerTokens.mu.Lock()
 		defer s.runnerTokens.mu.Unlock()
-		now := s.now()
+		now := s.now().Round(0)
 		if kept, ok := s.runnerTokens.by[aud]; ok && now.Before(kept.expires.Add(-runnerTokenRenew)) {
 			return kept.token, nil
 		}
@@ -199,9 +207,31 @@ func (s *Server) runnerTokenFor(aud string) func() (string, error) {
 		if s.runnerTokens.by == nil {
 			s.runnerTokens.by = map[string]mintedRunnerToken{}
 		}
-		s.runnerTokens.by[aud] = mintedRunnerToken{token: tok, expires: expires}
+		s.runnerTokens.by[aud] = mintedRunnerToken{token: tok, minted: now, expires: expires}
 		return tok, nil
 	}
+}
+
+// forgetRunnerToken drops the token kept toward aud after a runner refused tok, and says whether
+// asking again with a fresh one is worth it. It is where tok has been kept for the renewal or
+// longer: a token that old may have been refused for its age, which the next one cures. One
+// minted within the renewal was refused for another reason, which the next would meet too, so
+// it is kept and the call is not made again: a runner that refuses whatever it is shown costs
+// one more request and one more signature a minute, not one of each per call. Where another
+// token has been minted since, by a call the runner refused the same one of, that one is
+// kept and is the one to ask again with.
+func (s *Server) forgetRunnerToken(aud, tok string) (again bool) {
+	s.runnerTokens.mu.Lock()
+	defer s.runnerTokens.mu.Unlock()
+	kept, ok := s.runnerTokens.by[aud]
+	if !ok || kept.token != tok {
+		return true
+	}
+	if s.now().Round(0).Sub(kept.minted) < runnerTokenRenew {
+		return false
+	}
+	delete(s.runnerTokens.by, aud)
+	return true
 }
 
 // runnerTransport is how viffd reaches a runner whose door takes aud: presenting a token minted
@@ -211,7 +241,66 @@ func (s *Server) runnerTransport(aud string) http.RoundTripper {
 	if source == nil {
 		return nil
 	}
-	return client.Bearer(nil, source)
+	return &runnerBearer{tr: http.DefaultTransport, token: source, forget: func(tok string) bool { return s.forgetRunnerToken(aud, tok) }}
+}
+
+// runnerBearer presents viffd's token toward one runner on every request, as client.Bearer
+// presents a token, and ASKS ONCE MORE WITH A FRESH TOKEN WHERE THE RUNNER ANSWERS 401 TO ONE
+// THAT HAD BEEN KEPT A WHILE. A kept token is one viffd judged good, and the runner is who
+// decides: its clock may be ahead, or the token may be one it no longer takes for a reason
+// viffd cannot see. The token is viffd's own to mint, so the caller is not told of a refusal
+// the next token would not have met. Once, and not for a token just minted
+// (forgetRunnerToken): a runner that refuses that one refuses for another reason, which the
+// caller is told.
+//
+// A request whose body cannot be read again is not sent twice: its 401 is answered as it came,
+// with the refused token forgotten, so the next call presents a fresh one.
+type runnerBearer struct {
+	tr     http.RoundTripper
+	token  func() (string, error)
+	forget func(tok string) (again bool)
+}
+
+func (b *runnerBearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	tok, err := b.token()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := b.tr.RoundTrip(withBearer(r, tok))
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
+	if !b.forget(tok) {
+		return resp, nil
+	}
+	again := r.Clone(r.Context())
+	if r.Body != nil && r.Body != http.NoBody {
+		if r.GetBody == nil {
+			return resp, nil
+		}
+		body, err := r.GetBody()
+		if err != nil {
+			return resp, nil
+		}
+		again.Body = body
+	}
+	fresh, err := b.token()
+	if err != nil {
+		if again.Body != nil {
+			again.Body.Close()
+		}
+		return resp, nil
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	return b.tr.RoundTrip(withBearer(again, fresh))
+}
+
+// withBearer is r presenting tok, as a copy: a transport does not change the request it is given.
+func withBearer(r *http.Request, tok string) *http.Request {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+tok)
+	return r
 }
 
 // transportFor is how viffd reaches the registered runner e: with a token minted for its subject.
