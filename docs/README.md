@@ -50,6 +50,11 @@ Each term, defined once. Use it when a page uses a word you do not know.
 Viff next to GitHub Actions, Temporal and an agent framework, for a reader who knows one of
 them.
 
+## [Docker Sandboxes](docker-sandboxes.md)
+
+Viff next to Docker Sandboxes, which sits where a runner's sandbox sits: what each has that the
+other does not, and how each keeps a secret and an MCP server's credential from the agent.
+
 ## [Reference](reference/README.md)
 
 Every command, and a page for each part of a charter.

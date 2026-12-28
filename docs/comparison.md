@@ -75,6 +75,9 @@ pipeline. Temporal makes a long computation durable; viff makes the state of the
 and no computation. An agent framework gives one agent a loop; viff gives any number of agents,
 scripts and people the same store, the same gates and the same record.
 
+Docker Sandboxes is a different kind of tool, a boundary around one agent, and it has
+[a page of its own](docker-sandboxes.md).
+
 ## The design in short
 
 ### The state of the world is observed durably

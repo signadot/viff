@@ -16,6 +16,7 @@ export const tabs: Tab[] = [
         items: [
           { label: 'What viff is', slug: 'concepts', icon: 'info' },
           { label: 'Comparison', slug: 'comparison', icon: 'scale' },
+          { label: 'Docker Sandboxes', slug: 'docker-sandboxes', icon: 'box' },
         ],
       },
       {
