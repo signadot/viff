@@ -709,6 +709,9 @@ func gateCmd() *cli.Command {
 				if err != nil {
 					return fmt.Errorf("question: %w", err)
 				}
+				if resp.StatusCode < http.StatusBadRequest {
+					printCard(cc, id)
+				}
 				return printBody(cc, resp)
 			default:
 				as, err := requireAs(cfg.As, "identity", "a decision names who made it")

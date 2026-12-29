@@ -277,7 +277,8 @@ What others ask of you is the other side, `viff question`:
 
 ```sh
 viff question            # the asks waiting on you, that you did not raise
-viff question <id>       # one of them, with its options and ballots
+viff question <id>       # one of them, with its options and ballots, and its card
+viff card <id>           # the card alone
 viff question --watch    # a line when one starts waiting on you, and when it settles
 ```
 

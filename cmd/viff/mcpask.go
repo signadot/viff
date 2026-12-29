@@ -64,7 +64,11 @@ func (m *mcpServer) question(ctx context.Context, _ *mcp.CallToolRequest, in que
 	if in.ID != "" {
 		path, q = "/asks/"+url.PathEscape(in.ID), nil
 	}
-	return m.get(ctx, "question", path, q, f)
+	res, out, err := m.get(ctx, "question", path, q, f)
+	if err == nil && in.ID != "" && in.If == "" && in.Trim == "" {
+		m.withCard(ctx, in.ID, res)
+	}
+	return res, out, err
 }
 
 func (m *mcpServer) answer(ctx context.Context, _ *mcp.CallToolRequest, in answerIn) (*mcp.CallToolResult, any, error) {

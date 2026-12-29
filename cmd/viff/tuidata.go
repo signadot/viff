@@ -14,6 +14,7 @@ import (
 
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/pkg/card"
 	"go.viff.dev/viff/pkg/client"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
@@ -77,6 +78,10 @@ type tuiQuestion struct {
 	// subjectRecord is what the question is about, as it stands: the step a merge gate names,
 	// the spec a spec gate names. Nil where it has no subject or the subject did not read.
 	subjectRecord *ir.Node
+	// card is the card of what it is about (pkg/card), nil where it has none.
+	card *ir.Node
+	// cardErr is why the card it names did not read.
+	cardErr string
 }
 
 // tuiItem is a row of a listing: its name, its one-line state, and its whole record.
@@ -90,14 +95,25 @@ type httpSource struct {
 	allTasks bool
 	recent   int // how many finished tasks the listing keeps; 0 is taskRecent
 	// subjects is what each waiting question is about, as last read and when: read again only
-	// once it is subjectFresh old, not on every poll.
+	// once it is subjectFresh old, not on every poll. One with a card is read again after tuiCardEvery:
+	// a card moves while its question stands still, and somebody decides by it.
 	mu       sync.Mutex
 	subjects map[string]subjectRead
 }
 
 type subjectRead struct {
-	n  *ir.Node
-	at time.Time
+	n       *ir.Node
+	card    *ir.Node
+	cardErr string
+	at      time.Time
+}
+
+// stale is whether to read it again. Half of tuiCardEvery, so that the round a card is due in reads it.
+func (s subjectRead) stale() bool {
+	if s.card != nil {
+		return time.Since(s.at) > tuiCardEvery/2
+	}
+	return time.Since(s.at) > subjectFresh
 }
 
 const (
@@ -294,12 +310,16 @@ func (h *httpSource) questions() ([]tuiQuestion, error) {
 			h.mu.Lock()
 			s, ok := h.subjects[q.id]
 			h.mu.Unlock()
-			if !ok || time.Since(s.at) > subjectFresh {
+			if !ok || s.stale() {
 				if n, err := h.read("/state", url.Values{"at": {q.subject}}); err == nil {
 					s = subjectRead{n: n, at: time.Now()}
+					s.card, err = card.Of(n, func(at string) (*ir.Node, error) { return h.read("/state", url.Values{"at": {at}}) })
+					if err != nil {
+						s.cardErr = err.Error()
+					}
 				}
 			}
-			q.subjectRecord = s.n
+			q.subjectRecord, q.card, q.cardErr = s.n, s.card, s.cardErr
 			keep[q.id] = s
 		}
 		out = append(out, q)

@@ -196,6 +196,7 @@ func rootCmd() *cli.Command {
 			upCmd(),
 			watchCmd(),
 			gateCmd(),
+			cardCmd(),
 			askCmd(),
 			dataCmd(),
 			taskCmd(),

@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/signadot/tony-format/go-tony/ir"
 
+	"go.viff.dev/viff/pkg/card"
 	"go.viff.dev/viff/pkg/codec"
 	"go.viff.dev/viff/pkg/entity"
 )
@@ -506,7 +507,7 @@ func (m tuiModel) contentText(w int) (string, bool) {
 		if !ok {
 			return tuiFaint.Render("When a rule's gate or an ask waits on you, it is here, with what it is about."), true
 		}
-		return questionText(q, m.keys), true
+		return questionText(q, m.keys, w), true
 	case tabTasks:
 		if it, ok := m.item(); ok {
 			if m.dview == viewTranscript {
@@ -578,6 +579,9 @@ func (m tuiModel) placeText(it tuiItem, w int) string {
 		if from > 0 {
 			b.WriteString(tuiFaint.Render(fmt.Sprintf("  … %d earlier (the timeline has them all)", from)) + "\n")
 		}
+	}
+	if ui, _ := card.Of(m.rec, func(string) (*ir.Node, error) { return nil, nil }); ui != nil {
+		b.WriteString("\n" + cardText(ui, w))
 	}
 	b.WriteString("\n" + sectionRule("RECORD", w) + "\n" + recordText(m.rec))
 	return b.String()
@@ -655,12 +659,16 @@ func ruleDoes(a *ir.Node) string {
 }
 
 // questionText is a question, what answers it, and what it is about as it stands.
-func questionText(q tuiQuestion, km keymap) string {
+func questionText(q tuiQuestion, km keymap, w int) string {
 	var b strings.Builder
 	b.WriteString(tuiTitle.Render(q.pose) + "\n\n")
 	if q.about != "" && q.about != q.pose {
 		b.WriteString(q.about + "\n\n")
 	}
+	if q.cardErr != "" {
+		b.WriteString(noCard(q.cardErr) + "\n\n")
+	}
+	b.WriteString(cardText(q.card, w))
 	field := func(k, v string) {
 		if v != "" {
 			fmt.Fprintf(&b, "%s %s\n", tuiColHead.Render(fmt.Sprintf("%-9s", k)), v)
@@ -739,6 +747,20 @@ func questionText(q tuiQuestion, km keymap) string {
 	}
 	return b.String()
 }
+
+// cardText is a card as a pane shows it, and a line of why where it cannot be: "" for none.
+func cardText(ui *ir.Node, w int) string {
+	if ui == nil {
+		return ""
+	}
+	text, err := card.Text(ui, min(w, cardWidth), cardPaint(tuiColor))
+	if err != nil {
+		text = noCard(err.Error())
+	}
+	return text + "\n\n"
+}
+
+func noCard(why string) string { return tuiFaint.Render("its card is not shown: " + why) }
 
 // answerKey is an option, the action that chooses it and that action's key.
 type answerKey struct{ key, action, option, says string }

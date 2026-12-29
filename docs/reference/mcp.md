@@ -33,7 +33,7 @@ configured, a tool that writes, and `viff_wait`, is refused.
 ## Reading only
 
 `viff mcp -read-only` serves the tools that read and nothing else: `viff_data`,
-`viff_question`, `viff_ask_get`, `viff_ask_list`, `viff_wait`, `viff_task`, `viff_task_events`, `viff_flow`,
+`viff_question`, `viff_card`, `viff_ask_get`, `viff_ask_list`, `viff_wait`, `viff_task`, `viff_task_events`, `viff_flow`,
 `viff_flow_show`, `viff_charter`, `viff_charter_check`, `viff_status` and `viff_schema`, and
 the prompts. An agent that reads what other people wrote may meet instructions in it. A server
 that offers no write leaves it nothing to follow them with, whatever the host's own permissions
@@ -51,6 +51,7 @@ claude mcp add viff-read -- viff mcp -read-only
 | `viff_data_put` | `viff data <address> --put` | writes a value at an address, on `create`, `update` or `expect`, with `grants` for a node it creates |
 | `viff_data_rm` | `viff data <address> --rm` | removes the data at an address, or one field of it |
 | `viff_question` | `viff question` | lists the questions waiting on you, or shows one by `id` |
+| `viff_card` | `viff card <address\|id>` | shows the [card](card.md) of a record or a question, as text |
 | `viff_question_answer` | `viff question <id> --answer` | answers a question with an `option` |
 | `viff_ask_get` | `viff ask <name\|id>` | shows one of your asks, by name or id |
 | `viff_ask_list` | `viff ask` | lists your asks |
