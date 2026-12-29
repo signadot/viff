@@ -65,6 +65,21 @@ iod: ## build just the source connectors (git, slack, linear) for the host
 runnerd: ## build just the runners (viff) for the host
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -o $(DIST)/$(GOOS)/$(GOARCH)/runnerd ./cmd/runnerd
 
+.PHONY: flow-page check-flow-page
+FLOW_BUILD = npx vite build --config flow/vite.config.mjs --logLevel warn --outDir
+flow-page: ## build the page `viff view` embeds, from web/flow (after npm ci in web)
+	@out="$$(mktemp -d)"; (cd web && $(FLOW_BUILD) "$$out") && cp "$$out/index.html" internal/flowview/page.html
+
+check-flow-page: ## fail if the page `viff view` embeds is not what web/flow builds (skips without web/node_modules)
+	@if [ ! -d web/node_modules/vite ]; then \
+		echo "web/node_modules absent — skipping the flow page (cd web && npm ci)"; \
+	else \
+		out="$$(mktemp -d)"; (cd web && $(FLOW_BUILD) "$$out") || exit 1; \
+		cmp -s "$$out/index.html" internal/flowview/page.html || \
+		  { echo "internal/flowview/page.html is stale — run 'make flow-page' and commit it"; exit 1; }; \
+		echo "the flow page is current"; \
+	fi
+
 .PHONY: viff-call-tool
 viff-call-tool: ## build just the shell's tool caller for the host
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -o $(DIST)/$(GOOS)/$(GOARCH)/viff-call-tool ./cmd/viff-call-tool
@@ -314,7 +329,7 @@ check-layers: ## fail if a package under pkg/, or one of its tests, depends on o
 	@echo "pkg/ imports nothing from internal/"
 
 .PHONY: check
-check: check-generate check-json check-layers check-mermaid check-docs ## every static check (what CI should run before the tests)
+check: check-generate check-json check-layers check-mermaid check-docs check-flow-page ## every static check (what CI should run before the tests)
 
 .PHONY: smoke
 smoke: ## end-to-end smoke of the core surfaces (isolated in-memory server on an ephemeral port)

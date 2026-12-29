@@ -10,6 +10,7 @@ the docs, see [the docs index](../README.md).
 |---|---|
 | [tasks.md](tasks.md) | the task surface: the work, the agent, the environment, the autonomy, attaching, the mirror, and steering |
 | [mcp.md](mcp.md) | `viff mcp`: viff to an agent's host, as you, the tools it serves and how they wait |
+| [view.md](view.md) | `viff view`: charters drawn as a flow in a browser, and how far each subject has got |
 | [entities.md](entities.md) | addresses, payloads, merging writes, conditional writes, selection, and watching |
 | [perms.md](perms.md) | permissions in detail: the grammar, the fields of a record, what viff checks on a write and a read, installed things, questions, the seed, and `viff perms`. The model itself is in [../perms.md](../perms.md). |
 | [representation.md](representation.md) | tony, JSON and YAML: what viff reads, what it writes, and why the two differ |

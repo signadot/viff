@@ -71,6 +71,7 @@ nav:
   - asking.md
   - perms-guide.md
   - reference/mcp.md
+  - reference/view.md
 - Groundskeeper: groundskeeper.md
 - Systems:
   - systems/README.md
