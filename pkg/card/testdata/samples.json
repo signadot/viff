@@ -1,0 +1,437 @@
+{
+ "The question, before a release": {
+  "root": "c",
+  "elements": {
+   "c": {
+    "type": "Card",
+    "props": {
+     "title": "Tally v1.2.0 is ready to ship",
+     "subtitle": "3 changes since v1.1.0"
+    },
+    "children": [
+     "warn",
+     "stats",
+     "size",
+     "more"
+    ]
+   },
+   "warn": {
+    "type": "Callout",
+    "props": {
+     "tone": "warn",
+     "title": "One thing is removed",
+     "text": "`GET /v1/count` is gone. Check that nobody still calls it."
+    },
+    "children": []
+   },
+   "stats": {
+    "type": "Stats",
+    "props": {},
+    "children": [
+     "tests",
+     "risk",
+     "commits"
+    ]
+   },
+   "tests": {
+    "type": "Stat",
+    "props": {
+     "label": "Tests",
+     "value": "412 passed",
+     "tone": "good"
+    },
+    "children": []
+   },
+   "risk": {
+    "type": "Stat",
+    "props": {
+     "label": "Risk",
+     "value": "Medium",
+     "tone": "warn"
+    },
+    "children": []
+   },
+   "commits": {
+    "type": "Stat",
+    "props": {
+     "label": "Changes",
+     "value": "3"
+    },
+    "children": []
+   },
+   "size": {
+    "type": "Chart",
+    "props": {
+     "title": "Lines changed",
+     "chart": {
+      "type": "bar",
+      "categories": [
+       "Batch count",
+       "Rate limit",
+       "Remove v1"
+      ],
+      "series": [
+       {
+        "name": "Lines",
+        "values": [
+         184,
+         67,
+         121
+        ]
+       }
+      ]
+     }
+    },
+    "children": []
+   },
+   "more": {
+    "type": "Panel",
+    "props": {
+     "title": "What changed",
+     "subtitle": "3 changes",
+     "collapsed": true
+    },
+    "children": [
+     "table"
+    ]
+   },
+   "table": {
+    "type": "Table",
+    "props": {
+     "headers": [
+      "Change",
+      "Who notices"
+     ],
+     "rows": [
+      [
+       "Count many things in one call",
+       "API users"
+      ],
+      [
+       "429 with Retry-After",
+       "Heavy users"
+      ],
+      [
+       "GET /v1/count removed",
+       "Anyone on v1"
+      ]
+     ]
+    },
+    "children": []
+   }
+  }
+ },
+ "While it is deploying": {
+  "root": "c",
+  "elements": {
+   "c": {
+    "type": "Card",
+    "props": {
+     "title": "Tally v1.2.0"
+    },
+    "children": [
+     "steps"
+    ]
+   },
+   "steps": {
+    "type": "Steps",
+    "props": {
+     "title": "Releasing v1.2.0"
+    },
+    "children": [
+     "s0",
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5"
+    ]
+   },
+   "s0": {
+    "type": "Step",
+    "props": {
+     "title": "Freeze staging",
+     "status": "done",
+     "note": "Auto-sync is off"
+    },
+    "children": []
+   },
+   "s1": {
+    "type": "Step",
+    "props": {
+     "title": "Run the tests",
+     "status": "done",
+     "note": "412 passed in 3m 10s",
+     "url": "https://github.com/example/tally/actions"
+    },
+    "children": []
+   },
+   "s2": {
+    "type": "Step",
+    "props": {
+     "title": "Tag v1.2.0",
+     "status": "done",
+     "note": "Pull request opened",
+     "url": "https://github.com/example/tally/pulls"
+    },
+    "children": []
+   },
+   "s3": {
+    "type": "Step",
+    "props": {
+     "title": "Deploy to production",
+     "status": "running"
+    },
+    "children": []
+   },
+   "s4": {
+    "type": "Step",
+    "props": {
+     "title": "Confirm it works",
+     "status": "waiting"
+    },
+    "children": []
+   },
+   "s5": {
+    "type": "Step",
+    "props": {
+     "title": "Write the release notes",
+     "status": "waiting"
+    },
+    "children": []
+   }
+  }
+ },
+ "Once it is out": {
+  "root": "c",
+  "elements": {
+   "c": {
+    "type": "Card",
+    "props": {
+     "title": "Tally v1.2.0 is out"
+    },
+    "children": [
+     "ok",
+     "stats",
+     "steps",
+     "notes"
+    ]
+   },
+   "ok": {
+    "type": "Callout",
+    "props": {
+     "tone": "good",
+     "text": "Production is healthy, and staging syncs again."
+    },
+    "children": []
+   },
+   "stats": {
+    "type": "Stats",
+    "props": {},
+    "children": [
+     "took",
+     "pods",
+     "health"
+    ]
+   },
+   "took": {
+    "type": "Stat",
+    "props": {
+     "label": "Took",
+     "value": "18 min"
+    },
+    "children": []
+   },
+   "pods": {
+    "type": "Stat",
+    "props": {
+     "label": "Pods",
+     "value": "3 of 3"
+    },
+    "children": []
+   },
+   "health": {
+    "type": "Stat",
+    "props": {
+     "label": "Health",
+     "value": "Healthy",
+     "tone": "good"
+    },
+    "children": []
+   },
+   "steps": {
+    "type": "Steps",
+    "props": {
+     "title": "Releasing v1.2.0"
+    },
+    "children": [
+     "s0",
+     "s1",
+     "s2",
+     "s3",
+     "s4",
+     "s5"
+    ]
+   },
+   "s0": {
+    "type": "Step",
+    "props": {
+     "title": "Freeze staging",
+     "status": "done",
+     "note": "Auto-sync is off"
+    },
+    "children": []
+   },
+   "s1": {
+    "type": "Step",
+    "props": {
+     "title": "Run the tests",
+     "status": "done",
+     "note": "412 passed in 3m 10s",
+     "url": "https://github.com/example/tally/actions"
+    },
+    "children": []
+   },
+   "s2": {
+    "type": "Step",
+    "props": {
+     "title": "Tag v1.2.0",
+     "status": "done",
+     "note": "Pull request opened",
+     "url": "https://github.com/example/tally/pulls"
+    },
+    "children": []
+   },
+   "s3": {
+    "type": "Step",
+    "props": {
+     "title": "Deploy to production",
+     "status": "done",
+     "note": "3 of 3 pods are ready"
+    },
+    "children": []
+   },
+   "s4": {
+    "type": "Step",
+    "props": {
+     "title": "Confirm it works",
+     "status": "done"
+    },
+    "children": []
+   },
+   "s5": {
+    "type": "Step",
+    "props": {
+     "title": "Write the release notes",
+     "status": "done"
+    },
+    "children": []
+   },
+   "notes": {
+    "type": "Panel",
+    "props": {
+     "title": "Release notes",
+     "collapsed": true
+    },
+    "children": [
+     "n"
+    ]
+   },
+   "n": {
+    "type": "Text",
+    "props": {
+     "content": "**Added** — count many things in one call.\n**Changed** — a client over its limit gets 429 with `Retry-After`.\n**Removed** — `GET /v1/count`."
+    },
+    "children": []
+   }
+  }
+ },
+ "When it goes wrong": {
+  "root": "c",
+  "elements": {
+   "c": {
+    "type": "Card",
+    "props": {
+     "title": "Tally v1.2.0 has a problem"
+    },
+    "children": [
+     "bad",
+     "steps",
+     "errs"
+    ]
+   },
+   "bad": {
+    "type": "Callout",
+    "props": {
+     "tone": "bad",
+     "title": "Production is Degraded",
+     "text": "Errors began two minutes after the deploy."
+    },
+    "children": []
+   },
+   "steps": {
+    "type": "Steps",
+    "props": {
+     "title": "Releasing v1.2.0"
+    },
+    "children": [
+     "a",
+     "b",
+     "d"
+    ]
+   },
+   "a": {
+    "type": "Step",
+    "props": {
+     "title": "Run the tests",
+     "status": "done"
+    },
+    "children": []
+   },
+   "b": {
+    "type": "Step",
+    "props": {
+     "title": "Tag v1.2.0",
+     "status": "done"
+    },
+    "children": []
+   },
+   "d": {
+    "type": "Step",
+    "props": {
+     "title": "Deploy to production",
+     "status": "failed",
+     "note": "1 of 3 pods is ready"
+    },
+    "children": []
+   },
+   "errs": {
+    "type": "Chart",
+    "props": {
+     "title": "Errors a minute",
+     "chart": {
+      "type": "line",
+      "categories": [
+       "10:00",
+       "10:02",
+       "10:04",
+       "10:06"
+      ],
+      "series": [
+       {
+        "name": "Errors",
+        "values": [
+         1,
+         2,
+         48,
+         73
+        ]
+       }
+      ]
+     }
+    },
+    "children": []
+   }
+  }
+ }
+}
