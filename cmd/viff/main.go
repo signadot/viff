@@ -209,6 +209,7 @@ func rootCmd() *cli.Command {
 			ioCmd(),
 			statusCmd(),
 			tuiCmd(),
+			viewCmd(),
 			accountCmd(),
 			whoamiCmd(),
 			schemaCmd(),

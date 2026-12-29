@@ -1,0 +1,196 @@
+# A release of a shop, weekly: enough of one to have every kind of step and every way out. It is read
+# by tests and never run.
+at: release
+reads: [argocd.production, mirror.schedule]
+schedules:
+- name: weekly
+  every: 168h
+  from: "2026-01-01T15:00:00Z"     # a Thursday
+strata:
+- {name: ticks, level: 0, match: {path: "mirror.schedule"}}
+- {name: production, level: 1, match: {path: "argocd.production"}}
+- {name: releases, level: 10, match: {path: "release.shop"}}
+rules:
+# Each Thursday, a record that asks for a release.
+- name: weekly
+  stratum: ticks
+  condition:
+    subject: {path: 'mirror.schedule."release:weekly".tick.*'}
+  action:
+    derive:
+    - path: "release.shop"
+      id: .[subject.value.date]
+      value: {requested: weekly}
+
+- name: prepare
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: !and [{requested: null}, !not {stage: null}]}
+  action:
+    patch: {stage: preparing}
+    spawn:
+      script: |
+        # Work out what would be released.
+        ./plan.sh
+    onFailed: {patch: {stage: closed, outcome: "could not be planned"}}
+    onDone:
+      patch: {plan: .[data]}
+      spawn:
+        script: |
+          # Freeze staging.
+          ./freeze.sh
+      onFailed: {patch: {stage: stopping, outcome: "staging could not be frozen"}}
+      onDone:
+        spawn:
+          script: |
+            # Run the tests on staging.
+            ./test.sh
+        onFailed: {patch: {stage: stopping, outcome: "the tests did not run"}}
+        onDone: {patch: {tests: .[data], stage: ready}}
+
+- name: tag
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {stage: ready}}
+  gates:
+  - name: approve
+    mode: ask
+    pose: "Tag $[subject.value.plan.version]?"
+  onDenied: {patch: {stage: stopping, outcome: "the tag was refused"}}
+  action:
+    patch: {stage: tagging}
+    spawn:
+      script: |
+        # Tag it, and wait for the images.
+        ./tag.sh
+    onDone: {patch: {stage: built, build: .[data]}}
+    onFailed: {patch: {stage: stopping, outcome: "the build failed"}}
+
+# Only a release that changes the schema.
+- name: schema
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {stage: built, build: {schema: changes}}}
+  gates:
+  - name: approve
+    mode: ask
+    pose: "Change the database for $[subject.value.plan.version]?"
+  onDenied: {patch: {stage: stopping, outcome: "the schema change was refused"}}
+  action:
+    patch: {stage: migrating}
+    spawn:
+      script: |
+        # Change the schema.
+        ./migrate.sh
+    onDone: {patch: {stage: migrated}}
+    onFailed: {patch: {stage: stopping, outcome: "the schema change failed"}}
+
+- name: ship
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: !or [{stage: migrated}, {stage: built, build: {schema: same}}]}
+  gates:
+  - name: approve
+    mode: ask
+    pose: "Put $[subject.value.plan.version] in production?"
+  onDenied: {patch: {stage: stopping, outcome: "production was refused"}}
+  action:
+    patch:
+      stage: approved
+      before: !get-path {at: "argocd.production.app.argocd.shop", path: deployed}
+
+- name: deploy
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {stage: approved}}
+  action:
+    patch: {stage: shipping}
+    spawn:
+      script: |
+        # Deploy it, and wait until it is healthy.
+        ./deploy.sh
+    onDone: {patch: {stage: soaking}}
+    onFailed: {patch: {stage: broken, why: "$[err]"}}
+
+# Production goes bad before anybody has said the release is good.
+- name: went-bad
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {stage: soaking}}
+    when: {path: "argocd.production.app.argocd.shop", value: {health: Degraded}}
+  action:
+    patch: {stage: broken, why: "production became Degraded"}
+
+- name: accept
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {stage: soaking}}
+  gates:
+  - name: validated
+    pose: "$[subject.value.plan.version] is in production. Does it work?"
+    options:
+    - {id: proceed, need: 1, says: "it works"}
+    - {id: deny, need: 1, says: "something is wrong"}
+  onDenied: {patch: {stage: broken, why: "somebody found a problem"}}
+  action:
+    patch: {stage: finishing, outcome: released, relnotes: {stage: wanted}}
+
+# The release notes, beside the rest, so that they hold nothing up.
+- name: notes
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {relnotes: {stage: wanted}}}
+  action:
+    patch: {relnotes: {stage: drafting}}
+    spawn:
+      script: |
+        # Collect what changed.
+        ./changes.sh
+    onFailed: {patch: {relnotes: {stage: failed}}}
+    onDone:
+      spawn:
+        agent: {name: viff}
+        prompt: |
+          Write release notes from what changed.
+          $[toJSON(data)]
+        answer: {notes: !all.irtype string}
+      onFailed: {patch: {relnotes: {stage: failed}}}
+      onDone:
+        spawn:
+          script: |
+            # Open a pull request with the notes.
+            ./notes.sh
+        onDone: {patch: {relnotes: {stage: ready, pr: .[data]}}}
+        onFailed: {patch: {relnotes: {stage: failed}}}
+
+- name: rollback
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {stage: broken}}
+  gates:
+  - name: approve
+    mode: ask
+    pose: "$[subject.value.plan.version] has a problem: $[subject.value.why]. Roll back?"
+  onDenied: {patch: {stage: stopping, outcome: "left in production with a problem"}}
+  action:
+    patch: {stage: rolling-back}
+    spawn:
+      script: |
+        # Put the release before it back.
+        ./rollback.sh
+    onDone: {patch: {stage: stopping, outcome: "rolled back"}}
+    onFailed: {patch: {stage: stopping, outcome: "the rollback failed"}}
+
+# Whatever happened, staging is let go again.
+- name: thaw
+  stratum: releases
+  condition:
+    subject: {path: "release.shop.*", value: {stage: !or [finishing, stopping]}}
+  action:
+    patch: {thaw: started}
+    spawn:
+      script: |
+        # Unfreeze staging.
+        ./thaw.sh
+    onDone: {patch: {stage: closed, thaw: done}}
+    onFailed: {patch: {stage: closed, thaw: failed}}
