@@ -68,13 +68,13 @@ func TestAStateReadsAsJSONRenderReadsIt(t *testing.T) {
 }
 
 func TestACardMayDependOnItsState(t *testing.T) {
-	got, err := Text(parse(t, `{"root": "c", "state": {"v": "v2", "risky": false, "n": 3, "tests": [{"name": "unit", "ok": true}, {"name": "e2e", "ok": false}]}, "elements": {
+	got, err := Text(parse(t, `{"root": "c", "state": {"v": "v2", "two": 2, "risky": false, "n": 3, "tests": [{"name": "unit", "ok": true}, {"name": "e2e", "ok": false}]}, "elements": {
 		"c": {"type": "Card", "props": {"title": {"$template": "Release ${/v}: ${/n} changes"}}, "children": ["w", "s", "b"]},
 		"w": {"type": "Callout", "props": {"tone": "bad", "text": "Look out"}, "visible": {"$state": "/risky"}},
 		"s": {"type": "Steps", "props": {"title": "Tests"}, "children": ["t"], "repeat": {"statePath": "/tests"}},
 		"t": {"type": "Step", "props": {"title": {"$item": "name"}, "status": {"$cond": {"$item": "ok"}, "$then": "done", "$else": "failed"}}},
-		"b": {"type": "Text", "props": {"content": {"$bindState": "/v"}}}}}`), 80, nil)
-	want := "│ Release v2: 3 changes\n│\n│ Tests\n│ ✓ unit\n│ ✗ e2e\n│\n│ (Text is not shown: it depends on something text cannot work out)"
+		"b": {"type": "Text", "props": {"content": {"$bindState": "/v"}}, "visible": {"$state": "/v", "eq": {"$template": "v${/two}"}}}}}`), 80, nil)
+	want := "│ Release v2: 3 changes\n│\n│ Tests\n│ ✓ unit\n│ ✗ e2e\n│\n│ v2"
 	if err != nil || got != want {
 		t.Errorf("%v\n%s\nwant\n%s", err, got, want)
 	}
@@ -84,14 +84,15 @@ func TestACardMayDependOnItsState(t *testing.T) {
 func TestAStateDoesNotMislead(t *testing.T) {
 	const cannot = " is not shown: it depends on something text cannot work out)"
 	for elements, want := range map[string]string{
-		`"x": {"type": "Text", "props": {"content": {"$template": "Failing: ${/failing}"}}}`: "(Text" + cannot,
+		`"x": {"type": "Text", "props": {"content": {"$template": "Failing: ${/failing}"}}}`: "Failing: a, b",
+		`"x": {"type": "Text", "props": {"content": {"$computed": "f"}}}`:                    "(Text" + cannot,
 		`"x": {"type": "Section", "repeat": {"statePath": "/svc"}, "children": ["y"]}, "t": {"type": "Text", "props": {"content": {"$item": "name"}}},
-			"y": {"type": "Section", "repeat": {"statePath": {"$item": "tests"}}, "visible": {"$item": "ok", "not": true}, "children": ["t"]}`: "(Section" + cannot,
+			"y": {"type": "Section", "repeat": {"statePath": {"$item": "tests"}}, "visible": {"$item": "ok", "not": true}, "children": ["t"]}`: "e2e",
 		`"x": {"type": "Text", "visible": {}, "props": {"content": "x"}}`:                                                                   "(Text" + cannot,
 		`"x": {"type": "Stat", "props": {"label": "Failures", "value": {"$state": "/gone"}}}`:                                               "Failures: (no value)",
 		`"x": {"type": "Steps", "props": {"title": "Failing"}, "repeat": {"statePath": "/none"}, "children": ["s"]}, "s": {"type": "Step"}`: "",
 	} {
-		got, err := Text(parse(t, `{"root": "c", "state": {"failing": ["a", "b"], "none": [], "svc": [{"ok": false, "tests": [{"name": "load", "ok": true}]}]},
+		got, err := Text(parse(t, `{"root": "c", "state": {"failing": ["a", "b"], "none": [], "svc": [{"ok": false, "tests": [{"name": "load", "ok": true}]}, {"ok": true, "tests": [{"name": "unit", "ok": true}, {"name": "e2e", "ok": false}]}]},
 			"elements": {"c": {"type": "Card", "props": {"title": "It"}, "children": ["x"]}, `+elements+`}}`), 80, nil)
 		if want = strings.TrimSpace("│ It\n│\n│ " + want); want == "│ It\n│\n│" {
 			want = "│ It"

@@ -23,9 +23,6 @@ type scope struct {
 	index       int // of item, and -1 outside a repeat
 }
 
-// needsClient are the expressions that nothing here can work out.
-var needsClient = []string{"$bindState", "$bindItem", "$computed"}
-
 // depends is whether n holds an expression.
 func depends(n *ir.Node) bool {
 	if n = ir.Uncomment(n); n == nil {
@@ -66,7 +63,10 @@ func (w *writer) at(n *ir.Node, path string) *ir.Node {
 	return ir.Uncomment(n)
 }
 
-var named = regexp.MustCompile(`\$\{([^}]+)\}`)
+var (
+	named = regexp.MustCompile(`\$\{([^}]+)\}`)
+	bare  = regexp.MustCompile(`\$\{[^/}]`)
+)
 
 // value is n with its expressions worked out, and nil for what names nothing.
 func (w *writer) value(n *ir.Node) *ir.Node {
@@ -87,11 +87,16 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 	default:
 		return n
 	}
-	if p, ok := str(n, "$state"); ok {
-		return w.at(w.scope.state, p)
+	// What is bound to the state for somebody to change is shown as it stands.
+	for _, k := range []string{"$state", "$bindState"} {
+		if p, ok := str(n, k); ok {
+			return w.at(w.scope.state, p)
+		}
 	}
-	if p, ok := str(n, "$item"); ok {
-		return w.at(w.scope.item, p)
+	for _, k := range []string{"$item", "$bindItem"} {
+		if p, ok := str(n, k); ok {
+			return w.at(w.scope.item, p)
+		}
 	}
 	if field(n, "$index") != nil {
 		return w.index()
@@ -119,21 +124,15 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 			if v == nil || v.Type == ir.NullType {
 				v = w.at(w.scope.state, path)
 			}
-			if v != nil && (v.Type == ir.ArrayType || v.Type == ir.ObjectType) {
-				w.lost = true // a list is not words: blank, it would read as nothing
-				return nil
-			}
-			if b.WriteString(w.scalar(v)); w.read < 0 {
+			if b.WriteString(w.words(v)); w.read < 0 {
 				return ir.FromString(b.String())
 			}
 		}
 		return ir.FromString(b.String() + t[at:])
 	}
-	for _, k := range needsClient {
-		if field(n, k) != nil {
-			w.lost = true
-			return nil
-		}
+	if field(n, "$computed") != nil { // a function that the card does not hold
+		w.lost = true
+		return nil
 	}
 	out := map[string]*ir.Node{}
 	for i, f := range n.Fields {
@@ -142,6 +141,26 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 		}
 	}
 	return ir.FromMap(out)
+}
+
+// words is a value among others: a list is its members, and what has members of its own is only said to be
+// there. Blank, it would read as nothing.
+func (w *writer) words(v *ir.Node) string {
+	if v == nil || v.Type != ir.ArrayType && v.Type != ir.ObjectType {
+		return w.scalar(v)
+	}
+	if v.Type == ir.ObjectType {
+		return "…"
+	}
+	var out []string
+	for _, x := range w.list(v) {
+		if x != nil && (x.Type == ir.ArrayType || x.Type == ir.ObjectType) {
+			out = append(out, "…")
+		} else {
+			out = append(out, w.scalar(x))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 func (w *writer) index() *ir.Node {
@@ -216,18 +235,15 @@ func (w *writer) holds(c *ir.Node) bool {
 }
 
 // asking is the condition of an element, read once: what it asks of the element, and, where that repeats,
-// what it asks of each of the list.
-type asking struct {
-	element, each []*ir.Node
-	words         bool // it holds a template, which json-render reads otherwise than it looks
-}
+// what it asks of each of the list. Of a list in a list, that is of the inner one, as it reads. json-render
+// alone asks it of the outer, and web/cards does as here.
+type asking struct{ element, each []*ir.Node }
 
 func askingOf(e *ir.Node) (a asking) {
 	c := ir.Uncomment(entity.Get(e, "visible"))
 	if c == nil {
 		return a
 	}
-	a.words = holdsAny(c, "$template")
 	if entity.Get(e, "repeat") == nil {
 		a.element = []*ir.Node{c}
 		return a
@@ -239,7 +255,7 @@ func askingOf(e *ir.Node) (a asking) {
 		parts = field(all, "$and").Values
 	}
 	for _, p := range parts {
-		if holdsAny(p, "$item", "$index") {
+		if ofItem(p) {
 			a.each = append(a.each, p)
 		} else {
 			a.element = append(a.element, p)
@@ -248,13 +264,23 @@ func askingOf(e *ir.Node) (a asking) {
 	return a
 }
 
-// holdsAny is whether n has a member of one of these names, however deep.
-func holdsAny(n *ir.Node, names ...string) bool {
+// ofItem is whether a condition is of the item at hand. A bare name in a template is of the item first.
+func ofItem(n *ir.Node) bool {
 	if n = ir.Uncomment(n); n == nil {
 		return false
 	}
 	for i, v := range n.Values {
-		if n.Type == ir.ObjectType && slices.Contains(names, n.Fields[i].String) || holdsAny(v, names...) {
+		if n.Type == ir.ObjectType {
+			switch f := n.Fields[i].String; f {
+			case "$item", "$index":
+				return true
+			case "$template":
+				if t, _ := str(n, f); bare.MatchString(t) {
+					return true
+				}
+			}
+		}
+		if ofItem(v) {
 			return true
 		}
 	}

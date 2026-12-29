@@ -197,9 +197,7 @@ func (w *writer) element(id string) {
 	}
 	typ := w.take(entity.Str(e, "type"))
 	asks := w.asks[id]
-	// Of a list in a list, json-render asks this of the outer one, and a reader would take it to be of the
-	// inner: what is shown as failed would be what is not. Its card is refused, and so is this part here.
-	w.lost = asks.words || len(asks.each) > 0 && w.scope.index >= 0
+	w.lost = false
 	for _, c := range asks.element {
 		if !w.holds(c) && !w.lost {
 			return
