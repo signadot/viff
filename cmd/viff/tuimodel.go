@@ -196,6 +196,10 @@ func (m tuiModel) due(now time.Time) tuiReads {
 			r |= readsOf(t)
 		}
 	}
+	// No watch says that a card moved: it is a record of its own.
+	if now.Sub(m.lastRead[tabQuestions]) >= tuiCardEvery && slices.ContainsFunc(m.snap.questions, func(q tuiQuestion) bool { return q.card != nil }) {
+		r |= readsOf(tabQuestions)
+	}
 	if m.tab == tabCharters || now.Sub(m.lastRead[tabCharters]) >= tuiCharterEvery {
 		r |= readsOf(tabCharters)
 	}

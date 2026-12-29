@@ -233,7 +233,7 @@ func TestATasksQuestionShowsItsStep(t *testing.T) {
 		"reason":    ir.FromString("github.merge repo=signadot/viff number=12"),
 		"gate":      ir.FromString("autonomy[0]"),
 	})
-	text := questionText(questionOf("run~d1", rec), defaultKeymap())
+	text := questionText(questionOf("run~d1", rec), defaultKeymap(), 80)
 	for _, want := range []string{"FROM", "task repos.viff.merge:train@x.pr.12", "STEP", "github.merge", "merge_pr",
 		"signadot/viff", "WAITS ON", "user:ana@example.com", "DUE", "then deny"} {
 		if !strings.Contains(text, want) {

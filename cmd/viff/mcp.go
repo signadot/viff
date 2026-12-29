@@ -108,6 +108,7 @@ func newMCPServer(ctx context.Context, c *client.Client, out codec.Format, me st
 	s := mcp.NewServer(&mcp.Implementation{Name: "viff", Version: api.Version()}, nil)
 	m.addDataTools(s)
 	m.addQuestionTools(s)
+	m.addCardTool(s)
 	m.addAskTools(s)
 	m.addWaitTool(s)
 	m.addTaskTools(s)

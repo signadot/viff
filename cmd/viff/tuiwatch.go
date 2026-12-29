@@ -41,6 +41,7 @@ import (
 const (
 	tuiResync       = 30 * time.Second
 	tuiCharterEvery = 30 * time.Second
+	tuiCardEvery    = 10 * time.Second // the questions, while one of them has a card
 )
 
 // tuiWatch is what the watches have said, shared by every copy of the model.
