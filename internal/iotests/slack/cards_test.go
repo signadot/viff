@@ -315,17 +315,26 @@ func TestACardOfFullPanelsIsShown(t *testing.T) {
 	}
 }
 
-// THE CARD GIVES WAY TO THE BUTTONS where a message has no room for both.
-func TestACardWithNoRoomGivesWayToTheButtons(t *testing.T) {
-	status, body := 200, `{"blocks": [`+strings.TrimSuffix(strings.Repeat(oldCard+",", 45), ",")+`]}`
+// THE CARD GIVES WAY TO THE BUTTONS where a message has no room for both: it is cut, and says so.
+func TestACardWithNoRoomIsCutForTheButtons(t *testing.T) {
+	status, body := 200, `{"blocks": [`+strings.TrimSuffix(strings.Repeat(oldCard+",", 48), ",")+`]}`
 	r := newSocketRig(t)
 	r.sink.Cards, _ = drawnBy(t, &status, &body)
 	m := r.cardOn(t)
-	if buttonValue(t, m, askedQuestion, "proceed") == "" || drawnBlocks(t, m)[0].Type != "header" {
-		t.Errorf("drawn as %q, want the message as it is without a card", kinds(drawnBlocks(t, m)))
+	bs := drawnBlocks(t, m)
+	if buttonValue(t, m, askedQuestion, "proceed") == "" || len(bs) != 50 {
+		t.Errorf("drawn as %d blocks, want 50 with the buttons: %q", len(bs), kinds(bs))
 	}
-	if got := entity.Str(r.status(t, "review").Payload(), "cardError"); !strings.Contains(got, "Slack takes 50") {
-		t.Errorf("cardError %q, want why there is no card", got)
+	if got := drawnText(t, m); !strings.Contains(got, "All passed") || !strings.Contains(got, "The rest of this card is not shown") {
+		t.Errorf("it reads %q, want the card as far as it goes, and that it is cut", got)
+	}
+	if got := entity.Str(r.status(t, "review").Payload(), "cardError"); !strings.Contains(got, "the end of the card is not shown") {
+		t.Errorf("cardError %q, want that the card is cut", got)
+	}
+	updates := len(r.fake.updates)
+	r.pass(t)
+	if len(r.fake.posted) != 1 || len(r.fake.updates) != updates {
+		t.Error("a cut card is sent again on the next pass")
 	}
 }
 

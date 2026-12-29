@@ -291,8 +291,11 @@ func (c *Cards) ask(ctx context.Context, spec []byte) (_ card, _ *cardProblem, d
 // elementID is an element's id that is fit to repeat: a name, and not words.
 var elementID = regexp.MustCompile(`^[\w-]{1,40}$`)
 
-// over draws the card above d, as with lays it out, where a message has room for it. THE CARD GIVES WAY
-// TO THE BUTTONS: the questions are what somebody is waiting on. Slack does not count the blocks inside
+// theRest stands at the end of a card that is cut.
+var theRest = block{ready: json.RawMessage(`{"type": "context", "elements": [{"type": "mrkdwn", "text": "The rest of this card is not shown: it is too large."}]}`)}
+
+// over draws the card above d, as with lays it out, as far as a message has room for it. THE CARD GIVES
+// WAY TO THE BUTTONS: the questions are what somebody is waiting on. Slack does not count the blocks inside
 // a card's own, such as a panel's (tried: 45 blocks and 5 panels of 10).
 func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) drawn {
 	d.cardErr = problem
@@ -300,11 +303,18 @@ func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) draw
 		if len(head) == 0 {
 			continue
 		}
-		w := with(head)
-		if n := len(w.blocks); n > blocksMax {
-			d.cardErr = &cardProblem{why: fmt.Sprintf("with the card the message is %d blocks, and Slack takes %d", n, blocksMax)}
-			continue
+		w, cut := with(head), (*cardProblem)(nil)
+		if over := len(w.blocks) - blocksMax; over > 0 {
+			// As much of the card as there is room for, one block of which says that it is not all.
+			if keep := len(head) - over - 1; keep > 0 {
+				w, cut = with(append(head[:keep:keep], theRest)), &cardProblem{why: fmt.Sprintf("the end of the card is not shown: Slack takes %d blocks in a message", blocksMax)}
+			}
+			if len(w.blocks) > blocksMax {
+				d.cardErr = &cardProblem{why: fmt.Sprintf("the questions leave no room for the card: Slack takes %d blocks in a message", blocksMax)}
+				continue
+			}
 		}
+		w.cardErr = cut
 		less := d
 		w.without = &less
 		d = w

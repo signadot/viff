@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { BadCard, prompt, slack } from './card.mjs';
 import { samples } from './samples.mjs';
 
-const MOST = 256 << 10;
+const MOST = 1 << 20;
 const MOST_ANSWER = 1 << 20; // what an iod reads (pkg/io/slack/cards.go)
 
 async function body(req) {
@@ -51,7 +51,7 @@ export const server = () => createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page());
     if (req.method !== 'POST' || req.url !== '/slack') return say(404, { error: 'not found' });
     const text = await body(req);
-    if (text === null) return say(422, { error: 'the card is over 256 KB' });
+    if (text === null) return say(422, { error: 'the card is over 1 MB' });
     let asked;
     try { asked = JSON.parse(text); } catch { return say(400, { error: 'not JSON' }); }
     return say(200, slack(asked?.spec));

@@ -803,7 +803,7 @@ A card holds the standard json-render parts, and five more for what Slack can al
 |---|---|
 | `Text`, `Fields`, `Table`, `Chart`, `Divider`, `LinkButton` | the standard ones. A chart is a bar, line, area or pie. A `LinkButton` stands in `Actions`, and its label says the host that it opens. |
 | `Steps` of `Step` | progress. Each step is `waiting`, `running`, `done` or `failed`, with a `note` and a `url`. |
-| `Stats` of `Stat` | 1 to 6 short facts, side by side, each with a `tone` |
+| `Stats` of `Stat` | short facts, side by side, each with a `tone` |
 | `Callout` | the one thing to know first: `good`, `warn`, `bad` or `info` |
 | `Panel` | detail that folds, `collapsed` or not |
 
@@ -824,10 +824,13 @@ also be `http`.
 `{$state: "/tests/passed"}` or `{$template: "${/n} changes"}`, an element can be `visible` when
 something holds, and it can `repeat` its children for each of a list. They are worked out when the card
 is drawn. A part that was to hold others and holds none, such as `Steps` over an empty list, is left out.
-What needs a page that stays open, such as an input bound to the state, is refused. So is what would
-mislead: a list in a `$template`, and a `repeat` in a `repeat` that is `visible` by `$item`. A card
-draws at most 500 parts and 256 KB of words, counting a part as often as it is drawn. A `Text` can be of
-any length within that: a long one is sent as several sections.
+What a card binds to the state for somebody to change is shown as it stands, because a message has
+nothing to change it with.
+
+**A card is not refused for its size.** What Slack takes in one message is 50 blocks and about 220 KB, and
+a card is drawn up to that, and up to 500 parts. Its last line then says that the rest is not shown.
+Within that, nothing is left out: a long `Text` is sent as several sections, a full `Panel` goes on in
+another, and what Slack takes only one or two of, `Steps` and a `Chart`, is drawn as text after those.
 
 A card only ever adds. Where it cannot be shown, `cardError` on the status says why. Everyone may read
 a status, so what the service said about the card is in the log of the iod and not there.
@@ -839,7 +842,7 @@ a status, so what the service said about the card is in the log of the iod and n
 | The service fails on the card | It posts the message without the card, and asks two times more, after 1 minute and then 2. |
 | The service does not answer | It posts the message without the card, and asks again after 10 seconds, then less often, to once a minute. A service that was not there gets every card drawn within a minute of its return. How long it was away makes no difference. Before it sends a card to a service in doubt, the iod asks for one that any service draws, so an outage is not taken for the fault of a card. A card that the service itself fails on is asked for again after 1 minute, then 2, then 4, to every 5 minutes, and cards that never failed go first. |
 | A message shows its card, and the service does not answer | It leaves the message as it is, unless what it says beside the card has changed. When the `ui` has changed, `cardError` says that the card shown is of an earlier one. A message that asks a question is then drawn without the card, so that nobody decides by it. |
-| The card and the questions are more than 50 blocks, which is what Slack takes. Those inside a panel do not count | It posts the message without the card. The buttons stay. |
+| The card and the questions are more than 50 blocks | It cuts the end of the card, which then says so. The questions and their buttons stay. Blocks inside a panel do not count. |
 
 #### Answering: a button
 

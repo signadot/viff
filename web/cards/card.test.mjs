@@ -50,22 +50,66 @@ test('the server draws, refuses, and says what to tell a model', async (t) => {
   assert.match(await (await fetch(`${at}/prompt`)).text(), /viff adds those itself/);
 });
 
-test('a card is bounded by what it draws, and the server outlives one that is too large', async (t) => {
-  const many = (n, e, more) => ({ root: 'c', elements: { c: el('Card', {}, Array(n).fill('x')), x: e, ...more } });
+const CUT = /The rest of this card is not shown/;
+const isCut = (bs) => CUT.test(JSON.stringify(bs.at(-1)));
+/** Draws spec, quickly, within what Slack takes in a message; and whether it was cut. */
+const sent = (spec, what) => {
+  const start = performance.now(), { blocks, plain } = slack(spec);
+  assert.ok(performance.now() - start < 1000, `${what}: ${performance.now() - start} ms`);
+  for (const bs of [blocks, plain]) {
+    assert.ok(Buffer.byteLength(JSON.stringify(bs)) < 220_000, what);
+    for (const b of [...bs, ...bs.flatMap((x) => x.child_blocks ?? [])]) {
+      assert.ok((b.text?.text ?? '').length <= 3000 && (b.fields ?? []).length <= 10 && (b.child_blocks ?? []).length <= 10 && (b.elements ?? []).length <= 25 && (b.tasks ?? []).length <= 50, what);
+      for (const f of b.fields ?? []) assert.ok(f.text.length <= 2000, what);
+    }
+    assert.ok(bs.filter((b) => b.type === 'plan').length <= 1 && bs.filter((b) => b.type === 'data_visualization').length <= 2, what);
+  }
+  assert.equal(isCut(blocks), isCut(plain), what);
+  return isCut(blocks);
+};
+
+// A CARD IS NOT REFUSED FOR ITS SIZE: it is drawn as far as Slack takes it, and says so.
+test('a card too large is cut, and says so', async (t) => {
+  const many = (n, e, more) => ({ root: 'c', elements: { c: el('Card', { title: 'It' }, Array(n).fill('x')), x: e, ...more } });
   const s = server().listen(0, '127.0.0.1');
   await new Promise((r) => s.once('listening', r));
   t.after(() => s.close());
   for (const [what, spec] of Object.entries({
     'one part listed often': many(30_000, el('Callout', { tone: 'good', text: '&'.repeat(1000) })),
     'long words listed often': many(400, el('Text', { content: 'x'.repeat(3000) })),
-    'a part that holds itself': many(1, el('Section', {}, ['x', 'x'])),
+    'one very long text': many(1, el('Text', { content: 'x&'.repeat(200_000) })),
     'parts that double': many(2, el('Section', {}, ['y', 'y']), Object.fromEntries([...'yzuvwpqrst'].map((id, i, a) => [id, el('Section', {}, [a[i + 1] ?? 'e', a[i + 1] ?? 'e'])]).concat([['e', el('Text', { content: 'x' })]]))),
     'words that grow as they are escaped': many(200, el('Callout', { tone: 'good', text: '&'.repeat(1000) })),
+    'a long title': { root: 'c', elements: { c: el('Card', { title: 'x' }, ['p']), p: el('Panel', { title: 'x'.repeat(400) }, ['t']), t: el('Text', { content: 'x' }) } },
   })) {
+    assert.ok(sent(spec, what), what);
     const r = await fetch(`http://127.0.0.1:${s.address().port}/slack`, { method: 'POST', body: JSON.stringify({ spec }) });
-    assert.equal(r.status, 422, what);
-    assert.match((await r.json()).error, /too large/, what);
+    assert.equal(r.status, 200, what);
   }
+  assert.throws(() => slack(many(1, el('Section', {}, ['x', 'x']))), (e) => /holds itself/.test(e.message) && e.at === 'x');
+});
+
+test('more of a kind than Slack takes is drawn another way, and all of it', () => {
+  const n = (k, f) => Object.fromEntries(Array.from({ length: k }, (_, i) => [`k${i}`, f(i)])), ids = (k) => Array.from({ length: k }, (_, i) => `k${i}`);
+  const whole = (elements, words, kids = ['x']) => {
+    const spec = { root: 'c', elements: { c: el('Card', { title: 'It' }, kids), ...elements } };
+    assert.equal(sent(spec, words[0]), false, words[0]);
+    for (const bs of Object.values(slack(spec))) for (const w of words) assert.ok(JSON.stringify(bs).includes(w), `${w}: ${JSON.stringify(bs).slice(0, 300)}`);
+  };
+  whole({ x: el('Steps', { title: 'S' }, ids(70)), ...n(70, (i) => el('Step', { title: `step ${i}.`, status: 'done' })) }, ['step 0.', 'step 69.']);
+  whole({ x: el('Steps', { title: 'First' }, ['k0']), y: el('Steps', { title: 'Second' }, ['k1']), ...n(2, (i) => el('Step', { title: `step ${i}.`, status: 'done' })) }, ['First', 'Second', 'step 1.'], ['x', 'y']);
+  whole({ x: el('Stats', {}, ids(20)), ...n(20, (i) => el('Stat', { label: `l${i}.`, value: 'v' })) }, ['l0.', 'l19.']);
+  whole({ x: el('Fields', {}, ids(25)), ...n(25, (i) => el('Field', { label: `l${i}.`, value: 'v' })) }, ['l0.', 'l24.']);
+  whole({ x: el('Actions', {}, ids(30)), ...n(30, (i) => el('LinkButton', { label: `l${i}.`, url: 'https://a.test' })) }, ['l0.', 'l29.']);
+  whole({ x: el('Panel', { title: 'P' }, ids(45)), ...n(45, (i) => el('Callout', { tone: 'good', text: `l${i}.` })) }, ['l0.', 'l44.']);
+  const chart = el('Chart', { title: 'Deploys', chart: { type: 'bar', categories: ['Mon'], series: [{ name: 'web', values: [7] }] } });
+  whole({ x: chart, y: chart, z: chart, p: el('Panel', { title: 'P' }, ['x', 's', 'q']), s: el('Steps', { title: 'Inner' }, ['k0']), q: el('Panel', { title: 'Deep' }, ['t']), t: el('Text', { content: 'words' }), ...n(1, () => el('Step', { title: 'step.', status: 'done' })) }, ['Deploys', 'Inner', 'step.', 'Deep', 'words'], ['x', 'y', 'z', 'p']);
+  const row = (n, cols) => ({ headers: Array.from({ length: cols }, (_, i) => `h${i}.`), rows: Array.from({ length: n }, (_, i) => Array(cols).fill(`r${i}.`)) });
+  whole({ x: el('Table', row(450, 3)) }, ['h2.', 'r0.', 'r449.']);
+  whole({ x: el('Table', row(60, 25)) }, ['h24.', 'r59.']);
+  whole({ x: el('Panel', { title: 'P' }, ['t']), t: el('Table', row(250, 2)) }, ['r0.', 'r249.']);
+  whole({ x: el('Section', {}, ['s']), s: el('Stats', {}, ['k0']), ...n(1, () => el('Stat', { label: 'in a section', value: 'v' })) }, ['in a section']);
+  whole({ x: el('Callout', { tone: 'bad', text: 'a & b '.repeat(900) }) }, ['a &amp; b']);
 });
 
 test('a link says where it goes', () => {
@@ -135,30 +179,35 @@ test('a card may depend on its state', () => {
   assert.equal(blocks[1].text.text, 'calm');
   assert.deepEqual(blocks[2].tasks.map((t) => [t.title, t.status, t.output.elements[0].elements[0].text]), [['unit', 'complete', '1 min of v2'], ['e2e', 'error', '9 min of v2']]);
   assert.ok(JSON.stringify(blocks[3]).includes('e2e') && !JSON.stringify(blocks[3]).includes('unit'));
-  const refused = (more, at) => assert.throws(() => slack({ ...spec, ...more }), (e) => e instanceof BadCard && e.at === at && !/Button/.test(e.message));
+  const refused = (more, at) => assert.throws(() => slack({ ...spec, ...more }), (e) => e instanceof BadCard && e.at === at);
+  // What is bound to the state for somebody to change is shown as it stands.
+  assert.match(JSON.stringify(slack({ ...spec, elements: { c: el('Card', {}, ['x']), x: el('Text', { content: { $bindState: '/v' } }) } })), /v2/);
   refused({ elements: { c: { ...el('Card', {}, []), visible: false } } });
   refused({ elements: { c: el('Card', {}, ['x']), x: el('Text', { content: { $state: '/n' } }) } }, 'x');
   assert.throws(() => slack({ root: 'c', state: { l: [1] }, elements: { c: { ...el('Card', {}, ['b']), repeat: { statePath: '/l' } }, b: el('Button', { id: 'proceed', label: 'Hold' }) } }), BadCard);
 });
 
-test('a state cannot make a card larger than a card may be', () => {
-  const list = Array(3000).fill(0), long = 'x'.repeat(200 << 10);
-  const each = (props, state) => ({ root: 'c', state, elements: { c: { ...el('Card', {}, ['t']), repeat: { statePath: '/list' } }, t: el('Text', props) } });
+test('a state too large is cut too, and is quick', () => {
+  const list = Array(3000).fill(0), long = 'x'.repeat(200 << 10), no = { $state: '/no' };
+  const each = (props, state, more) => ({ root: 'c', state, elements: { c: { ...el('Card', { title: 'It' }, ['t']), repeat: { statePath: '/list' } }, t: { ...el('Text', props), ...more } } });
   for (const [what, spec] of Object.entries({
     'a long list': each({ content: 'x' }, { list }),
     'a list in a list': { root: 'c', state: { list: Array(100).fill(0) }, elements: { c: { ...el('Card', {}, ['s']), repeat: { statePath: '/list' } }, s: { ...el('Section', {}, ['t']), repeat: { statePath: '/list' } }, t: el('Text', { content: 'x' }) } },
     'long words named often': each({ content: { $template: '${/long}'.repeat(5000) } }, { list: [0], long }),
-    'words that are never closed': each({ content: { $template: '${'.repeat(50_000) }, x: { $template: '${'.repeat(50_000) } }, { list: Array(200).fill(0) }),
-    'a wide list in words': each({ content: { $template: '${/wide}'.repeat(2000) } }, { list: [0], wide: Array(40_000).fill(1) }),
-    'a long path, often': each({ content: { $state: '/' + '~1'.repeat(100_000) } }, { list: Array(400).fill(0) }),
-    'a long path in words, often': each({ content: { $template: `x\${/${'a/'.repeat(100_000)}}` } }, { list: Array(400).fill(0) }),
-    'a very wide state': each({ content: { $state: '/wide' } }, { list: [0], wide: Array(124_000).fill(0) }),
     'long words, in a list': each({ content: { $state: '/long' } }, { list: Array(400).fill(0), long }),
-    'a part that holds itself': { root: 'c', state: {}, elements: { c: { ...el('Card', {}, ['c']), visible: true } } },
-  })) {
+    'words that are never closed': each({ content: { $template: '${'.repeat(50_000) } }, { list: Array(200).fill(0) }),
+    'a long table': { root: 'c', state: { r: Array(6000).fill(['a', 'b']), l: Array(30).fill(0) }, elements: { c: { ...el('Card', {}, ['t']), repeat: { statePath: '/l' } }, t: el('Table', { headers: ['a', 'b'], rows: { $state: '/r' } }) } },
+    'a wide list in words': each({ content: { $template: '${/wide}'.repeat(2000) } }, { list: [0], wide: Array(40_000).fill(1) }),
+  })) assert.ok(sent(spec, what), what);
+  for (const [what, spec, at] of [
+    ['a part that holds itself', { root: 'c', state: {}, elements: { c: { ...el('Card', {}, ['c']), visible: true } } }, 'c'],
+    ['a long path, often', each({ content: { $state: '/' + '~1'.repeat(100_000) } }, { list }), 't'],
+    ['a very wide state', each({ content: { $state: '/wide' } }, { list: [0], wide: Array(124_000).fill(0) }), 't'],
+    ['a long condition, often', each({ content: 'x' }, { list }, { visible: { $or: Array(20_000).fill(no) } }), 't'],
+  ]) {
     const start = performance.now();
-    assert.throws(() => slack(spec), BadCard, what);
-    assert.ok(performance.now() - start < 1000, what);
+    assert.throws(() => slack(spec), (e) => e instanceof BadCard && e.at === at, what);
+    assert.ok(performance.now() - start < 1500, `${what}: ${performance.now() - start} ms`);
   }
 });
 
@@ -166,9 +215,15 @@ test('a state cannot make a card larger than a card may be', () => {
 test('a state does not mislead', () => {
   const state = { failing: ['a', 'b'], none: [], svc: [{ name: 'api', ok: false, tests: [{ name: 'load', ok: true }] }] };
   const no = (elements, at) => assert.throws(() => slack({ root: 'c', state, elements: { c: el('Card', { title: 'x' }, ['x']), ...elements } }), (e) => e instanceof BadCard && e.at === at, at);
-  no({ x: el('Text', { content: { $template: 'Failing: ${/failing}' } }) }, 'x');
-  no({ x: { ...el('Section', {}, ['y']), repeat: { statePath: '/svc' } }, y: { ...el('Section', {}, ['t']), repeat: { statePath: { $item: 'tests' } }, visible: { $item: 'ok', not: true } }, t: el('Text', { content: { $item: 'name' } }) }, 'y');
-  for (const visible of [{}, null, { eq: 1 }, { $and: 1 }, { $state: '/x', eq: { $template: '${/x}' } }]) no({ x: { ...el('Text', { content: 'x' }), visible } }, 'x');
+  const says = (elements) => JSON.stringify(slack({ root: 'c', state, elements: { c: el('Card', { title: 'x' }, ['x']), ...elements } }).blocks);
+  assert.match(says({ x: el('Text', { content: { $template: 'Failing: ${/failing}' } }) }), /Failing: a, b/);
+  // Of a list in a list, what is asked of an item is of the inner one, as it reads.
+  const nested = { x: { ...el('Section', {}, ['y']), repeat: { statePath: '/svc' } }, y: { ...el('Section', {}, ['t']), repeat: { statePath: { $item: 'tests' } }, visible: { $item: 'ok', not: true } }, t: el('Text', { content: { $item: 'name' } }) };
+  state.svc = [{ name: 'api', ok: false, tests: [{ name: 'load', ok: true }] }, { name: 'web', ok: true, tests: [{ name: 'unit', ok: true }, { name: 'e2e', ok: false }] }];
+  const got = says(nested);
+  assert.ok(got.includes('e2e') && !got.includes('load') && !got.includes('unit'), got);
+  no({ ...nested, t: el('Text', {}) }, 't');
+  for (const visible of [{}, null, { eq: 1 }, { $and: 1 }]) no({ x: { ...el('Text', { content: 'x' }), visible } }, 'x');
   no({ x: el('Text', { content: { $cond: {}, $then: 'a', $else: 'b' } }) }, 'x');
   const kept = slack({ root: 'c', state, elements: { c: el('Card', { title: 'x' }, ['x', 'y', 'p', 't']), t: el('Text', { content: 'There is more' }),
     x: { ...el('Steps', { title: 'Failing' }, ['s']), repeat: { statePath: '/none' } }, s: el('Step', { title: { $item: 'name' }, status: 'failed' }),
@@ -228,12 +283,10 @@ test('our own parts are held to their shape', () => {
     'a script url': { s: el('Steps', { title: 'x' }, ['a']), a: el('Step', { title: 'a', status: 'done', url: 'javascript:alert(1)' }) },
     'a stat in steps': { s: el('Steps', { title: 'x' }, ['a']), a: el('Stat', { label: 'a', value: 'b' }) },
     'a step alone': { a: el('Step', { title: 'a', status: 'done' }) },
-    'a panel in a panel': { p: el('Panel', { title: 'x' }, ['q']), q: el('Panel', { title: 'y' }, []) },
-    'an empty panel': { p: el('Panel', { title: 'x' }) },
+    'a card in a panel': { p: el('Panel', { title: 'x' }, ['q']), q: el('Card', { title: 'y' }, []) },
     'a child that is not there': { p: el('Panel', { title: 'x' }, ['gone']) },
     'a panel holding itself': { p: el('Panel', { title: 'x' }, ['p']) },
     'an expression of what is not there': { t: el('Text', { content: { $state: '/x' } }) },
-    'an expression that needs a client': { t: el('Text', { content: { $bindState: '/x' } }) },
     'a link that is not https': { a: el('Actions', {}, ['l']), l: el('LinkButton', { label: 'a', url: 'javascript:alert(1)' }) },
     'children that are no list': { s: { type: 'Section', props: {}, children: 'abc' } },
     'children that are no ids': { s: { type: 'Section', props: {}, children: [{}] } },
