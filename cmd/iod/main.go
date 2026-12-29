@@ -1,6 +1,6 @@
 // Command iod serves viff's reflection contract for the systems viff ships a connector
 // for: a git repository (or a mirror of a remote one), the issues `git issue` keeps inside
-// one, a Slack workspace, a Linear team, a set of GitHub repositories.
+// one, a Slack workspace, a Linear team, a set of GitHub repositories, Argo CD's applications.
 //
 //	iod git       -addr :9801 -repo viff=/src/viff
 //	iod git       -addr :9801 -mirror https://github.com/signadot/viff.git -state /repos
@@ -8,6 +8,7 @@
 //	iod slack     -addr :9801            # SLACK_BOT_TOKEN in the environment
 //	iod linear    -addr :9801 -team ENG  # LINEAR_API_KEY in the environment
 //	iod github    -addr :9801 -repo signadot/viff   # GITHUB_TOKEN in the environment
+//	iod argocd    -addr :9801 -url https://argocd.example.com -project web   # ARGOCD_TOKEN
 //
 // Then install it, from anywhere that can reach viff:
 //
@@ -21,7 +22,7 @@
 // everybody's triggers. They ride in the same IMAGE, which is a bag of binaries and costs
 // nothing; they do not ride in the same process.
 //
-// To reflect a system that is not one of these three, copy
+// To reflect a system that is not one of these, copy
 // docs/reference/examples/io/main.go, which is the smallest program that serves the same
 // contract. Nothing here is privileged: these are ordinary external sources that happen to be
 // maintained in this tree.
@@ -64,6 +65,8 @@ func main() {
 		err = linearMain(args)
 	case "github":
 		err = githubMain(args)
+	case "argocd":
+		err = argocdMain(args)
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -83,6 +86,7 @@ func usage() {
   iod slack     [flags]   a Slack workspace (SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET)
   iod linear    [flags]   Linear teams (LINEAR_API_KEY, LINEAR_WEBHOOK_SECRET)
   iod github    [flags]   GitHub repositories (GITHUB_TOKEN, GITHUB_WEBHOOK_SECRET)
+  iod argocd    [flags]   Argo CD applications (ARGOCD_TOKEN, ARGOCD_WEBHOOK_SECRET)
 
 `)
 	os.Exit(2)

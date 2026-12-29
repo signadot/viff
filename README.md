@@ -99,8 +99,8 @@ is built on `pkg/runner`, `pkg/runner/runnerd`, `pkg/systems` and `pkg/task`; an
 of `pkg/` is public because Go makes it so, being what those pull in, and nothing in it is
 promised yet. `internal/` is viffd's own, until a documented need moves something out: opening
 a package is free, closing one breaks whoever imported it. `internal/iotests` holds the shipped
-iods' tests that run against a real viffd, and, for github, linear and slack, their unit tests
-too, moved whole so that the fakes both kinds share stay unexported.
+iods' tests that run against a real viffd, and, for argocd, github, linear and slack, their
+unit tests too, moved whole so that the fakes both kinds share stay unexported.
 
 - `pkg/entity/` — the store. It is one tree of data, and a kinded path addresses each node.
   The store can be watched, and every commit has a revision. It is durable. It runs over logd and docd. Every write names who made it. A node
@@ -125,8 +125,8 @@ too, moved whole so that the fakes both kinds share stay unexported.
   onward ask, whose answer comes back as its own.
 - `pkg/io/` and `cmd/iod/` — the connection to an external system. An *iod* has two halves: it
   reflects state in, and it acts out. You deploy an iod and install it (`viff iod add`). It
-  owns a place in the store, such as `git`, and rules react to that place. Viff ships five
-  (`iod git|git-issue|slack|linear|github`). To write another, copy the sample program and
+  owns a place in the store, such as `git`, and rules react to that place. Viff ships six
+  (`iod git|git-issue|slack|linear|github|argocd`). To write another, copy the sample program and
   write one function.
 - `internal/viffd/` and `cmd/viff/` — the HTTP server and the `viff` CLI. Each command is named in
   the singular, and with no argument it lists.
@@ -161,7 +161,7 @@ does the site mkdocs builds from it. Start with:
   each topic: [starting a viff](docs/reference/up.md),
   [entities](docs/reference/entities.md), [tasks](docs/reference/tasks.md),
   [resolvers](docs/reference/resolvers.md), [runners](docs/reference/runners.md),
-  [iods](docs/reference/io.md) and [the five that ship](docs/reference/iod.md),
+  [iods](docs/reference/io.md) and [the six that ship](docs/reference/iod.md),
   [MCP](docs/reference/mcp.md),
   [the store](docs/reference/store.md), [representation](docs/reference/representation.md).
 - [Kubernetes deploy](deploy/README.md) — build the image (`make docker`) and run viff on a
