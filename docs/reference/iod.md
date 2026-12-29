@@ -795,6 +795,8 @@ curl http://127.0.0.1:9803/prompt                 # what to tell a model that wr
 open http://127.0.0.1:9803                        # sample cards, in Slack's own previewer
 ```
 
+On a cluster, `slackCards: true` deploys it beside the Slack iod ([knobs](../../deploy/README.md)).
+
 A card holds the standard json-render parts, and five more for what Slack can also draw.
 
 | Part | What it shows |
@@ -818,9 +820,12 @@ would fetch any address that the model wrote, and it mentions nobody. The `url` 
 part is `https`, and its host is shown. A link in the words of a card shows its address, which can
 also be `http`.
 
-**A card says its values.** The `state` of json-render, and `visible` and `repeat`, are refused. A card
-draws at most 500 parts and 256 KB of words, counting a part as often as it is listed. A `Text` is at
-most 3000 characters, which is what Slack takes.
+**A card may have a `state`**, as json-render has it. A prop can then be an expression, such as
+`{$state: "/tests/passed"}` or `{$template: "${/n} changes"}`, an element can be `visible` when
+something holds, and it can `repeat` its children for each of a list. They are worked out when the card
+is drawn. What needs a page that stays open, such as an input bound to the state, is refused. A card
+draws at most 500 parts and 256 KB of words, counting a part as often as it is drawn. A `Text` can be of
+any length within that: a long one is sent as several sections.
 
 A card only ever adds. Where it cannot be shown, `cardError` on the status says why. Everyone may read
 a status, so what the service said about the card is in the log of the iod and not there.
@@ -830,9 +835,9 @@ a status, so what the service said about the card is in the log of the iod and n
 | Slack refuses the card | It posts the card in Slack's older blocks, which the service draws beside the newer ones. When Slack refuses those too, it posts the message without the card. |
 | The service refuses the spec | It posts the message without the card, and does not ask again until the spec changes. |
 | The service fails on the card | It posts the message without the card, and asks two times more, after 1 minute and then 2. |
-| The service does not answer | It posts the message without the card, and asks again after 10 seconds, then less often, to once a minute. A service that was not there gets every card drawn within a minute of its return. A card that was sent and got no answer is asked for again after 1 minute, then 2, then 4, to every 30 minutes, and cards that never failed go first. |
+| The service does not answer | It posts the message without the card, and asks again after 10 seconds, then less often, to once a minute. A service that was not there gets every card drawn within a minute of its return. How long it was away makes no difference. Before it sends a card to a service in doubt, the iod asks for one that any service draws, so an outage is not taken for the fault of a card. A card that the service itself fails on is asked for again after 1 minute, then 2, then 4, to every 5 minutes, and cards that never failed go first. |
 | A message shows its card, and the service does not answer | It leaves the message as it is, unless what it says beside the card has changed. When the `ui` has changed, `cardError` says that the card shown is of an earlier one. A message that asks a question is then drawn without the card, so that nobody decides by it. |
-| The card and the questions are more than 50 blocks, those inside a panel included | It posts the message without the card. The buttons stay. |
+| The card and the questions are more than 50 blocks, which is what Slack takes. Those inside a panel do not count | It posts the message without the card. The buttons stay. |
 
 #### Answering: a button
 

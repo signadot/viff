@@ -21,6 +21,7 @@ type cardsRig struct {
 	t       *testing.T
 	at      time.Time
 	down    bool
+	broken  bool // it fails on every card
 	failing int
 	srv     *httptest.Server
 	about   map[string]int // the times it was asked, by the card
@@ -35,6 +36,10 @@ func newCardsRig(t *testing.T) *cardsRig {
 		raw := make([]byte, req.ContentLength)
 		_, _ = io.ReadFull(req.Body, raw)
 		r.about[strings.Split(string(raw), `"`)[5]]++
+		if r.broken {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if strings.Contains(string(raw), "failing") && r.failing > 0 {
 			r.failing--
 			w.WriteHeader(http.StatusInternalServerError)
@@ -100,7 +105,7 @@ func TestFatalCardsDoNotHoldUpTheRest(t *testing.T) {
 		for range 2 * 60 * 12 { // two hours of passes, in which each has failed
 			pass()
 		}
-		if n := r.about["fatal 0"]; n < 1 || n > 9 {
+		if n := r.about["fatal 0"]; n < 1 || n > 30 {
 			t.Errorf("one of %d fatal cards was asked for %d times in two hours", bad, n)
 		}
 		for took := 0; !pass("fine"); took++ {
@@ -112,27 +117,42 @@ func TestFatalCardsDoNotHoldUpTheRest(t *testing.T) {
 	}
 }
 
-// A SERVICE THAT IS NOT THERE COSTS NO CARD ITS TURN: all are drawn within a minute of its return,
-// however long it was away.
+// AN OUTAGE COSTS NO CARD ITS TURN: all are drawn within a minute of the service's return, however long
+// it was away, and whether it was not there, answered that it is down, or failed on everything.
 func TestEveryCardComesBackWithTheService(t *testing.T) {
-	r := newCardsRig(t)
-	there, all := r.url, func() (n int) {
-		for i := range 20 {
-			if r.shows(fmt.Sprint("card ", i)) {
-				n++
+	for name, out := range map[string]func(*cardsRig) (back func()){
+		"not there": func(r *cardsRig) func() {
+			there := r.url
+			r.url = "http://127.0.0.1:1"
+			return func() { r.url = there }
+		},
+		"down":    func(r *cardsRig) func() { r.down = true; return func() { r.down = false } },
+		"failing": func(r *cardsRig) func() { r.broken = true; return func() { r.broken = false } },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newCardsRig(t)
+			all := func() (n int) {
+				for i := range 20 {
+					if r.shows(fmt.Sprint("card ", i)) {
+						n++
+					}
+				}
+				r.at = r.at.Add(5 * time.Second)
+				return n
 			}
-		}
-		return n
-	}
-	r.url = "http://127.0.0.1:1"
-	for range 60 * 12 {
-		all()
-		r.at = r.at.Add(5 * time.Second)
-	}
-	r.url = there
-	r.at = r.at.Add(longestPause)
-	if n := all(); n != 20 {
-		t.Errorf("%d of 20 cards are drawn", n)
+			back := out(r)
+			for range 60 * 12 {
+				all()
+			}
+			back()
+			n := 0
+			for range 13 {
+				n = all()
+			}
+			if n != 20 {
+				t.Errorf("%d of 20 cards are drawn a minute after the service came back", n)
+			}
+		})
 	}
 }
 

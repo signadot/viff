@@ -39,7 +39,12 @@ func cardSpec() entity.Obj {
 func drawnBy(t *testing.T, status *int, body *string) (*slack.Cards, *atomic.Int32) {
 	t.Helper()
 	var asked atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		// What tells a service that is down from a card it fails on.
+		if spec, _ := io.ReadAll(req.Body); strings.Contains(string(spec), "Is the card service well?") && *status != 502 {
+			_, _ = io.WriteString(w, drawn)
+			return
+		}
 		asked.Add(1)
 		w.WriteHeader(*status)
 		_, _ = io.WriteString(w, *body)
@@ -297,16 +302,16 @@ func TestACardErrorGoesWithItsCard(t *testing.T) {
 	}
 }
 
-// THE BLOCKS INSIDE A CARD'S BLOCKS COUNT, in case Slack counts them.
-func TestAPanelsBlocksCountTowardTheMessage(t *testing.T) {
+// THE BLOCKS INSIDE A CARD'S BLOCKS DO NOT COUNT toward Slack's 50 (tried).
+func TestACardOfFullPanelsIsShown(t *testing.T) {
 	panel := `{"type": "container", "child_blocks": [` + strings.TrimSuffix(strings.Repeat(oldCard+",", 10), ",") + `]}`
-	status, body := 200, `{"blocks": [`+strings.TrimSuffix(strings.Repeat(panel+",", 5), ",")+`]}`
+	status, body := 200, `{"blocks": [`+strings.TrimSuffix(strings.Repeat(panel+",", 6), ",")+`]}`
 	r := newOutRig(t)
 	r.sink.Cards, _ = drawnBy(t, &status, &body)
 	r.ask(t, "C1", "brief", entity.Obj{"text": "v1.2.0 is ready", "ui": cardSpec()})
 	r.pass(t)
-	if got := entity.Str(r.status(t, "brief").Payload(), "cardError"); !strings.Contains(got, "is 55 blocks") {
-		t.Errorf("cardError %q, want the 55 blocks counted", got)
+	if got := kinds(drawnBlocks(t, r.fake.posted[0])); got != strings.TrimSpace(strings.Repeat("container ", 6)) {
+		t.Errorf("drawn as %q, want the six panels", got)
 	}
 }
 

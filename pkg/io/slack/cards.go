@@ -90,8 +90,8 @@ type drawnCard struct {
 	used    time.Time
 	settled bool // it is not asked for again
 	// A CARD THE SERVICE CANNOT LIVE THROUGH IS LEFT ALONE FOR LONGER THAN THE SERVICE IS: fails
-	// counts the times it was asked about this one and did not answer, and retry is when to ask
-	// again. While the service is left alone one card at a time is asked for, and those that have
+	// counts the times the service was well and did not answer about this one, and retry is when to
+	// ask again. While the service is left alone one card at a time is asked for, and those that have
 	// never failed come first (first), so that however many it dies of, a new one is drawn.
 	fails int
 	retry time.Time
@@ -103,7 +103,7 @@ type card struct{ blocks, plain []block }
 
 const (
 	firstPause, longestPause = 10 * time.Second, time.Minute
-	firstWait, longestWait   = time.Minute, 30 * time.Minute
+	firstWait, longestWait   = time.Minute, 5 * time.Minute
 	// failsOf is how many times a card that the service answers it failed on is asked for.
 	failsOf = 3
 	// keepDrawn is how long a card no pass asks for is kept.
@@ -111,6 +111,10 @@ const (
 	// answerMax is the most the service answers, in bytes (web/cards/server.mjs).
 	answerMax = 1 << 20
 )
+
+// probe is a card that any service draws, asked for to tell a service that is down from a card it fails
+// on.
+var probe = []byte(`{"spec": {"root": "card", "elements": {"card": {"type": "Card", "props": {"title": "Is the card service well?"}, "children": []}}}}`)
 
 // NewCards is the card service at url.
 func NewCards(url string) *Cards {
@@ -163,8 +167,9 @@ func (c *Cards) draw(ctx context.Context, input *ir.Node, log func(string, ...an
 	if d.settled || now.Before(d.retry) || now.Before(c.retry) || d.fails > 0 && c.first(now) {
 		return d.card, d.problem
 	}
+	doubted := c.pause > 0
 	c.mu.Unlock()
-	got, problem, detail := c.ask(ctx, spec)
+	got, problem, detail, its := c.askWell(ctx, spec, doubted)
 	if problem != nil {
 		log("slack out: a card is said as its text: %s: %v", problem.why, detail)
 	}
@@ -172,8 +177,7 @@ func (c *Cards) draw(ctx context.Context, input *ir.Node, log func(string, ...an
 	now = c.now()
 	d.card, d.problem, d.settled = got, problem, true
 	if problem == cardsDown || problem == failedOn {
-		// NOBODY THERE IS NO FAULT OF THE CARD'S, so its own wait is for one that was asked about.
-		if !unreached(detail) {
+		if its {
 			d.fails++
 			d.retry = now.Add(min(firstWait<<min(d.fails-1, 10), longestWait))
 		}
@@ -192,6 +196,24 @@ func (c *Cards) draw(ctx context.Context, input *ir.Node, log func(string, ...an
 		c.swept = now
 	}
 	return d.card, d.problem
+}
+
+// askWell is ask, and whether what went wrong is the card's own fault. AN OUTAGE IS NO CARD'S: a service
+// in doubt is asked for the probe before a card is sent, and one that fails on a card is asked for it
+// after, so what a long outage leaves behind is no card that waits its own wait.
+func (c *Cards) askWell(ctx context.Context, spec []byte, doubted bool) (_ card, _ *cardProblem, detail error, its bool) {
+	if doubted {
+		if _, problem, detail := c.ask(ctx, probe); problem != nil {
+			return card{}, cardsDown, detail, false
+		}
+	}
+	got, problem, detail := c.ask(ctx, spec)
+	if problem == failedOn {
+		if _, p, d := c.ask(ctx, probe); p != nil {
+			return card{}, cardsDown, d, false
+		}
+	}
+	return got, problem, detail, !unreached(detail)
 }
 
 // first is whether a card that has never failed waits to be asked for. One that no pass has wanted for
@@ -265,7 +287,8 @@ func (c *Cards) ask(ctx context.Context, spec []byte) (_ card, _ *cardProblem, d
 var elementID = regexp.MustCompile(`^[\w-]{1,40}$`)
 
 // over draws the card above d, as with lays it out, where a message has room for it. THE CARD GIVES WAY
-// TO THE BUTTONS: the questions are what somebody is waiting on.
+// TO THE BUTTONS: the questions are what somebody is waiting on. Slack does not count the blocks inside
+// a card's own, such as a panel's (tried: 45 blocks and 5 panels of 10).
 func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) drawn {
 	d.cardErr = problem
 	for _, head := range [][]block{c.plain, c.blocks} {
@@ -273,7 +296,7 @@ func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) draw
 			continue
 		}
 		w := with(head)
-		if n := countBlocks(w.blocks); n > blocksMax {
+		if n := len(w.blocks); n > blocksMax {
 			d.cardErr = &cardProblem{why: fmt.Sprintf("with the card the message is %d blocks, and Slack takes %d", n, blocksMax)}
 			continue
 		}
@@ -282,42 +305,6 @@ func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) draw
 		d = w
 	}
 	return d
-}
-
-// countBlocks counts the blocks of a message, those inside a card's among them. Slack does not say
-// whether its limit is of those too. Counting them is the safe side: a message over it is refused whole.
-func countBlocks(bs []block) int {
-	n := len(bs)
-	for _, b := range bs {
-		var v any
-		if b.ready != nil && json.Unmarshal(b.ready, &v) == nil {
-			n += inside(v)
-		}
-	}
-	return n
-}
-
-// inside counts the blocks a block holds.
-func inside(v any) (n int) {
-	switch v := v.(type) {
-	case []any:
-		for _, x := range v {
-			n += inside(x)
-		}
-	case map[string]any:
-		for k, x := range v {
-			switch held, _ := x.([]any); {
-			case k == "child_blocks":
-				n += len(held)
-			case k == "block":
-				n++
-			case k == "fallback":
-				continue // drawn in place of the block, not beside it
-			}
-			n += inside(x)
-		}
-	}
-	return n
 }
 
 // presses says whether a drawn block holds a button that does more than open a link.
