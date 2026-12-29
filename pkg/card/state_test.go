@@ -85,6 +85,7 @@ func TestAStateDoesNotMislead(t *testing.T) {
 	const cannot = " is not shown: it depends on something text cannot work out)"
 	for elements, want := range map[string]string{
 		`"x": {"type": "Text", "props": {"content": {"$template": "Failing: ${/failing}"}}}`: "Failing: a, b",
+		`"x": {"type": "Text", "props": {"content": {"$template": "a ${} b ${/failing}"}}}`:  "a ${} b a, b",
 		`"x": {"type": "Text", "props": {"content": {"$computed": "f"}}}`:                    "(Text" + cannot,
 		`"x": {"type": "Section", "repeat": {"statePath": "/svc"}, "children": ["y"]}, "t": {"type": "Text", "props": {"content": {"$item": "name"}}},
 			"y": {"type": "Section", "repeat": {"statePath": {"$item": "tests"}}, "visible": {"$item": "ok", "not": true}, "children": ["t"]}`: "e2e",
@@ -124,5 +125,13 @@ func TestAStateIsBoundedToo(t *testing.T) {
 		if len(got) > mostBytes+1<<10 || err == nil && !strings.HasSuffix(got, "too large)") {
 			t.Errorf("%s: %v, %d bytes, ending %q", name, err, len(got), got[max(0, len(got)-60):])
 		}
+	}
+}
+
+// A path too long to name anything is words, and the one after it is still found.
+func TestATemplateWithALongPath(t *testing.T) {
+	long := "${" + strings.Repeat("c", longestPath+1) + "} "
+	if before, path, after, ok := named(long + "${/v}."); before != long || path != "/v" || after != "." || !ok {
+		t.Errorf("%q, %q, %q, %v", before, path, after, ok)
 	}
 }

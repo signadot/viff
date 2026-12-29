@@ -64,8 +64,7 @@ func (w *writer) at(n *ir.Node, path string) *ir.Node {
 }
 
 var (
-	named = regexp.MustCompile(`\$\{([^}]{1,500})\}`) // longer names nothing, and is words
-	bare  = regexp.MustCompile(`\$\{[^/}]`)
+	bare = regexp.MustCompile(`\$\{[^/}]`)
 )
 
 // value is n with its expressions worked out, and nil for what names nothing.
@@ -112,11 +111,12 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 			return nil
 		}
 		var b strings.Builder
-		at := 0
-		for _, m := range named.FindAllStringSubmatchIndex(t, -1) {
-			b.WriteString(t[at:m[0]])
-			at = m[1]
-			path := t[m[2]:m[3]]
+		for {
+			before, path, after, ok := named(t)
+			b.WriteString(before)
+			if t = after; !ok {
+				return ir.FromString(b.String())
+			}
 			var v *ir.Node
 			if !strings.HasPrefix(path, "/") {
 				v = w.at(w.scope.item, path)
@@ -128,7 +128,6 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 				return ir.FromString(b.String())
 			}
 		}
-		return ir.FromString(b.String() + t[at:])
 	}
 	if field(n, "$computed") != nil { // a function that the card does not hold
 		w.lost = true
@@ -141,6 +140,28 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 		}
 	}
 	return ir.FromMap(out)
+}
+
+// longestPath is the most characters that name a value in a template. What is longer is words.
+const longestPath = 500
+
+// named is the first ${path} of t: what stands before it, the path, and what is after.
+func named(t string) (before, path, after string, ok bool) {
+	for at := 0; ; {
+		i := strings.Index(t[at:], "${")
+		if i < 0 {
+			return t, "", "", false
+		}
+		from := at + i + 2
+		n := strings.IndexByte(t[from:], '}')
+		if n < 0 {
+			return t, "", "", false
+		}
+		if n > 0 && n <= longestPath {
+			return t[:from-2], t[from : from+n], t[from+n+1:], true
+		}
+		at = from
+	}
 }
 
 // words is a value among others: a list is its members, and what has members of its own is only said to be
