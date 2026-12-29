@@ -187,6 +187,7 @@ build:
     slackSecretKey: ""
     linearSecretKey: ""
     githubSecretKey: ""
+    argocdSecretKey: ""
     runnerSecretKey: ""
     codexSecretKey: ""
     claudeSecretKey: ""
@@ -349,7 +350,15 @@ build:
     githubOut: false
     githubWebhookHost: ""
 
-    # ingressClassName for the two webhook Ingresses; "" leaves the cluster default.
+    # Argo CD. It needs its url and the projects to reflect (comma-separated), and refuses to start
+    # without them.
+    argocdIod: false
+    argocdIodName: "argocd"
+    argocdUrl: ""
+    argocdProjects: ""
+    argocdCaSecret: ""
+
+    # ingressClassName for the webhook Ingresses; "" leaves the cluster default.
     ingressClassName: ""
 
     # A charter viffd installs at start AS THE SYSTEM, by path, relative to deploy/ or absolute (VIFF_SYSTEM_CHARTER,
@@ -445,6 +454,8 @@ build:
     dir: linear-iod
   - if: '.[githubIod]'
     dir: github-iod
+  - if: '.[argocdIod]'
+    dir: argocd-iod
   - if: '.[runner]'
     dir: viff-runner
   - if: '.[codexRunner]'
@@ -564,6 +575,23 @@ build:
       kind: ExternalSecret
       metadata:
         name: viff-github
+    patch: !delete null
+
+  - if: '.[ argocdSecretKey != "" ]'
+    match:
+      kind: ExternalSecret
+      metadata:
+        name: viff-argocd
+    patch:
+      spec:
+        dataFrom:
+        - extract:
+            key: $[argocdSecretKey]
+  - if: '.[ argocdSecretKey == "" ]'
+    match:
+      kind: ExternalSecret
+      metadata:
+        name: viff-argocd
     patch: !delete null
 
   - if: '.[ runnerSecretKey != "" ]'
@@ -2281,6 +2309,70 @@ build:
       metadata:
         name: github-iod
     patch: !delete null
+
+  - if: '.[argocdIod]'
+    match:
+      kind: Deployment
+      metadata:
+        name: argocd-iod
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: argocd-iod
+              image: $[image]
+              command:
+              - iod
+              - argocd
+              - -addr
+              - ":9801"
+              - -min-interval
+              - "10s"
+              - -url
+              - $[argocdUrl]
+              - -project
+              - $[argocdProjects]
+              env: !key(name)
+              - name: VIFF_HINT_URL
+                value: "http://viff:9797/iods/$[argocdIodName]/hint"
+  - if: '.[ argocdIod && argocdCaSecret != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: argocd-iod
+    patch:
+      spec:
+        template:
+          spec:
+            volumes: !key(name)
+            - name: argocd-ca
+              secret:
+                secretName: $[argocdCaSecret]
+                items:
+                - key: tls.crt
+                  path: tls.crt
+            containers: !key(name)
+            - name: argocd-iod
+              env: !key(name)
+              - name: ARGOCD_CA_FILE
+                value: /etc/argocd-ca/tls.crt
+              volumeMounts: !key(name)
+              - name: argocd-ca
+                mountPath: /etc/argocd-ca
+                readOnly: true
+  - if: '.[ argocdIod && imagePullPolicy != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: argocd-iod
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: argocd-iod
+              imagePullPolicy: $[imagePullPolicy]
 
   - if: '.[ ingressClassName != "" ]'
     match:

@@ -69,9 +69,9 @@ deploying it.
 | registered | by hand, `viff runner add` | by setup, as `VIFF_LOCAL_RUNNER_NAME` |
 | its sandbox | bubblewrap, in the pod | bubblewrap on Linux, none on macOS; `VIFF_SANDBOX` in its `env` |
 | **The iods** | | |
-| which | `gitIod`, `gitIssueIod`, `slackIod`, `linearIod`, `githubIod` | none |
+| which | `gitIod`, `gitIssueIod`, `slackIod`, `linearIod`, `githubIod`, `argocdIod` | none |
 | how each proves itself | its pod's ServiceAccount token (`iodTokens`) | none |
-| their credentials | `gitSecretKey`, `slackSecretKey`, `linearSecretKey`, `githubSecretKey` | none |
+| their credentials | `gitSecretKey`, `slackSecretKey`, `linearSecretKey`, `githubSecretKey`, `argocdSecretKey` | none |
 | installed | by hand, `viff iod add` | none |
 | **Clients** | | |
 | Claude Code | none | the MCP server `VIFF_LOCAL_MCP_NAME`, added by setup |

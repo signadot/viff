@@ -1,6 +1,6 @@
 # iod
 
-`iod` is the binary that holds the five [iods](../glossary.md#iod) that viff ships. An iod is a
+`iod` is the binary that holds the six [iods](../glossary.md#iod) that viff ships. An iod is a
 program that connects viff to one external system. It has two halves.
 
 | Half | What it does |
@@ -8,7 +8,7 @@ program that connects viff to one external system. It has two halves.
 | the [source](../glossary.md#source), which is the in half | It [reflects](../glossary.md#reflect) the external system: it keeps the state of that system in the [store](../glossary.md#store), as [data](../glossary.md#data). |
 | the [sink](../glossary.md#sink), which is the out half | It acts on the external system. For example, it posts a message. |
 
-This page says how to run each of the five. Other pages hold the rest.
+This page says how to run each of the six. Other pages hold the rest.
 
 | Subject | Page |
 |---|---|
@@ -16,7 +16,7 @@ This page says how to run each of the five. Other pages hold the rest.
 | the installed iod, the ownership patterns, and the routes that viff serves | [io.md](io.md) |
 | an iod for a system that is not on this page | [examples/io](examples/io/main.go), which is a program that you copy |
 
-`iod` is a binary of its own. It is in the same image as `viff` and `o`. It has five
+`iod` is a binary of its own. It is in the same image as `viff` and `o`. It has six
 subcommands, and each subcommand serves one external system:
 
 ```
@@ -25,14 +25,15 @@ iod git-issue [flags]   the issues `git issue` keeps inside one
 iod slack     [flags]   a Slack workspace
 iod linear    [flags]   Linear teams
 iod github    [flags]   GitHub repositories
+iod argocd    [flags]   the applications of Argo CD projects
 ```
 
 Each subcommand serves the two routes that viff calls, `GET /io` and `GET /reflect`. The
-subcommands `slack`, `linear` and `github` also serve a route that receives deliveries. A
+subcommands `slack`, `linear`, `github` and `argocd` also serve a route that receives deliveries. A
 *delivery* is a message that the external system sends when something changes there, such as
 a webhook call.
 
-You install one of the five as you install any other iod:
+You install one of the six as you install any other iod:
 
 ```sh
 iod slack -addr :9801
@@ -69,7 +70,7 @@ out half's grants for that principal. So an iod given a `-root` of its own, such
 
 `-viff-addr`, `-as`, `-out-every` and `-token-file` configure the out half. Four subcommands
 have an out half, `git`, `slack`, `linear` and `github`, and each starts it with `-out`.
-`git-issue` accepts the flags and does not use them.
+`git-issue` and `argocd` accept the flags and do not use them.
 
 `-out` needs the address of the viff. It refuses to start without one of `-viff-addr`,
 `VIFF_ADDR` and `-hint-url`. `git` has no hint url, since its hint is a hook, so its out half
@@ -1210,10 +1211,96 @@ input is offered again only when it is edited
 refusal: a 429, or a 403 that says so (`x-ratelimit-remaining: 0`, `retry-after`, or GitHub's
 words). Neither is a 5xx. Both are tried again on the next pass.
 
+## argocd
+
+`iod argocd` reflects the applications of Argo CD projects. It has no out half: a sync or a
+rollback cannot be taken back, so it is a [task's](../io.md), behind a gate.
+
+| Flag | Value | Default | What it sets |
+|---|---|---|---|
+| `-url` | `<url>` | `ARGOCD_URL` | the Argo CD server. Required. |
+| `-project` | `<name>` | | an AppProject to reflect. The flag is repeatable, and one value may hold several, separated by commas. At least one is required. |
+| `-ca-file` | `<path>` | `ARGOCD_CA_FILE` | a PEM file of the authority that signed the server's certificate, trusted beside the system's |
+
+| Environment | What it is |
+|---|---|
+| `ARGOCD_TOKEN` | an API token. Its account needs `applications, get, <project>/*, allow` for each project. Required. |
+| `ARGOCD_WEBHOOK_SECRET` | a long random string of your own, which Argo CD's notifications send back. Without it, `POST /argocd/webhook` refuses every delivery. |
+
+**The token must read every application of the project.** Argo CD leaves an application that a token
+may not read out of its list, and says nothing about it. The iod would take it for deleted. So before
+every read the iod asks Argo CD whether the token may read the project as a whole, and a no is an
+error.
+
+**Do not deny the token one application of a project.** Argo CD answers yes for the whole even so. The
+iod asks again, by name, about each application that was in its last read and is not in this one, so
+a deny added while it runs is an error. A deny added while the iod was stopped is not seen, and the
+application is deleted from the store.
+
+A project that does not exist reads as one with no applications, since the token need not have the
+right to list projects. The iod logs how many it found in each project when it starts.
+
+Argo CD cannot sign what it sends, so the webhook checks a bearer. In `argocd-notifications-cm`, with
+the secret under `viff-webhook-secret` in `argocd-notifications-secret`:
+
+```yaml
+service.webhook.viff: |
+  url: http://argocd-iod.viff:9801/argocd/webhook
+  headers:
+  - name: Authorization
+    value: Bearer $viff-webhook-secret
+  - name: Content-Type
+    value: application/json
+template.viff: |
+  webhook:
+    viff:
+      method: POST
+      body: |
+        {"project": "{{.app.spec.project}}"}
+trigger.viff: |
+  - when: app.status.health.status == 'Healthy'
+    send: [viff]
+  - when: app.status.health.status == 'Degraded'
+    send: [viff]
+  - when: app.status.sync.status == 'OutOfSync'
+    send: [viff]
+  - when: app.status?.operationState.phase in ['Succeeded', 'Failed', 'Error']
+    oncePer: app.status?.operationState.startedAt
+    send: [viff]
+```
+
+`oncePer` is what makes a second deploy that ends as the last one did a delivery of its own.
+
+Then annotate each AppProject with `notifications.argoproj.io/subscribe.viff.viff: ""`, which
+subscribes every application in it.
+
+### What argocd reflects
+
+| Address | Payload |
+|---|---|
+| `argocd.<project>.app.<namespace>.<name>` | `project, namespace, name, url`, and `sync, health, revision, repos, path, chart, targetRevision, destServer, destName, destNamespace, operation, operationStartedAt, operationFinishedAt, conditions, images, deployed, previous` |
+
+The words of `sync`, `health` and `operation` are Argo CD's own, such as `OutOfSync`, `Degraded` and
+`Failed`. `deployed` is the last deploy and `previous` the one before it, each `{id, revision, at}`:
+the `id` is what `argocd app rollback` takes. An application with several sources has every
+repository in `repos`, its revisions joined by commas, and no `path`, `chart` or `targetRevision`.
+
+**The last whole deploy is `deployed.revision`, and not `revision`.** `revision` is the one Argo CD last
+compared with, which is what the repository asks for. After a rollback the two differ: `sync` is
+`OutOfSync`, and `revision` is still the release that was rolled back. Argo CD keeps no history of a
+sync that failed or that was of some resources only, so `deployed` does not show those. `previous` is
+the entry before, which may be the same revision deployed twice.
+
+**No message of Argo CD's is reflected**, because one can quote a command with what it was given.
+A credential written into a repository's address is taken off it.
+
+The iod claims `argocd.<project>` for each project. It leaves `reconciledAt` out, since Argo CD moves
+it on an application that nothing happened to.
+
 ## Deploying them
 
 The manifests are `deploy/git-iod`, `deploy/git-issue-iod`, `deploy/slack-iod`,
-`deploy/linear-iod` and `deploy/github-iod`: one for each of the five iods. A setting of its own
+`deploy/linear-iod`, `deploy/github-iod` and `deploy/argocd-iod`: one for each of the six iods. A setting of its own
 switches each manifest on, such as `-e slackIod=true`, or
 `-e githubIod=true -e githubRepos=org/name`. The manifests carry the label `tier: iods`, and
 `make deploy SELECT=tier=iods` selects on that label.

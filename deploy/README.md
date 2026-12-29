@@ -36,7 +36,7 @@ grants or reaches:
 > ```
 
 Optionally a third tier: **iods**, one `Deployment` + `Service` each, running `iod` (git,
-git-issue, Slack, Linear, GitHub). Each is a singleton for the reason viffd is — an iod is
+git-issue, Slack, Linear, GitHub, Argo CD). Each is a singleton for the reason viffd is — an iod is
 the single writer of its slice — and each is off by default. See [Iods](#iods-optional).
 
 ## Build the image
@@ -325,7 +325,7 @@ should be passed the Service name directly rather than discovering it.
 | `tailscaleTags` | `""` | `tailscale.com/tags` for both; `""` leaves the operator's `tag:k8s` |
 | `secretStore` | `aws-secretsmanager` | the `ClusterSecretStore` every entry below comes from |
 | `llmSecretKey` | `""` | entry for `viff-llm`; `""` emits no `ExternalSecret` |
-| `gitSecretKey` / `slackSecretKey` / `linearSecretKey` / `githubSecretKey` / `runnerSecretKey` / `codexSecretKey` / `claudeSecretKey` / `issuerSecretKey` / `runnerStoreKey` / `runnerReviewSecretKey` | `""` | the same, one per credential |
+| `gitSecretKey` / `slackSecretKey` / `linearSecretKey` / `githubSecretKey` / `argocdSecretKey` / `runnerSecretKey` / `codexSecretKey` / `claudeSecretKey` / `issuerSecretKey` / `runnerStoreKey` / `runnerReviewSecretKey` | `""` | the same, one per credential |
 | `llmProvider` | `""` | `VIFF_LLM_PROVIDER` for viffd and `viff-runner`: `anthropic`, `openai` or `bedrock`; `""` is the one provider `viff-llm` holds a key for |
 | `llmModel` | `""` | `VIFF_LLM_MODEL` for viffd and `viff-runner`; `""` leaves the provider's default |
 | `systemCharter` | `""` | a charter, by path (relative to `deploy/`, or absolute), mounted into viffd and installed at start as the system (`VIFF_SYSTEM_CHARTER`); read at start, so a change takes a restart. The example a deployment copies under `deploy/` is [gate-ask](../docs/reference/examples/gate-ask/gate-ask.tony), with its Slack place filled in |
@@ -354,7 +354,7 @@ should be passed the Service name directly rather than discovering it.
 ## Iods (optional)
 
 The seam to an external system — reflecting it in, and acting out
-([docs/io.md](../docs/io.md)). Five are shipped, each its own Deployment + Service, each **off
+([docs/io.md](../docs/io.md)). Six are shipped, each its own Deployment + Service, each **off
 by default** and turned on independently — the git ones cost a clone, the SaaS ones cost a
 credential in the cluster.
 
@@ -407,10 +407,10 @@ iod you are only widening.
 
 ### Credentials
 
-The three that need one (Slack, Linear, GitHub) take it from a Secret, and `optional` is **false** on purpose: a Slack
+Those that need one (all but the git two) take it from a Secret, and `optional` is **false** on purpose: a Slack
 iod with no token has nothing to reflect, so it fails to start rather than installing clean
 and failing every pass. Either name a store entry — `slackSecretKey`, `linearSecretKey`,
-`githubSecretKey`, see [Credentials](#credentials) — or create the Secret yourself:
+`githubSecretKey`, `argocdSecretKey`, see [Credentials](#credentials) — or create the Secret yourself:
 
 ```sh
 kubectl -n viff create secret generic viff-slack \
@@ -425,8 +425,8 @@ kubectl -n viff create secret generic viff-linear \
 ### Webhooks
 
 viff dials an iod, and the iod dials viff — only the *delivery* leg comes from the
-internet, and only the three SaaS iods have one (`slackWebhookHost`, `linearWebhookHost`,
-`githubWebhookHost`). Set a host and an Ingress is emitted for it;
+internet, and only the SaaS iods have one (`slackWebhookHost`, `linearWebhookHost`,
+`githubWebhookHost`); Argo CD posts to its iod inside the cluster. Set a host and an Ingress is emitted for it;
 leave it empty and there is none, and the iod converges on the periodic resync (one minute)
 instead of on delivery.
 
@@ -578,7 +578,12 @@ cloning one it can reflect nothing from.
 | `linearIodName` | `linear` | the registration name |
 | `linearTeams` | `""` | comma-separated team keys; `""` is every team the credential sees. Quote it: `-e 'linearTeams="ENG,OPS"'` |
 | `linearWebhookHost` | `""` | Ingress host for `/linear/webhook` |
-| `ingressClassName` | `""` | class for both Ingresses; `""` leaves the cluster default |
+| `argocdIod` | `false` | deploy the Argo CD connector (needs the `viff-argocd` Secret) |
+| `argocdIodName` | `argocd` | the registration name |
+| `argocdUrl` | `""` | the Argo CD server; required |
+| `argocdProjects` | `""` | comma-separated AppProjects; at least one |
+| `argocdCaSecret` | `""` | a Secret whose `tls.crt` signed the server's certificate. An Argo CD that made its own certificate needs it: copy `tls.crt` of its `argocd-secret` into a Secret here |
+| `ingressClassName` | `""` | class for every webhook Ingress; `""` leaves the cluster default |
 
 ## Who a request is from (`authConfig`, `iodTokens`, `runnerTokens`)
 
@@ -658,6 +663,7 @@ are the names each consumer reads:
 | `slackSecretKey` | `viff-slack` | `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` | env; **not** optional — no token, no start. `SLACK_BOT_TOKEN` also in the runners, `optional: true` in the pod spec, and as the **file** `slack-bot` in [their secret store](#the-runners-secret-store): a runner without it starts with `slack` closed, and says so |
 | `linearSecretKey` | `viff-linear` | `LINEAR_API_KEY` (the `Authorization` header verbatim), `LINEAR_WEBHOOK_SECRET` | env; `LINEAR_API_KEY` also in the runners, `optional: true` in the pod spec, and as the **file** `linear` in their secret store: a runner without it starts with `linear-issue` closed, and says so |
 | `githubSecretKey` | `viff-github` | `GITHUB_TOKEN`, or `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY` ([The GitHub App](#the-github-app)); and `GITHUB_WEBHOOK_SECRET` | env; **not** optional — no Secret, no start |
+| `argocdSecretKey` | `viff-argocd` | `ARGOCD_TOKEN`, `ARGOCD_WEBHOOK_SECRET` | env; **not** optional — no Secret, no start |
 | `runnerSecretKey` | `viff-runner` | `gitToken` | env (`GITHUB_TOKEN`), in the runners and never in the sandbox |
 | `runnerReviewSecretKey` | `viff-github-review` | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, of the App the runners review as ([the runners as Apps](#the-runners-as-apps)) | env (`GITHUB_REVIEW_APP_*`), in the runners and never in the sandbox; **not** optional — set the knob and a runner waits for the Secret rather than starting with no reviewer |
 | `codexSecretKey` | `viff-codex` | `OPENAI_API_KEY` | env, in the codex runner, `optional: true` — a runner without it starts, and its first codex spawn fails; written as each task's Codex login |

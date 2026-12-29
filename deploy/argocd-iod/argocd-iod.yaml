@@ -1,0 +1,104 @@
+# The Argo CD Source: `iod argocd`, holding an API token.
+#
+# The credential first:
+#
+#   kubectl -n viff create secret generic viff-argocd \
+#     --from-literal=ARGOCD_TOKEN=… \
+#     --from-literal=ARGOCD_WEBHOOK_SECRET=…
+#
+# The token's account needs `applications, get, <project>/*, allow` for every project named, and
+# nothing more. ARGOCD_WEBHOOK_SECRET is any long random string: Argo CD's notifications send it
+# back as a bearer (docs/reference/iod.md, argocd).
+#
+# An Argo CD that made its own certificate, as it does unless it is given one, is not trusted until
+# that is here too, and `argocdCaSecret` names it:
+#
+#   kubectl -n argocd get secret argocd-secret -o jsonpath='{.data.tls\.crt}' | base64 -d > tls.crt
+#   kubectl -n viff create secret generic viff-argocd-ca --from-file=tls.crt
+#
+# No Ingress: an Argo CD in the same cluster posts to http://argocd-iod.viff:9801/argocd/webhook.
+#
+# Install it once the pod is up (the name must match `argocdIodName`):
+#   viff iod add argocd http://argocd-iod:9801 -root argocd
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-iod
+  labels:
+    app: viff
+    tier: iods
+    io: argocd
+spec:
+  replicas: 1
+  # Recreate: one writer of argocd:*, for the reason the git source is one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: viff
+      tier: iods
+      io: argocd
+  template:
+    metadata:
+      labels:
+        app: viff
+        tier: iods
+        io: argocd
+    spec:
+      containers:
+      - name: argocd-iod
+        image: signadot/viff:latest
+        command:
+        - iod
+        - argocd
+        - -addr
+        - :9801
+        # Folds a burst of deliveries into one read. A change just after one waits for the resync.
+        - -min-interval
+        - "10s"
+        # Placeholders: deploy/build.tony restates the command with the deployment's own.
+        - -url
+        - https://argocd.example.com
+        - -project
+        - default
+        ports:
+        - name: source
+          containerPort: 9801
+        # pprof and goroutine stacks, one port up from -addr (adminface). A source that has
+        # stopped answering logs nothing, and this is what says where it is blocked.
+        - name: admin
+          containerPort: 9802
+        env:
+        - name: VIFF_HINT_URL
+          value: http://viff:9797/iods/argocd/hint
+        envFrom:
+        - secretRef:
+            name: viff-argocd
+        readinessProbe:
+          httpGet:
+            path: /io
+            port: source
+          initialDelaySeconds: 3
+          periodSeconds: 10
+          # Explicit, for the reason viffd's are (see deploy/source/viffd-deployment.yaml):
+          # the default is one second, and /source is answered by a program that may be busy
+          # talking to somebody else's API.
+          timeoutSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: argocd-iod
+  labels:
+    app: viff
+    tier: iods
+    io: argocd
+spec:
+  selector:
+    app: viff
+    tier: iods
+    io: argocd
+  ports:
+  - name: source
+    port: 9801
+    targetPort: source
