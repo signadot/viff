@@ -57,6 +57,10 @@ endef
 bin: ## build viff + o + iod + runnerd + viff-call-tool + viff-secret-exec for the host → dist/$(GOOS)/$(GOARCH)/ (dev use)
 	$(call go_build,$(GOOS),$(GOARCH))
 
+.PHONY: cards
+cards: ## install and test the card service (web/cards), which draws json-render cards for iods
+	cd web/cards && npm ci --ignore-scripts --no-audit --no-fund && npm test
+
 .PHONY: iod
 iod: ## build just the source connectors (git, slack, linear) for the host
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -o $(DIST)/$(GOOS)/$(GOARCH)/iod ./cmd/iod
@@ -313,8 +317,18 @@ check-layers: ## fail if a package under pkg/, or one of its tests, depends on o
 	  [ -z "$$bad" ] || { echo "pkg/ imports internal/:"; echo "$$bad" | sed 's/^/  /'; exit 1; }
 	@echo "pkg/ imports nothing from internal/"
 
+# The card service is Node, which this repo does not need, so its tests run here only where `make
+# cards` has installed it, and say so where it has not.
+.PHONY: check-cards
+check-cards: ## test the card service (skips if it is not installed)
+	@if [ -d web/cards/node_modules ] && command -v node >/dev/null 2>&1; then \
+		cd web/cards && node --test --test-reporter=dot; \
+	else \
+		echo "cards: SKIPPED — web/cards is not installed (make cards)"; \
+	fi
+
 .PHONY: check
-check: check-generate check-json check-layers check-mermaid check-docs ## every static check (what CI should run before the tests)
+check: check-generate check-json check-layers check-mermaid check-docs check-cards ## every static check (what CI should run before the tests)
 
 .PHONY: smoke
 smoke: ## end-to-end smoke of the core surfaces (isolated in-memory server on an ephemeral port)

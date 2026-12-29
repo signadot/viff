@@ -1,0 +1,17 @@
+{
+  "name": "viff-cards",
+  "type": "module",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@chat-adapter/slack": "4.49.0",
+    "@json-render/chat": "0.24.0",
+    "@json-render/core": "0.24.0",
+    "chat": "4.49.0",
+    "zod": "^4.0.0"
+  }
+}

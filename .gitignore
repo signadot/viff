@@ -30,3 +30,6 @@ pitchfork.local.toml
 web/node_modules/
 web/dist/
 web/.astro/
+
+# the card service (web/cards)
+web/cards/node_modules/
