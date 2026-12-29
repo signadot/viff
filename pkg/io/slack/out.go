@@ -29,6 +29,7 @@ import (
 //
 //	text: "the review of demo.pr.1 is waiting on you"
 //	asks: "review@demo.pr.1~d3"   # optional: the question(s) this message is about
+//	ui: {root: …, elements: …}    # optional: a json-render card, shown in place of the text (cards.go)
 //
 // and this answers with its STATUS at the sibling `slack.<ws>.out.<target>.<name>~status`:
 //
@@ -38,6 +39,9 @@ import (
 //	postedAt / updatedAt
 //	posted: 3f2a…             # the fingerprint of the message as it now shows
 //	settled: [review@demo.pr.1~d3]   # the questions the message has shown settled (Deliver)
+//	postedBare: 77b0…         # that of the message without its card, where it has one
+//	postedCard: 0c4e…         # the digest of the ui that the card shown was drawn of
+//	cardError: …            # why the card is not shown as drawn, where it is not
 //	error: …                # the last failure, retried on the next pass; absent once it works
 //
 // `<target>` is a Slack id: `U…` is a person, whose DM is opened; `C…`, `G…` and `D…` are said in
@@ -90,6 +94,9 @@ type Sink struct {
 	// before there were buttons, rather than buttons nothing answers. Interactivity is the
 	// app's setting, which this program cannot read; whoever sets Clicks vouches for it.
 	Clicks bool
+
+	// Cards draws an input's `ui` (cards.go). Nil draws none, and the input is said as its text.
+	Cards *Cards
 }
 
 // Sink is this workspace's out half: what it says in Slack, and what it remembers of its own
@@ -121,6 +128,20 @@ func (k *Sink) Deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 		return nil, err
 	}
 	fp := fingerprint(body)
+	bare := ""
+	if body.without != nil {
+		bare = fingerprint(body.bare())
+	}
+	// put sets a field of the status where it changes, and takes it off where there is nothing to say.
+	put := func(st entity.Obj, field, v string) {
+		switch was := entity.Str(in.Status, field); {
+		case v == was:
+		case v == "":
+			st[field] = entity.Removed()
+		default:
+			st[field] = v
+		}
+	}
 	channel, ts := entity.Str(in.Status, "channel"), entity.Str(in.Status, "ts")
 	// A THREAD, when the input names one: the message is a reply there, and a reply to it lands in
 	// that thread rather than under the message itself.
@@ -167,23 +188,65 @@ func (k *Sink) Deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 		k.remember(channel, replies(ts), in.At.String(), asked)
 		return nil, nil
 	}
+	// A CARD SERVICE THAT IS DOWN UNDRAWS NOTHING. What it drew is kept while this program runs, and
+	// not over a restart, so a message that says the same but for its card is left as it stands. One
+	// that does not is drawn without its card: what became of a question is not to wait.
+	posted, down := entity.Str(in.Status, "posted"), body.cardErr != nil && body.cardErr.down
+	stands := down && entity.Str(in.Status, bareField) == fp
+	// NOBODY DECIDES BY AN EARLIER CARD. Where the `ui` has changed since, what stands is not what the
+	// input shows: the status says so, and a message that asks is drawn without it.
+	digest, was := "", entity.Str(in.Status, cardField)
+	if body.without != nil || was != "" {
+		digest = digestOf(in.Value)
+	}
+	old := stands && was != "" && was != digest
+	if old && len(asked) > 0 {
+		stands = false
+	}
+	// card is what the status says of the card that a message now shows.
+	card := func(d drawn) string {
+		if d.without == nil {
+			return ""
+		}
+		return digest
+	}
 	// REMEMBERED ONCE SLACK SHOWS IT, and not before: what is remembered includes the edit each ask
 	// stands at, which is what a reply here is taken to answer, so remembering a rewording the
 	// message does not show yet would count a reply to the old words against the new ones.
-	if ts != "" && entity.Str(in.Status, "posted") == fp {
+	if ts != "" && (posted == fp || stands) {
 		k.remember(channel, replies(ts), in.At.String(), asked)
-		if slices.Equal(shown, settled) {
+		st := entity.Obj{}
+		maps.Copy(st, settledFields(shown, settled))
+		switch {
+		case old:
+			put(st, cardErrorField, earlier+body.cardErr.why)
+		case stands: // the card is there
+			if strings.HasPrefix(entity.Str(in.Status, cardErrorField), earlier) {
+				put(st, cardErrorField, "")
+			}
+		case body.cardErr != nil:
+			put(st, cardErrorField, body.cardErr.why)
+		case entity.Str(in.Status, cardErrorField) != refusedOne.why: // which is of this very drawing
+			put(st, cardErrorField, "")
+		}
+		if !down && was != "" { // another ui, and the same card
+			put(st, cardField, card(body))
+		}
+		if len(st) == 0 {
 			return nil, nil // in step: the message shows this input
 		}
-		return settledFields(shown, settled), nil
+		return st, nil
 	}
 	now := k.now().UTC().Format(time.RFC3339)
 
 	if ts != "" {
-		err := k.s.api.updateMessage(ctx, channel, ts, body.text, body.blocks)
+		body, err = body.send(k.s.log, func(d drawn) error { return k.s.api.updateMessage(ctx, channel, ts, d.text, d.blocks) })
 		if err == nil {
 			k.remember(channel, replies(ts), in.At.String(), asked)
 			st := entity.Obj{"updatedAt": now, "posted": fp}
+			put(st, bareField, bare)
+			put(st, cardErrorField, body.cardErr.String())
+			put(st, cardField, card(body))
 			maps.Copy(st, settledFields(shown, settled))
 			return st, nil
 		}
@@ -203,11 +266,18 @@ func (k *Sink) Deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 			return nil, err
 		}
 	}
-	landed, ts, err := k.s.api.postMessage(ctx, channel, thread, body.text, body.blocks)
+	var landed string
+	body, err = body.send(k.s.log, func(d drawn) (err error) {
+		landed, ts, err = k.s.api.postMessage(ctx, channel, thread, d.text, d.blocks)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	st := entity.Obj{"channel": landed, "ts": ts, "postedAt": now, "updatedAt": now, "posted": fp}
+	put(st, bareField, bare)
+	put(st, cardErrorField, body.cardErr.String())
+	put(st, cardField, card(body))
 	maps.Copy(st, settledFields(shown, settled))
 	if thread != "" {
 		st["thread"] = thread
@@ -240,8 +310,9 @@ func (k *Sink) Deliver(ctx context.Context, in viffio.Input) (entity.Obj, error)
 // with text alone would take the sections away with the buttons.
 func (k *Sink) body(ctx context.Context, text string, input *ir.Node, to string, shown []string) (drawn, []Asked, []string, error) {
 	asks := viffio.Strs(entity.Get(input, "asks"))
+	card, problem := k.Cards.draw(ctx, input, k.s.log)
 	if len(asks) == 0 {
-		return drawn{text: text}, nil, nil, nil
+		return card.over(drawn{text: text}, problem, func(head []block) drawn { return drawn{text: text, blocks: head} }), nil, nil, nil
 	}
 	var qs []posed
 	var asked []Asked
@@ -267,7 +338,7 @@ func (k *Sink) body(ctx context.Context, text string, input *ir.Node, to string,
 			Standing: q.standing, Kept: kept, Held: q.held && !q.pending(), First: firstLine(q.pose), Outcome: q.told(),
 			Edit: q.edit, Served: q.servedBy})
 	}
-	d := layout(text, qs, k.Clicks)
+	d := layout(text, nil, qs, k.Clicks)
 	if n := len(d.blocks); n > blocksMax {
 		// More than a message holds, which takes a writer's text of a hundred thousand
 		// characters, or seven pending questions (title, id, text, heading, line, buttons and
@@ -285,8 +356,9 @@ func (k *Sink) body(ctx context.Context, text string, input *ir.Node, to string,
 			k.s.log("slack out: a message about %s is %d blocks, more than Slack's %d; drawn as text alone",
 				key, n, blocksMax)
 		}
-		d = layout(text, qs, false)
+		d = layout(text, nil, qs, false)
 	}
+	d = card.over(d, problem, func(head []block) drawn { return layout(text, head, qs, k.Clicks) })
 	return d, asked, settled, nil
 }
 
@@ -338,11 +410,17 @@ func allKept(asked []Asked) bool {
 //
 // A HEADER FIRST says where the message stands (state): Slack draws a bot's messages one under the
 // other, and large bold text is what says where one starts.
-func layout(text string, qs []posed, buttons bool) drawn {
+//
+// UNDER A CARD, which stands in for the writer's text and brings a title of its own, that header is
+// left out: the card says what the message is about, and the answer's heading where it stands. A
+// question that is the only one has no title there either, and its id stands last. A card is drawn
+// without buttons too, where nothing hears a click, and then nothing says how to answer.
+func layout(text string, card []block, qs []posed, buttons bool) drawn {
 	var said []textQ // each question's, as the text says it
 	var options []task.Option
 	ids := make([]string, 0, len(qs))
 	var qblocks []block
+	alone := len(card) > 0 && len(qs) == 1
 	for i, q := range qs {
 		ids = append(ids, q.id)
 		t := textQ{head: q.outcome()}
@@ -376,7 +454,9 @@ func layout(text string, qs []posed, buttons bool) drawn {
 		if len(qs) > 1 {
 			name = fmt.Sprintf("Question %d of %d", i+1, len(qs))
 		}
-		qblocks = append(qblocks, block{Type: "section", Text: mrkdwn("*" + name + "*")}, idLine(q.id))
+		if !alone {
+			qblocks = append(qblocks, block{Type: "section", Text: mrkdwn("*" + name + "*")}, idLine(q.id))
+		}
 		if q.standing {
 			qblocks = append(qblocks, shown(q.asks())...)
 		}
@@ -398,7 +478,7 @@ func layout(text string, qs []posed, buttons bool) drawn {
 				options = append(options, opt)
 			}
 		}
-		if len(row) > 0 {
+		if len(row) > 0 && buttons {
 			qblocks = append(qblocks, block{Type: "actions", Elements: row})
 		}
 	}
@@ -413,16 +493,23 @@ func layout(text string, qs []posed, buttons bool) drawn {
 			"Or reply in this thread with an option's word alone: " + choices(options)
 	}
 	d := drawn{text: fitText(text, said, ids, answer, answerIDs)}
-	if !buttons {
+	switch {
+	case len(card) > 0:
+		d.blocks = append(slices.Clone(card), block{Type: "divider"})
+	case !buttons:
 		return d
-	}
-	d.blocks = append(d.blocks, header(state(qs)))
-	for _, s := range sections(text) {
-		d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
+	default:
+		d.blocks = append(d.blocks, header(state(qs)))
+		for _, s := range sections(text) {
+			d.blocks = append(d.blocks, block{Type: "section", Text: mrkdwn(s)})
+		}
 	}
 	d.blocks = append(d.blocks, qblocks...)
-	if howto != "" {
+	if howto != "" && buttons {
 		d.blocks = append(d.blocks, small(howto))
+	}
+	if alone {
+		d.blocks = append(d.blocks, idLine(qs[0].id))
 	}
 	// A DIVIDER ENDS IT: the next message from this bot is drawn right under it.
 	d.blocks = append(d.blocks, block{Type: "divider"})

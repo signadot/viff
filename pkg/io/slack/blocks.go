@@ -72,6 +72,16 @@ type block struct {
 	Element  *element `json:"element,omitempty"`
 	// A section's: shown whole, with no "See more" (a question, words).
 	Expand bool `json:"expand,omitempty"`
+	// ready is the whole block, where a card brought it (cards.go): sent as it is, and the rest unset.
+	ready json.RawMessage
+}
+
+func (b block) MarshalJSON() ([]byte, error) {
+	if b.ready != nil {
+		return b.ready, nil
+	}
+	type plain block
+	return marshal(plain(b))
 }
 
 type textObj struct {
@@ -97,6 +107,10 @@ func plainText(s string) *textObj { return &textObj{Type: "plain_text", Text: s}
 type drawn struct {
 	text   string
 	blocks []block
+	// without is the same with less of its card, for where Slack refuses these blocks, and cardErr why
+	// the card is not shown as its writer drew it (cards.go).
+	without *drawn
+	cardErr *cardProblem
 }
 
 // fingerprint is a short, stable digest of a message, so a message that would show differently is

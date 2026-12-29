@@ -1,0 +1,377 @@
+package slack
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/pkg/entity"
+)
+
+// A card: an input's `ui`, a json-render spec, drawn by the card service (web/cards) and shown in
+// place of the writer's text.
+//
+// THE CARD IS THE WRITER'S, AND THE BUTTONS THAT ANSWER ARE NOT. The writer is often a model. What
+// answers a question is laid from the options on its record (layout), under the card, and a card
+// that holds a button of its own that carries something is refused (presses): a click is known by
+// what its button carries (click.go), so such a card could write "Hold" on `proceed`.
+//
+// A CARD ONLY EVER ADDS. The text is sent beside it, and stands in its place where it cannot be
+// drawn, where Slack refuses it, and where the message has no room for it. The status then says why
+// (cardErrorField), which is for its writer.
+
+// The status's fields about a card: why it is not shown, or not as drawn; the fingerprint of the
+// message without it, which says whether a message needs redrawing while the service is down; and the
+// digest of the `ui` that the card shown was drawn of, which says whether that is still the card.
+const cardErrorField, bareField, cardField = "cardError", "postedBare", "postedCard"
+
+// earlier leads a cardError about a card that stands and is not of the input's `ui` as it now is.
+const earlier = "the card shown is of an earlier ui: "
+
+// cardProblem is why a card is not shown. EVERYONE MAY READ A STATUS, and a card may say what they may
+// not read, so why is this program's own words, and what the service or Slack said goes to the log.
+type cardProblem struct {
+	why  string
+	down bool // it may pass, so the card is asked for again, and what a message shows is left
+}
+
+// String is why, and "" for a card that is shown.
+func (p *cardProblem) String() string {
+	if p == nil {
+		return ""
+	}
+	return p.why
+}
+
+var (
+	noCards    = &cardProblem{why: "this iod draws no cards (-cards)"}
+	cardsDown  = &cardProblem{why: "the card service does not answer", down: true}
+	failedOn   = &cardProblem{why: "the card service failed on the card"}
+	refusedOne = &cardProblem{why: "Slack refused the card as it was drawn"}
+)
+
+// Cards is the card service.
+type Cards struct {
+	url string
+	cl  *http.Client
+	now func() time.Time
+
+	mu sync.Mutex
+	// drawn is what each spec came to, by digest: a pass runs every few seconds over inputs that
+	// seldom change.
+	drawn map[[sha256.Size]byte]*drawnCard
+	swept time.Time
+	// A SERVICE THAT DOES NOT ANSWER IS LEFT ALONE UNTIL retry, and for longer each time: a pass says
+	// one message after another, and one that waited for every card would keep the answer to an
+	// unrelated question waiting with it.
+	retry time.Time
+	pause time.Duration
+}
+
+// drawnCard is what one spec came to, or what is known of it so far.
+type drawnCard struct {
+	card
+	problem *cardProblem
+	used    time.Time
+	settled bool // it is not asked for again
+	// A CARD THE SERVICE CANNOT LIVE THROUGH IS LEFT ALONE FOR LONGER THAN THE SERVICE IS: fails
+	// counts the times it was asked about this one and did not answer, and retry is when to ask
+	// again. While the service is left alone one card at a time is asked for, and those that have
+	// never failed come first (first), so that however many it dies of, a new one is drawn.
+	fails int
+	retry time.Time
+}
+
+// card is a drawn card: in Slack's newer blocks, and in those Slack has always had, for where it
+// refuses the newer ones.
+type card struct{ blocks, plain []block }
+
+const (
+	firstPause, longestPause = 10 * time.Second, time.Minute
+	firstWait, longestWait   = time.Minute, 30 * time.Minute
+	// failsOf is how many times a card that the service answers it failed on is asked for.
+	failsOf = 3
+	// keepDrawn is how long a card no pass asks for is kept.
+	keepDrawn = 10 * time.Minute
+	// answerMax is the most the service answers, in bytes (web/cards/server.mjs).
+	answerMax = 1 << 20
+)
+
+// NewCards is the card service at url.
+func NewCards(url string) *Cards {
+	return &Cards{url: strings.TrimSuffix(url, "/"), cl: &http.Client{Timeout: 5 * time.Second}, now: time.Now,
+		drawn: map[[sha256.Size]byte]*drawnCard{}}
+}
+
+// specOf is the card an input asks for, as the service takes it; nil where it asks for none.
+func specOf(input *ir.Node) ([]byte, error) {
+	ui := ir.Uncomment(entity.Get(input, "ui"))
+	if ui == nil || ui.Type == ir.NullType {
+		return nil, nil
+	}
+	return json.Marshal(map[string]any{"spec": entity.ToObj(ui)})
+}
+
+// digestOf is a short digest of the card an input asks for, for its status. It is of the spec and not
+// of the drawing, so that it is known while nothing draws.
+func digestOf(input *ir.Node) string {
+	spec, err := specOf(input)
+	if err != nil || spec == nil {
+		return ""
+	}
+	sum := sha256.Sum256(spec)
+	return hex.EncodeToString(sum[:8])
+}
+
+// draw is the card of an input, none where it asks for none. What is wrong with one is logged where the
+// service is asked, and so not on every pass.
+func (c *Cards) draw(ctx context.Context, input *ir.Node, log func(string, ...any)) (card, *cardProblem) {
+	spec, err := specOf(input)
+	switch {
+	case err == nil && spec == nil:
+		return card{}, nil
+	case c == nil:
+		return card{}, noCards
+	case err != nil:
+		return card{}, &cardProblem{why: "the card is not JSON"}
+	}
+	key := sha256.Sum256(spec)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	d := c.drawn[key]
+	if d == nil {
+		d = &drawnCard{problem: cardsDown}
+		c.drawn[key] = d
+	}
+	d.used = now
+	if d.settled || now.Before(d.retry) || now.Before(c.retry) || d.fails > 0 && c.first(now) {
+		return d.card, d.problem
+	}
+	c.mu.Unlock()
+	got, problem, detail := c.ask(ctx, spec)
+	if problem != nil {
+		log("slack out: a card is said as its text: %s: %v", problem.why, detail)
+	}
+	c.mu.Lock()
+	now = c.now()
+	d.card, d.problem, d.settled = got, problem, true
+	if problem == cardsDown || problem == failedOn {
+		// NOBODY THERE IS NO FAULT OF THE CARD'S, so its own wait is for one that was asked about.
+		if !unreached(detail) {
+			d.fails++
+			d.retry = now.Add(min(firstWait<<min(d.fails-1, 10), longestWait))
+		}
+		if d.settled = problem == failedOn && d.fails >= failsOf; !d.settled {
+			d.problem = &cardProblem{why: problem.why, down: true}
+		}
+	}
+	if problem == cardsDown {
+		c.pause = min(max(2*c.pause, firstPause), longestPause)
+		c.retry = now.Add(c.pause)
+	} else { // it answered
+		c.pause, c.retry = 0, time.Time{}
+	}
+	if now.Sub(c.swept) > keepDrawn {
+		maps.DeleteFunc(c.drawn, func(_ [sha256.Size]byte, d *drawnCard) bool { return now.Sub(d.used) > keepDrawn })
+		c.swept = now
+	}
+	return d.card, d.problem
+}
+
+// first is whether a card that has never failed waits to be asked for. One that no pass has wanted for
+// a while does not count: its input may be gone.
+func (c *Cards) first(now time.Time) bool {
+	for _, d := range c.drawn {
+		if !d.settled && d.fails == 0 && now.Sub(d.used) <= longestPause {
+			return true
+		}
+	}
+	return false
+}
+
+// unreached is whether err is of finding nobody to ask.
+func unreached(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// ask has the service draw spec. detail is for the log alone.
+func (c *Cards) ask(ctx context.Context, spec []byte) (_ card, _ *cardProblem, detail error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/slack", bytes.NewReader(spec))
+	if err != nil {
+		return card{}, cardsDown, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.cl.Do(req)
+	if err != nil {
+		return card{}, cardsDown, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, answerMax+1))
+	if err != nil {
+		return card{}, cardsDown, err
+	}
+	var out struct {
+		Blocks []json.RawMessage `json:"blocks"`
+		Plain  []json.RawMessage `json:"plain"`
+		Error  string            `json:"error"`
+		At     string            `json:"at"`
+	}
+	refused := func(why string) (card, *cardProblem, error) {
+		return card{}, &cardProblem{why: why}, errors.New(cutRunes(out.Error, 1000))
+	}
+	if len(body) > answerMax {
+		return refused("the card is too large")
+	}
+	decodes := json.Unmarshal(body, &out)
+	switch {
+	case resp.StatusCode == http.StatusUnprocessableEntity && elementID.MatchString(out.At):
+		return refused("the card service refused the card, at its element " + out.At)
+	case resp.StatusCode == http.StatusUnprocessableEntity:
+		return refused("the card service refused the card")
+	case resp.StatusCode == http.StatusInternalServerError:
+		return card{}, failedOn, errors.New(cutRunes(out.Error, 1000))
+	case resp.StatusCode != http.StatusOK || decodes != nil:
+		return card{}, cardsDown, fmt.Errorf("it answered %s, and no card", resp.Status)
+	case len(out.Blocks) == 0:
+		return refused("the card draws nothing")
+	}
+	for _, b := range slices.Concat(out.Blocks, out.Plain) {
+		var v any
+		if json.Unmarshal(b, &v) != nil || presses(v) {
+			return refused("the card holds a button that is not a link")
+		}
+	}
+	return card{blocks: ready(out.Blocks), plain: ready(out.Plain)}, nil, nil
+}
+
+// elementID is an element's id that is fit to repeat: a name, and not words.
+var elementID = regexp.MustCompile(`^[\w-]{1,40}$`)
+
+// over draws the card above d, as with lays it out, where a message has room for it. THE CARD GIVES WAY
+// TO THE BUTTONS: the questions are what somebody is waiting on.
+func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) drawn {
+	d.cardErr = problem
+	for _, head := range [][]block{c.plain, c.blocks} {
+		if len(head) == 0 {
+			continue
+		}
+		w := with(head)
+		if n := countBlocks(w.blocks); n > blocksMax {
+			d.cardErr = &cardProblem{why: fmt.Sprintf("with the card the message is %d blocks, and Slack takes %d", n, blocksMax)}
+			continue
+		}
+		less := d
+		w.without = &less
+		d = w
+	}
+	return d
+}
+
+// countBlocks counts the blocks of a message, those inside a card's among them. Slack does not say
+// whether its limit is of those too. Counting them is the safe side: a message over it is refused whole.
+func countBlocks(bs []block) int {
+	n := len(bs)
+	for _, b := range bs {
+		var v any
+		if b.ready != nil && json.Unmarshal(b.ready, &v) == nil {
+			n += inside(v)
+		}
+	}
+	return n
+}
+
+// inside counts the blocks a block holds.
+func inside(v any) (n int) {
+	switch v := v.(type) {
+	case []any:
+		for _, x := range v {
+			n += inside(x)
+		}
+	case map[string]any:
+		for k, x := range v {
+			switch held, _ := x.([]any); {
+			case k == "child_blocks":
+				n += len(held)
+			case k == "block":
+				n++
+			case k == "fallback":
+				continue // drawn in place of the block, not beside it
+			}
+			n += inside(x)
+		}
+	}
+	return n
+}
+
+// presses says whether a drawn block holds a button that does more than open a link.
+func presses(v any) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, presses)
+	case map[string]any:
+		if v["type"] == "button" {
+			url, _ := v["url"].(string)
+			_, carries := v["value"]
+			return url == "" || carries
+		}
+		for _, x := range v {
+			if presses(x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ready is blocks somebody else drew, sent as they are.
+func ready(bs []json.RawMessage) []block {
+	out := make([]block, len(bs))
+	for i, b := range bs {
+		out[i] = block{ready: b}
+	}
+	return out
+}
+
+// send says d by say, and answers what of it Slack took: the whole; or where it refuses the blocks
+// of a card, the same with the card in older blocks; or else without the card. A workspace that
+// lacks a newer block costs the card its looks, and nobody the message nor its buttons.
+func (d drawn) send(log func(string, ...any), say func(drawn) error) (drawn, error) {
+	err := say(d)
+	for d.without != nil && blocksRefused(err) {
+		log("slack out: %s: %v", refusedOne.why, err)
+		d = *d.without
+		d.cardErr = refusedOne
+		err = say(d)
+	}
+	return d, err
+}
+
+// bare is d without its card.
+func (d drawn) bare() drawn {
+	for d.without != nil {
+		d = *d.without
+	}
+	return d
+}
+
+// blocksRefused reports whether Slack would not have a message for its blocks.
+func blocksRefused(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "invalid_blocks") || strings.Contains(err.Error(), "msg_blocks_too_long"))
+}

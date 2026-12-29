@@ -441,6 +441,7 @@ A mirror has no hook, because nobody pushes to a mirror.
 | `-threads` | | `true` | The iod also reflects the replies to the threaded messages in the window. |
 | `-users` | | `true` | The iod reflects the people. This needs `users:read`. |
 | `-out` | | `false` | The iod also runs the out half ([the out half](#the-out-half--out)). |
+| `-cards` | `<url>` | `VIFF_CARDS_URL` | the [card](#a-card) service, which draws the `ui` of an input. Without it, the iod posts the text. |
 
 | Environment | What it is |
 |---|---|
@@ -456,6 +457,7 @@ iod slack -workspace <name>    the id prefix (default: the team name the token b
               -users               reflect the people (default true; needs users:read)
               -out                 also say in Slack what is written under slack.<ws>.out, and answer
                                    the questions those messages ask (see below)
+              -cards <url>         the card service that draws an input's ui (VIFF_CARDS_URL)
               -viff-addr <addr>   the viff instance the out half reads and writes (VIFF_ADDR; default: -hint-url's host)
               -as <principal>      who the out half reads and writes as (default agent:slack-iod)
               -out-every <d>       how often the out half reads what is asked (default 5s)
@@ -531,8 +533,8 @@ a **status** beside the input.
 
 | | where | written by | holds |
 |---|---|---|---|
-| input | anywhere under `slack.<ws>.out` | whoever asks | `to`, `text`, `asks` and `thread` |
-| status | the sibling `<name>~status` | the iod alone | `channel, ts, thread, permalink, postedAt, updatedAt, posted`, and `error` while an error stands. `posted` is the fingerprint of the message. |
+| input | anywhere under `slack.<ws>.out` | whoever asks | `to`, `text`, `asks`, `ui` and `thread` |
+| status | the sibling `<name>~status` | the iod alone | `channel, ts, thread, permalink, postedAt, updatedAt, posted`, and `error` while an error stands. `cardError` says why a card is not shown as drawn, in the iod's own words. `posted` is the fingerprint of the message, `postedBare` the fingerprint without its card, and `postedCard` the digest of the `ui` that the card was drawn of. |
 
 ```sh
 viff data slack acme out hello   -put '{to: "user:ana@acme.test", text: "the review is waiting on you"}'
@@ -735,8 +737,8 @@ the header, the writer's text, then each question with its id, its answer, its w
 row of buttons, then how to answer, in small grey text, and a divider. A notification and a client that draws no
 blocks show the text: each question, its line and its words after it, then the ids, then
 `Answer in this thread:` and the options. An input with no
-`asks` gets no blocks. Without
-`SLACK_APP_TOKEN` no message gets blocks: clicks and replies both arrive on the connection that
+`asks` gets no blocks, unless it has a [card](#a-card). Without
+`SLACK_APP_TOKEN` a message that asks gets no blocks but those of its card, and no buttons: clicks and replies both arrive on the connection that
 the token opens, so nothing in Slack can answer. The app's interactivity must be on wherever
 the token is set: the iod cannot read that setting.
 
@@ -762,6 +764,75 @@ character, inside an escape included.
 **Words that somebody typed show as text.** The iod escapes `&`, `<` and `>` in the words of an
 answer and of a ballot, wherever it shows them. So `<!channel>` in somebody's words notifies
 nobody.
+
+#### A card
+
+An input can have a card, in `ui`. A card is a [json-render](https://json-render.dev) spec: a `root`,
+and `elements` by id. A step can answer one, and a rule can put it on the input.
+
+```sh
+viff data slack acme out release -put '{
+  to: C0456,
+  text: "v1.2.0 is ready: 3 changes, low risk",
+  asks: "mirror.trigger.release.ship~efcf56b5",
+  ui: {
+    root: card,
+    elements: {
+      card: {type: Card, props: {title: "Release v1.2.0"}, children: [what, facts]},
+      what: {type: Text, props: {content: "**3 changes** are ready to ship."}, children: []},
+      facts: {type: Fields, props: {}, children: [risk]},
+      risk: {type: Field, props: {label: Risk, value: Low}, children: []}}}}'
+```
+
+The card service draws it. It is a small Node program, `web/cards`. It holds no token and calls
+nobody.
+
+```sh
+make cards                                        # install and test it
+node web/cards/server.mjs                         # listens on CARDS_ADDR, 127.0.0.1:9803
+iod slack -out -cards http://127.0.0.1:9803
+curl http://127.0.0.1:9803/prompt                 # what to tell a model that writes a card
+open http://127.0.0.1:9803                        # sample cards, in Slack's own previewer
+```
+
+A card holds the standard json-render parts, and five more for what Slack can also draw.
+
+| Part | What it shows |
+|---|---|
+| `Text`, `Fields`, `Table`, `Chart`, `Divider`, `LinkButton` | the standard ones. A chart is a bar, line, area or pie. A `LinkButton` stands in `Actions`, and its label says the host that it opens. |
+| `Steps` of `Step` | progress. Each step is `waiting`, `running`, `done` or `failed`, with a `note` and a `url`. |
+| `Stats` of `Stat` | 1 to 6 short facts, side by side, each with a `tone` |
+| `Callout` | the one thing to know first: `good`, `warn`, `bad` or `info` |
+| `Panel` | detail that folds, `collapsed` or not |
+
+**The card stands in place of `text`**, and of the header that says where a message stands. Its
+questions follow, drawn as they are without a card, except that a question that is the only one has
+no title and its id is last. The `text` is what a notification shows, so it must say the same thing.
+An input that changes edits its message, so a rule that derives a card of something that moves makes
+a message that keeps up with it.
+
+**The buttons are not part of the card.** The iod makes them from the options on the record of the
+question. A card with a button that does more than open a link is refused, because its writer is
+often a model, and a model could write "Hold" on `proceed`. A card can have no `Image`, because Slack
+would fetch any address that the model wrote, and it mentions nobody. The `url` of a
+part is `https`, and its host is shown. A link in the words of a card shows its address, which can
+also be `http`.
+
+**A card says its values.** The `state` of json-render, and `visible` and `repeat`, are refused. A card
+draws at most 500 parts and 256 KB of words, counting a part as often as it is listed. A `Text` is at
+most 3000 characters, which is what Slack takes.
+
+A card only ever adds. Where it cannot be shown, `cardError` on the status says why. Everyone may read
+a status, so what the service said about the card is in the log of the iod and not there.
+
+| When | What the iod does |
+|---|---|
+| Slack refuses the card | It posts the card in Slack's older blocks, which the service draws beside the newer ones. When Slack refuses those too, it posts the message without the card. |
+| The service refuses the spec | It posts the message without the card, and does not ask again until the spec changes. |
+| The service fails on the card | It posts the message without the card, and asks two times more, after 1 minute and then 2. |
+| The service does not answer | It posts the message without the card, and asks again after 10 seconds, then less often, to once a minute. A service that was not there gets every card drawn within a minute of its return. A card that was sent and got no answer is asked for again after 1 minute, then 2, then 4, to every 30 minutes, and cards that never failed go first. |
+| A message shows its card, and the service does not answer | It leaves the message as it is, unless what it says beside the card has changed. When the `ui` has changed, `cardError` says that the card shown is of an earlier one. A message that asks a question is then drawn without the card, so that nobody decides by it. |
+| The card and the questions are more than 50 blocks, those inside a panel included | It posts the message without the card. The buttons stay. |
 
 #### Answering: a button
 
