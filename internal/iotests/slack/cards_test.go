@@ -358,6 +358,19 @@ func TestACardTooLongForTheMessageIsCutForTheButtons(t *testing.T) {
 	}
 }
 
+// Slack has other words for a message whose card is too much for it, and the buttons are there all the same.
+func TestACardSlackSaysIsTooLongGivesWay(t *testing.T) {
+	for _, refusal := range []string{"msg_blocks_too_long", "msg_too_long", "msg_too_large"} {
+		status, body := 200, drawn
+		r := newSocketRig(t)
+		r.fake.lacks, r.fake.refusal = "layout", refusal
+		r.sink.Cards, _ = drawnBy(t, &status, &body)
+		if m := r.cardOn(t); buttonValue(t, m, askedQuestion, "proceed") == "" {
+			t.Errorf("%s: no buttons", refusal)
+		}
+	}
+}
+
 // WHERE SLACK REFUSES A BLOCK OF THE CARD, the card is shown in older ones; and where it refuses those
 // too, the message stands without a card. The buttons are there each time, and it is said once.
 func TestACardSlackRefusesIsShownSimply(t *testing.T) {

@@ -1,6 +1,7 @@
 package slack_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -37,9 +38,10 @@ type fakeSlack struct {
 	// app-level token and no other.
 	socketURL string
 
-	fail  map[string]string // method → slack error string
-	lacks string            // a block type this Slack has never heard of
-	calls map[string]int
+	fail    map[string]string // method → slack error string
+	refusal string            // what it says of a block it lacks, for invalid_blocks
+	lacks   string            // a block type this Slack has never heard of
+	calls   map[string]int
 }
 
 // appToken is the fake's app-level token, the one apps.connections.open takes.
@@ -239,6 +241,6 @@ func (f *fakeSlack) refusesBlocks(w http.ResponseWriter, args map[string]any) bo
 	if f.lacks == "" || !strings.Contains(string(b), `"type":"`+f.lacks+`"`) {
 		return false
 	}
-	write(w, map[string]any{"ok": false, "error": "invalid_blocks"})
+	write(w, map[string]any{"ok": false, "error": cmp.Or(f.refusal, "invalid_blocks")})
 	return true
 }

@@ -251,7 +251,8 @@ function worked(v, ctx, spend) {
   if (!isObject(v)) return v;
   if (typeof v.$template === 'string') return template(v.$template, ctx, spend);
   if ('$cond' in v) return worked(holds(v.$cond, ctx, spend) ? v.$then : v.$else, ctx, spend);
-  if (Object.keys(v).some((k) => k.startsWith('$'))) return resolvePropValue(v, ctx);
+  // Only what json-render reads whole: it would read the templates in anything else, and slowly.
+  if (['$state', '$item', '$bindState', '$bindItem'].some((k) => typeof v[k] === 'string') || v.$index === true) return resolvePropValue(v, ctx);
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, worked(x, ctx, spend)]));
 }
 const hasWords = new WeakMap();
@@ -290,6 +291,9 @@ function fit(id, type, given, over) {
   return p.data;
 }
 
+/** What holds others and is nothing without them. */
+const HOLDS = new Set(['Section', 'Steps', 'Stats', 'Panel', 'Fields', 'Actions']);
+
 /** What of a spec is drawn, in the order it is read, with an id for each time: all of it, or as far as a
  * card goes. visible and repeat are followed here, and nothing is left of them, nor of an expression.
  *
@@ -327,32 +331,36 @@ function drawn(spec, over) {
     if (above.has(id)) throw new BadCard('it holds itself', id);
     const e = els[id], a = about[id];
     if (!worth(a.asked) || !a.own.every((c) => holds(c, ctx, quietly)) || !worth(0)) return [];
-    if (full) { stop(); return []; }
-    let props = a.props, short = false;
-    if (a.moves) {
-      if (!worth(a.work)) return [];
-      const spend = (x) => { const n = Math.min(x.length, Math.max(room, 0)); room -= n; short ||= n < x.length; return n; };
-      const was = room, got = worked(e.props, ctx, spend);
-      room = was; // it is counted as it is drawn
-      if (short && !('content' in got || e.type === 'Callout')) { stop(); return []; }
-      props = fit(id, e.type, got, over);
-    } else if (a.cut) over();
-    if (!props) return [];
-    let size = weight(props) + 4 * (JSON.stringify(props).match(/[&<>]/g)?.length ?? 0);
-    if (short || size > room) {
-      over(); full = true;
-      const long = { Text: 'content', Callout: 'text' }[e.type];
-      if (long) props = { ...props, [long]: cut(props[long], Math.max(Math.floor(props[long].length * Math.min(1, room / size) * 0.95), 1)) };
-      else if (e.type === 'Table') props = { ...props, rows: props.rows.slice(0, Math.floor(props.rows.length * Math.max(room, 0) / size)) };
-      else { stop(); return []; }
+    const unseen = full; // there is no room for it: it is looked through for something that would show
+    if (unseen && !HOLDS.has(e.type)) { stop(); return []; }
+    let name;
+    if (!unseen) {
+      let props = a.props, short = false;
+      if (a.moves) {
+        if (!worth(a.work)) return [];
+        const spend = (x) => { const n = Math.min(x.length, Math.max(room, 0)); room -= n; short ||= n < x.length; return n; };
+        const was = room, got = worked(e.props, ctx, spend);
+        room = was; // it is counted as it is drawn
+        if (short && !('content' in got || e.type === 'Callout')) { stop(); return []; }
+        props = fit(id, e.type, got, over);
+      } else if (a.cut) over();
+      if (!props) return [];
+      let size = weight(props) + 4 * (JSON.stringify(props).match(/[&<>]/g)?.length ?? 0);
+      if (short || size > room) {
+        over(); full = true;
+        const long = { Text: 'content', Callout: 'text' }[e.type];
+        if (long) props = { ...props, [long]: cut(props[long], Math.max(Math.floor(props[long].length * Math.min(1, room / size) * 0.95), 1)) };
+        else if (e.type === 'Table') props = { ...props, rows: props.rows.slice(0, Math.floor(props.rows.length * Math.max(room, 0) / size)) };
+        else { stop(); return []; }
+      }
+      room -= size;
+      if (--left <= 0 || room <= 0) full = true;
+      name = `${id}\0${used[id] = (used[id] ?? 0) + 1}`;
+      out[name] = { type: e.type, children: [] };
+      kept[name] = props;
     }
-    room -= size;
-    if (--left <= 0 || room <= 0) full = true;
-    const name = `${id}\0${used[id] = (used[id] ?? 0) + 1}`;
-    out[name] = { type: e.type, children: [] };
-    kept[name] = props;
     above.add(id);
-    const children = (ctx) => { for (const c of e.children ?? []) { if (done) return; out[name].children.push(...visit(c, ctx)); } };
+    const children = (ctx) => { for (const c of e.children ?? []) { if (done) return; const ids = visit(c, ctx); if (name) out[name].children.push(...ids); } };
     if (!e.repeat) children(ctx);
     else {
       const path = resolveRepeatStatePath(e.repeat.statePath, ctx.repeatBasePath);
@@ -365,7 +373,7 @@ function drawn(spec, over) {
       }
     }
     above.delete(id);
-    return [name];
+    return name ? [name] : [];
   };
   const [root] = visit(spec.root, { stateModel: isObject(spec.state) ? spec.state : {} });
   if (!root) throw new BadCard('the card shows nothing: its root is not visible');
@@ -414,13 +422,14 @@ export function slack(spec) {
 
   /** A step's title as a link. One too long to stand in a section is said to be there. */
   const linked = ({ url, title }) => {
-    const { href } = new URL(url);
-    return href.length > 1400 ? `${esc(title)} (${hostOf(url)}: a link too long to show here)` : `<${href.replace(/[|>]/g, encodeURIComponent)}|${esc(title)}> (${hostOf(url)})`;
+    const to = new URL(url).href.replace(/[|>]/g, encodeURIComponent);
+    return to.length > 1400 ? `${esc(title)} (${hostOf(url)}: a link too long to show here)` : `<${to}|${esc(title)}> (${hostOf(url)})`;
   };
 
   let plans = 0, charts = 0, room = MOST_WORDS, cells = 0; // characters, of all the tables
+  let short = false; // whether this drawing alone is cut: the other may be whole
   /** Whether there is room for n more of a table, whose columns and headers cost more than its words. */
-  const spend = (n) => { if ((room -= n) < 0) over(); return room >= 0; };
+  const spend = (n) => { if ((room -= n) < 0) short = true; return room >= 0; };
   /** A table in as many as Slack takes it in, each with the headers, or as text where one row is too much. */
   const table = ({ headers, rows, ...p }, old) => {
     const long = (r) => r.reduce((n, c) => n + c.length, 0), head = long(headers);
@@ -521,13 +530,12 @@ export function slack(spec) {
   const head = title || subtitle ? draw([], { title: title ?? null, subtitle: subtitle ? inside(subtitle, 2900) : null }) : [];
   const ids = kids(root);
   const all = [false, true].map((old) => {
-    room = MOST_WORDS; cells = 0;
+    room = MOST_WORDS; cells = 0; short = false;
     const bs = [...head, ...many(ids, old)];
     let left = MOST_WORDS;
     const n = bs.findIndex((b) => (left -= weight(b)) < 0);
-    if (n >= 0) over();
-    return n < 0 ? bs : bs.slice(0, n);
+    return { bs: n < 0 ? bs : bs.slice(0, n), short: short || n >= 0 };
   });
-  const [blocks, plain] = all.map((bs) => quiet(more && bs.length ? [...bs, rest$] : bs));
+  const [blocks, plain] = all.map(({ bs, short }) => quiet((more || short) && bs.length ? [...bs, rest$] : bs));
   return { blocks, plain };
 }

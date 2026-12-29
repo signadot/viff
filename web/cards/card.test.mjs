@@ -64,8 +64,7 @@ const sent = (spec, what) => {
     }
     assert.ok(bs.filter((b) => b.type === 'plan').length <= 1 && bs.filter((b) => b.type === 'data_visualization').length <= 2, what);
   }
-  assert.equal(isCut(blocks), isCut(plain), what);
-  return isCut(blocks);
+  return isCut(blocks) || isCut(plain);
 };
 
 // A CARD IS NOT REFUSED FOR ITS SIZE: it is drawn as far as Slack takes it, and says so.
@@ -304,6 +303,25 @@ test('what is cut short is said to be', () => {
   assert.ok(drawnAs(made({ x: el('Panel', { title }, ['t']), t: el('Text', { content: 'x' }) })).every((g) => g.includes(title) && !CUT.test(g)));
   // A template that names nothing is words.
   assert.match(drawnAs(made({ x: el('Text', { content: { $template: `a \${} b \${${'c'.repeat(600)}} d \${/v}` } }) }, { v: 'v2' }))[0], /a \$\{\} b \$\{c+\} d v2/);
+});
+
+test('a note is there only where something is missing', () => {
+  const xs = Array(499).fill('x'), x = el('Text', { content: 'x' }); // and the Card
+  const none = { ...el('Steps', { title: 'Failing' }, ['s']), repeat: { statePath: '/none' } }, s = el('Step', { title: 'step.', status: 'failed' });
+  assert.equal(sent(made({ x, e: el('Section', {}, []), none, s }, { none: [] }, [...xs, 'e', 'none']), 'nothing is left'), false);
+  assert.ok(sent(made({ x, none, s }, { none: [1] }, [...xs, 'none']), 'a step is left'));
+  // One drawing may be whole where the other is not.
+  const wide = el('Table', { headers: Array(20).fill('h'), rows: Array(99).fill(Array(20).fill('c')) });
+  const { blocks } = slack(made({ x: wide, y: wide, z: wide }, undefined, ['x', 'y', 'z']));
+  assert.equal(isCut(blocks), false);
+  assert.equal(blocks.filter((b) => b.type === 'data_table').length, 3);
+  const pipes = `https://a.test/?${'|'.repeat(1300)}`;
+  assert.ok(drawnAs(made({ x: el('Steps', { title: 'S' }, ['s']), s: el('Step', { title: 'step.', status: 'done', url: pipes }) }))[1].includes('step.'));
+});
+
+test('a template under a name nobody knows is not slow', () => {
+  const y = { $x: 1, z: { $template: '${'.repeat(100_000) } }, spec = made({ x: { ...el('Section', {}, ['t']), repeat: { statePath: '/l' } }, t: el('Text', { content: 'a', y }) }, { l: Array(200).fill(0) });
+  sent(spec, 'an unknown expression');
 });
 
 // WHAT A READER WOULD TAKE FOR THE OTHER THING is refused, or left out.
