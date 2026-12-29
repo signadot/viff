@@ -30,6 +30,8 @@ spec:
       containers:
       - name: slack-cards
         image: signadot/viff:cards
+        # The tag is one that moves, and a node that has it would keep the one it has.
+        imagePullPolicy: Always
         ports:
         - name: cards
           containerPort: 9803

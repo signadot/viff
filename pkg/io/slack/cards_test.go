@@ -117,6 +117,24 @@ func TestFatalCardsDoNotHoldUpTheRest(t *testing.T) {
 	}
 }
 
+// NOR WHERE THE PASSES ARE FAR APART.
+func TestFatalCardsDoNotHoldUpTheRestOfRarePasses(t *testing.T) {
+	for _, every := range []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute} {
+		r := newCardsRig(t)
+		fine, passes := false, 0
+		for ; passes < 60 && !fine; passes++ {
+			for i := range 3 {
+				r.shows(fmt.Sprint("fatal ", i))
+			}
+			fine = passes >= 20 && r.shows("fine")
+			r.at = r.at.Add(every)
+		}
+		if passes > 23 {
+			t.Errorf("every %v, beside 3 fatal cards, a new one is drawn after %d passes", every, passes-20)
+		}
+	}
+}
+
 // AN OUTAGE COSTS NO CARD ITS TURN: all are drawn within a minute of the service's return, however long
 // it was away, and whether it was not there, answered that it is down, or failed on everything.
 func TestEveryCardComesBackWithTheService(t *testing.T) {

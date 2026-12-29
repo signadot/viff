@@ -76,6 +76,9 @@ type Cards struct {
 	// seldom change.
 	drawn map[[sha256.Size]byte]*drawnCard
 	swept time.Time
+	// apart is how long it last was between two passes that wanted a card, which says how lately one that
+	// is still wanted was asked for (first).
+	apart time.Duration
 	// A SERVICE THAT DOES NOT ANSWER IS LEFT ALONE UNTIL retry, and for longer each time: a pass says
 	// one message after another, and one that waited for every card would keep the answer to an
 	// unrelated question waiting with it.
@@ -162,6 +165,8 @@ func (c *Cards) draw(ctx context.Context, input *ir.Node, log func(string, ...an
 	if d == nil {
 		d = &drawnCard{problem: cardsDown}
 		c.drawn[key] = d
+	} else {
+		c.apart = now.Sub(d.used)
 	}
 	d.used = now
 	if d.settled || now.Before(d.retry) || now.Before(c.retry) || d.fails > 0 && c.first(now) {
@@ -217,10 +222,10 @@ func (c *Cards) askWell(ctx context.Context, spec []byte, doubted bool) (_ card,
 }
 
 // first is whether a card that has never failed waits to be asked for. One that no pass has wanted for
-// a while does not count: its input may be gone.
+// a pass or two does not count: its input may be gone.
 func (c *Cards) first(now time.Time) bool {
 	for _, d := range c.drawn {
-		if !d.settled && d.fails == 0 && now.Sub(d.used) <= longestPause {
+		if !d.settled && d.fails == 0 && now.Sub(d.used) <= max(longestPause, min(2*c.apart, keepDrawn)) {
 			return true
 		}
 	}

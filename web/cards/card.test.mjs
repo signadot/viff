@@ -148,6 +148,11 @@ test('a state cannot make a card larger than a card may be', () => {
     'a long list': each({ content: 'x' }, { list }),
     'a list in a list': { root: 'c', state: { list: Array(100).fill(0) }, elements: { c: { ...el('Card', {}, ['s']), repeat: { statePath: '/list' } }, s: { ...el('Section', {}, ['t']), repeat: { statePath: '/list' } }, t: el('Text', { content: 'x' }) } },
     'long words named often': each({ content: { $template: '${/long}'.repeat(5000) } }, { list: [0], long }),
+    'words that are never closed': each({ content: { $template: '${'.repeat(50_000) }, x: { $template: '${'.repeat(50_000) } }, { list: Array(200).fill(0) }),
+    'a wide list in words': each({ content: { $template: '${/wide}'.repeat(2000) } }, { list: [0], wide: Array(40_000).fill(1) }),
+    'a long path, often': each({ content: { $state: '/' + '~1'.repeat(100_000) } }, { list: Array(400).fill(0) }),
+    'a long path in words, often': each({ content: { $template: `x\${/${'a/'.repeat(100_000)}}` } }, { list: Array(400).fill(0) }),
+    'a very wide state': each({ content: { $state: '/wide' } }, { list: [0], wide: Array(124_000).fill(0) }),
     'long words, in a list': each({ content: { $state: '/long' } }, { list: Array(400).fill(0), long }),
     'a part that holds itself': { root: 'c', state: {}, elements: { c: { ...el('Card', {}, ['c']), visible: true } } },
   })) {
@@ -155,6 +160,34 @@ test('a state cannot make a card larger than a card may be', () => {
     assert.throws(() => slack(spec), BadCard, what);
     assert.ok(performance.now() - start < 1000, what);
   }
+});
+
+// WHAT A READER WOULD TAKE FOR THE OTHER THING is refused, or left out.
+test('a state does not mislead', () => {
+  const state = { failing: ['a', 'b'], none: [], svc: [{ name: 'api', ok: false, tests: [{ name: 'load', ok: true }] }] };
+  const no = (elements, at) => assert.throws(() => slack({ root: 'c', state, elements: { c: el('Card', { title: 'x' }, ['x']), ...elements } }), (e) => e instanceof BadCard && e.at === at, at);
+  no({ x: el('Text', { content: { $template: 'Failing: ${/failing}' } }) }, 'x');
+  no({ x: { ...el('Section', {}, ['y']), repeat: { statePath: '/svc' } }, y: { ...el('Section', {}, ['t']), repeat: { statePath: { $item: 'tests' } }, visible: { $item: 'ok', not: true } }, t: el('Text', { content: { $item: 'name' } }) }, 'y');
+  for (const visible of [{}, null, { eq: 1 }, { $and: 1 }, { $state: '/x', eq: { $template: '${/x}' } }]) no({ x: { ...el('Text', { content: 'x' }), visible } }, 'x');
+  no({ x: el('Text', { content: { $cond: {}, $then: 'a', $else: 'b' } }) }, 'x');
+  const kept = slack({ root: 'c', state, elements: { c: el('Card', { title: 'x' }, ['x', 'y', 'p', 't']), t: el('Text', { content: 'There is more' }),
+    x: { ...el('Steps', { title: 'Failing' }, ['s']), repeat: { statePath: '/none' } }, s: el('Step', { title: { $item: 'name' }, status: 'failed' }),
+    y: { ...el('Stats', {}, ['f']), repeat: { statePath: '/none' } }, f: el('Stat', { label: 'a', value: 'b' }), p: el('Panel', { title: 'Empty' }, ['y']) } }).blocks;
+  assert.deepEqual(kept.map((b) => b.type), ['header', 'section']);
+  assert.deepEqual(slack({ root: 'constructor', elements: { constructor: el('Card', { title: 'x' }, ['toString']), toString: el('Text', { content: 'y' }) } }).blocks.length, 2);
+});
+
+test('a cut leaves marks, addresses and characters whole', () => {
+  const at = (s) => slack(card({ t: el('Text', { content: s, style: 'bold' }) })).blocks.slice(1).map((b) => b.text.text);
+  for (let n = 2975; n < 2995; n++) {
+    for (const [what, s] of Object.entries({ fence: `${'x'.repeat(n)}\`\`\`code\`\`\` after`, address: `${'x'.repeat(n)}https://good.test/a/b?c after`, pair: `${'x'.repeat(n)}🚀🚀🚀`, amp: `${'x'.repeat(n)}&&&&` })) {
+      const got = at(s);
+      assert.ok(got.every((t) => t.length <= 3000 && t.isWellFormed() && !/&(?!amp;)/.test(t)), `${what} ${n}`);
+      if (what === 'address') assert.ok(got.some((t) => t.includes('https://good.test/a/b?c')), `${what} ${n}`);
+      if (what === 'fence') assert.ok(got.every((t) => t.split('```').length % 2 === 1), `${what} ${n}: ${got.map((t) => t.slice(-30))}`);
+    }
+  }
+  assert.ok(at(`see https://good.test/${'a'.repeat(4000)} here`).every((t) => !t.includes('http')));
 });
 
 test('a refusal names the element', () => {

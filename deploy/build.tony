@@ -1842,6 +1842,18 @@ build:
             containers: !key(name)
             - name: slack-cards
               image: $[slackCardsImage]
+  - if: '.[ slackIod && slackCards && imagePullPolicy != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: slack-cards
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: slack-cards
+              imagePullPolicy: $[imagePullPolicy]
 
   # Where the Slack connector finds it. The env rather than -cards, since the command is restated
   # whole by the patch below.

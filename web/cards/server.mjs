@@ -57,6 +57,7 @@ export const server = () => createServer(async (req, res) => {
     return say(200, slack(asked?.spec));
   } catch (err) {
     if (err instanceof BadCard) return say(422, { error: err.message, at: err.at });
+    if (err instanceof RangeError) return say(422, { error: 'the card is too deep, or too large' });
     console.error(err);
     if (res.headersSent) return res.destroy();
     return say(500, { error: 'the card could not be drawn' });

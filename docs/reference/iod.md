@@ -823,7 +823,9 @@ also be `http`.
 **A card may have a `state`**, as json-render has it. A prop can then be an expression, such as
 `{$state: "/tests/passed"}` or `{$template: "${/n} changes"}`, an element can be `visible` when
 something holds, and it can `repeat` its children for each of a list. They are worked out when the card
-is drawn. What needs a page that stays open, such as an input bound to the state, is refused. A card
+is drawn. A part that was to hold others and holds none, such as `Steps` over an empty list, is left out.
+What needs a page that stays open, such as an input bound to the state, is refused. So is what would
+mislead: a list in a `$template`, and a `repeat` in a `repeat` that is `visible` by `$item`. A card
 draws at most 500 parts and 256 KB of words, counting a part as often as it is drawn. A `Text` can be of
 any length within that: a long one is sent as several sections.
 

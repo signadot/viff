@@ -4,7 +4,7 @@
 // viff's, for Slack blocks that the standard set does not reach: steps, facts in a row, a panel.
 import { cardToBlockKit } from '@chat-adapter/slack/blocks';
 import { standardComponentDefinitions, toCard } from '@json-render/chat';
-import { evaluateStaticSpec } from '@json-render/core';
+import { evaluateStaticSpec, getByPath } from '@json-render/core';
 import { z } from 'zod';
 
 /** What is wrong with a card, and at which of its elements. */
@@ -91,7 +91,7 @@ ${Object.entries(known).map(([name, d]) => `- ${name}: ${d.description ?? ''} ${
   them, "visible": {"$state": "/a", "eq": "x"} on an element for when it is shown, and
   "repeat": {"statePath": "/list"} on an element for its children once for each of a list, where
   {"$item": "name"} is a member of the one at hand. A value must be what the prop takes: $template makes
-  words of a number.
+  words of a number, and takes no list.
 - Never write a button that answers or decides something: viff adds those itself.
 - Steps, Stats, Panel and Callout are children of the Card, and Stats and Callout may be in a Panel. A Chart is a child of the Card only.
 - Lead with what matters. Prefer Stats, Steps and a Chart to paragraphs, and fold detail into a collapsed Panel.
@@ -160,25 +160,32 @@ const quiet = (v) => {
 };
 
 const SECTION = 3000; // the characters Slack takes in one section
-/** s in parts that Slack takes, cut at a line's end where there is one, or else at a space. Code goes on
- * as code in the next part. */
-export const parts = (s, most = SECTION - 8) => {
+const PART = SECTION - 12; // and those of a part, with room for the marks that bold and code add
+/** s in parts that Slack takes, cut at a line's end where there is one, or else at a space, and never in a
+ * mark, an escaped character or an address: half an address is another one. Code goes on as code in the
+ * next part. */
+export const parts = (s) => {
+  // An address that is most of a section has no place to cut near it.
+  s = s.replace(/https?:\/\/([^\s`]{1500,})/g, (_, a) => `${a.slice(0, a.lastIndexOf('&', 100) > 94 ? 94 : 100)}… (an address too long to show)`);
   const out = [];
   for (let at = 0, open = false; at < s.length;) {
-    let end = Math.min(at + most, s.length);
+    let end = Math.min(at + PART, s.length);
     if (end < s.length) {
-      const piece = s.slice(at, end);
-      const line = piece.lastIndexOf('\n'), space = piece.lastIndexOf(' ');
-      if (line > most / 2) end = at + line + 1;
-      else if (space > most / 2) end = at + space + 1;
+      const piece = s.slice(at, end), line = piece.lastIndexOf('\n'), space = piece.lastIndexOf(' ');
+      if (line > PART / 2) end = at + line + 1;
+      else if (Math.max(line, space) > 0) end = at + Math.max(line, space) + 1;
       else {
-        const amp = piece.lastIndexOf('&'); // not inside an escaped character, nor a pair
-        if (amp > piece.length - 5 && !piece.slice(amp).includes(';')) end = at + amp;
-        else if (/[\uD800-\uDBFF]$/.test(piece)) end--;
+        const back = (from) => { if (from > 0) end = Math.min(end, at + from); };
+        const address = s.lastIndexOf('http', end - 1) - at; // the last that begins before the cut
+        if (address > piece.length - 1600) back(address);
+        if (s[end] === '`') back(piece.length - /`*$/.exec(piece)[0].length);
+        const amp = piece.lastIndexOf('&');
+        if (amp > piece.length - 5 && !piece.slice(amp).includes(';')) back(amp);
+        if (/[\uD800-\uDBFF]$/.test(s.slice(end - 1, end))) end--;
       }
     }
     const piece = s.slice(at, end), was = open;
-    if ((piece.match(/```/g) ?? []).length % 2) open = !open;
+    if (piece.split('```').length % 2 === 0) open = !open;
     const text = `${was ? '```\n' : ''}${piece.replace(/\n$/, '')}${open ? '\n```' : ''}`;
     if (text.trim()) out.push(text);
     at = end;
@@ -186,30 +193,84 @@ export const parts = (s, most = SECTION - 8) => {
   return out;
 };
 
-const dollar = (v) => v !== null && typeof v === 'object' && (Array.isArray(v) ? v.some(dollar) : Object.entries(v).some(([k, x]) => k.startsWith('$') || dollar(x)));
-/** The longest words in v, and how many places a template in v names. */
-const longest = (v) => (typeof v === 'string' ? v.length : v !== null && typeof v === 'object' ? Math.max(0, ...Object.values(v).map(longest)) : 0);
-const named = (v) => (v === null || typeof v !== 'object' ? 0 : Math.max(typeof v.$template === 'string' ? v.$template.split('${').length - 1 : 0, ...Object.values(v).map(named)));
+const isObject = (v) => v !== null && typeof v === 'object';
+const some = (v, is) => isObject(v) && (is(v) || Object.values(v).some((x) => some(x, is)));
+const dollar = (v) => some(v, (o) => Object.keys(o).some((k) => k.startsWith('$')));
+const ofItem = (v) => some(v, (o) => '$item' in o || '$index' in o);
+
+/** Whether c is a condition that json-render works out: it takes one that asks nothing as one that holds. */
+const asks = (c) => typeof c === 'boolean' || (Array.isArray(c) ? c.every(asks) : isObject(c)
+  && ('$and' in c ? Array.isArray(c.$and) && c.$and.every(asks) : '$or' in c ? Array.isArray(c.$or) && c.$or.every(asks)
+    : typeof c.$state === 'string' || typeof c.$item === 'string' || c.$index === true || isObject(c.$value)));
+
+// WORDS WITH VALUES IN THEM ARE OURS TO WRITE and not json-render's, which writes a list out whole, and
+// reads one that is never closed for as long as it likes. `words` is how many may still be written.
+const words$ = (left) => ({ name: '$words', resolve: ({ $words: t }, ctx) => {
+  const out = [];
+  const add = (x) => { if ((left -= x.length + 1) < 0) throw new BadCard(`the card is too large: it takes ${MOST_WORDS >> 10} KB of words`); out.push(x); };
+  for (let at = 0; at < t.length;) {
+    const from = t.indexOf('${', at), to = from < 0 ? -1 : t.indexOf('}', from);
+    if (to < 0) { add(t.slice(at)); break; }
+    if (from > at) add(t.slice(at, from));
+    if (to - from > LONGEST_PATH) throw new BadCard(`a path is over ${LONGEST_PATH} characters`);
+    const path = t.slice(from + 2, to);
+    let v = path.startsWith('/') || ctx.repeatItem === undefined ? undefined : getByPath(ctx.repeatItem, path);
+    v ??= getByPath(ctx.stateModel, path.startsWith('/') ? path : `/${path}`);
+    if (isObject(v)) throw new BadCard(`$template names ${cut(path, 60)}, which is a list or an object: name what is in it`);
+    add(String(v ?? ''));
+    at = to + 1;
+  }
+  return out.join('');
+} });
+const ourWords = (v) => (Array.isArray(v) ? v.map(ourWords) : !isObject(v) ? v
+  : typeof v.$template === 'string' ? { $words: v.$template } : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, ourWords(x)])));
+
+const LONGEST_PATH = 500; // characters: a path is read again for each time its part is drawn
+const long = (o) => ['$state', '$item', 'statePath'].some((k) => typeof o[k] === 'string' && o[k].length > LONGEST_PATH);
+
+const HOLDS = new Set(['Steps', 'Stats', 'Panel', 'Fields', 'Section', 'Actions']);
 
 /** A spec that depends on its state, with that worked out by json-render: no visible, no repeat and no
- * expression is left, and an element that is drawn more than once is there as often. */
+ * expression is left, an element that is drawn more than once is there as often, and one that was to hold
+ * others and holds none is not there. */
 function settled(spec) {
   const els = spec.elements;
   if (!Object.values(els).some((e) => e?.visible !== undefined || e?.repeat !== undefined || dollar(e?.props))) return spec;
-  // A template writes out what it names, so a short one can be a great many words.
-  if (named(els) * longest(spec.state) > MOST_WORDS) throw new BadCard(`the card is too large: it takes ${MOST_WORDS >> 10} KB of words`);
-  const got = evaluateStaticSpec(spec, { maxNodes: MOST_DRAWN, clientFeatures: 'error' });
+  for (const [id, e] of Object.entries(els)) {
+    if (e?.visible !== undefined && !asks(e.visible)) throw new BadCard('visible is not a condition', id);
+    if (some(e?.visible, (o) => '$template' in o)) throw new BadCard('visible compares values, and takes no $template', id);
+    if (some(e?.visible, long) || some(e?.props, long) || some(e?.repeat, long)) throw new BadCard(`a path is over ${LONGEST_PATH} characters`, id);
+    if (some(e?.props, (o) => '$words' in o)) throw new BadCard('there is no $words', id);
+    if (some(e?.props, (o) => '$cond' in o && !asks(o.$cond))) throw new BadCard('$cond is not a condition', id);
+  }
+  // Of a list in a list, json-render asks `visible` of the outer one, and a reader would take it to be of
+  // the inner: what is shown as failed would be what is not.
+  const seen = new Set();
+  for (const todo = [[spec.root, false]]; todo.length;) {
+    const [id, inside] = todo.pop(), e = Object.hasOwn(els, id) ? els[id] : undefined;
+    if (!e || seen.has(`${inside} ${id}`)) continue;
+    seen.add(`${inside} ${id}`);
+    if (inside && e.repeat && ofItem(e.visible)) throw new BadCard('a repeat in a repeat takes no visible of $item: put it on what is repeated', id);
+    if (Array.isArray(e.children)) for (const c of e.children) if (typeof c === 'string') todo.push([c, inside || !!e.repeat]);
+  }
+  const read = { ...spec, elements: Object.fromEntries(Object.entries(els).map(([id, e]) => [id, isObject(e) ? { ...e, props: ourWords(e.props) } : e])) };
+  const got = evaluateStaticSpec(read, { maxNodes: MOST_DRAWN, clientFeatures: 'error', directives: [words$(MOST_WORDS)] });
   if (got.status === 'fatal') throw new BadCard(got.issue.code === 'limit' ? `the card is too large: it takes ${MOST_DRAWN} parts` : got.issue.message);
   if (!got.root) throw new BadCard('the card shows nothing: its root is not visible');
-  const out = Object.create(null), free = (id) => { let n = 1; let to = id; while (to in out || (to !== id && Object.hasOwn(els, to))) to = `${id}-${++n}`; return to; };
+  const out = Object.create(null), times = new Map();
+  const free = (id) => {
+    if (!(id in out)) return id;
+    for (;;) { const n = (times.get(id) ?? 1) + 1, to = `${id}-${n}`; times.set(id, n); if (!(to in out) && !Object.hasOwn(els, to)) return to; }
+  };
   const put = (n) => {
     if (n.status === 'error') throw new BadCard(n.issue.message + (n.issue.cause?.message ? `: ${n.issue.cause.message}` : ''), n.issue.elementKey);
-    const id = free(n.elementKey);
-    out[id] = {};
-    Object.assign(out[id], { type: n.type, props: n.props, children: (n.children ?? []).map(put) });
-    return id;
+    const id = free(n.elementKey), e = { type: n.type, props: n.props, children: [] };
+    out[id] = e;
+    e.children = (n.children ?? []).flatMap(put);
+    if (HOLDS.has(n.type) && !e.children.length && els[n.elementKey].children?.length) { delete out[id]; return []; }
+    return [id];
   };
-  return { root: put(got.root), elements: { ...out } };
+  return { root: put(got.root)[0], elements: Object.fromEntries(Object.entries(out)) };
 }
 
 /** The Slack blocks of a spec, and the same in older blocks, or BadCard saying what is wrong with it. */
@@ -218,7 +279,7 @@ export function slack(spec) {
   spec = settled(spec);
   const els = spec.elements;
   const own = (id) => (Object.hasOwn(els, id) ? els[id] : undefined);
-  const props = {};
+  const props = Object.create(null);
   for (const [id, e] of Object.entries(els)) {
     if (!Object.hasOwn(known, e?.type)) throw new BadCard(`a card has no ${e?.type}; it has ${Object.keys(known).join(', ')}`, id);
     if (e.children !== undefined && !(Array.isArray(e.children) && e.children.every((c) => typeof c === 'string'))) throw new BadCard('children is a list of ids', id);
@@ -244,11 +305,11 @@ export function slack(spec) {
     return c;
   });
   // The ids that stand for a Text whose words Slack does not take in one section.
-  const split = {}, whole = (ids) => ids.flatMap((id) => split[id] ?? [id]), theirs = {};
+  const split = Object.create(null), whole = (ids) => ids.flatMap((id) => split[id] ?? [id]), theirs = Object.create(null);
   for (const [id, e] of Object.entries(els)) {
     if (Object.hasOwn(ours, e.type)) continue;
     const p = e.type === 'LinkButton' ? goes(props[id]) : { ...props[id], ...Object.fromEntries((said[e.type] ?? []).map((k) => [k, plainly(props[id][k])])) };
-    if (e.type === 'Text' && p.content.length > SECTION - 8) {
+    if (e.type === 'Text' && p.content.length > PART) {
       split[id] = parts(p.content).map((content, i) => { theirs[`\0${i} ${id}`] = { type: 'Text', props: { ...p, content }, children: [] }; return `\0${i} ${id}`; });
     } else theirs[id] = { type: e.type, props: p, children: e.children ?? [] };
   }
