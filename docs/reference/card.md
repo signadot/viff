@@ -51,8 +51,20 @@ gives the field no meaning anywhere else.
 | `Divider` | |
 
 `Steps`, `Stats`, `Panel` and `Callout` are viff's own, and the others are standard in json-render.
-Any other part is named in the text and not drawn. So is a part with `visible` or `repeat`, because
-what it shows depends on a state that the text does not work out.
+Any other part is named in the text and not drawn.
+
+A card can also have a `state`, and depend on it as json-render has it:
+
+| Expression | What it is |
+|---|---|
+| `{$state: "/tests/passed"}` | a value in the state |
+| `{$template: "${/n} changes"}` | words with values in them |
+| `{$cond: <condition>, $then: a, $else: b}` | one of two values |
+| `visible: {$state: "/n", gt: 0}` on an element | it is shown when that holds |
+| `repeat: {statePath: "/tests"}` on an element | its children are drawn for each of a list, where `{$item: "name"}` is a member of the one at hand, and `{$index: true}` its place |
+
+They are worked out each time the card is drawn. A part that needs a page that stays open, such as one
+bound to the state by `$bindState`, is named and not drawn.
 
 ## What a card cannot do
 

@@ -1,0 +1,346 @@
+package card
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/signadot/tony-format/go-tony/ir"
+)
+
+// A card may depend on the `state` it carries, by json-render's expressions: a value from it, words with
+// values in them, an element that is there when something holds, and one whose children are drawn for each
+// of a list. This is json-render's own reading of those that need no page that stays open
+// (testdata/expressions.json holds what it answers). A path steps over nothing for free: what is looked
+// through is charged as read.
+
+// scope is what an expression may name.
+type scope struct {
+	state, item *ir.Node
+	index       int // of item, and -1 outside a repeat
+}
+
+// needsClient are the expressions that nothing here can work out.
+var needsClient = []string{"$bindState", "$bindItem", "$computed"}
+
+// depends is whether n holds an expression.
+func depends(n *ir.Node) bool {
+	if n = ir.Uncomment(n); n == nil {
+		return false
+	}
+	for i, v := range n.Values {
+		if n.Type == ir.ObjectType && strings.HasPrefix(n.Fields[i].String, "$") || depends(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// at is what a path names in n: `/a/b`, or `a/b`.
+func (w *writer) at(n *ir.Node, path string) *ir.Node {
+	if path == "" || path == "/" {
+		return n
+	}
+	for step := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
+		n = ir.Uncomment(n)
+		if w.read--; n == nil || w.read < 0 {
+			return nil
+		}
+		switch step = strings.ReplaceAll(strings.ReplaceAll(step, "~1", "/"), "~0", "~"); n.Type {
+		case ir.ArrayType:
+			i, err := strconv.Atoi(step)
+			if err != nil || i < 0 || i >= len(n.Values) {
+				return nil
+			}
+			n = n.Values[i]
+		case ir.ObjectType:
+			w.read -= len(n.Fields)
+			n = field(n, step)
+		default:
+			return nil
+		}
+	}
+	return ir.Uncomment(n)
+}
+
+var named = regexp.MustCompile(`\$\{([^}]+)\}`)
+
+// value is n with its expressions worked out, and nil for what names nothing.
+func (w *writer) value(n *ir.Node) *ir.Node {
+	n = ir.Uncomment(n)
+	if w.read--; n == nil || w.read < 0 {
+		return nil
+	}
+	switch n.Type {
+	case ir.ArrayType:
+		out := make([]*ir.Node, len(n.Values))
+		for i, v := range n.Values {
+			if out[i] = w.value(v); out[i] == nil {
+				out[i] = ir.Null()
+			}
+		}
+		return ir.FromSlice(out)
+	case ir.ObjectType:
+	default:
+		return n
+	}
+	if p, ok := str(n, "$state"); ok {
+		return w.at(w.scope.state, p)
+	}
+	if p, ok := str(n, "$item"); ok {
+		return w.at(w.scope.item, p)
+	}
+	if field(n, "$index") != nil {
+		return w.index()
+	}
+	if c := field(n, "$cond"); c != nil {
+		if w.holds(c) {
+			return w.value(field(n, "$then"))
+		}
+		return w.value(field(n, "$else"))
+	}
+	if t, ok := str(n, "$template"); ok {
+		var b strings.Builder
+		at := 0
+		for _, m := range named.FindAllStringSubmatchIndex(t, -1) {
+			b.WriteString(t[at:m[0]])
+			at = m[1]
+			path := t[m[2]:m[3]]
+			var v *ir.Node
+			if !strings.HasPrefix(path, "/") {
+				v = w.at(w.scope.item, path)
+			}
+			if v == nil || v.Type == ir.NullType {
+				v = w.at(w.scope.state, path)
+			}
+			if b.WriteString(w.scalar(v)); w.read < 0 {
+				return ir.FromString(b.String())
+			}
+		}
+		return ir.FromString(b.String() + t[at:])
+	}
+	for _, k := range needsClient {
+		if field(n, k) != nil {
+			w.lost = true
+			return nil
+		}
+	}
+	out := map[string]*ir.Node{}
+	for i, f := range n.Fields {
+		if v := w.value(n.Values[i]); v != nil {
+			out[f.String] = v
+		}
+	}
+	return ir.FromMap(out)
+}
+
+func (w *writer) index() *ir.Node {
+	if w.scope.index < 0 {
+		return nil
+	}
+	return ir.FromInt(int64(w.scope.index))
+}
+
+// holds is whether a condition does: of a value, or of all or any of several.
+func (w *writer) holds(c *ir.Node) bool {
+	c = ir.Uncomment(c)
+	if w.read--; c == nil || w.read < 0 {
+		return c == nil
+	}
+	switch {
+	case c.Type == ir.BoolType:
+		return c.Bool
+	case c.Type == ir.ArrayType:
+		return !slices.ContainsFunc(c.Values, func(v *ir.Node) bool { return !w.holds(v) })
+	case c.Type != ir.ObjectType:
+		w.lost = true
+		return false
+	}
+	if all := field(c, "$and"); all != nil {
+		return !slices.ContainsFunc(all.Values, func(v *ir.Node) bool { return !w.holds(v) })
+	}
+	if any := field(c, "$or"); any != nil {
+		return slices.ContainsFunc(any.Values, w.holds)
+	}
+	var v *ir.Node
+	if field(c, "$index") != nil {
+		v = w.index()
+	} else if p, ok := str(c, "$item"); ok {
+		v = w.at(w.scope.item, p)
+	} else if of := field(c, "$value"); of != nil {
+		v = w.value(of)
+	} else if p, ok := str(c, "$state"); ok {
+		v = w.at(w.scope.state, p)
+	} else {
+		w.lost = true
+	}
+	ok := truthy(v)
+	for _, op := range []string{"eq", "neq", "gt", "gte", "lt", "lte"} { // the first one said counts
+		by := field(c, op)
+		if by == nil {
+			continue
+		}
+		by = w.value(by)
+		a, isA := number(v)
+		b, isB := number(by)
+		switch both := isA && isB; op {
+		case "eq":
+			ok = same(v, by)
+		case "neq":
+			ok = !same(v, by)
+		case "gt":
+			ok = both && a > b
+		case "gte":
+			ok = both && a >= b
+		case "lt":
+			ok = both && a < b
+		case "lte":
+			ok = both && a <= b
+		}
+		break
+	}
+	if not := field(c, "not"); not != nil && not.Type == ir.BoolType && not.Bool {
+		return !ok
+	}
+	return ok
+}
+
+// ofEach splits the condition of an element that repeats: what it asks of the element, and what it asks
+// of each of the list.
+func ofEach(c *ir.Node) (element, each []*ir.Node) {
+	if c = ir.Uncomment(c); c == nil {
+		return nil, nil
+	}
+	parts := []*ir.Node{c}
+	if c.Type == ir.ArrayType {
+		parts = c.Values
+	} else if all := object(c); all != nil && field(all, "$and") != nil {
+		parts = field(all, "$and").Values
+	}
+	for _, p := range parts {
+		if ofItem(p) {
+			each = append(each, p)
+		} else {
+			element = append(element, p)
+		}
+	}
+	return element, each
+}
+
+// ofItem is whether a condition is of the item at hand.
+func ofItem(c *ir.Node) bool {
+	if c = ir.Uncomment(c); c == nil {
+		return false
+	}
+	for i, v := range c.Values {
+		if c.Type == ir.ObjectType && (c.Fields[i].String == "$item" || c.Fields[i].String == "$index" || itemWords(c, i)) || ofItem(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// itemWords is whether a template names something by a bare name, which is of the item first.
+func itemWords(c *ir.Node, i int) bool {
+	if v := ir.Uncomment(c.Values[i]); c.Fields[i].String == "$template" && v != nil {
+		for _, m := range named.FindAllStringSubmatch(v.String, -1) {
+			if !strings.HasPrefix(m[1], "/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// repeat has draw draw for each of the list that by names which each holds for.
+func (w *writer) repeat(by *ir.Node, each []*ir.Node, draw func()) {
+	var list *ir.Node
+	path := field(by, "statePath")
+	if p, ok := str(by, "statePath"); ok {
+		list = w.at(w.scope.state, p)
+	} else if p, ok := str(object(path), "$item"); ok {
+		list = w.at(w.scope.item, p)
+	}
+	if list != nil && list.Type != ir.ArrayType && list.Type != ir.NullType {
+		w.say(Faint, "(what it repeats is not a list)")
+		return
+	}
+	was := w.scope
+	defer func() { w.scope = was }()
+	for i, item := range w.list(list) {
+		w.scope.item, w.scope.index = item, i
+		if w.full || w.read < 0 {
+			return
+		}
+		if !slices.ContainsFunc(each, func(c *ir.Node) bool { return !w.holds(c) }) {
+			draw()
+		}
+	}
+}
+
+// str is a member that is words.
+func str(n *ir.Node, name string) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	v := field(n, name)
+	if v == nil || v.Type != ir.StringType {
+		return "", false
+	}
+	return v.String, true
+}
+
+func number(n *ir.Node) (float64, bool) {
+	switch {
+	case n == nil || n.Type != ir.NumberType:
+		return 0, false
+	case n.Int64 != nil:
+		return float64(*n.Int64), true
+	case n.Float64 != nil:
+		return *n.Float64, true
+	}
+	return 0, false
+}
+
+// truthy is as JavaScript has it.
+func truthy(n *ir.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Type {
+	case ir.NullType:
+		return false
+	case ir.BoolType:
+		return n.Bool
+	case ir.StringType:
+		return n.String != ""
+	case ir.NumberType:
+		f, _ := number(n)
+		return f != 0
+	}
+	return true
+}
+
+// same is JavaScript's ===, of values that are not lists or objects: those are never the same as another.
+func same(a, b *ir.Node) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Type != b.Type {
+		return false
+	}
+	switch a.Type {
+	case ir.NullType:
+		return true
+	case ir.BoolType:
+		return a.Bool == b.Bool
+	case ir.StringType:
+		return a.String == b.String
+	case ir.NumberType:
+		x, _ := number(a)
+		y, _ := number(b)
+		return x == y
+	}
+	return a == b
+}

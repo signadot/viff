@@ -107,6 +107,10 @@ type writer struct {
 	read  int // bytes still to read
 	lines []string
 	full  bool // something was left out
+
+	scope scope           // what an expression may name (state.go)
+	moves map[string]bool // the elements whose props hold one
+	lost  bool            // one of them needs a client
 }
 
 // take is s as far as there is still something to read, and charges for it, and for being asked: a
@@ -152,7 +156,11 @@ func Text(spec *ir.Node, width int, paint func(Tone, string) string) (string, er
 			byID[f.String] = ir.Uncomment(els.Values[i])
 		}
 	}
-	w := &writer{els: byID, width: max(width, minWidth) - ansi.StringWidth(bar), paint: paint, left: mostElements, room: mostBytes, read: mostRead}
+	w := &writer{els: byID, width: max(width, minWidth) - ansi.StringWidth(bar), paint: paint, left: mostElements, room: mostBytes, read: mostRead,
+		scope: scope{state: object(entity.Get(spec, "state")), index: -1}, moves: map[string]bool{}}
+	for id, e := range byID {
+		w.moves[id] = depends(entity.Get(e, "props"))
+	}
 	w.element(root)
 	for len(w.lines) > 0 && w.lines[len(w.lines)-1] == "" {
 		w.lines = w.lines[:len(w.lines)-1]
@@ -187,11 +195,24 @@ func (w *writer) element(id string) {
 		return
 	}
 	typ := w.take(entity.Str(e, "type"))
-	str := func(k string) string { return w.take(entity.Str(p, k)) }
-	if entity.Get(e, "visible") != nil || entity.Get(e, "repeat") != nil {
+	w.lost = false
+	shown := []*ir.Node{entity.Get(e, "visible")}
+	if entity.Get(e, "repeat") != nil {
+		shown, _ = ofEach(shown[0])
+	}
+	for _, c := range shown {
+		if !w.holds(c) && !w.lost {
+			return
+		}
+	}
+	if w.moves[id] {
+		p = w.value(p)
+	}
+	if w.lost {
 		w.say(Faint, "("+typ+" is not shown: it depends on something text cannot work out)")
 		return
 	}
+	str := func(k string) string { return w.scalar(entity.Get(p, k)) }
 	switch typ {
 	case "Card", "Panel":
 		w.say(Title, str("title"))
@@ -261,6 +282,16 @@ func (w *writer) element(id string) {
 }
 
 func (w *writer) children(e *ir.Node) {
+	if by := object(entity.Get(e, "repeat")); by != nil {
+		_, each := ofEach(entity.Get(e, "visible"))
+		w.repeat(by, each, func() { w.each(e) })
+		return
+	}
+	w.each(e)
+}
+
+// each draws the children of e once.
+func (w *writer) each(e *ir.Node) {
 	for _, c := range w.list(entity.Get(e, "children")) {
 		if w.full {
 			return
