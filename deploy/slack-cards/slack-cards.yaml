@@ -1,0 +1,80 @@
+# The card service (web/cards): it draws an input's `ui` as Slack blocks, for `iod slack`.
+#
+# It holds no credential and calls nobody, so there is no Secret to make and nothing to mount. The
+# slack iod finds it by its Service (`slackCards` sets VIFF_CARDS_URL there). While it is away,
+# messages are posted without their cards, so it may restart at any time.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: slack-cards
+  labels:
+    app: viff
+    tier: iods
+    io: slack-cards
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: viff
+      tier: iods
+      io: slack-cards
+  template:
+    metadata:
+      labels:
+        app: viff
+        tier: iods
+        io: slack-cards
+    spec:
+      # It draws what a model may have written, so it is given nothing to reach the cluster with.
+      automountServiceAccountToken: false
+      containers:
+      - name: slack-cards
+        image: signadot/viff:cards
+        ports:
+        - name: cards
+          containerPort: 9803
+        readinessProbe:
+          httpGet:
+            path: /prompt
+            port: cards
+          periodSeconds: 5
+          timeoutSeconds: 5
+        # It is one thread: one that is stuck answers nobody, and is started again.
+        livenessProbe:
+          httpGet:
+            path: /prompt
+            port: cards
+          periodSeconds: 10
+          timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: slack-cards
+  labels:
+    app: viff
+    tier: iods
+    io: slack-cards
+spec:
+  selector:
+    app: viff
+    tier: iods
+    io: slack-cards
+  ports:
+  - name: cards
+    port: 9803
+    targetPort: cards
