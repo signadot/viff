@@ -197,18 +197,113 @@ test('a state too large is cut too, and is quick', () => {
     'long words, in a list': each({ content: { $state: '/long' } }, { list: Array(400).fill(0), long }),
     'words that are never closed': each({ content: { $template: '${'.repeat(50_000) } }, { list: Array(200).fill(0) }),
     'a long table': { root: 'c', state: { r: Array(6000).fill(['a', 'b']), l: Array(30).fill(0) }, elements: { c: { ...el('Card', {}, ['t']), repeat: { statePath: '/l' } }, t: el('Table', { headers: ['a', 'b'], rows: { $state: '/r' } }) } },
+    'a long condition, often': each({ content: 'x' }, { list }, { visible: { $or: [...Array(20_000).fill(no), true] } }),
     'a wide list in words': each({ content: { $template: '${/wide}'.repeat(2000) } }, { list: [0], wide: Array(40_000).fill(1) }),
   })) assert.ok(sent(spec, what), what);
   for (const [what, spec, at] of [
     ['a part that holds itself', { root: 'c', state: {}, elements: { c: { ...el('Card', {}, ['c']), visible: true } } }, 'c'],
     ['a long path, often', each({ content: { $state: '/' + '~1'.repeat(100_000) } }, { list }), 't'],
     ['a very wide state', each({ content: { $state: '/wide' } }, { list: [0], wide: Array(124_000).fill(0) }), 't'],
-    ['a long condition, often', each({ content: 'x' }, { list }, { visible: { $or: Array(20_000).fill(no) } }), 't'],
   ]) {
     const start = performance.now();
     assert.throws(() => slack(spec), (e) => e instanceof BadCard && e.at === at, what);
     assert.ok(performance.now() - start < 1500, `${what}: ${performance.now() - start} ms`);
   }
+});
+
+const made = (elements, state, kids = ['x'], title = 'It') => ({ root: 'c', ...(state && { state }), elements: { c: el('Card', { title }, kids), ...elements } });
+const drawnAs = (spec) => Object.values(slack(spec)).map((bs) => JSON.stringify(bs));
+
+// WHAT IS LEFT OUT IS SAID TO BE, and is what would have been shown.
+test('a table or a chart is shown whole, however it is drawn', () => {
+  const rows = (n, cols, size) => Array.from({ length: n }, (_, i) => Array.from({ length: cols }, (_, j) => `<${i}.${j}>`.padEnd(size, 'x')));
+  for (const [n, cols, size] of [[99, 5, 25], [30, 4, 100], [450, 3, 8], [5, 2, 6000], [60, 25, 8], [400, 4, 25]]) {
+    const all = rows(n, cols, size), spec = made({ x: el('Table', { headers: Array(cols).fill('h'), rows: all }), y: el('Table', { headers: ['h'], rows: [['second']] }) }, undefined, ['x', 'y']);
+    assert.equal(sent(spec, `${n}x${cols}`), false);
+    const cells = slack(spec).blocks.flatMap((b) => b.rows ?? []).flat().reduce((n, c) => n + c.text.length, 0);
+    assert.ok(cells <= 20_000, `${cells} characters of tables`);
+    for (const got of drawnAs(spec)) for (const w of [...all.flat().map((c) => c.slice(1, c.indexOf('>'))), 'second']) assert.ok(got.includes(w), `${n}x${cols} lacks ${w}`);
+  }
+  const names = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  for (const chart of [
+    { type: 'bar', categories: names(30, (i) => `day ${i}.`), series: names(10, (i) => ({ name: `s${i}.`, values: Array(30).fill(i) })) },
+    { type: 'line', categories: ['a category with a very long name.'], series: [{ name: 's', values: [4211] }], xLabel: 'across' },
+    { type: 'pie', segments: names(40, (i) => ({ label: `part ${i}.`, value: i + 1 })) },
+  ]) {
+    const spec = made({ x: el('Chart', { title: `A chart with ${'a long '.repeat(9)}title.`, chart }) });
+    assert.equal(sent(spec, chart.type), false);
+    for (const got of drawnAs(spec)) for (const w of ['title.', ...(chart.categories ?? chart.segments.map((s) => s.label))]) assert.ok(got.includes(w), `${chart.type} lacks ${w}`);
+  }
+});
+
+test('more than 50 blocks are not lost before they are counted', () => {
+  const n = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`k${i}`, el('Text', { content: `text ${i}.` })]));
+  for (const spec of [made({ x: el('Panel', { title: 'P' }, Object.keys(n)), ...n }), made(n, undefined, Object.keys(n), null)]) {
+    assert.equal(isCut(slack(spec).blocks), false);
+    for (const got of drawnAs(spec)) assert.ok(got.includes('text 59.'));
+  }
+});
+
+test('a list is cut after what is asked of its items, and a note says only what is so', () => {
+  const of = (n, bad) => {
+    const spec = made({ x: { ...el('Steps', { title: 'Failing' }, ['s']), repeat: { statePath: '/tests' }, visible: { $item: 'ok', not: true } }, s: el('Step', { title: { $item: 'name' }, status: 'failed' }) },
+      { tests: Array.from({ length: n }, (_, i) => ({ name: `t${i}.`, ok: i !== bad })) });
+    return slack(spec);
+  };
+  for (const [n, bad] of [[600, 550], [600, 5], [20_000, 19_999]]) for (const bs of Object.values(of(n, bad))) {
+    assert.ok(JSON.stringify(bs).includes(`t${bad}.`), `${n}, ${bad}`);
+    assert.equal(isCut(bs), false, `${n}, ${bad}`);
+  }
+  // A list in a list, however long.
+  const inner = made({ x: { ...el('Section', {}, ['y']), repeat: { statePath: '/l' } }, y: { ...el('Section', {}, ['t']), repeat: { statePath: { $item: 'l' } } }, t: el('Text', { content: { $template: 'n${n}.' } }) },
+    { l: [{ l: Array.from({ length: 20_000 }, (_, n) => ({ n })) }] });
+  assert.ok(sent(inner, 'an inner list'));
+  assert.match(JSON.stringify(slack(inner).blocks), /n400\./);
+  // What is left over is hidden anyway.
+  assert.equal(isCut(slack(made({ x: { ...el('Section', {}, ['t']), repeat: { statePath: '/l' }, visible: { $index: true, lt: 100 } }, t: el('Text', { content: 'x' }) }, { l: Array(5000).fill(0) })).blocks), false);
+});
+
+test('an address is never cut to another one', () => {
+  const url = `https://a.test/?q=${'a'.repeat(3100)}&env=staging`;
+  const got = drawnAs(made({ x: el('Actions', {}, ['l', 'm']), l: el('LinkButton', { label: 'Go', url }), m: el('LinkButton', { label: 'Stay', url: 'https://b.test' }), y: el('Steps', { title: 'S' }, ['s']), s: el('Step', { title: 'step.', status: 'done', url }) }, undefined, ['x', 'y']));
+  for (const g of got) assert.ok(!g.includes('aaaa') && g.includes('b.test') && g.includes('step.') && CUT.test(g), g);
+  const near = `https://a.test/?q=${'a'.repeat(2900)}&env=staging`;
+  const [blocks, plain] = drawnAs(made({ x: el('Steps', { title: 'S' }, ['s']), s: el('Step', { title: 'step.', status: 'done', url: near }) }));
+  assert.ok(blocks.includes(near) && plain.includes('too long to show here') && !plain.includes('aaaa'));
+});
+
+test('a card costs no more than it draws', () => {
+  const grown = process.memoryUsage().heapUsed;
+  for (const n of [50_000, 9_000]) assert.ok(sent(made({ x: el('Table', { headers: ['h'.repeat(n), 'b'], rows: Array(8000).fill(['a', 'b']) }) }), `a header of ${n}`));
+  assert.ok(process.memoryUsage().heapUsed - grown < 200 << 20);
+});
+
+test('a message is as long as Slack counts it, in any writing', () => {
+  for (const c of ['漢', '😀', '/', '&']) {
+    const spec = made({ x: el('Text', { content: `${c} `.repeat(c === '/' ? 90_000 : 60_000) }) });
+    assert.ok(sent(spec, c), c);
+    for (const bs of Object.values(slack(spec))) {
+      const long = JSON.stringify(bs).replace(/[^\x00-\x7f]/g, '\\uXXXX').length;
+      assert.ok(long < 215_000 && long > 60_000, `${c}: ${long}`);
+    }
+  }
+  // Words run out in a template too, and what is drawn before it stays as it was.
+  const steps = made({ x: el('Steps', { title: 'S' }, ['s']) }, { l: Array.from({ length: 300 }, (_, i) => ({ i })), n: 'n'.repeat(1000) });
+  steps.elements.x.repeat = { statePath: '/l' };
+  steps.elements.s = el('Step', { title: { $template: 'step ${i}.' }, status: 'done', note: { $template: '${/n}' }, url: { $template: 'https://a.test/${i}' } });
+  assert.ok(sent(steps, 'steps'));
+  assert.match(JSON.stringify(slack(steps).blocks), /step 100\./);
+});
+
+test('what is cut short is said to be', () => {
+  for (const spec of [
+    made({ x: el('Actions', {}, ['l']), l: el('LinkButton', { label: 'l'.repeat(75), url: 'https://a-long-name.for-a-host.test' }) }),
+    made({ x: el('Text', { content: 'x' }) }, undefined, ['x'], 't'.repeat(151)),
+  ]) assert.ok(sent(spec, 'short'));
+  const title = 't'.repeat(150);
+  assert.ok(drawnAs(made({ x: el('Panel', { title }, ['t']), t: el('Text', { content: 'x' }) })).every((g) => g.includes(title) && !CUT.test(g)));
+  // A template that names nothing is words.
+  assert.match(drawnAs(made({ x: el('Text', { content: { $template: `a \${} b \${${'c'.repeat(600)}} d \${/v}` } }) }, { v: 'v2' }))[0], /a \$\{\} b \$\{c+\} d v2/);
 });
 
 // WHAT A READER WOULD TAKE FOR THE OTHER THING is refused, or left out.

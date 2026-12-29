@@ -304,15 +304,13 @@ func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) draw
 			continue
 		}
 		w, cut := with(head), (*cardProblem)(nil)
-		if over := len(w.blocks) - blocksMax; over > 0 {
-			// As much of the card as there is room for, one block of which says that it is not all.
-			if keep := len(head) - over - 1; keep > 0 {
-				w, cut = with(append(head[:keep:keep], theRest)), &cardProblem{why: fmt.Sprintf("the end of the card is not shown: Slack takes %d blocks in a message", blocksMax)}
-			}
-			if len(w.blocks) > blocksMax {
-				d.cardErr = &cardProblem{why: fmt.Sprintf("the questions leave no room for the card: Slack takes %d blocks in a message", blocksMax)}
+		if keep := fits(head, w.blocks); keep < len(head) {
+			// As much of the card as there is room for, and a line that says that it is not all.
+			if keep == 0 {
+				d.cardErr = &cardProblem{why: "the questions leave no room for the card in what Slack takes in a message"}
 				continue
 			}
+			w, cut = with(append(head[:keep:keep], theRest)), &cardProblem{why: "the end of the card is not shown: it is more than Slack takes in a message"}
 		}
 		w.cardErr = cut
 		less := d
@@ -320,6 +318,50 @@ func (c card) over(d drawn, problem *cardProblem, with func([]block) drawn) draw
 		d = w
 	}
 	return d
+}
+
+// fits is how many of the card's blocks there is room for in a message of all these: every one, or as many
+// as leave room for theRest.
+func fits(head, all []block) int {
+	n, size := len(all), 0
+	for _, b := range all {
+		size += weight(b)
+	}
+	if n <= blocksMax && size <= sizeMax {
+		return len(head)
+	}
+	n, size = n+1, size+weight(theRest)
+	keep := len(head)
+	for ; keep > 0 && (n > blocksMax || size > sizeMax); keep-- {
+		n, size = n-1, size-weight(head[keep-1])
+	}
+	return keep
+}
+
+// sizeMax is the most that a message's blocks weigh. Slack took 223,000 and refused 256,000 (tried).
+const sizeMax = 220_000
+
+// weight is how long b is as Slack counts it: its JSON with each character that is not ASCII written as
+// \uXXXX, and a slash as two (tried: 58,000 characters of Chinese are refused). web/cards counts the same.
+func weight(b block) int {
+	js, err := marshal(b)
+	if err != nil {
+		return 0 // and the send says so
+	}
+	n := 0
+	for _, r := range string(js) {
+		switch {
+		case r >= 0x10000:
+			n += 12
+		case r >= 0x80:
+			n += 6
+		case r == '/':
+			n += 2
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 // presses says whether a drawn block holds a button that does more than open a link.
@@ -373,7 +415,8 @@ func (d drawn) bare() drawn {
 	return d
 }
 
-// blocksRefused reports whether Slack would not have a message for its blocks.
+// blocksRefused reports whether Slack would not have a message for its blocks, or for how long it is.
 func blocksRefused(err error) bool {
-	return err != nil && (strings.Contains(err.Error(), "invalid_blocks") || strings.Contains(err.Error(), "msg_blocks_too_long"))
+	return err != nil && slices.ContainsFunc([]string{"invalid_blocks", "msg_blocks_too_long", "msg_too_long", "msg_too_large"},
+		func(why string) bool { return strings.Contains(err.Error(), why) })
 }

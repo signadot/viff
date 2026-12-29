@@ -338,6 +338,26 @@ func TestACardWithNoRoomIsCutForTheButtons(t *testing.T) {
 	}
 }
 
+// A MESSAGE IS CUT TO WHAT SLACK TAKES IN LENGTH TOO, the questions counted with the card.
+func TestACardTooLongForTheMessageIsCutForTheButtons(t *testing.T) {
+	long := `{"type": "section", "text": {"type": "mrkdwn", "text": "` + strings.Repeat("漢", 2900) + `"}}`
+	status, body := 200, `{"blocks": [`+oldCard+strings.Repeat(","+long, 20)+`]}`
+	r := newSocketRig(t)
+	r.sink.Cards, _ = drawnBy(t, &status, &body)
+	m := r.cardOn(t)
+	bs := drawnBlocks(t, m)
+	if buttonValue(t, m, askedQuestion, "proceed") == "" {
+		t.Errorf("the buttons are gone: %q", kinds(bs))
+	}
+	got := drawnText(t, m)
+	if n := strings.Count(got, "漢") / 2900; n < 8 || n > 12 {
+		t.Errorf("%d of the long blocks are sent, want about 220,000 characters as Slack counts them", n)
+	}
+	if !strings.Contains(got, "The rest of this card is not shown") {
+		t.Error("it does not say that it is cut")
+	}
+}
+
 // WHERE SLACK REFUSES A BLOCK OF THE CARD, the card is shown in older ones; and where it refuses those
 // too, the message stands without a card. The buttons are there each time, and it is said once.
 func TestACardSlackRefusesIsShownSimply(t *testing.T) {

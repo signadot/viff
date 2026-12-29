@@ -827,10 +827,15 @@ is drawn. A part that was to hold others and holds none, such as `Steps` over an
 What a card binds to the state for somebody to change is shown as it stands, because a message has
 nothing to change it with.
 
-**A card is not refused for its size.** What Slack takes in one message is 50 blocks and about 220 KB, and
-a card is drawn up to that, and up to 500 parts. Its last line then says that the rest is not shown.
-Within that, nothing is left out: a long `Text` is sent as several sections, a full `Panel` goes on in
-another, and what Slack takes only one or two of, `Steps` and a `Chart`, is drawn as text after those.
+**A card is not refused for its size.** What Slack takes in one message is 50 blocks and about 220,000
+characters, where one that is not ASCII counts as six, and a card is drawn up to that, and up to 500
+parts. Its last line then says that the rest is not shown. A list is cut after what `visible` asks of its
+items, so what is hidden takes no room.
+
+Within that, nothing is left out, and some of it is drawn another way. A long `Text` is sent as several
+sections, and a full `Panel` goes on in another. Slack takes one `Steps`, two charts and 20,000 characters
+of tables in a message, so what is over those is text, and so is a chart with more than 20 categories, 12
+series or a long label. An address of over 3,000 characters is left out, and the last line says so.
 
 A card only ever adds. Where it cannot be shown, `cardError` on the status says why. Everyone may read
 a status, so what the service said about the card is in the log of the iod and not there.
