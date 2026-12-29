@@ -112,6 +112,9 @@ func (k *Socket) clicked(ctx context.Context, payload json.RawMessage) {
 	if err := json.Unmarshal(payload, &c); err != nil || len(c.Actions) == 0 || c.User.ID == "" {
 		return
 	}
+	if c.Actions[0].Value == "" {
+		return // a link on a card, which Slack opens and also reports
+	}
 	var p pressed
 	if err := json.Unmarshal([]byte(c.Actions[0].Value), &p); err != nil || p.Q == "" || p.O == "" {
 		k.s.log("slack socket: a click on a button this program did not draw: %q", c.Actions[0].Value)

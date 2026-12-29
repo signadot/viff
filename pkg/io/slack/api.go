@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -300,6 +301,10 @@ func (a *api) postMessage(ctx context.Context, channel, thread, text string, blo
 	}
 	if len(blocks) > 0 {
 		args["blocks"] = blocks
+	}
+	// Slack fetches a link to unfurl it, and a card's links may be a model's.
+	if slices.ContainsFunc(blocks, func(b block) bool { return b.ready != nil }) {
+		args["unfurl_links"], args["unfurl_media"] = false, false
 	}
 	if err := a.post(ctx, "chat.postMessage", args, &r); err != nil {
 		return "", "", err

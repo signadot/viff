@@ -24,6 +24,7 @@ IMAGE_ARCH?= $(GOARCH)
 RUNNER_IMAGE     ?= $(REGISTRY)/viff-runner:$(TAG)         # the viff runner, its own image (deploy/viff-runner)
 CODEX_RUNNER_IMAGE ?= $(REGISTRY)/viff-runner:codex-$(TAG)  # the viff runner with Codex in it (deploy/codex-runner)
 CLAUDE_RUNNER_IMAGE ?= $(REGISTRY)/viff-runner:claude-$(TAG)  # the viff runner with Claude Code in it (deploy/claude-runner)
+CARDS_IMAGE      ?= $(REGISTRY)/viff:cards-$(TAG)          # the card service (deploy/slack-cards)
 
 DIST := dist
 
@@ -56,6 +57,10 @@ endef
 .PHONY: bin
 bin: ## build viff + o + iod + runnerd + viff-call-tool + viff-secret-exec for the host → dist/$(GOOS)/$(GOARCH)/ (dev use)
 	$(call go_build,$(GOOS),$(GOARCH))
+
+.PHONY: cards
+cards: ## install and test the card service (web/cards), which draws json-render cards for iods
+	cd web/cards && npm ci --ignore-scripts --no-audit --no-fund && npm test
 
 .PHONY: iod
 iod: ## build just the source connectors (git, slack, linear) for the host
@@ -132,6 +137,16 @@ claude-runner-docker: runner-linux ## build the claude runner image (viff runner
 .PHONY: claude-runner-push
 claude-runner-push: claude-runner-docker ## build + push $(CLAUDE_RUNNER_IMAGE)
 	$(DOCKER) push $(CLAUDE_RUNNER_IMAGE)
+
+# The card service: Node, and a tag in the runtime image's repository for the reason the runners'
+# images are tags of one.
+.PHONY: cards-docker
+cards-docker: ## build the card service's image (web/cards)
+	$(DOCKER) build --platform linux/$(IMAGE_ARCH) -t $(CARDS_IMAGE) -f deploy/slack-cards/Dockerfile web/cards
+
+.PHONY: cards-push
+cards-push: cards-docker ## build + push $(CARDS_IMAGE)
+	$(DOCKER) push $(CARDS_IMAGE)
 
 .PHONY: load
 load: docker ## build + load the image into minikube (Docker Desktop k8s needs no load)
@@ -313,8 +328,18 @@ check-layers: ## fail if a package under pkg/, or one of its tests, depends on o
 	  [ -z "$$bad" ] || { echo "pkg/ imports internal/:"; echo "$$bad" | sed 's/^/  /'; exit 1; }
 	@echo "pkg/ imports nothing from internal/"
 
+# The card service is Node, which this repo does not need, so its tests run here only where `make
+# cards` has installed it, and say so where it has not. .github/workflows/cards.yml always runs them.
+.PHONY: check-cards
+check-cards: ## test the card service (skips if it is not installed)
+	@if [ -d web/cards/node_modules ] && command -v node >/dev/null 2>&1; then \
+		cd web/cards && node --test --test-reporter=dot; \
+	else \
+		echo "cards: SKIPPED — web/cards is not installed (make cards)"; \
+	fi
+
 .PHONY: check
-check: check-generate check-json check-layers check-mermaid check-docs ## every static check (what CI should run before the tests)
+check: check-generate check-json check-layers check-mermaid check-docs check-cards ## every static check (what CI should run before the tests)
 
 .PHONY: smoke
 smoke: ## end-to-end smoke of the core surfaces (isolated in-memory server on an ephemeral port)

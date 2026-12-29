@@ -5,6 +5,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 
 	"go.viff.dev/viff/pkg/entity"
 	viffio "go.viff.dev/viff/pkg/io"
@@ -34,6 +35,8 @@ func slackMain(args []string) error {
 		"slack.<ws>.out, and write each one's <name>~status (needs chat:write, im:write); with "+
 		"SLACK_APP_TOKEN, a button on a message, or a reply in its thread, answers the question it asks "+
 		"(needs users:read.email, interactivity, and the message events)")
+	cards := fs.String("cards", os.Getenv("VIFF_CARDS_URL"), "the card service that draws an input's ui "+
+		"(web/cards; VIFF_CARDS_URL); empty says it as its text")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -82,6 +85,9 @@ func slackMain(args []string) error {
 		// socket). The app's interactivity is a precondition the deployment owns, since this
 		// program cannot read it.
 		sink.Clicks = app != ""
+		if *cards != "" {
+			sink.Cards = slack.NewCards(*cards)
+		}
 		outs, err := c.outHalf(ctx, src.Root(), sink, []entity.Ref{src.OutRef()}, viff)
 		if err != nil {
 			return err

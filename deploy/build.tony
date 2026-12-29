@@ -320,6 +320,10 @@ build:
     # An Ingress for Slack's Events API request url. "" = no Ingress, and the source converges
     # on the periodic resync instead of on delivery.
     slackWebhookHost: ""
+    # The card service beside the Slack connector: it draws an input's `ui` as Slack blocks. Its own
+    # image, since it is Node (`make cards-push`). Off, an input with a `ui` is said as its text.
+    slackCards: false
+    slackCardsImage: "signadot/viff:cards"
 
     linearIod: false
     linearIodName: "linear"
@@ -441,6 +445,8 @@ build:
     dir: git-issue-iod
   - if: '.[slackIod]'
     dir: slack-iod
+  - if: '.[ slackIod && slackCards ]'
+    dir: slack-cards
   - if: '.[linearIod]'
     dir: linear-iod
   - if: '.[githubIod]'
@@ -1823,6 +1829,48 @@ build:
                     audience: viff
                     expirationSeconds: 3600
                     path: token
+
+  - if: '.[ slackIod && slackCards ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: slack-cards
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: slack-cards
+              image: $[slackCardsImage]
+  - if: '.[ slackIod && slackCards && imagePullPolicy != "" ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: slack-cards
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: slack-cards
+              imagePullPolicy: $[imagePullPolicy]
+
+  # Where the Slack connector finds it. The env rather than -cards, since the command is restated
+  # whole by the patch below.
+  - if: '.[ slackIod && slackCards ]'
+    match:
+      kind: Deployment
+      metadata:
+        name: slack-iod
+    patch:
+      spec:
+        template:
+          spec:
+            containers: !key(name)
+            - name: slack-iod
+              env: !key(name)
+              - name: VIFF_CARDS_URL
+                value: "http://slack-cards:9803"
 
   # The workspace label, when the operator would rather name it than take the team's own name.
   - if: '.[ slackIod && slackWorkspace != "" ]'

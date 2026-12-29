@@ -574,6 +574,8 @@ cloning one it can reflect nothing from.
 | `slackIodName` | `slack` | the registration name — must match `viff iod add <name> -root slack` |
 | `slackWorkspace` | `""` | the id prefix; `""` takes the team name from the token |
 | `slackWebhookHost` | `""` | Ingress host for `/slack/events`; `""` emits none |
+| `slackCards` | `false` | deploy the [card service](../docs/reference/iod.md#a-card) beside the Slack connector, which then draws an input's `ui` as Slack blocks. It needs no Secret |
+| `slackCardsImage` | `signadot/viff:cards` | its image, which is Node and its own: `make cards-push CARDS_IMAGE=<ref> IMAGE_ARCH=amd64` |
 | `linearIod` | `false` | deploy the Linear connector (needs the `viff-linear` Secret) |
 | `linearIodName` | `linear` | the registration name |
 | `linearTeams` | `""` | comma-separated team keys; `""` is every team the credential sees. Quote it: `-e 'linearTeams="ENG,OPS"'` |

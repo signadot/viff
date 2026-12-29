@@ -1,6 +1,7 @@
 package slack_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -37,8 +38,10 @@ type fakeSlack struct {
 	// app-level token and no other.
 	socketURL string
 
-	fail  map[string]string // method → slack error string
-	calls map[string]int
+	fail    map[string]string // method → slack error string
+	refusal string            // what it says of a block it lacks, for invalid_blocks
+	lacks   string            // a block type this Slack has never heard of
+	calls   map[string]int
 }
 
 // appToken is the fake's app-level token, the one apps.connections.open takes.
@@ -143,9 +146,12 @@ func (f *fakeSlack) handle(w http.ResponseWriter, r *http.Request) {
 		f.opened[str("users")]++
 		write(w, map[string]any{"ok": true, "channel": map[string]any{"id": "D" + str("users")}})
 	case "chat.postMessage":
+		if f.refusesBlocks(w, args) {
+			return
+		}
 		ts := fmt.Sprintf("1790000000.%06d", len(f.posted)+len(f.inThread)+1)
 		said := map[string]any{"channel": str("channel"), "ts": ts, "text": str("text"),
-			"thread_ts": str("thread_ts"), "blocks": args["blocks"]}
+			"thread_ts": str("thread_ts"), "blocks": args["blocks"], "unfurl_links": args["unfurl_links"]}
 		if str("thread_ts") != "" {
 			f.inThread = append(f.inThread, said)
 		} else {
@@ -157,6 +163,9 @@ func (f *fakeSlack) handle(w http.ResponseWriter, r *http.Request) {
 			"user": str("user"), "thread_ts": str("thread_ts"), "text": str("text"), "blocks": args["blocks"]})
 		write(w, map[string]any{"ok": true, "message_ts": "1790000000.000999"})
 	case "chat.update":
+		if f.refusesBlocks(w, args) {
+			return
+		}
 		f.updates = append(f.updates, map[string]any{"channel": str("channel"), "ts": str("ts"), "text": str("text"),
 			"blocks": args["blocks"]})
 		write(w, map[string]any{"ok": true, "channel": str("channel"), "ts": str("ts")})
@@ -224,4 +233,14 @@ func (f *fakeSlack) saidTo(to, thread string) string {
 		return m["text"].(string)
 	}
 	return ""
+}
+
+// refusesBlocks answers as Slack does a message with a block it does not know.
+func (f *fakeSlack) refusesBlocks(w http.ResponseWriter, args map[string]any) bool {
+	b, _ := json.Marshal(args["blocks"])
+	if f.lacks == "" || !strings.Contains(string(b), `"type":"`+f.lacks+`"`) {
+		return false
+	}
+	write(w, map[string]any{"ok": false, "error": cmp.Or(f.refusal, "invalid_blocks")})
+	return true
 }
