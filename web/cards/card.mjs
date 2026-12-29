@@ -4,6 +4,7 @@
 // viff's, for Slack blocks that the standard set does not reach: steps, facts in a row, a panel.
 import { cardToBlockKit } from '@chat-adapter/slack/blocks';
 import { standardComponentDefinitions, toCard } from '@json-render/chat';
+import { evaluateStaticSpec } from '@json-render/core';
 import { z } from 'zod';
 
 /** What is wrong with a card, and at which of its elements. */
@@ -23,9 +24,10 @@ const { Button, Image, ...rest } = standardComponentDefinitions;
 const https = z.url({ protocol: /^https$/ });
 const { value: fieldValue } = rest.Field.props.shape;
 const standard = { ...rest,
-  // Words as long as Slack takes them, so that none are cut without a word said.
+  // Words as long as Slack takes them, so that none are cut without a word said. A Text may be longer: it
+  // is sent in parts (parts).
   Card: { ...rest.Card, props: rest.Card.props.omit({ imageUrl: true }).extend({ subtitle: z.string().max(3000).nullish() }).strict() },
-  Text: { ...rest.Text, props: rest.Text.props.extend({ content: z.string().min(1).max(3000) }) },
+  Text: { ...rest.Text, props: rest.Text.props.extend({ content: z.string().min(1) }) },
   Field: { ...rest.Field, props: rest.Field.props.extend({ label: z.string().min(1).max(2000), value: fieldValue.refine((v) => v.length <= 2000, 'at most 2000 characters') }) },
   Actions: { ...rest.Actions, description: 'Row of LinkButton elements.' },
   LinkButton: { ...rest.LinkButton, description: 'A button that opens an https URL.', props: z.object({ label: z.string().min(1).max(75), url: https }).strict() },
@@ -84,7 +86,12 @@ The root is a Card. An element is listed as a child once, and nothing holds itse
 The parts, each with the JSON Schema of its props:
 ${Object.entries(known).map(([name, d]) => `- ${name}: ${d.description ?? ''} ${d.slots?.length ? 'It has children.' : 'It has no children.'}\n  ${shape(d)}`).join('\n')}
 
-- Write every value out. There is no state, and no visible, repeat or $ expression.
+- Write values out where you can. A card may also have "state", an object beside root and elements, and then
+  {"$state": "/a/b"} stands for a value in it, {"$template": "\${/a/b} of \${/c}"} for words with values in
+  them, "visible": {"$state": "/a", "eq": "x"} on an element for when it is shown, and
+  "repeat": {"statePath": "/list"} on an element for its children once for each of a list, where
+  {"$item": "name"} is a member of the one at hand. A value must be what the prop takes: $template makes
+  words of a number.
 - Never write a button that answers or decides something: viff adds those itself.
 - Steps, Stats, Panel and Callout are children of the Card, and Stats and Callout may be in a Panel. A Chart is a child of the Card only.
 - Lead with what matters. Prefer Stats, Steps and a Chart to paragraphs, and fold detail into a collapsed Panel.
@@ -152,16 +159,68 @@ const quiet = (v) => {
   return out;
 };
 
+const SECTION = 3000; // the characters Slack takes in one section
+/** s in parts that Slack takes, cut at a line's end where there is one, or else at a space. Code goes on
+ * as code in the next part. */
+export const parts = (s, most = SECTION - 8) => {
+  const out = [];
+  for (let at = 0, open = false; at < s.length;) {
+    let end = Math.min(at + most, s.length);
+    if (end < s.length) {
+      const piece = s.slice(at, end);
+      const line = piece.lastIndexOf('\n'), space = piece.lastIndexOf(' ');
+      if (line > most / 2) end = at + line + 1;
+      else if (space > most / 2) end = at + space + 1;
+      else {
+        const amp = piece.lastIndexOf('&'); // not inside an escaped character, nor a pair
+        if (amp > piece.length - 5 && !piece.slice(amp).includes(';')) end = at + amp;
+        else if (/[\uD800-\uDBFF]$/.test(piece)) end--;
+      }
+    }
+    const piece = s.slice(at, end), was = open;
+    if ((piece.match(/```/g) ?? []).length % 2) open = !open;
+    const text = `${was ? '```\n' : ''}${piece.replace(/\n$/, '')}${open ? '\n```' : ''}`;
+    if (text.trim()) out.push(text);
+    at = end;
+  }
+  return out;
+};
+
+const dollar = (v) => v !== null && typeof v === 'object' && (Array.isArray(v) ? v.some(dollar) : Object.entries(v).some(([k, x]) => k.startsWith('$') || dollar(x)));
+/** The longest words in v, and how many places a template in v names. */
+const longest = (v) => (typeof v === 'string' ? v.length : v !== null && typeof v === 'object' ? Math.max(0, ...Object.values(v).map(longest)) : 0);
+const named = (v) => (v === null || typeof v !== 'object' ? 0 : Math.max(typeof v.$template === 'string' ? v.$template.split('${').length - 1 : 0, ...Object.values(v).map(named)));
+
+/** A spec that depends on its state, with that worked out by json-render: no visible, no repeat and no
+ * expression is left, and an element that is drawn more than once is there as often. */
+function settled(spec) {
+  const els = spec.elements;
+  if (!Object.values(els).some((e) => e?.visible !== undefined || e?.repeat !== undefined || dollar(e?.props))) return spec;
+  // A template writes out what it names, so a short one can be a great many words.
+  if (named(els) * longest(spec.state) > MOST_WORDS) throw new BadCard(`the card is too large: it takes ${MOST_WORDS >> 10} KB of words`);
+  const got = evaluateStaticSpec(spec, { maxNodes: MOST_DRAWN, clientFeatures: 'error' });
+  if (got.status === 'fatal') throw new BadCard(got.issue.code === 'limit' ? `the card is too large: it takes ${MOST_DRAWN} parts` : got.issue.message);
+  if (!got.root) throw new BadCard('the card shows nothing: its root is not visible');
+  const out = Object.create(null), free = (id) => { let n = 1; let to = id; while (to in out || (to !== id && Object.hasOwn(els, to))) to = `${id}-${++n}`; return to; };
+  const put = (n) => {
+    if (n.status === 'error') throw new BadCard(n.issue.message + (n.issue.cause?.message ? `: ${n.issue.cause.message}` : ''), n.issue.elementKey);
+    const id = free(n.elementKey);
+    out[id] = {};
+    Object.assign(out[id], { type: n.type, props: n.props, children: (n.children ?? []).map(put) });
+    return id;
+  };
+  return { root: put(got.root), elements: { ...out } };
+}
+
 /** The Slack blocks of a spec, and the same in older blocks, or BadCard saying what is wrong with it. */
 export function slack(spec) {
-  const els = spec?.elements;
-  if (typeof spec?.root !== 'string' || els === null || typeof els !== 'object') throw new BadCard('a card is {root, elements}');
-  if (Object.hasOwn(spec, 'state')) throw new BadCard('a card has no state: write its values out');
+  if (typeof spec?.root !== 'string' || spec.elements === null || typeof spec.elements !== 'object') throw new BadCard('a card is {root, elements}');
+  spec = settled(spec);
+  const els = spec.elements;
   const own = (id) => (Object.hasOwn(els, id) ? els[id] : undefined);
   const props = {};
   for (const [id, e] of Object.entries(els)) {
     if (!Object.hasOwn(known, e?.type)) throw new BadCard(`a card has no ${e?.type}; it has ${Object.keys(known).join(', ')}`, id);
-    if (e.visible !== undefined || e.repeat !== undefined) throw new BadCard('a card has no visible and no repeat: write its values out', id);
     if (e.children !== undefined && !(Array.isArray(e.children) && e.children.every((c) => typeof c === 'string'))) throw new BadCard('children is a list of ids', id);
     const p = known[e.type].props.safeParse(e.props ?? {});
     if (!p.success) throw new BadCard(p.error.issues.map((i) => `${i.path.join('.') || e.type}: ${i.message}`).join('; '), id);
@@ -184,13 +243,21 @@ export function slack(spec) {
     if (only && !only.has(e.type)) throw new BadCard(`${own(id).type} cannot hold ${e.type}`, c);
     return c;
   });
-  const theirs = Object.fromEntries(Object.entries(els).filter(([, e]) => !Object.hasOwn(ours, e.type)).map(([id, e]) => [id, { type: e.type, children: e.children ?? [],
-    props: e.type === 'LinkButton' ? goes(props[id]) : { ...props[id], ...Object.fromEntries((said[e.type] ?? []).map((k) => [k, plainly(props[id][k])])) } }]));
+  // The ids that stand for a Text whose words Slack does not take in one section.
+  const split = {}, whole = (ids) => ids.flatMap((id) => split[id] ?? [id]), theirs = {};
+  for (const [id, e] of Object.entries(els)) {
+    if (Object.hasOwn(ours, e.type)) continue;
+    const p = e.type === 'LinkButton' ? goes(props[id]) : { ...props[id], ...Object.fromEntries((said[e.type] ?? []).map((k) => [k, plainly(props[id][k])])) };
+    if (e.type === 'Text' && p.content.length > SECTION - 8) {
+      split[id] = parts(p.content).map((content, i) => { theirs[`\0${i} ${id}`] = { type: 'Text', props: { ...p, content }, children: [] }; return `\0${i} ${id}`; });
+    } else theirs[id] = { type: e.type, props: p, children: e.children ?? [] };
+  }
+  for (const e of Object.values(theirs)) e.children = whole(e.children);
   // A run of json-render's own elements, drawn as a card of nothing else.
   const draw = (ids, head = { title: null, subtitle: null }) => {
     const root = '\0card';
     try {
-      return cardToBlockKit(toCard({ root, elements: { ...theirs, [root]: { type: 'Card', props: head, children: ids } } }, { components: standard }));
+      return cardToBlockKit(toCard({ root, elements: { ...theirs, [root]: { type: 'Card', props: head, children: whole(ids) } } }, { components: standard }));
     } catch (err) {
       throw new BadCard(err.message);
     }

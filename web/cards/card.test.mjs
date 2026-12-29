@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { BadCard, plainly, prompt, slack } from './card.mjs';
+import { BadCard, parts, plainly, prompt, slack } from './card.mjs';
 import { samples } from './samples.mjs';
 import { links, server } from './server.mjs';
 
@@ -100,7 +100,61 @@ test('no words take long to read, however they repeat', () => {
     quick(`a value of ${s}`, card({ f: el('Fields', {}, ['g']), g: el('Field', { label: 'x', value: kb(s) }) }));
     quick(`many texts of ${s}`, card(Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`t${i}`, el('Text', { content: kb(s, 2.9) })]))));
   }
-  assert.throws(() => slack(card({ t: el('Text', { content: 'x'.repeat(3001) }) })), (e) => e.at === 't');
+});
+
+// SLACK TAKES 3000 CHARACTERS IN A SECTION, AND MANY SECTIONS (tried).
+test('a long text is shown whole, in parts', () => {
+  const lines = Array.from({ length: 900 }, (_, i) => `line ${i} & more`).join('\n');
+  for (const [what, words] of Object.entries({ lines, 'one line': lines.replaceAll('\n', ' '), 'no spaces': '🚀&'.repeat(4000) })) {
+    for (const draw of ['blocks', 'plain']) {
+      const got = slack(card({ t: el('Text', { content: words }) }))[draw].slice(1).map((b) => b.text.text);
+      assert.ok(got.length > 1 && got.every((t) => t.length <= 3000 && t.isWellFormed()), what);
+      const back = got.join('').replaceAll('&amp;', '&');
+      assert.equal(back.replace(/\s/g, ''), words.replace(/\s/g, ''), what);
+    }
+  }
+  const code = slack(card({ t: el('Text', { content: `before\n\`\`\`\n${lines}\n\`\`\`\nafter` }) })).blocks.slice(1);
+  for (const b of code) assert.equal(b.text.text.split('```').length % 2, 1, 'code is closed in each part');
+  assert.ok(code.length > 1 && code.at(-1).text.text.endsWith('after'));
+  assert.equal(slack(card({ p: el('Panel', { title: 'x' }, ['t']), s: el('Section', {}, ['t']), t: el('Text', { content: lines }) })).blocks.at(1).child_blocks.length, parts(lines.replaceAll('&', '&amp;')).length);
+});
+
+// WHAT json-render SAYS OF ITS OWN SPECS holds here: its evaluator works out the state.
+test('a card may depend on its state', () => {
+  const spec = { root: 'c', state: { v: 'v2', risky: false, n: 3, tests: [{ name: 'unit', ok: true, took: '1 min' }, { name: 'e2e', ok: false, took: '9 min' }] }, elements: {
+    c: el('Card', { title: { $template: 'Release ${/v}: ${/n} changes' } }, ['w', 'ok', 's', 'f']),
+    w: { ...el('Callout', { tone: 'bad', text: 'Look out' }), visible: { $state: '/risky' } },
+    ok: { ...el('Text', { content: { $cond: { $state: '/risky' }, $then: 'risky', $else: 'calm' } }), visible: { $state: '/n', gt: 2 } },
+    s: { ...el('Steps', { title: 'Tests' }, ['t']), repeat: { statePath: '/tests' } },
+    t: el('Step', { title: { $item: 'name' }, status: { $cond: { $item: 'ok' }, $then: 'done', $else: 'failed' }, note: { $template: '${took} of ${/v}' } }),
+    f: { ...el('Fields', {}, ['g']), repeat: { statePath: '/tests' }, visible: { $item: 'ok', not: true } },
+    g: el('Field', { label: { $item: 'name' }, value: 'failed' }) } };
+  const { blocks } = slack(spec);
+  assert.deepEqual(blocks.map((b) => b.type), ['header', 'section', 'plan', 'section']);
+  assert.equal(blocks[0].text.text, 'Release v2: 3 changes');
+  assert.equal(blocks[1].text.text, 'calm');
+  assert.deepEqual(blocks[2].tasks.map((t) => [t.title, t.status, t.output.elements[0].elements[0].text]), [['unit', 'complete', '1 min of v2'], ['e2e', 'error', '9 min of v2']]);
+  assert.ok(JSON.stringify(blocks[3]).includes('e2e') && !JSON.stringify(blocks[3]).includes('unit'));
+  const refused = (more, at) => assert.throws(() => slack({ ...spec, ...more }), (e) => e instanceof BadCard && e.at === at && !/Button/.test(e.message));
+  refused({ elements: { c: { ...el('Card', {}, []), visible: false } } });
+  refused({ elements: { c: el('Card', {}, ['x']), x: el('Text', { content: { $state: '/n' } }) } }, 'x');
+  assert.throws(() => slack({ root: 'c', state: { l: [1] }, elements: { c: { ...el('Card', {}, ['b']), repeat: { statePath: '/l' } }, b: el('Button', { id: 'proceed', label: 'Hold' }) } }), BadCard);
+});
+
+test('a state cannot make a card larger than a card may be', () => {
+  const list = Array(3000).fill(0), long = 'x'.repeat(200 << 10);
+  const each = (props, state) => ({ root: 'c', state, elements: { c: { ...el('Card', {}, ['t']), repeat: { statePath: '/list' } }, t: el('Text', props) } });
+  for (const [what, spec] of Object.entries({
+    'a long list': each({ content: 'x' }, { list }),
+    'a list in a list': { root: 'c', state: { list: Array(100).fill(0) }, elements: { c: { ...el('Card', {}, ['s']), repeat: { statePath: '/list' } }, s: { ...el('Section', {}, ['t']), repeat: { statePath: '/list' } }, t: el('Text', { content: 'x' }) } },
+    'long words named often': each({ content: { $template: '${/long}'.repeat(5000) } }, { list: [0], long }),
+    'long words, in a list': each({ content: { $state: '/long' } }, { list: Array(400).fill(0), long }),
+    'a part that holds itself': { root: 'c', state: {}, elements: { c: { ...el('Card', {}, ['c']), visible: true } } },
+  })) {
+    const start = performance.now();
+    assert.throws(() => slack(spec), BadCard, what);
+    assert.ok(performance.now() - start < 1000, what);
+  }
 });
 
 test('a refusal names the element', () => {
@@ -145,9 +199,8 @@ test('our own parts are held to their shape', () => {
     'an empty panel': { p: el('Panel', { title: 'x' }) },
     'a child that is not there': { p: el('Panel', { title: 'x' }, ['gone']) },
     'a panel holding itself': { p: el('Panel', { title: 'x' }, ['p']) },
-    'repeat': { s: { ...el('Stats', {}, []), repeat: { statePath: '/x' } } },
-    'repeat, in a standard part': { s: { ...el('Section', {}, []), repeat: { statePath: '/x' } } },
-    'an expression': { t: el('Text', { content: { $state: '/x' } }) },
+    'an expression of what is not there': { t: el('Text', { content: { $state: '/x' } }) },
+    'an expression that needs a client': { t: el('Text', { content: { $bindState: '/x' } }) },
     'a link that is not https': { a: el('Actions', {}, ['l']), l: el('LinkButton', { label: 'a', url: 'javascript:alert(1)' }) },
     'children that are no list': { s: { type: 'Section', props: {}, children: 'abc' } },
     'children that are no ids': { s: { type: 'Section', props: {}, children: [{}] } },
