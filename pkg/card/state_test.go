@@ -31,33 +31,38 @@ func TestAStateReadsAsJSONRenderReadsIt(t *testing.T) {
 	}
 	for _, c := range cases {
 		els := entity.Get(c, "elements")
-		w := &writer{read: mostRead, scope: scope{state: entity.Get(all, "state"), index: -1}, left: mostElements, room: mostBytes, width: 80,
-			paint: func(_ Tone, s string) string { return s }, moves: map[string]bool{}, els: map[string]*ir.Node{}}
-		// A part that says what it was given, and not how it looks.
+		// Drawn by a writer of its own, that says of each part what it was given, and not how it looks.
+		w := &writer{read: mostRead, scope: scope{state: entity.Get(all, "state"), index: -1}}
 		var got []string
-		x := entity.Get(els, "x")
-		draw := func() {
-			if v := entity.Get(x, "visible"); v == nil || w.holds(v) {
-				got = append(got, w.scalar(w.value(entity.Get(entity.Get(x, "props"), "v"))))
+		var draw func(id string)
+		draw = func(id string) {
+			e := entity.Get(els, id)
+			a := askingOf(e)
+			if slices.ContainsFunc(a.element, func(c *ir.Node) bool { return !w.holds(c) }) {
+				return
+			}
+			if id == "x" {
+				got = append(got, w.scalar(w.value(entity.Get(entity.Get(e, "props"), "v"))))
+				return
+			}
+			kids := func() {
+				for _, k := range entity.Get(e, "children").Values {
+					draw(k.String)
+				}
+			}
+			if by := entity.Get(e, "repeat"); by != nil {
+				w.repeat(by, a.each, kids)
+			} else {
+				kids()
 			}
 		}
-		r := entity.Get(els, "r")
-		if by := entity.Get(r, "repeat"); by == nil {
-			if v := entity.Get(r, "visible"); v == nil || w.holds(v) {
-				draw()
-			}
-		} else {
-			element, each := ofEach(entity.Get(r, "visible"))
-			if !slices.ContainsFunc(element, func(c *ir.Node) bool { return !w.holds(c) }) {
-				w.repeat(by, each, draw)
-			}
-		}
+		draw("c")
 		var want []string
 		for _, v := range entity.Get(c, "draws").Values {
 			want = append(want, v.String)
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("draws %q, want %q\nr: %v\nx: %v", got, want, entity.ToObj(r), entity.ToObj(x))
+			t.Errorf("draws %q, want %q\nr: %v\nx: %v", got, want, entity.ToObj(entity.Get(els, "r")), entity.ToObj(entity.Get(els, "x")))
 		}
 	}
 }
@@ -75,6 +80,28 @@ func TestACardMayDependOnItsState(t *testing.T) {
 	}
 }
 
+// WHAT A READER WOULD TAKE FOR THE OTHER THING is said to be missing, or left out.
+func TestAStateDoesNotMislead(t *testing.T) {
+	const cannot = " is not shown: it depends on something text cannot work out)"
+	for elements, want := range map[string]string{
+		`"x": {"type": "Text", "props": {"content": {"$template": "Failing: ${/failing}"}}}`: "(Text" + cannot,
+		`"x": {"type": "Section", "repeat": {"statePath": "/svc"}, "children": ["y"]}, "t": {"type": "Text", "props": {"content": {"$item": "name"}}},
+			"y": {"type": "Section", "repeat": {"statePath": {"$item": "tests"}}, "visible": {"$item": "ok", "not": true}, "children": ["t"]}`: "(Section" + cannot,
+		`"x": {"type": "Text", "visible": {}, "props": {"content": "x"}}`:                                                                   "(Text" + cannot,
+		`"x": {"type": "Stat", "props": {"label": "Failures", "value": {"$state": "/gone"}}}`:                                               "Failures: (no value)",
+		`"x": {"type": "Steps", "props": {"title": "Failing"}, "repeat": {"statePath": "/none"}, "children": ["s"]}, "s": {"type": "Step"}`: "",
+	} {
+		got, err := Text(parse(t, `{"root": "c", "state": {"failing": ["a", "b"], "none": [], "svc": [{"ok": false, "tests": [{"name": "load", "ok": true}]}]},
+			"elements": {"c": {"type": "Card", "props": {"title": "It"}, "children": ["x"]}, `+elements+`}}`), 80, nil)
+		if want = strings.TrimSpace("│ It\n│\n│ " + want); want == "│ It\n│\n│" {
+			want = "│ It"
+		}
+		if err != nil || got != want {
+			t.Errorf("%s: %v\n%s\nwant\n%s", elements, err, got, want)
+		}
+	}
+}
+
 // A STATE MAKES NO CARD LARGER THAN A CARD MAY BE, nor slower to draw.
 func TestAStateIsBoundedToo(t *testing.T) {
 	list := "[" + strings.TrimSuffix(strings.Repeat("0,", 3000), ",") + "]"
@@ -83,6 +110,9 @@ func TestAStateIsBoundedToo(t *testing.T) {
 		"a list in a list":         `"state": {"l": ` + list + `}, "elements": {"c": {"type": "Card", "repeat": {"statePath": "/l"}, "children": ["s"]}, "s": {"type": "Section", "repeat": {"statePath": "/l"}, "children": ["t"]}, "t": {"type": "Text", "props": {"content": "x"}}}`,
 		"none of a long list":      `"state": {"l": ` + list + `}, "elements": {"c": {"type": "Card", "repeat": {"statePath": "/l"}, "children": ["s"]}, "s": {"type": "Section", "repeat": {"statePath": "/l"}, "visible": {"$item": "", "eq": 1}, "children": []}}`,
 		"long words often":         `"state": {"long": ` + long + `}, "elements": {"c": {"type": "Card", "children": ["t"]}, "t": {"type": "Text", "props": {"content": {"$template": "` + strings.Repeat("${/long}", 5000) + `"}}}}`,
+		"a template not used":      `"elements": {"c": {"type": "Card", "props": {"title": "x"}, "children": ["` + strings.Repeat(`t", "`, 900) + `t"]}, "t": {"type": "Divider", "props": {"x": {"$template": "` + strings.Repeat("${", 90_000) + `"}}}}`,
+		"a long condition":         `"state": {"l": ` + list + `}, "elements": {"c": {"type": "Card", "repeat": {"statePath": "/l"}, "children": ["t"]}, "t": {"type": "Section", "visible": {"$value": {"$template": "` + strings.Repeat("${/a}", 40_000) + `"}, "eq": 1}}}`,
+		"a long path":              `"state": {}, "elements": {"c": {"type": "Card", "props": {"title": "x"}, "children": ["` + strings.Repeat(`t", "`, 900) + `t"]}, "t": {"type": "Section", "visible": {"$state": "` + strings.Repeat("~1", 90_000) + `"}}}`,
 		"a part that holds itself": `"state": {}, "elements": {"c": {"type": "Card", "visible": true, "props": {"title": "x"}, "children": ["c", "c"]}}`,
 	} {
 		start := time.Now()

@@ -63,8 +63,10 @@ A card can also have a `state`, and depend on it as json-render has it:
 | `visible: {$state: "/n", gt: 0}` on an element | it is shown when that holds |
 | `repeat: {statePath: "/tests"}` on an element | its children are drawn for each of a list, where `{$item: "name"}` is a member of the one at hand, and `{$index: true}` its place |
 
-They are worked out each time the card is drawn. A part that needs a page that stays open, such as one
-bound to the state by `$bindState`, is named and not drawn.
+They are worked out each time the card is drawn. A value that is missing says `(no value)`, and `Steps` or a
+`Panel` that ends up holding nothing is left out. A part is named and not drawn when it needs a page that
+stays open (`$bindState`), or would mislead: a list in a `$template`, and a `repeat` in a `repeat` that is
+`visible` by `$item`.
 
 ## What a card cannot do
 

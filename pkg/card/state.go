@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/signadot/tony-format/go-tony/ir"
+
+	"go.viff.dev/viff/pkg/entity"
 )
 
 // A card may depend on the `state` it carries, by json-render's expressions: a value from it, words with
@@ -44,7 +46,7 @@ func (w *writer) at(n *ir.Node, path string) *ir.Node {
 	}
 	for step := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
 		n = ir.Uncomment(n)
-		if w.read--; n == nil || w.read < 0 {
+		if w.read -= 1 + len(step); n == nil || w.read < 0 {
 			return nil
 		}
 		switch step = strings.ReplaceAll(strings.ReplaceAll(step, "~1", "/"), "~0", "~"); n.Type {
@@ -101,6 +103,9 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 		return w.value(field(n, "$else"))
 	}
 	if t, ok := str(n, "$template"); ok {
+		if w.read -= len(t); w.read < 0 {
+			return nil
+		}
 		var b strings.Builder
 		at := 0
 		for _, m := range named.FindAllStringSubmatchIndex(t, -1) {
@@ -113,6 +118,10 @@ func (w *writer) value(n *ir.Node) *ir.Node {
 			}
 			if v == nil || v.Type == ir.NullType {
 				v = w.at(w.scope.state, path)
+			}
+			if v != nil && (v.Type == ir.ArrayType || v.Type == ir.ObjectType) {
+				w.lost = true // a list is not words: blank, it would read as nothing
+				return nil
 			}
 			if b.WriteString(w.scalar(v)); w.read < 0 {
 				return ir.FromString(b.String())
@@ -206,11 +215,22 @@ func (w *writer) holds(c *ir.Node) bool {
 	return ok
 }
 
-// ofEach splits the condition of an element that repeats: what it asks of the element, and what it asks
-// of each of the list.
-func ofEach(c *ir.Node) (element, each []*ir.Node) {
-	if c = ir.Uncomment(c); c == nil {
-		return nil, nil
+// asking is the condition of an element, read once: what it asks of the element, and, where that repeats,
+// what it asks of each of the list.
+type asking struct {
+	element, each []*ir.Node
+	words         bool // it holds a template, which json-render reads otherwise than it looks
+}
+
+func askingOf(e *ir.Node) (a asking) {
+	c := ir.Uncomment(entity.Get(e, "visible"))
+	if c == nil {
+		return a
+	}
+	a.words = holdsAny(c, "$template")
+	if entity.Get(e, "repeat") == nil {
+		a.element = []*ir.Node{c}
+		return a
 	}
 	parts := []*ir.Node{c}
 	if c.Type == ir.ArrayType {
@@ -219,35 +239,23 @@ func ofEach(c *ir.Node) (element, each []*ir.Node) {
 		parts = field(all, "$and").Values
 	}
 	for _, p := range parts {
-		if ofItem(p) {
-			each = append(each, p)
+		if holdsAny(p, "$item", "$index") {
+			a.each = append(a.each, p)
 		} else {
-			element = append(element, p)
+			a.element = append(a.element, p)
 		}
 	}
-	return element, each
+	return a
 }
 
-// ofItem is whether a condition is of the item at hand.
-func ofItem(c *ir.Node) bool {
-	if c = ir.Uncomment(c); c == nil {
+// holdsAny is whether n has a member of one of these names, however deep.
+func holdsAny(n *ir.Node, names ...string) bool {
+	if n = ir.Uncomment(n); n == nil {
 		return false
 	}
-	for i, v := range c.Values {
-		if c.Type == ir.ObjectType && (c.Fields[i].String == "$item" || c.Fields[i].String == "$index" || itemWords(c, i)) || ofItem(v) {
+	for i, v := range n.Values {
+		if n.Type == ir.ObjectType && slices.Contains(names, n.Fields[i].String) || holdsAny(v, names...) {
 			return true
-		}
-	}
-	return false
-}
-
-// itemWords is whether a template names something by a bare name, which is of the item first.
-func itemWords(c *ir.Node, i int) bool {
-	if v := ir.Uncomment(c.Values[i]); c.Fields[i].String == "$template" && v != nil {
-		for _, m := range named.FindAllStringSubmatch(v.String, -1) {
-			if !strings.HasPrefix(m[1], "/") {
-				return true
-			}
 		}
 	}
 	return false

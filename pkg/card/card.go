@@ -108,9 +108,10 @@ type writer struct {
 	lines []string
 	full  bool // something was left out
 
-	scope scope           // what an expression may name (state.go)
-	moves map[string]bool // the elements whose props hold one
-	lost  bool            // one of them needs a client
+	scope scope             // what an expression may name (state.go)
+	moves map[string]bool   // the elements whose props hold one
+	asks  map[string]asking // and what each asks to be shown
+	lost  bool              // one of them cannot be worked out
 }
 
 // take is s as far as there is still something to read, and charges for it, and for being asked: a
@@ -157,9 +158,9 @@ func Text(spec *ir.Node, width int, paint func(Tone, string) string) (string, er
 		}
 	}
 	w := &writer{els: byID, width: max(width, minWidth) - ansi.StringWidth(bar), paint: paint, left: mostElements, room: mostBytes, read: mostRead,
-		scope: scope{state: object(entity.Get(spec, "state")), index: -1}, moves: map[string]bool{}}
+		scope: scope{state: object(entity.Get(spec, "state")), index: -1}, moves: map[string]bool{}, asks: map[string]asking{}}
 	for id, e := range byID {
-		w.moves[id] = depends(entity.Get(e, "props"))
+		w.moves[id], w.asks[id] = depends(entity.Get(e, "props")), askingOf(e)
 	}
 	w.element(root)
 	for len(w.lines) > 0 && w.lines[len(w.lines)-1] == "" {
@@ -195,12 +196,11 @@ func (w *writer) element(id string) {
 		return
 	}
 	typ := w.take(entity.Str(e, "type"))
-	w.lost = false
-	shown := []*ir.Node{entity.Get(e, "visible")}
-	if entity.Get(e, "repeat") != nil {
-		shown, _ = ofEach(shown[0])
-	}
-	for _, c := range shown {
+	asks := w.asks[id]
+	// Of a list in a list, json-render asks this of the outer one, and a reader would take it to be of the
+	// inner: what is shown as failed would be what is not. Its card is refused, and so is this part here.
+	w.lost = asks.words || len(asks.each) > 0 && w.scope.index >= 0
+	for _, c := range asks.element {
 		if !w.holds(c) && !w.lost {
 			return
 		}
@@ -213,47 +213,59 @@ func (w *writer) element(id string) {
 		return
 	}
 	str := func(k string) string { return w.scalar(entity.Get(p, k)) }
+	// must is what a part says nothing without: a failure that is not known is not no failure.
+	must := func(k string) string {
+		if s := str(k); s != "" || w.read < 0 {
+			return s
+		}
+		return "(no value)"
+	}
+	before := len(w.lines)
 	switch typ {
 	case "Card", "Panel":
 		w.say(Title, str("title"))
 		w.say(Faint, str("subtitle"))
 		w.gap()
-		w.children(e)
+		from := len(w.lines)
+		w.children(e, id)
+		w.unlessNone(typ == "Panel", e, before, from)
 	case "Section", "Fields", "Actions", "Stats":
-		w.children(e)
+		w.children(e, id)
 		w.gap()
 	case "Steps":
 		w.say(Title, str("title"))
-		w.children(e)
+		from := len(w.lines)
+		w.children(e, id)
+		w.unlessNone(true, e, before, from)
 		w.gap()
 	case "Step":
 		s, ok := steps[str("status")]
 		if !ok {
 			s.mark = "?"
 		}
-		w.hang(s.tone, s.mark+" ", str("title"))
+		w.hang(s.tone, s.mark+" ", must("title"))
 		w.hang(Faint, "  ", str("note"))
 		w.hang(Faint, "  ", str("url"))
 	case "Stat", "Field":
 		t := Tone(str("tone"))
-		value := str("value")
+		value := must("value")
 		if m := marks[t]; m != "" {
 			value = m + " " + value
 		}
-		w.hang(t, str("label")+": ", value)
+		w.hang(t, must("label")+": ", value)
 	case "Callout":
 		t := Tone(str("tone"))
 		head := str("title")
 		if head == "" {
-			w.hang(t, marks[t]+" ", str("text"))
+			w.hang(t, marks[t]+" ", must("text"))
 		} else {
 			w.hang(t, marks[t]+" ", head)
-			w.hang(Plain, "  ", str("text"))
+			w.hang(Plain, "  ", must("text"))
 		}
 		w.gap()
 	case "Text":
 		t := map[string]Tone{"bold": Title, "muted": Faint}[str("style")]
-		w.prose(t, str("content"))
+		w.prose(t, must("content"))
 		w.gap()
 	case "LinkButton":
 		w.hang(Plain, "→ ", str("label"))
@@ -281,10 +293,17 @@ func (w *writer) element(id string) {
 	}
 }
 
-func (w *writer) children(e *ir.Node) {
+// unlessNone takes the title of a part back, to line before, where the parts it was to hold drew nothing
+// from line from: a list of what failed is not shown when nothing did.
+func (w *writer) unlessNone(may bool, e *ir.Node, before, from int) {
+	if may && !w.full && w.read >= 0 && len(w.lines) == from && len(w.list(entity.Get(e, "children"))) > 0 {
+		w.lines = w.lines[:before]
+	}
+}
+
+func (w *writer) children(e *ir.Node, id string) {
 	if by := object(entity.Get(e, "repeat")); by != nil {
-		_, each := ofEach(entity.Get(e, "visible"))
-		w.repeat(by, each, func() { w.each(e) })
+		w.repeat(by, w.asks[id].each, func() { w.each(e) })
 		return
 	}
 	w.each(e)
