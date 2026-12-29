@@ -64,7 +64,7 @@ func (w *writer) at(n *ir.Node, path string) *ir.Node {
 }
 
 var (
-	named = regexp.MustCompile(`\$\{([^}]+)\}`)
+	named = regexp.MustCompile(`\$\{([^}]{1,500})\}`) // longer names nothing, and is words
 	bare  = regexp.MustCompile(`\$\{[^/}]`)
 )
 
@@ -294,6 +294,10 @@ func (w *writer) repeat(by *ir.Node, each []*ir.Node, draw func()) {
 	if p, ok := str(by, "statePath"); ok {
 		list = w.at(w.scope.state, p)
 	} else if p, ok := str(object(path), "$item"); ok {
+		if w.scope.index < 0 {
+			w.say(Faint, "(it repeats a list of an item, and is in no list)")
+			return
+		}
 		list = w.at(w.scope.item, p)
 	}
 	if list != nil && list.Type != ir.ArrayType && list.Type != ir.NullType {
